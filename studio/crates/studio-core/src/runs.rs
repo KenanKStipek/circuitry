@@ -92,6 +92,8 @@ struct Open {
     run: Watched,
     /// What the page has.
     sent: Option<RunView>,
+    /// Something else than its files says something new about it.
+    is_other: bool,
 }
 
 struct State {
@@ -314,18 +316,22 @@ impl Runs {
         }
         let pid = own.folder.note.pid;
         let mut told = system::ask_to_stop(pid);
-        if own.folder.note.stop_asked {
+        let is_second = own.folder.note.stop_asked || own.folder.note.stop_failed;
+        if is_second {
             own.told_twice.get_or_insert_with(Instant::now);
             // `cof` can't be asked on Windows, and neither can an engine that has just started.
             told = told.or_else(|_| system::end_now(pid));
         }
-        let again = match own.folder.note.stop_asked {
+        let again = match is_second {
             true => "",
             false => ". Stop it once more to end it at once",
         };
         let told = told.map_err(|error| format!("Can't stop the run: {error}{again}"));
-        // Also when it can't be asked: the next time counts as the second.
-        own.folder.note.stop_asked = true;
+        // It isn't stopping when it couldn't be asked, but the next time counts as the second.
+        match told {
+            Ok(()) => own.folder.note.stop_asked = true,
+            Err(_) => own.folder.note.stop_failed = true,
+        }
         // Without the note only the reason of its end would be missing.
         let _ = own.folder.save();
         state.look_now();
@@ -355,7 +361,29 @@ impl Runs {
         state.open = Some(Open {
             run: Watched::new(source, &self.computer),
             sent: None,
+            is_other: false,
         });
+        drop(state);
+        self.shared.wake.notify_all();
+        Ok(())
+    }
+
+    /// Takes a finished run out of the list, as osi's `x` does. Its files stay, and it is among the
+    /// earlier ones from then on.
+    pub fn dismiss(&self, id: &str) -> Result<(), String> {
+        let mut state = self.shared.state();
+        let source = state.find(id).ok_or("This run isn't there any more")?;
+        let noted = source.note.as_ref().and_then(|note| note.ended_at.as_ref());
+        if noted.is_none() && source.end.is_none() {
+            return Err("This run hasn't ended".to_string());
+        }
+        if let Some(run_id) = &source.run_id {
+            let registry = &self.computer.places.registry;
+            let removed = registry::remove_entry(registry, run_id);
+            removed.map_err(|error| format!("Can't dismiss the run: {error}"))?;
+        }
+        state.own.retain(|own| own.folder.name() != id);
+        state.look_now();
         drop(state);
         self.shared.wake.notify_all();
         Ok(())
@@ -487,7 +515,7 @@ impl State {
             .into_iter()
             .find(|own| own.folder.name() == id)
             .map(|own| (&mut own.process, &own.folder.note));
-        let is_new = open.run.read(own);
+        let is_new = open.run.read(own) | std::mem::take(&mut open.is_other);
         if !is_new && open.sent.is_some() {
             return None;
         }
@@ -534,9 +562,15 @@ impl State {
             self.records.extend(own.end(computer));
             // From now on the open view has the note from here: when it ended, and whether it was
             // asked to stop since the last look.
-            let open = self.open.as_mut().map(|open| &mut open.run.source);
-            if let Some(source) = open.filter(|source| source.id == own.folder.name()) {
-                source.note = Some(own.folder.note.clone());
+            let name = own.folder.name();
+            let open = self.open.as_mut();
+            if let Some(open) = open.filter(|open| open.run.source.id == name) {
+                open.run.source.note = Some(own.folder.note.clone());
+                // It can have been read as over since the last look, without the time of its end.
+                open.is_other = true;
+            }
+            if let Some(listing) = &mut self.listing {
+                listing.read_again(&name);
             }
             has_ended = true;
         }
@@ -689,6 +723,7 @@ mod tests {
                     started_at: now_rfc3339(),
                     label: None,
                     stop_asked: false,
+                    stop_failed: false,
                     ended_at: None,
                 },
             };
@@ -770,6 +805,66 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_ends_between_two_looks_has_its_end() {
+        let desk = Desk::new(NOBODY);
+        let mut state = desk.runs.shared.state();
+        let source = Source::of_folder(&state.own[0].folder);
+        state.open = Some(Open {
+            run: Watched::new(source, &desk.runs.computer),
+            sent: None,
+            is_other: false,
+        });
+        state.listing = Some(Listing::default());
+        state.look_after_own();
+        // It ends here, in the middle of a look: the open view and the list see it before its end
+        // is noted.
+        desk.has_ended.store(true, Ordering::Release);
+        let Some(News::Run(mut view)) = state.read_open() else {
+            panic!("no view");
+        };
+        let Some(News::Runs(mut list)) = state.read_list() else {
+            panic!("no list");
+        };
+        assert_eq!(view.run.status, RunStatus::Failed);
+        state.look_after_own();
+        let noted = state.own[0].folder.note.ended_at.clone();
+        let Some(News::RunChange(change)) = state.read_open() else {
+            panic!("no change");
+        };
+        view.run = change.run.unwrap();
+        assert_eq!(view.run.ended, noted);
+        assert!(noted.is_some() && view.run.time.is_some());
+        let Some(News::RunsChange(change)) = state.read_list() else {
+            panic!("no change in the list");
+        };
+        list.apply(&change);
+        let line = &list.lines[0];
+        assert!(line.ended.is_some() && line.time.is_some(), "{line:?}");
+        // Nothing more to tell.
+        assert_eq!(state.read_open(), None);
+    }
+
+    #[test]
+    fn a_finished_run_can_be_dismissed_and_a_going_one_cannot() {
+        let desk = Desk::new(NOBODY);
+        assert!(desk.runs.dismiss(ID).is_err());
+        desk.at_once(|_| desk.has_ended.store(true, Ordering::Release));
+        while !desk.runs.shared.state().own[0].is_over {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lines = || {
+            desk.runs.show_list(true);
+            desk.news(|news| match news {
+                News::Runs(list) => Some(list.lines.len()),
+                _ => None,
+            })
+        };
+        assert_eq!(lines(), 1);
+        desk.runs.dismiss(ID).unwrap();
+        assert_eq!(lines(), 0);
+    }
+
+    #[test]
     fn a_run_that_never_began_can_be_opened_from_the_list() {
         for (stop_asked, status) in [(false, RunStatus::Failed), (true, RunStatus::Stopped)] {
             let desk = Desk::new(NOBODY);
@@ -798,14 +893,16 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_cannot_be_asked_to_stop_counts_as_asked() {
+    fn a_run_that_cannot_be_asked_to_stop_is_ended_the_next_time() {
         let desk = Desk::new(NOBODY);
         let error = desk.runs.stop(ID).unwrap_err();
         assert!(error.contains("once more"), "{error}");
         let note = RunFolder::named(&desk.runs.computer.places, ID)
             .unwrap()
             .note;
-        assert!(note.stop_asked);
+        assert!(note.stop_failed && !note.stop_asked);
+        // It goes on, and nothing says that it is stopping.
+        desk.open();
         assert!(desk.runs.stop(ID).is_err());
         assert!(desk.runs.shared.state().own[0].told_twice.is_some());
     }

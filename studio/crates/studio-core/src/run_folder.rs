@@ -30,9 +30,12 @@ pub struct Note {
     pub started_in: PathBuf,
     pub started_at: String,
     pub label: Option<String>,
-    /// The person asked it to stop.
+    /// It was asked to stop.
     #[serde(default)]
     pub stop_asked: bool,
+    /// The person wanted it to stop, but it couldn't be asked. The next time it is ended.
+    #[serde(default)]
+    pub stop_failed: bool,
     /// When the Studio saw that the engine was gone.
     #[serde(default)]
     pub ended_at: Option<String>,
@@ -120,6 +123,7 @@ impl RunFolder {
                 started_at,
                 label: launch.label.map(str::to_string),
                 stop_asked: false,
+                stop_failed: false,
                 ended_at: None,
             },
         };

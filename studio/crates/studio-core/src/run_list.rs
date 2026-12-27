@@ -239,6 +239,11 @@ impl Listing {
         self.looked = None;
     }
 
+    /// The run has ended, and more is known of its end now than when it was read.
+    pub fn read_again(&mut self, id: &str) {
+        self.over.remove(id);
+    }
+
     /// Looks for the runs and reads them when it is time, and gives the whole list if it did.
     /// *own* are the runs that the Studio started and that osi's registry doesn't have.
     pub fn tick(
