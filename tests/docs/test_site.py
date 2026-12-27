@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
@@ -117,6 +118,27 @@ def test_pictures_have_a_description_or_say_that_they_need_none(page: Page) -> N
             assert "alt" in attrs, attrs.get("src")
         if tag == "svg":
             assert "aria-label" in attrs or attrs.get("aria-hidden") == "true"
+
+
+def _studio_packages() -> set[str]:
+    """The files of Circuitry Studio that a release has."""
+    text = (ROOT / ".github" / "workflows" / "studio-release-build.yml").read_text(encoding="utf-8")
+    assert 'packages/circuitry-studio-${{ matrix.name }}.${file##*.}"' in text
+    ending = {"dmg": "dmg", "nsis": "exe", "deb": "deb", "rpm": "rpm", "appimage": "AppImage"}
+    return {
+        f"circuitry-studio-{build['name']}.{ending[bundle]}"
+        for build in yaml.safe_load(text)["jobs"]["packages"]["strategy"]["matrix"]["include"]
+        for bundle in build["bundles"].split(",")
+    }
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/studio.md", "site/index.html"])
+def test_a_studio_package_that_is_named_is_one_that_a_release_has(path: str) -> None:
+    text = (ROOT / path).read_text(encoding="utf-8")
+    named = set(re.findall(r"circuitry-studio-[\w-]+\.\w+", text))
+    assert named <= _studio_packages()
+    if path == "docs/studio.md":
+        assert {name.rpartition(".")[2] for name in named} == {"dmg", "exe", "deb", "rpm", "AppImage"}
 
 
 def test_llms_txt_names_files_that_exist() -> None:

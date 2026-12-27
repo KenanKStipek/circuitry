@@ -17,11 +17,11 @@ The packages are attached to each [release](https://github.com/KenanKStipek/circ
 
 | System | Package |
 | --- | --- |
-| macOS 13 and later, Apple silicon and Intel | `circuitry-studio-<version>-macos.dmg` |
-| Windows 10 and later | `circuitry-studio-<version>-windows-x86_64.exe`, or `-windows-aarch64.exe` for an Arm processor |
-| Debian, Ubuntu and what is built on them | `circuitry-studio-<version>-linux-x86_64.deb`, or `-linux-aarch64.deb` |
-| Fedora, openSUSE and others with RPM | `circuitry-studio-<version>-linux-x86_64.rpm`, or `-linux-aarch64.rpm` |
-| Any other Linux | `circuitry-studio-<version>-linux-x86_64.AppImage`, or `-linux-aarch64.AppImage` |
+| macOS 13 and later, Apple silicon and Intel | `circuitry-studio-macos.dmg` |
+| Windows 10 and later | `circuitry-studio-windows-x86_64.exe`, or `-windows-aarch64.exe` for an Arm processor |
+| Debian, Ubuntu and what is built on them | `circuitry-studio-linux-x86_64.deb`, or `-linux-aarch64.deb` |
+| Fedora, openSUSE and others with RPM | `circuitry-studio-linux-x86_64.rpm`, or `-linux-aarch64.rpm` |
+| Any other Linux | `circuitry-studio-linux-x86_64.AppImage`, or `-linux-aarch64.AppImage` |
 
 Each has a file with its SHA-256 beside it, with `.sha256` at the end. With both in one folder, `shasum -a 256 -c <that file>` on macOS and `sha256sum -c <that file>` on Linux say `OK`.
 
