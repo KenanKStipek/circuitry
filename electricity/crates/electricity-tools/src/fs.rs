@@ -10,6 +10,7 @@
 //! `lib.rs`'s own list (vm-lanes.md: a plugin module only ever fills a body
 //! in a file the gate already created).
 
+use crate::output_limit::read_file_limited;
 use crate::{CheckResult, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
 use electricity_platform::errors::{errno, strerror};
@@ -619,7 +620,7 @@ impl ToolPlugin for FsPlugin {
         "fs"
     }
 
-    async fn execute(&self, params: Value, _call: &ToolCall<'_>) -> Result<ToolResult, ToolError> {
+    async fn execute(&self, params: Value, call: &ToolCall<'_>) -> Result<ToolResult, ToolError> {
         // `mode = str(params.get("mode", "read")).lower()` -- the
         // default applies only when the key is *absent*; an explicit
         // `mode: null` becomes the literal string `"none"`.
@@ -653,7 +654,8 @@ impl ToolPlugin for FsPlugin {
                     }
                     EncodingOutcome::Unknown(name) => return Err(unknown_encoding(&name)),
                 };
-                let bytes = std::fs::read(path).map_err(|err| os_error(&err, &display))?;
+                let bytes = read_file_limited(path, &format!("fs: {display}"), call.output_limit)
+                    .map_err(|err| os_error(&err, &display))??;
                 let text = decode_text(codec, &bytes)?;
                 Value::Str(universal_newlines(&text))
             }
@@ -855,6 +857,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         FsPlugin.execute(params, &call).await
     }

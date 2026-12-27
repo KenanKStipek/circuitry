@@ -31,6 +31,9 @@ CUT_MARK = "\n[cut here: more than {limit} came]"
 
 _READ_CHUNK_BYTES = 64 * 1024
 
+#: Counts as no limit: what a larger number of megabytes is held to.
+_MOST_MB = 1 << 40
+
 #: A number a template rendered.
 _NUMBER_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
@@ -45,7 +48,7 @@ class OutputLimit:
 
     @property
     def max_bytes(self) -> int:
-        return max(1, int(self.mb * BYTES_PER_MB))
+        return max(1, int(min(self.mb, _MOST_MB) * BYTES_PER_MB))
 
     def __str__(self) -> str:
         whole = isinstance(self.mb, int) or self.mb.is_integer()
@@ -108,7 +111,7 @@ def _megabytes(value: Any, where: str) -> int | float:
     if (
         isinstance(number, bool)
         or not isinstance(number, (int, float))
-        or not math.isfinite(number)
+        or (isinstance(number, float) and not math.isfinite(number))
         or number <= 0
     ):
         raise ValueError(f"{where} must be a number of megabytes over 0, got {value!r}.")

@@ -45,6 +45,7 @@ from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from .effect_identity import model_call
 from .label import render_effect_label
+from .large_prompt import large_prompt_warning
 from .prompt_compose import (
     declared_prompts,
     known_effect_names,
@@ -1126,6 +1127,23 @@ class PromptRuntime:
             options = self._generation_options(
                 ctx=effective_ctx, messages=messages, meta=meta
             )
+            too_large = large_prompt_warning(
+                prompt_sent,
+                templates=(
+                    [self.defn.template]
+                    if self.defn.template
+                    else [m.content for m in self.defn.messages or () if m.file is None]
+                ),
+                files=[
+                    (record["path"], text)
+                    for record, text in zip(file_records, file_texts.values(), strict=True)
+                ],
+                ctx=effective_ctx,
+                declared=declared_prompts(self.runtime_config),
+                known_effect_names=known_effect_names(self.runtime_config),
+            )
+            if too_large is not None:
+                self._add_warnings(meta, [too_large])
             option_warnings = list(meta.get("warnings", []))
             attempts = self._build_attempts(default_model=dispatch_model, unchosen=unchosen)
 

@@ -227,6 +227,7 @@ async fn command_output(
             repr(&Value::Str(name.to_string()))
         ))),
         Err(ProcError::Cancelled) => Err(ToolError::message("cancelled")),
+        Err(ProcError::OutputLimit(error)) => Err(*error),
         Err(ProcError::Decode(_)) => Err(runtime_error(format!(
             "secret {}: {what} could not start ({}).",
             repr(&Value::Str(name.to_string())),
@@ -338,6 +339,28 @@ impl SecretValues {
             text = text.replace(needle.as_str(), placeholder.as_str());
         }
         text
+    }
+
+    /// [`Self::scrub_str`] for *text* that ends where it was cut (issue
+    /// #1093): the beginning of a secret the cut went through is removed too
+    /// (`secrets.py::SecretValues.scrub_cut`).
+    pub fn scrub_cut(&self, text: &str) -> String {
+        let mut scrubbed = self.scrub_str(text);
+        let longest = self
+            .replacements
+            .iter()
+            .flat_map(|(secret, _)| {
+                secret
+                    .char_indices()
+                    .skip(1)
+                    .map(move |(end, _)| &secret[..end])
+            })
+            .filter(|beginning| scrubbed.ends_with(beginning))
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        scrubbed.truncate(scrubbed.len() - longest);
+        scrubbed
     }
 
     /// One of a running tool's live tails (#741) with every line that

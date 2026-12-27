@@ -359,6 +359,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         RegexPlugin.execute(params, &call).await
     }

@@ -34,6 +34,7 @@ pub mod http;
 pub mod http_client;
 pub mod http_conventions;
 pub mod json;
+pub mod output_limit;
 // `PLUGIN_NAMES` itself lives in `electricity-bytecode` (issue #511): the
 // refusal walker there needs it to tell a known-but-unbuilt cof plugin
 // from one that is not a cof plugin at all, and can't depend on this
@@ -60,6 +61,7 @@ pub mod validate_yaml;
 /// own doc comment; PR #454: this crate and
 /// `electricity-vm::adapter` each used to keep their own copy.
 pub use electricity_value::pycompat::PyExc;
+pub use output_limit::OutputLimit;
 pub use registry::{build_plugin, supported_names};
 
 /// `plugins/base.py::ToolResult`, field for field. `PartialEq` only, not
@@ -229,6 +231,10 @@ pub enum ErrorCause {
     /// cancelled call, which have no exit code to record. Retried like
     /// [`ErrorCause::None`].
     ProcessExit { exit_code: i32 },
+    /// `core/output_limit.py::OutputLimitExceeded` (issue #1093), or a limit
+    /// that is no number: never tried again, it would be the same. What a
+    /// stopped program had printed, for `meta.stdout`/`meta.stderr`.
+    OutputLimit(Option<output_limit::Printed>),
 }
 
 /// A tool call's own raised error (as opposed to [`ToolResult::ok`]
@@ -368,6 +374,9 @@ pub struct ToolCall<'a> {
     /// effect's `within` must stay inside; `None` when not limited, or a
     /// limited document with no project of its own.
     pub confine_to: Option<&'a str>,
+    /// The most this step may bring back (`max_output_mb`, issue #1093);
+    /// `None` outside a run's own step.
+    pub output_limit: Option<&'a OutputLimit>,
 }
 
 /// DESIGN.md §8.1's shared tool-plugin trait, mirroring `plugins/
@@ -457,6 +466,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         }
     }
 
