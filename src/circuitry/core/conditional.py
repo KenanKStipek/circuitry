@@ -420,7 +420,7 @@ class ConditionalRuntime:
             else saved_branch is not None and saved_branch == branch
         )
         stop = RegionStop(self.runtime_config)
-        if node is not None and not placed and not region.looks_at_nodes():
+        if node is not None and not placed and not region.asks_nodes:
             forget_unnamed_records(node)
 
         try:
@@ -475,7 +475,7 @@ class ConditionalRuntime:
                 use_inputs_changed = False
                 if (
                     is_use
-                    and region.looks_at_nodes()
+                    and region.asks_nodes
                     and effect_completed_ok(existing_node)
                 ):
                     from .use import use_rerun_for_changed_inputs
@@ -604,6 +604,7 @@ class ConditionalRuntime:
                             timeout_seconds=self.timeout_seconds,
                             verbose=self.verbose,
                             progress_display=self.progress_display,
+                            resume=effect_resume,
                         ).execute(store=child_store, ctx=ctx)
 
                     elif isinstance(effect, ToolDefinition):

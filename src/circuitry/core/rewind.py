@@ -39,7 +39,7 @@ from .reflector import ReflectorDefinition
 from .resume import effect_completed_ok, saved_unnamed_record
 from .use import UseDefinition
 
-__all__ = ["Child", "ChildLoader", "RewindError", "Rewound", "reused_totals", "rewind"]
+__all__ = ["Child", "ChildLoader", "RewindError", "Rewound", "reused_totals", "rewind", "until_error"]
 
 _REDACTED = "***REDACTED***"
 _PASS = re.compile(r"iter_(0|[1-9][0-9]*)\Z")
@@ -194,7 +194,10 @@ def _was_reached(node: Any) -> bool:
     if not isinstance(node, Mapping):
         return False
     meta = node.get("meta")
-    return isinstance(meta, Mapping) and bool(meta.get("created_at"))
+    # A reflector has no `created_at`.
+    return isinstance(meta, Mapping) and bool(
+        meta.get("created_at") or "iterations" in meta
+    )
 
 
 def _there_are(names: Sequence[str], where: str) -> str:
@@ -818,3 +821,117 @@ def reused_totals(
         "tokens_received": fields.pop("tokens_received", 0),
         **fields,
     }
+
+
+def until_error(
+    root: DynamicDefinition,
+    path: str,
+    *,
+    cursor: Sequence[Mapping[str, Any]] = (),
+    from_path: str | None = None,
+) -> str | None:
+    """Why no run can end after the step at *path*, or None.
+
+    What a ``use`` or a reflector runs isn't looked at: if there is no such step
+    in it, the run goes to its end and says so.
+    """
+    steps = path.split(".")
+    if steps[0] != root.name or len(steps) < 2 or "" in steps:
+        return f"--until {path}: A step's path begins with '{root.name}.'"
+    problem = _until_in_effects(
+        root.effects, steps[1:], root.name, cursor, root.finally_effects
+    )
+    if problem == _BEFORE:
+        problem = (
+            f"The run starts at {from_path}, so this step is reused and doesn't run."
+        )
+    return None if problem is None else f"--until {path}: {problem}"
+
+
+_BEFORE = "before"
+
+
+def _until_in_effects(
+    effects: Sequence[Any],
+    steps: Sequence[str],
+    path: str,
+    cursor: Sequence[Mapping[str, Any]],
+    cleanup: Sequence[Any] = (),
+) -> str | None:
+    name = steps[0]
+    places = [i for i, e in enumerate(effects) if name in region_effect_names([e])]
+    if not places:
+        if name in region_effect_names(cleanup):
+            return (
+                f"{path}.{name} is in a 'finally:', which always runs at the end. "
+                "Name a step before it."
+            )
+        names = sorted(region_effect_names(effects))
+        there = ", ".join(f"{path}.{n}" for n in names)
+        return f"There is no step {name!r} in {path}. There are: {there}."
+    problem: str | None = None
+    for index in places:
+        problem = _until_at(effects[index], index, steps, path, cursor)
+        if problem is None:
+            return None
+    return problem
+
+
+def _until_at(
+    effect: Any,
+    index: int,
+    steps: Sequence[str],
+    path: str,
+    cursor: Sequence[Mapping[str, Any]],
+) -> str | None:
+    named = bool(getattr(effect, "name", None))
+    own = f"{path}.{steps[0]}" if named else path
+    if not is_enabled(effect):
+        return f"{path}.{steps[0]} is disabled, so it never runs."
+    inside: Sequence[Mapping[str, Any]] = ()
+    if cursor:
+        level = cursor[0]
+        if index == level["at"]:
+            if level.get("done"):
+                return None if named and len(steps) == 1 else _BEFORE
+            inside = cursor[1:]
+        elif index in level["keep"] if "keep" in level else index < level["at"]:
+            return _BEFORE
+    if named and len(steps) == 1:
+        return None
+    rest = steps[1:] if named else steps
+    if isinstance(effect, DynamicDefinition):
+        return _until_in_effects(
+            effect.effects, rest, own, inside, effect.finally_effects
+        )
+    if isinstance(effect, ConditionalDefinition):
+        if inside:
+            branch = inside[0]["branch"]
+            if rest[0] not in region_effect_names(_branch(effect, branch)):
+                return f"The run is in the {branch!r} branch of {own}, without this step."
+            return _until_in_effects(_branch(effect, branch), rest, own, inside[1:])
+        for effects in (effect.then_effects, effect.else_effects):
+            if rest[0] in region_effect_names(effects):
+                return _until_in_effects(effects, rest, own, ())
+        return _until_in_effects([*effect.then_effects, *effect.else_effects], rest, own, ())
+    if isinstance(effect, LoopDefinition):
+        here = own
+        if named:
+            match = _PASS.match(rest[0])
+            if match is None or len(rest) == 1:
+                return (
+                    f"Name a step in a pass of the loop {own}, "
+                    f"as in {own}.iter_0.{min(region_effect_names(effect.body))}."
+                )
+            here, rest, n = f"{own}.{rest[0]}", rest[1:], int(match.group(1))
+            if inside:
+                level = inside[0]
+                if n in level["keep"] if "keep" in level else n < level["pass"]:
+                    return _BEFORE
+                if n != level["pass"]:
+                    inside = ()
+            return _until_in_effects(effect.body, rest, here, inside[1:])
+        return _until_in_effects(effect.body, rest, here, ())
+    if isinstance(effect, (UseDefinition, ReflectorDefinition)):
+        return None
+    return f"{own} is one step, with no steps in it."

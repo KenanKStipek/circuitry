@@ -331,6 +331,29 @@ class EventLog:
         except Exception as exc:
             self._disable("run_start", exc)
 
+    def reused(self, start: dict[str, Any], totals: dict[str, Any]) -> None:
+        """Once, right after ``run_start``, for a run that starts from a step of
+        an earlier one (``--from``, ``--set``): where, and what it reuses. No other
+        line tells of the steps that are reused."""
+        if self._disabled:
+            return
+        try:
+            with self._lock:
+                if self._disabled:
+                    return
+                self._write_line(
+                    {
+                        "v": 1,
+                        "seq": self._take_seq(),
+                        "ts": _now_iso_ms(),
+                        "ev": "reused",
+                        "from": start,
+                        **totals,
+                    }
+                )
+        except Exception as exc:
+            self._disable("reused", exc)
+
     def on_dispatch(self, path: str, concurrency: int, total: int) -> None:
         if self._disabled:
             return

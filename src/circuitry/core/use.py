@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml  # type: ignore[import-untyped]
 from rich.markup import escape
@@ -51,14 +51,16 @@ from .prompt_compose import (
     render_with_composition,
 )
 from .prompt_files import document_folder, document_path, leads_into
-from .resume import ResumeMode
+from .resume import Cursor, Resume, ResumeMode
 from .saved_state import canonical_key_order
+from .stop_after import RunStopped
 from .store import Store
 from .store.store import replace_node
 from .yaml_load import load_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .library_ref import ResolvedRef
+    from .rewind import Child, ChildLoader
 
 logger = logging.getLogger(__name__)
 
@@ -503,6 +505,12 @@ def _graft_child_record(node: dict[str, Any], child_state: Mapping[str, Any]) ->
         node[key] = val
 
 
+class ChildChangedError(BaseException):
+    """What a ``use`` runs isn't what ran when the state was saved, so the
+    step that the run starts from (``--from``) can't be found in it. A
+    ``BaseException``: no ``on_error`` and no ``retries`` may run it instead."""
+
+
 def _take_child_record(node: dict[str, Any]) -> dict[str, Any]:
     """Remove the child effects a saved record left under *node*, and return them."""
     keys = [key for key in node if key not in ("value", "meta")]
@@ -837,7 +845,7 @@ class UseRuntime:
         cb_error: Callable[[str], None] | None = None,
         display_name: str | None = None,
         ancestors: list | None = None,
-        resume: bool = False,
+        resume: Resume = False,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -1677,7 +1685,8 @@ class UseRuntime:
         # Read before the reset below clears them: what the saved run's child
         # received and ran, which decides whether its record is resumable.
         saved_child_run: _SavedChildRun | None = None
-        if self.resume and record_children:
+        placed = self.resume if isinstance(self.resume, Cursor) else None
+        if self.resume is True and record_children:
             saved_expect = meta.get("expect")
             saved_child_run = _SavedChildRun(
                 inputs=meta.get("inputs"),
@@ -2023,7 +2032,18 @@ class UseRuntime:
                     # document and inputs match the run that left it, and is
                     # stale otherwise. Only the first attempt resumes; a retry
                     # re-runs the whole child from scratch.
-                    resume_child = False
+                    resume_child: Resume = False
+                    if placed and attempt_index == 0:
+                        # `cof run --from` a step in here: the place decides, also
+                        # when the inputs are others now.
+                        recorded = placed.level["child"]
+                        if recorded is not None and recorded != digest:
+                            raise ChildChangedError(
+                                f"--from: What {node_path} runs has changed since. "
+                                f"Start at {node_path}."
+                            )
+                        child_state[_CHILD_ROOT] = _take_child_record(node)
+                        resume_child = placed.rest
                     if saved_child_run is not None and attempt_index == 0:
                         saved_effects = _take_child_record(node)
                         # `resume: restart` (#590): the record is dropped
@@ -2312,6 +2332,13 @@ class UseRuntime:
                 # `on_error: fail` had already explicitly let win over
                 # the very same signal (#799).
                 raise_if_interrupted_outside_cleanup()
+        except RunStopped:
+            # `--until`: what the child has done is on the record, so that the
+            # step can be read, and that a run can start from there.
+            if child_store is not None:
+                _graft_child_record(node, child_store.state)
+            node["value"] = None
+            raise
         except BaseException as e:
             # An interrupt (Ctrl-C, SIGTERM, a cancelled run) is not an
             # Exception, but what the child finished before it is exactly
@@ -2376,3 +2403,49 @@ def use_rerun_for_changed_inputs(
         timeout_seconds=timeout_seconds,
     )
     return not probe.resolved_inputs_match_recorded(node=node, ctx=ctx)
+
+
+def child_loader(runtime_config: dict[str, Any], ctx: dict[str, Any]) -> ChildLoader:
+    """What ``core.rewind`` asks for the document that a ``use`` ran. It is
+    loaded as a run would, with what the state has for the values in it, and
+    nothing of it runs."""
+    from .compiler import compile_orchestration
+    from .rewind import Child
+
+    def load(effect: UseDefinition, node: Mapping[str, Any]) -> Child | str:
+        runtime = UseRuntime(
+            effect,
+            adapter=cast(Adapter, None),
+            model="",
+            runtime_config=runtime_config,
+        )
+        file_cache: dict[Path, bytes] = {}
+        try:
+            orch, label, identity, digest = runtime._load_child_orch(
+                ctx, file_cache=file_cache
+            )
+            inline = effect.inline is not None or effect.inline_document is not None
+            config = dict(runtime_config)
+            config.update(
+                runtime._limits_of_child(orch, label, identity, file_cache=file_cache)
+                or {}
+            )
+            folder: Path | None = None
+            if not inline:
+                folder = Path(identity).parent
+                config["_orchestration_dir"] = str(folder)
+            root = compile_orchestration(
+                orch=orch,
+                root_name=_CHILD_ROOT,
+                document_dir=folder,
+                confinement_root=runtime._confinement_root_for(folder) if folder else None,
+                trusted=effect.parent_trusted and not inline and LIBRARY_ROOT_KEY not in config,
+                file_cache=file_cache,
+            )
+        except Exception as e:
+            return f"What {effect.name!r} runs can't be read: {e}"
+        # A plan comes from the state itself, and only its values can differ.
+        sha256 = None if effect.inline_document is not None else digest
+        return Child(root=root, sha256=sha256, load=child_loader(config, ctx))
+
+    return load

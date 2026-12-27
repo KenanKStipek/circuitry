@@ -22,6 +22,7 @@ from ..cli.redaction import redact
 from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
+from .resume import Cursor, Resume
 from .store import Store
 from .template_quote import as_template
 from .templates import render_template
@@ -123,6 +124,9 @@ class ReflectorRuntime:
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the inner and generated runs.
         progress_display: bool = False,
+        # `cof run --from` a step of the planning or of a plan. An ordinary
+        # `--resume` never goes into a reflector.
+        resume: Resume = False,
     ):
         self.defn = definition
         self.adapter = adapter
@@ -136,12 +140,15 @@ class ReflectorRuntime:
         self.timeout_seconds = timeout_seconds
         self.verbose = verbose
         self.progress_display = progress_display
+        self._cursor = resume if isinstance(resume, Cursor) and resume else None
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         node = store.ensure_dict(self.defn.name)
         node.setdefault("value", None)
         meta = _ensure_dict(node, "meta")
-        meta.setdefault("iterations", [])
+        if not self._cursor or not isinstance(meta.get("iterations"), list):
+            # It plans anew: what an earlier run planned isn't on its record.
+            meta["iterations"] = []
         node.setdefault(self.defn.generated_key, {})
         # A rerun (resumed after an earlier failed attempt, or any other
         # reason this reflector runs again) starts with a clean slate:
@@ -150,6 +157,7 @@ class ReflectorRuntime:
         # untouched, a reflector that failed, then succeeded on resume,
         # would still read as failed on every later resume.
         meta["error"] = None
+        meta["completed_at"] = None
 
         reflector_store = store.child(self.defn.name)
 
@@ -172,11 +180,11 @@ class ReflectorRuntime:
         store.fire_effect_start(self.defn.name, node)
         try:
             iterations = max(1, int(self.defn.max_iterations or 1))
-            for i in range(iterations):
+            first = self._cursor.level["iteration"] if self._cursor else 0
+            for i in range(first, iterations):
                 rec = self._run_iteration(
                     i=i, store=store, reflector_store=reflector_store
                 )
-                meta["iterations"].append(rec)
 
                 if rec.get("error"):
                     node["value"] = False
@@ -196,8 +204,8 @@ class ReflectorRuntime:
             meta["completed_at"] = _now_iso()
         except Exception as e:
             node["value"] = False
-            meta.setdefault("error", str(e))
-            meta.setdefault("completed_at", _now_iso())
+            meta["error"] = meta.get("error") or str(e)
+            meta["completed_at"] = meta.get("completed_at") or _now_iso()
             raise
         finally:
             # Balances the start on every exit, a failed iteration included.
@@ -209,7 +217,18 @@ class ReflectorRuntime:
         """One reflector iteration: prime → plan → validate → execute via use(inline)."""
         from .dynamic import DynamicRuntime
 
-        rec: dict[str, Any] = {
+        plans: list[Any] = _store_root(reflector_store)["meta"]["iterations"]
+        levels: Resume = False
+        if self._cursor and i == self._cursor.level["iteration"]:
+            levels = self._cursor.rest
+            if not self._cursor.level["planning"]:
+                # Its plan is made: it goes on in there.
+                rec = plans[i]
+                rec["error"] = None
+                return self._run_plan(
+                    rec, store=store, reflector_store=reflector_store, resume=levels
+                )
+        rec = {
             "i": i,
             "plan_from_step": self.defn.plan_from_step,
             "done": False,
@@ -245,10 +264,15 @@ class ReflectorRuntime:
                 timeout_seconds=self.timeout_seconds,
                 verbose=self.verbose,
                 progress_display=self.progress_display,
-            ).execute(store=reflector_store)
+            resume=levels,
+        ).execute(store=reflector_store)
         except Exception as e:
             rec["error"] = f"inner_failed: {e}"
+            plans.append(rec)
             return rec
+        # On the record before the plan runs: a run that ends in the plan can be
+        # taken up there later.
+        plans.append(rec)
 
         # ── Phase 3: Extract plan text from inner step output ────────────
         plan_text = _get_plan_text(
@@ -311,7 +335,19 @@ class ReflectorRuntime:
             return rec
 
         # ── Phase 5: Validate + compile + execute via use(inline) ────────
-        iteration_key = f"iter_{i}"
+        return self._run_plan(rec, store=store, reflector_store=reflector_store)
+
+    def _run_plan(
+        self,
+        rec: dict[str, Any],
+        *,
+        store: Store,
+        reflector_store: Store,
+        resume: Resume = False,
+    ) -> dict[str, Any]:
+
+        parsed_plan = rec["parsed"]
+        iteration_key = f"iter_{rec['i']}"
 
         try:
             use_defn = UseDefinition(
@@ -347,7 +383,8 @@ class ReflectorRuntime:
                 timeout_seconds=self.timeout_seconds,
                 verbose=self.verbose,
                 progress_display=self.progress_display,
-            ).execute(store=gen_store, ctx=_store_root(store))
+            resume=resume,
+        ).execute(store=gen_store, ctx=_store_root(store))
 
         except Exception as e:
             rec["error"] = f"generated_exec_failed: {e}"

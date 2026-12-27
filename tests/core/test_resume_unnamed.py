@@ -153,7 +153,7 @@ def test_the_record_says_what_was_decided(tmp_path: Path) -> None:
         assert record.pop("completed_at")
     assert records == {
         "0": {"type": "if", "steps": ["a", "b"], "branch": "else", "error": None},
-        "1": {"type": "loop", "steps": ["c", "d"], "passes": 2, "error": None},
+        "1": {"type": "loop", "steps": ["c", "d"], "passes": 2, "pass": 1, "error": None},
         "1.body.1": {"type": "if", "steps": ["d"], "branch": "then", "error": None},
     }
 

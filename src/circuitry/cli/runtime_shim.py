@@ -54,6 +54,8 @@ from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder
 from ..core.prompt_record import prompt_sent_errors
 from ..core.report import build_report_payload
+from ..core.resume import Cursor
+from ..core.rewind import RewindError, Rewound, rewind, until_error
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
     PluginContext,
@@ -63,8 +65,11 @@ from ..core.runtime_plugins import (
 )
 from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.state_ns import migrate_legacy_state
+from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
+from ..core.stop_after import RunStopped, StopAfter
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
+from ..core.use import ChildChangedError, child_loader
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
     UNCHOSEN_MODEL_KEY,
@@ -297,6 +302,13 @@ class RunRequest:
     # for a bare run-id resume (no single file the state came from) or any
     # non-resumed run.
     resume_default_out: Path | None = None
+    # `cof run --from/--set`: the run starts from this step of the earlier run
+    # whose state is `initial_state`, or after the one whose value is set
+    # (`core.rewind`). Never together with `resume`.
+    from_path: str | None = None
+    set_values: tuple[tuple[str, Any], ...] = ()
+    # `cof run --until`: the run ends, as a success, after this step.
+    until_path: str | None = None
     # `cof run --last --dry-run`: load from the persistence backend, but save no
     # snapshot there. The next run would start from this one's empty values.
     skip_persistence_save: bool = False
@@ -975,6 +987,8 @@ def run(req: RunRequest) -> RunResult:
             # (the file vanished between then and now) shouldn't block a run
             # over a hash that only matters for a *future* --resume.
             document_hash = None
+        earlier = state["runtime"].get("last_run")
+        earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
             "run_id": run_id,
             "orchestration_path": str(req.orchestration_path),
@@ -1300,6 +1314,40 @@ def run(req: RunRequest) -> RunResult:
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
 
+        until: StopAfter | None = None
+        rewound: Rewound | None = None
+        if req.from_path is not None or req.set_values:
+            rewound = rewind(
+                root_def,
+                {root_def.name: state.get(root_def.name)},
+                from_path=req.from_path,
+                set_values=req.set_values,
+                load_child=child_loader(runtime_config, state),
+                now=_now_iso(),
+            )
+            state[root_def.name] = rewound.state[root_def.name]
+            warnings.extend(rewound.notes)
+            state["runtime"]["last_run"]["from"] = {
+                "run_id": earlier_run_id,
+                "step": req.from_path or req.set_values[0][0],
+                "edited": [path for path, _value in req.set_values],
+            }
+            state["runtime"]["last_run"]["reused"] = rewound.reused
+        if req.until_path is not None:
+            problem = until_error(
+                root_def,
+                req.until_path,
+                cursor=rewound.cursor if rewound is not None else (),
+                from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
+            )
+            if problem is not None:
+                raise RewindError(problem)
+            until = StopAfter(
+                req.until_path,
+                already_set=req.from_path is None
+                and any(path == req.until_path for path, _value in req.set_values),
+            )
+
         if needs_real_adapter:
             if req.adapter is not None:
                 adapter = req.adapter
@@ -1336,6 +1384,10 @@ def run(req: RunRequest) -> RunResult:
                 label=run_label,
                 config=req.config_path.name if req.config_path is not None else None,
             )
+        if rewound is not None and event_log is not None:
+            event_log.reused(
+                state["runtime"]["last_run"]["from"], rewound.reused
+            )
         if req.state_observer is not None:
             callbacks.append(req.state_observer)
 
@@ -1364,6 +1416,8 @@ def run(req: RunRequest) -> RunResult:
         effect_observers: list[Callable[[str, dict[str, Any]], None]] = [
             totals_accumulator.observe
         ]
+        if until is not None:
+            effect_observers.append(until.observe)
         dispatch_observers: list[Callable[[str, int, int], None]] = []
         report_observers: list[Callable[[str, str, str, Any], None]] = []
         progress_observers: list[Callable[[str, dict[str, Any]], None]] = []
@@ -1454,6 +1508,8 @@ def run(req: RunRequest) -> RunResult:
             _lock=store_lock,
         )
 
+        if until is not None:
+            runtime_config[STOP_AFTER_KEY] = until
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,
@@ -1467,10 +1523,22 @@ def run(req: RunRequest) -> RunResult:
             dry_run=req.dry_run,
             timeout_seconds=timeout_seconds,
             verbose=req.verbose,
-            resume=req.resume,
+            resume=Cursor(rewound.cursor) if rewound is not None else req.resume,
             progress_display=req.show_loop_progress,
         )
-        runtime.execute(store=store)
+        try:
+            runtime.execute(store=store)
+        except RunStopped:
+            assert until is not None
+            state["runtime"]["last_run"]["stopped_after"] = until.path
+        else:
+            if until is not None and until.reached:
+                state["runtime"]["last_run"]["stopped_after"] = until.path
+            elif until is not None:
+                warnings.append(
+                    f"--until {until.path}: the run never got to this step, so it "
+                    "ran to its end."
+                )
 
         _record_library_pins(state, runtime_config)
         state["runtime"]["last_run"]["completed_at"] = _now_iso()
@@ -1523,7 +1591,7 @@ def run(req: RunRequest) -> RunResult:
         )
         return result
 
-    except (Exception, KeyboardInterrupt, RunCancelledBySignal) as e:
+    except (Exception, KeyboardInterrupt, RunCancelledBySignal, ChildChangedError) as e:
         # Ctrl-C/SIGINT during a long effect dispatch reaches here exactly
         # like any other failure (KeyboardInterrupt isn't an Exception
         # subclass, hence the explicit tuple): the same cleanup records
