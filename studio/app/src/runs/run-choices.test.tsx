@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
-import { createSignal } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { BeforeRun, Core, Theme } from "../core/core";
@@ -16,10 +15,10 @@ afterEach(cleanup);
 async function open(address = "", core: Partial<Core> = {}) {
   let leave = (_runs: string[]) => {};
   const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
-  const startRun = vi.fn<Core["startRun"]>(standIn.startRun);
+  const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
   const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
   const themes = recordedThemes as Theme[];
-  const [systemDark] = createSignal(true);
+  const systemDark = () => true;
   const studio = createStudio({
     core: all,
     themes,
@@ -87,7 +86,8 @@ it("asks for the inputs, with those of the last time, and not without one that i
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "tone string, optional" }).value).toBe("kind");
   fireEvent.input(issue, { target: { value: "" } });
   await press("Run");
-  expect(screen.getByRole("alert").textContent).toBe("issue is needed.");
+  expect(screen.getByText("issue is needed.")).toBeTruthy();
+  expect(startRun).not.toHaveBeenCalled();
   fireEvent.input(issue, { target: { value: "another" } });
   await press("Run");
   const given = [

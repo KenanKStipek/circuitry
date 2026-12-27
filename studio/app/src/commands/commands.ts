@@ -107,7 +107,6 @@ export const COMMANDS: Command[] = [
     name: "Find and Replace",
     keys: "mod+f",
     screen: "write",
-    keyLine: "always",
     menu: "view",
     when: (studio) => studio.writing.active() !== null,
     run: (studio) => studio.writing.find(),

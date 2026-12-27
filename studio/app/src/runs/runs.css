@@ -107,6 +107,7 @@
     display: flex;
     flex-wrap: wrap;
     margin: 2px 0 13px 34px;
+    color: var(--c-text);
     line-height: 22px;
   }
   .run-phases li {
