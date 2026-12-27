@@ -218,6 +218,20 @@ The allowlists are the other gate: `enabled_adapters`, `enabled_tools`, and `ena
 
 Three clocks, two of them in config. `timeout_ms` on an effect bounds that effect, rounded up to the next whole second if you give it a sub-second value — a budget like `250` never floors to an instant 0-second timeout. `runtime.adapters.<name>.timeout_seconds` in config bounds that adapter's own socket, for `prompt` effects — a large local model can need cold-load headroom well beyond any single effect's budget, which is why the example above gives ollama ten minutes. It is read for whichever adapter an attempt actually dispatches to, not just the run default: a prompt with `provider: ollama` (or a `provider_fallbacks` entry naming it) uses `runtime.adapters.ollama.timeout_seconds` for that attempt even when `default_adapter` is something else entirely. `runtime.tools.timeout_seconds` (default 300s) is the same idea for `tool` effects, and deliberately separate from the adapter's: a tool run on the no-op adapter, or a slow `ffmpeg` pass alongside a fast model, each get their own number instead of inheriting whichever adapter the run happens to be using. All three compose: the effect's `timeout_ms` is the one you tune per step; the other two are the ones you set once per machine. Not every tool plugin can actually be bounded this way — see the `tool` effect's [Timeout](../orchestration-reference.md#tool) section for which ones do. (`litellm`'s own timeout key is `runtime.adapters.litellm.timeout_seconds`, the same spelling as every other adapter; the earlier `timeout` key still works but is deprecated and logs a warning.)
 
+## How much a tool may bring back
+
+One `tool` step brings back at most 10 MB: in each stream of a program, in the body of an answer, in a file it reads. Over that it fails. `max_output_mb` is the setting, a number of megabytes, and like a timeout it can be set for one step, for one tool or for all of them:
+
+```yaml
+runtime:
+  plugins:
+    max_output_mb: 20      # every tool
+    git:
+      max_output_mb: 100   # this one
+```
+
+A step's own `params.max_output_mb` wins over both. Only a document from a library can't go over what you say here. The reference has [the whole rule](../orchestration-reference.md#tool-output-limit).
+
 ## Concurrency limits
 
 `max_concurrency` on a `loop`/`dynamic` effect (see [Loop](08-loop.md), [Dynamic](03-dynamic.md)) only ever bounds that one container's own fan-out. Nest a few of those — a tree loop inside a parallel dynamic inside another tree loop — and the actual number of effects dispatching at once is the *product* of every level's own pool size, not any one of them. `runtime.max_concurrency` and `runtime.concurrency_groups` are the run-wide answer: one cap (or a set of named caps) shared by every `tool`/`prompt` effect dispatched anywhere in the run, regardless of which loop, dynamic, or `use` child it sits inside.

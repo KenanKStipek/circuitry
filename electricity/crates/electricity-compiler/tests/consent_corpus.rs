@@ -153,6 +153,7 @@ fn a_yes_covers_what_it_covers_in_cof() {
         std::env::var_os("CONSENT_CORPUS").map(|path| std::fs::read_to_string(path).unwrap());
     let recorded = electricity_json::loads(others.as_deref().unwrap_or(RECORDED)).unwrap();
     let mut documents = 0;
+    let mut wrong = Vec::new();
     for (number, case) in recorded.as_list().unwrap().iter().enumerate() {
         let tree = plant(case, number);
         if cfg!(windows) && holds_on_a_unix_only(case, &tree.0) {
@@ -165,14 +166,16 @@ fn a_yes_covers_what_it_covers_in_cof() {
             if cfg!(windows) && uses_a_link_into_a_library(&path, &runtime, &tree.0) {
                 continue;
             }
-            assert_eq!(
-                found(&path, &runtime),
-                expected,
-                "case {number}: {}",
-                path.display()
-            );
+            let found = found(&path, &runtime);
+            if found != expected {
+                let path = path.display();
+                wrong.push(format!(
+                    "case {number}: {path}\n  here: {found:?}\n  cof:  {expected:?}"
+                ));
+            }
             documents += 1;
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(documents > 300, "{documents}");
 }

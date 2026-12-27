@@ -192,6 +192,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         UuidPlugin.execute(params, &call).await
     }

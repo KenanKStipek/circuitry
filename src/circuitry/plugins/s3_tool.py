@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.output_limit import read_limited
 from ..preflight import CheckResult
 from .base import LIMITED_WRITE_FIX, ToolResult
 
@@ -126,8 +127,14 @@ class S3ToolPlugin:
             if not isinstance(key, str) or not key:
                 raise ValueError("s3 get requires params['key'].")
             response = client.get_object(Bucket=bucket, Key=key)
-            body_bytes = response["Body"].read()
             destination = params.get("path")
+            saved = isinstance(destination, str) and destination
+            body = response["Body"]
+            body_bytes = (
+                body.read()
+                if saved
+                else read_limited(body, f"s3: {key}", declared=response.get("ContentLength"))
+            )
             if isinstance(destination, str) and destination:
                 dst = Path(destination).expanduser()
                 dst.parent.mkdir(parents=True, exist_ok=True)

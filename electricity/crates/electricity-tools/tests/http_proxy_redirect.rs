@@ -81,6 +81,7 @@ async fn a_redirect_through_a_proxy_to_a_no_proxy_host_carries_no_proxy_authoriz
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         },
     )
     .await;

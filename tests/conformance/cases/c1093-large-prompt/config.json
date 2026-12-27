@@ -1,0 +1,12 @@
+{
+  "runtime": {
+    "adapters": {
+      "scripted": {
+        "replies_file": "scripted-replies.yaml"
+      }
+    },
+    "state": {
+      "prompt_sent": "sha256"
+    }
+  }
+}

@@ -243,6 +243,7 @@ impl ToolPlugin for FfmpegPlugin {
             new_session: call.armed,
             env_remove: Vec::new(),
             env_set: Vec::new(),
+            output_limit: call.output_limit.cloned(),
         };
 
         let completed =
@@ -274,6 +275,7 @@ impl ToolPlugin for FfmpegPlugin {
                 Err(ProcError::Cancelled) => {
                     return Err(ToolError::message("cancelled"));
                 }
+                Err(ProcError::OutputLimit(error)) => return Err(*error),
                 Err(ProcError::Other { py_class, message }) => {
                     return Err(ToolError {
                         py_class,
@@ -368,6 +370,7 @@ mod tests {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         }
     }
 

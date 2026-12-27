@@ -175,7 +175,7 @@ impl Found {
             path: document_path(named),
             named: match bundled::is_bundled(named) {
                 true => named.to_path_buf(),
-                false => std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf()),
+                false => absolute(named),
             },
         }
     }
@@ -185,6 +185,25 @@ impl Found {
     fn format(&self) -> String {
         format_of(&self.named)
     }
+}
+
+/// `Path(named).absolute()`, which people are shown. A `..` in it stays.
+fn absolute(named: &Path) -> PathBuf {
+    // Windows' own way to make a path absolute takes a `..` out of it. (It is
+    // needed for `\x` and `C:x`, which are neither absolute nor seen from here.)
+    if cfg!(windows) && (named.is_absolute() || !is_whole(named)) {
+        if let Ok(here) = std::env::current_dir() {
+            return seen_from(&here, named);
+        }
+    }
+    std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf())
+}
+
+/// *named* as a path from *folder*, without a `.` or a doubled separator.
+fn seen_from(folder: &Path, named: &Path) -> PathBuf {
+    let path = folder.join(named);
+    let parts = path.components();
+    parts.filter(|part| *part != Component::CurDir).collect()
 }
 
 /// The suffix of *named*, which says what format a document is in.
@@ -837,7 +856,7 @@ mod tests {
     };
     use electricity_bytecode::Supported;
     use electricity_platform::run_place::RunPlace;
-    use electricity_platform::test_support::with_slashes;
+    use electricity_platform::test_support::{whole, with_slashes};
     use electricity_value::{Dict, Value};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -929,6 +948,37 @@ mod tests {
                 d
             })
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_is_made_absolute_as_python_does() {
+        for (named, expected) in [
+            ("./shelf//a.yml", "/x/y/shelf/a.yml"),
+            ("shelf/./sub/../a.yml", "/x/y/shelf/sub/../a.yml"),
+            ("../a.yml", "/x/y/../a.yml"),
+            (&whole("/z/./sub/..//a.yml"), "/z/sub/../a.yml"),
+        ] {
+            let path = super::seen_from(Path::new(&whole("/x/./y")), Path::new(named));
+            // (As text: two paths are equal whether there is a `.` in one or not.)
+            let expected = with_slashes(&whole(expected));
+            assert_eq!(with_slashes(path.to_str().unwrap()), expected, "{named}");
+        }
+    }
+
+    /// As `cof` shows it.
+    #[test]
+    fn a_child_keeps_the_name_that_it_is_opened_by() {
+        let dir = tmp_dir("named");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.yaml"), "effects: []\n").unwrap();
+        let entry = dir.join("root.yaml");
+        let document = doc_with_effects(vec![use_effect("a", "./sub/../a.yaml")]);
+        let children = iter_use_file_children(&document, Some(&entry), None, None);
+        let named = children[0].named.as_ref().unwrap();
+        let shown = with_slashes(&named.display().to_string());
+        assert!(shown.ends_with("/sub/../a.yaml"), "{shown}");
+        assert!(!children[0].label.contains(".."), "{}", children[0].label);
         let _ = fs::remove_dir_all(&dir);
     }
 

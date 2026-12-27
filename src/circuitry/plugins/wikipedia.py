@@ -32,6 +32,7 @@ import importlib.util
 from dataclasses import dataclass
 from typing import Any
 
+from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -86,9 +87,9 @@ class WikipediaPlugin:
             )
 
         if mode == "summary":
-            value: Any = page.summary
+            value: Any = held_to_limit(page.summary, "wikipedia: the summary")
         elif mode == "text":
-            value = page.text
+            value = held_to_limit(page.text, "wikipedia: the page")
         elif mode == "sections":
             value = _walk_sections(page.sections)
         else:

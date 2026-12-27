@@ -6,7 +6,7 @@
 //! token kills every tracked process group at once on `request()`, and
 //! a per-call *timeout* still applies independently.
 
-use crate::PyExc;
+use crate::{OutputLimit, PyExc, ToolError};
 use electricity_platform::errors::{errno, strerror};
 use electricity_platform::process as platform;
 use electricity_value::{CancellationToken, Value};
@@ -50,6 +50,11 @@ pub struct RunOpts {
     /// gets this value), only while `env` is `None` (`agent_cli.py::
     /// child_env`'s own `env`, ported: an adapter alias's own variables).
     pub env_set: Vec<(String, String)>,
+    /// The most each stream may hold (`core/output_limit.py`, issue #1093),
+    /// counted while it is read: over it the process and everything it
+    /// started is killed, as on a timeout. `None` for a coding agent's
+    /// session, whose lines are read, not brought back.
+    pub output_limit: Option<OutputLimit>,
 }
 
 /// A finished child process -- text-mode stdout/stderr (universal-
@@ -88,6 +93,8 @@ pub enum ProcError {
         py_class: PyExc,
         message: String,
     },
+    /// The process went over [`RunOpts::output_limit`]: what the step says.
+    OutputLimit(Box<ToolError>),
 }
 
 impl std::fmt::Display for ProcError {
@@ -105,6 +112,7 @@ impl std::fmt::Display for ProcError {
             ProcError::Cancelled => write!(f, "cancelled"),
             ProcError::Decode(message) => write!(f, "{message}"),
             ProcError::Other { message, .. } => write!(f, "{message}"),
+            ProcError::OutputLimit(error) => write!(f, "{error}"),
         }
     }
 }
@@ -615,7 +623,14 @@ pub async fn run_tracked(
     // first not-yet-emitted line.
     let mut line_start: usize = 0;
 
+    let mut over_limit: Option<ToolError> = None;
     let timed_out = loop {
+        if let Some(limit) = &opts.output_limit {
+            over_limit = limit.exceeded_by_program(program, &stdout_buf, &stderr_buf);
+            if over_limit.is_some() {
+                break false;
+            }
+        }
         if child_status.is_some() && stdout_done && stderr_done {
             break false;
         }
@@ -713,7 +728,7 @@ pub async fn run_tracked(
         emit_trailing_line(&stdout_buf, line_start, on_line);
     }
 
-    if timed_out {
+    if timed_out || over_limit.is_some() {
         // The first kill, same as `core/cancellation.py::kill_process_group`
         // itself: a no-op once the child (not necessarily the whole
         // group) has already exited. Mirrors `run_tracked`'s own
@@ -731,6 +746,9 @@ pub async fn run_tracked(
         // the grandchild, and so the group, is still alive).
         if let Some(pgid) = pgid {
             repeat_group_kill(pgid);
+        }
+        if let Some(error) = over_limit {
+            return Err(ProcError::OutputLimit(Box::new(error)));
         }
         let timeout_seconds = opts.timeout.map(|t| t.as_secs()).unwrap_or(0);
         return Err(ProcError::Timeout {
@@ -769,6 +787,13 @@ fn decode_text(bytes: &[u8]) -> Result<String, ProcError> {
         Ok(text) => Ok(universal_newlines(text)),
         Err(_) => Err(ProcError::Decode(describe_utf8_error(bytes))),
     }
+}
+
+/// The text of a stream cut anywhere, without the character the cut may have
+/// gone through (`core/cancellation.py::_RawPipe.text_so_far`).
+pub(crate) fn decode_so_far(bytes: &[u8]) -> String {
+    let whole = bytes.len() - trailing_incomplete_utf8_len(bytes);
+    universal_newlines(&String::from_utf8_lossy(&bytes[..whole]))
 }
 
 fn universal_newlines(text: &str) -> String {

@@ -105,6 +105,7 @@ fn call(token: &CancellationToken) -> ToolCall<'_> {
         agent_earlier_attempts: None,
         limited: false,
         confine_to: None,
+        output_limit: None,
     }
 }
 
@@ -535,6 +536,7 @@ async fn end_to_end_cases_match_cpython() {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         };
         let result = electricity_tools::http::HttpPlugin
             .execute(dict_params(params_vec), &call_with_timeout)

@@ -83,6 +83,7 @@ async fn a_bad_proxy_is_refused_before_any_request_reaches_the_server() {
             agent_earlier_attempts: None,
             limited: false,
             confine_to: None,
+            output_limit: None,
         },
     )
     .await;

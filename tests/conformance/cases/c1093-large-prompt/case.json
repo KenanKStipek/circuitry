@@ -1,0 +1,11 @@
+{
+  "spec_case": "electricity/docs/spec/runtime-semantics.md §3.4 (issue #1093)",
+  "description": "A prompt with more than 1 MB of text is sent, and `meta.warnings` names its size and the largest value in it by its path: the file a prompt is read from, or the value a template puts in twenty times, through a declared prompt. A tag that names no value (`{{{> no_prompt}}}`) is left out. One of exactly 1 MB has no warning.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json",
+  "cli_args": ["-e", "dir=__CASE_DIR__"]
+}

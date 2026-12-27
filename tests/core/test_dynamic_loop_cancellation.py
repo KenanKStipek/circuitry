@@ -130,14 +130,10 @@ def test_stop_on_error_tree_waits_for_a_running_sibling_before_a_signal_resets_t
             self, *, model: str, prompt: str, timeout_seconds: int = 120
         ) -> GenerateResult:
             if prompt == "fail-now":
-                # A real delay, not an instant raise -- the sibling branch
-                # must actually have started (and set `block_started`)
-                # before this one fails and `_await_tree_branches` breaks,
-                # same reasoning as `test_dynamic_fields.py`'s own
-                # `SlowFailAdapter`: a correct implementation must not
-                # depend on timing to get this right, but the *test* still
-                # needs the sibling genuinely running, not merely queued.
-                time.sleep(0.2)
+                # Only once the sibling runs, however long its thread takes to
+                # start: `stop_on_error` cancels one that is still queued, and
+                # then nothing is left to wait for.
+                assert block_started.wait(timeout=5.0), "sibling branch never started"
                 raise RuntimeError("boom")
             if prompt == "block":
                 block_started.set()
@@ -178,7 +174,7 @@ def test_stop_on_error_tree_waits_for_a_running_sibling_before_a_signal_resets_t
 
     def deliver_then_release() -> None:
         assert block_started.wait(timeout=5.0), "sibling branch never started"
-        # Past branch A's own 0.2s sleep-then-fail, so the main thread has
+        # Branch A has failed by the end of this pause, so the main thread has
         # already left ``_await_tree_branches`` (broken early by
         # ``stop_on_error``) and is now blocked waiting on this still-
         # running sibling -- exactly the point the bug was in, not the

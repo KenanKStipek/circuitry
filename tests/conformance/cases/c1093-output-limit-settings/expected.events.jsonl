@@ -1,0 +1,26 @@
+{"v":1,"seq":0,"ts":"2026-12-27T06:00:14.755Z","ev":"run_start","run_id":"f42858f5-9595-41ad-b491-27b89d0f55c7","orchestration":"orchestration.yml","label":"c1093-output-limit-settings","config":"config.json","engine":"cof 0.3.0","pid":58113}
+{"v":1,"seq":1,"ts":"2026-12-27T06:00:14.759Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-27T06:00:14.760Z","ev":"start","id":1,"path":"prime.of_the_tool"}
+{"v":1,"seq":3,"ts":"2026-12-27T06:00:14.843Z","ev":"end","id":1,"path":"prime.of_the_tool","ok":false,"ms":83,"error":"the stdout of '<FAKES_DIR>/printer' has more than 0.0001 MB, the limit for one step, and it was stopped. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":4,"ts":"2026-12-27T06:00:14.843Z","ev":"start","id":2,"path":"prime.of_the_step"}
+{"v":1,"seq":5,"ts":"2026-12-27T06:00:14.914Z","ev":"end","id":2,"path":"prime.of_the_step","ok":true,"ms":71}
+{"v":1,"seq":6,"ts":"2026-12-27T06:00:14.914Z","ev":"start","id":3,"path":"prime.of_every_tool"}
+{"v":1,"seq":7,"ts":"2026-12-27T06:00:14.915Z","ev":"end","id":3,"path":"prime.of_every_tool","ok":false,"ms":1,"error":"fs: 1100.txt has 1100 bytes, more than 0.001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":8,"ts":"2026-12-27T06:00:14.915Z","ev":"start","id":4,"path":"prime.of_the_step_again"}
+{"v":1,"seq":9,"ts":"2026-12-27T06:00:14.916Z","ev":"end","id":4,"path":"prime.of_the_step_again","ok":true,"ms":1}
+{"v":1,"seq":10,"ts":"2026-12-27T06:00:14.916Z","ev":"start","id":5,"path":"prime.at_the_limit"}
+{"v":1,"seq":11,"ts":"2026-12-27T06:00:14.917Z","ev":"end","id":5,"path":"prime.at_the_limit","ok":true,"ms":1}
+{"v":1,"seq":12,"ts":"2026-12-27T06:00:14.917Z","ev":"start","id":6,"path":"prime.one_byte_over"}
+{"v":1,"seq":13,"ts":"2026-12-27T06:00:14.917Z","ev":"end","id":6,"path":"prime.one_byte_over","ok":false,"ms":0,"error":"fs: 105.txt has 105 bytes, more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":14,"ts":"2026-12-27T06:00:14.917Z","ev":"start","id":7,"path":"prime.no_number"}
+{"v":1,"seq":15,"ts":"2026-12-27T06:00:14.918Z","ev":"end","id":7,"path":"prime.no_number","ok":false,"ms":0,"error":"runtime.plugins.cel.max_output_mb must be a number of megabytes over 0, got 0."}
+{"v":1,"seq":16,"ts":"2026-12-27T06:00:14.918Z","ev":"start","id":8,"path":"prime.child"}
+{"v":1,"seq":17,"ts":"2026-12-27T06:00:14.926Z","ev":"start","id":9,"path":"prime.child.raised"}
+{"v":1,"seq":18,"ts":"2026-12-27T06:00:14.926Z","ev":"end","id":9,"path":"prime.child.raised","ok":false,"ms":0,"error":"fs: 1100.txt has 1100 bytes, more than 0.001 MB, the limit for one step. Bring back less, or raise the limit with runtime.plugins.fs.max_output_mb in the config."}
+{"v":1,"seq":19,"ts":"2026-12-27T06:00:14.927Z","ev":"start","id":10,"path":"prime.child.lowered"}
+{"v":1,"seq":20,"ts":"2026-12-27T06:00:14.927Z","ev":"end","id":10,"path":"prime.child.lowered","ok":false,"ms":0,"error":"fs: 105.txt has 105 bytes, more than 0.0001 MB, the limit for one step. Bring back less, or raise the limit with params.max_output_mb."}
+{"v":1,"seq":21,"ts":"2026-12-27T06:00:14.927Z","ev":"start","id":11,"path":"prime.child.as_large"}
+{"v":1,"seq":22,"ts":"2026-12-27T06:00:14.927Z","ev":"end","id":11,"path":"prime.child.as_large","ok":false,"ms":0,"error":"fs: 1100.txt has 1100 bytes, more than 0.001 MB, the limit for one step. Bring back less, or raise the limit with runtime.plugins.fs.max_output_mb in the config."}
+{"v":1,"seq":23,"ts":"2026-12-27T06:00:14.927Z","ev":"end","id":8,"path":"prime.child","ok":true,"ms":9}
+{"v":1,"seq":24,"ts":"2026-12-27T06:00:14.927Z","ev":"end","id":0,"path":"prime","ok":true,"ms":168}
+{"v":1,"seq":25,"ts":"2026-12-27T06:00:14.927Z","ev":"run_end","ok":true}

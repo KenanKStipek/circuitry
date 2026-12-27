@@ -207,6 +207,7 @@ async fn golden_corpus_validate_yaml() {
         agent_earlier_attempts: None,
         limited: false,
         confine_to: None,
+        output_limit: None,
     };
 
     let mut failures = Vec::new();

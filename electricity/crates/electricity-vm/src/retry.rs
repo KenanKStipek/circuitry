@@ -77,6 +77,7 @@ pub fn is_tool_failure_retryable(
         Some(electricity_tools::ErrorCause::SchemaRejected { .. })
         | Some(electricity_tools::ErrorCause::ParseFailureRawOutput { .. })
         | Some(electricity_tools::ErrorCause::ProcessExit { .. })
+        | Some(electricity_tools::ErrorCause::OutputLimit(_))
         | Some(electricity_tools::ErrorCause::None)
         | None => false,
     }
