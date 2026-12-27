@@ -230,7 +230,7 @@ def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dic
     try:
         raw = read_file_cached(path, file_cache).decode("utf-8")
         data = yaml.safe_load(raw.replace("\r\n", "\n").replace("\r", "\n"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
+    except Exception:  # It can be any file: PyYAML raises more than its own errors.
         return {}
     return data if isinstance(data, dict) else {}
 

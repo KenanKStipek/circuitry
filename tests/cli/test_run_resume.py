@@ -11,7 +11,10 @@ adapter.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -475,6 +478,16 @@ def test_resume_accepts_a_pre_407_document_hash(tmp_path: Path) -> None:
 
     resumed = runner.invoke(app, ["run", str(orch), "--state", str(out), "--resume", "x"])
     assert resumed.exit_code == 0, resumed.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no pipes in the file system")
+def test_a_prompt_file_that_is_a_pipe_is_left_out_of_the_legacy_hash(tmp_path: Path) -> None:
+    """Nobody waits for what it says."""
+    from circuitry.core.resume import _legacy_document_sha256
+
+    orch = _write(tmp_path / "chain.yml", "prompts:\n  brief: {file: brief.md}\neffects: []\n")
+    os.mkfifo(tmp_path / "brief.md")
+    assert _legacy_document_sha256(orch) == hashlib.sha256(orch.read_bytes()).hexdigest()
 
 
 def test_resume_refuses_a_changed_document_under_the_legacy_hash_too(tmp_path: Path) -> None:

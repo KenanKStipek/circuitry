@@ -614,10 +614,13 @@ from the working directory, goes before any of the user's, wherever that one is.
 So a file of the user's is never taken for it, and what runs doesn't tell the
 document whether they have one at the path that it names. A path to a file that
 isn't its own gets one answer, whether the user has such a file or not. A path
-that comes back to that folder by way of another one
-(`../notes/../<its folder>/x.yml`) doesn't lead to a file of its own: the system
-follows it only where `notes` is there. It is asked about also where the document
-names the same file by a path of its own. An error that the document can read (`meta.error`) names none of the
+that goes through a folder or link that is neither in the library's folder nor
+above it is outside, wherever it comes back
+(`../notes/../<its folder>/x.yml`, or `../notes/x.yml` where `notes` is a link to
+that folder): the system follows it only where `notes` is there. It is asked
+about also where the document names the same file by a path of its own. A link
+with an absolute path that the library itself holds is the library's own if it
+ends there, also through a link by which the user gets to that folder. An error that the document can read (`meta.error`) names none of the
 user's libraries or MCP servers, and leaves out where their model provider or
 another server from their settings is, and what a server's answer repeats of
 that: the address can hold a key (`capability_gate.as_the_document_reads_it`;

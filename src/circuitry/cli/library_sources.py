@@ -39,7 +39,7 @@ import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 import yaml  # type: ignore[import-untyped]
 
@@ -316,9 +316,11 @@ class FolderSource:
         """Index the folder's optional `manifest.json` by `file` and by `name`."""
         if self._hides and self._hides(self.manifest_path):
             return {}
+        if not os.path.isfile(self.manifest_path):  # Reading a pipe would wait for ever.
+            return {}
         try:
             data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
+        except (ValueError, OSError, RecursionError):
             return {}
         if not isinstance(data, dict):
             return {}
@@ -339,19 +341,23 @@ class FolderSource:
         return indexed
 
 
+#: What a listing says of a file that is no YAML mapping.
+_NOT_READABLE = "(can't be read as a document)"
+
+
 def derive_metadata(path: Path, *, name: str, rel: str) -> dict[str, Any]:
-    """Build an index-shaped metadata dict for an unmanifested orchestration."""
+    """Build an index-shaped metadata dict for an unmanifested orchestration.
+    It can be any file, and never raises for what is in it."""
+    text, data = "", None
     try:
         text = path.read_text(encoding="utf-8")
-    except (OSError, ValueError):  # ValueError: it isn't UTF-8.
-        text = ""
-
-    try:
         data = yaml.safe_load(text) or {}
-    except (yaml.YAMLError, ValueError, RecursionError):  # ValueError: a date like 2024-02-30.
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    except Exception:  # PyYAML raises more than its own errors.
+        pass
+    if isinstance(data, dict):
+        description = _derive_description(text, data)
+    else:
+        data, description = {}, _NOT_READABLE
 
     category = rel.rsplit("/", 1)[0] if "/" in rel else ""
     return _normalise_entry(
@@ -359,7 +365,7 @@ def derive_metadata(path: Path, *, name: str, rel: str) -> dict[str, Any]:
             "name": name,
             "file": rel,
             "category": category,
-            "description": _derive_description(text, data),
+            "description": description.encode("utf-8", "replace").decode("utf-8"),
             "inputs": _derive_inputs(data),
             "backends": [],
         }
@@ -378,7 +384,8 @@ def _derive_description(text: str, data: dict[str, Any]) -> str:
         if isinstance(described, str) and described.strip():
             return described.strip()
 
-    for effect in data.get("effects") or []:
+    effects = data.get("effects")
+    for effect in effects if isinstance(effects, list) else []:
         if not isinstance(effect, dict):
             continue
         template = effect.get("template")
@@ -415,7 +422,11 @@ def _derive_inputs(data: dict[str, Any]) -> dict[str, Any]:
     inputs = interface.get("inputs")
     if not isinstance(inputs, dict):
         return {}
-    return inputs
+    try:  # A listing can be asked for as JSON, and YAML has dates and circles.
+        shown = json.dumps(inputs, default=str, ensure_ascii=False).encode("utf-8", "replace")
+        return cast(dict[str, Any], json.loads(shown))
+    except (TypeError, ValueError, RecursionError):
+        return {}
 
 
 # ── registry ─────────────────────────────────────────────────────────────────

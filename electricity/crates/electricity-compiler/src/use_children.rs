@@ -1488,6 +1488,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// How its user got to that folder is no concern of the library's.
+    #[cfg(unix)]
+    #[test]
+    fn a_library_finds_its_own_file_from_a_working_directory_behind_a_link() {
+        let dir = crate::prompt_files::document_path(&tmp_dir("behind-a-link"));
+        let library = dir.join("project/lib");
+        fs::create_dir_all(&library).unwrap();
+        fs::write(library.join("part.yml"), "effects: []").unwrap();
+        std::os::unix::fs::symlink("project", dir.join("link")).unwrap();
+        let place = RunPlace {
+            working_dir: dir.join("link"),
+            home: None,
+            variables: Default::default(),
+        };
+        let _elsewhere = place.enter();
+        let found = super::find_file("lib/part.yml", None, Some(&library)).unwrap();
+        assert!(crate::prompt_files::leads_into(&found, &library));
+        assert_eq!(found, library.join("part.yml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn what_no_run_here_could_read_is_told_and_what_shows_in_it_is_still_walked() {
         let dir = crate::prompt_files::document_path(&tmp_dir("not-read"));

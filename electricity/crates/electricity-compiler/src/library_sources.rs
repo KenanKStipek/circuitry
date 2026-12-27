@@ -145,6 +145,9 @@ fn files_in(folder: &Path, so_far: &str, found: &mut Vec<String>) {
 /// files, by file and by name; `None` for one that it has no name for.
 fn names_in(manifest: &Path) -> HashMap<String, Option<String>> {
     let read = || {
+        if !manifest.is_file() {
+            return None; // Reading a pipe would wait for ever.
+        }
         let text = std::fs::read_to_string(manifest).ok()?;
         let manifest = electricity_json::loads(&text).ok()?;
         let manifest = manifest.as_dict()?;
@@ -672,6 +675,18 @@ mod tests {
         ] {
             assert_eq!(found(name), None, "{name}");
         }
+    }
+
+    /// Nobody waits for what it says.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_is_a_pipe_gives_no_names() {
+        let folders = Folders::with("pipe", &[("s/a.yml", "")]);
+        let mut made = std::process::Command::new("mkfifo");
+        let pipe = folders.0.join("s/manifest.json");
+        assert!(made.arg(pipe).status().unwrap().success());
+        let runtime = folders.runtime("{type: folder, path: ROOT/s}");
+        assert_eq!(folders.found(&runtime, "a"), at("s", "s/a.yml", &[]));
     }
 
     #[test]

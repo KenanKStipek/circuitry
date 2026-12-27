@@ -110,7 +110,9 @@ pub fn written_by_python(text: &str) -> String {
 /// *only_in*: the folders that a path somebody else wrote may lead into; none
 /// for any. It stops at a `..` out of any other, unless that is above one:
 /// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
-/// found by it would tell.
+/// found by it would tell. For the same reason it stops at a link that is in none
+/// of them. Only a link in one of them that has a whole path goes through any link
+/// on its way: how the user gets to their folder is in it.
 pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -127,6 +129,7 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
 
     let mut resolved = PathBuf::from("/");
     let mut links = 0;
+    let mut by_whole_path = false;
 
     while let Some(part) = queue.pop_front() {
         if part == ".." {
@@ -153,6 +156,13 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
         } else {
             std::fs::read_link(&here)
         };
+        let is_in_one = is_around(&here, only_in);
+        let target = match target {
+            Ok(_) if !only_in.is_empty() && !is_in_one && !by_whole_path => {
+                Err(through_another_folder())
+            }
+            target => target,
+        };
         let target = match target {
             Ok(target) => target,
             Err(why) => {
@@ -162,6 +172,9 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
                 return Err(NotFollowed { so_far, why });
             }
         };
+        if is_in_one {
+            by_whole_path = target.is_absolute();
+        }
         if target.is_absolute() {
             resolved = PathBuf::from("/");
         }

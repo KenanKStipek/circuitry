@@ -310,9 +310,36 @@ THE_USERS: dict[str, Callable[[Path], object]] = {
     "nothing": lambda path: None,
     "a document": lambda path: path.write_text("effects: []", encoding="utf-8"),
     "another file": lambda path: path.write_text("KEY=1", encoding="utf-8"),
+    "YAML that is no document": lambda path: path.write_text('effects: 5\na: !!int ""'),
     "a file that nobody may read": lambda path: (path.write_text("KEY=1"), path.chmod(0)),
     "a folder": lambda path: path.mkdir(),
 }
+
+
+def _each_of_the_users(place: Path, own: Path) -> Iterator[str]:
+    """What there can be at *place*, one after the other. Where that is in a folder
+    `secret`, which has nothing else in it, the folder can be closed too, and
+    *place* a link back to *own*, a file of the library."""
+    folder = place.parent
+    folder.mkdir(exist_ok=True)
+    for there, put in THE_USERS.items():
+        put(place)
+        yield there
+        if place.is_dir():
+            place.rmdir()
+        else:
+            place.unlink(missing_ok=True)
+    if folder.name != "secret":
+        return
+    folder.chmod(0)
+    try:
+        yield "a closed folder"
+    finally:
+        folder.chmod(0o700)
+    for there, target in (("a link back", os.path.relpath(own, folder)), ("a whole link back", own)):
+        place.symlink_to(target)
+        yield there
+        place.unlink()
 
 
 @pytest.mark.parametrize("way", ["a link", "a folder above"])
@@ -326,7 +353,6 @@ def test_a_library_document_cannot_tell_what_the_user_has_beside_its_folder(
     root = world.case.parent
     world.shelf = root / "project" / "lib"
     world.sources[0]["path"] = str(world.shelf)
-    (root / "secret").mkdir()
     if way == "a link":
         world.case, named, own = root / "project", "lib/x.yml", world.shelf / "x.yml"
         (world.shelf / "lib").mkdir(parents=True)
@@ -352,11 +378,8 @@ def test_a_library_document_cannot_tell_what_the_user_has_beside_its_folder(
         world.case / "doc.yml", uses("open", ref="shelf:open"), uses("hidden", ref="shelf:hidden")
     )
     runs: dict[str, list[Said]] = {}
-    for there, put in THE_USERS.items():
-        put(root / "secret" / "x.yml")
+    for there in _each_of_the_users(root / "secret" / "x.yml", own):
         runs[there] = [world.one(engine, document) for engine in ENGINES]
-        shutil.rmtree(root / "secret")
-        (root / "secret").mkdir()
 
     first = runs["nothing"][0]
     for there, both in runs.items():
@@ -375,15 +398,8 @@ def test_a_library_document_cannot_tell_what_the_user_has_beside_its_folder(
 def _whatever_is_there(world: World, place: Path, document: Path, *args: str) -> Said:
     """What both engines make of *document*: all the same, whatever the user has at
     *place*."""
-    runs: dict[str, Said] = {}
-    place.parent.mkdir(exist_ok=True)
-    for there, put in THE_USERS.items():
-        put(place)
-        runs[there] = world.both(document, *args)
-        if place.is_dir():
-            place.rmdir()
-        else:
-            place.unlink(missing_ok=True)
+    own = world.write(world.shelf / "sub" / "of-the-library.yml", says("of the library"))
+    runs = {there: world.both(document, *args) for there in _each_of_the_users(place, own)}
     first = runs["nothing"]
     for there, said in runs.items():
         assert (said.ok, said.error) == (first.ok, first.error), there
@@ -412,6 +428,65 @@ def test_a_path_through_a_folder_outside_the_documents_own_is_asked_about(
     document = world.write(world.case / "mine.yml", uses(ref="shelf:doc"))
     said = _whatever_is_there(world, world.shelf.parent / "notes", document)
     assert ASKED in said.error and "prime" not in said.state
+
+
+@pytest.mark.parametrize("field", ["path", "orchestration"])
+def test_a_path_through_a_link_outside_the_documents_own_folder_is_asked_about(
+    world: World, field: str
+) -> None:
+    """Whether that is a folder, a link to the library or nothing. With a template in
+    the name, its step has one answer for them all."""
+    world.write(world.shelf / "own.yml", says("its own"))
+    world.write(world.shelf / "open.yml", uses("k", on_error="skip", **{field: "../flows/own.yml"}))
+    inline = json.dumps({"effects": [uses("k", **{field: "{{{input.at}}}"})]})
+    at = {"inputs": {"at": {"type": "string", "default": "../flows/own.yml"}}}
+    world.write(world.shelf / "hidden.yml", uses("i", inline=inline, on_error="skip"), interface=at)
+    flows = world.shelf.parent / "flows"
+    told = []
+    for target in (None, "a folder", "shelf", world.shelf):
+        if target == "a folder":
+            flows.mkdir()
+        elif target is not None:
+            flows.symlink_to(target)
+        assert ASKED in world.run(uses(ref="shelf:open")).error, target
+        said = world.run(uses(ref="shelf:hidden"))
+        assert said.ok, said.error
+        told.append(said.state["prime"]["u"]["i"]["meta"]["error"])
+        if flows.is_symlink():
+            flows.unlink()
+        elif flows.is_dir():
+            flows.rmdir()
+    assert "needs fs-read" in told[0] and len(set(told)) == 1, told
+
+
+def test_a_library_behind_a_link_with_links_between_its_files_is_not_asked_about(
+    world: World,
+) -> None:
+    """Nothing here leads out of it."""
+    root = world.case.parent
+    world.shelf.rmdir()
+    (root / "volume").mkdir()
+    world.shelf.symlink_to(root / "volume")
+    (world.case / "lib").symlink_to(world.shelf)
+    world.sources[0]["path"] = str(world.case / "lib")
+    world.write(world.shelf / "x.yml", says("own"))
+    world.write(world.shelf / "sub" / "part.yml", says("own"))
+    manifest = '{"entries": [{"file": "x.yml", "name": "fancy"}]}'
+    (world.shelf / "manifest.json").write_text(manifest, encoding="utf-8")
+    (world.shelf / "alias.yml").symlink_to("sub/part.yml")
+    (world.shelf / "sub" / "up.yml").symlink_to("../x.yml")
+    (world.shelf / "whole.yml").symlink_to(world.shelf / "x.yml")
+    named = [
+        *({"path": path} for path in ("x.yml", "alias.yml", "sub/up.yml", "whole.yml")),
+        *({"ref": ref} for ref in ("shelf:fancy", "alias")),
+        *({"orchestration": either} for either in ("x", "x.yml", "sub/part")),
+    ]
+    steps = [uses(f"s{n}", **what) for n, what in enumerate(named)]
+    world.write(world.shelf / "doc.yml", *steps)
+    said = world.run(uses(ref="shelf:doc"))
+    assert said.ok, said.error
+    prime = said.state["prime"]["u"]
+    assert [prime[step["name"]]["y"]["value"] for step in steps] == ["own"] * len(named)
 
 
 @pytest.mark.parametrize("where", ["a link beside it", "the working directory"])
@@ -540,15 +615,48 @@ def test_a_name_with_a_template_in_it_is_asked_about_at_its_turn(world: World, f
 
 
 def test_a_library_with_a_file_that_is_no_document_still_has_the_others(world: World) -> None:
-    """No text, or a date that is none, at the end of a link or not."""
+    """Whatever is in it, at the end of a link or not."""
     world.write(world.shelf / "part.yml", says("part"))
     world.write(world.shelf / "doc.yml", uses("k", ref="shelf:part"))
-    for name in ("a.yml", "b.yml"):
-        (world.shelf / name).symlink_to(f"../{name}")
-    (world.shelf.parent / "a.yml").write_bytes(b"\xff\xfe\x00")
-    (world.shelf.parent / "b.yml").write_text("day: 2024-02-30\n", encoding="utf-8")
+    texts = [b"\xff\xfe\x00", b"day: 2024-02-30", b"effects: true", b"effects: 5", b'a: !!int ""']
+    for n, text in enumerate(texts):
+        (world.shelf.parent / f"linked{n}.yml").write_bytes(text)
+        (world.shelf / f"a{n}.yml").symlink_to(f"../linked{n}.yml")
+        (world.shelf / f"b{n}.yml").write_bytes(text)
     said = world.run(uses(ref="shelf:doc"))
     assert said.ok, said.error
+
+
+def test_a_profile_that_is_a_link_into_a_closed_folder_is_none(world: World) -> None:
+    """A yes counts as before it was closed."""
+    document = world.write(world.shelf / "doc.yml", SHELL)
+    (world.shelf / "profiles").mkdir()
+    (world.shelf / "profiles" / "p.yml").symlink_to("../../secret/p.yml")
+    secret = world.shelf.parent / "secret"
+    secret.mkdir()
+    (secret / "p.yml").write_text("effects: {}", encoding="utf-8")
+    secret.chmod(0)
+    try:
+        world.trust(document)
+        assert world.run(uses(ref="shelf:doc")).ok
+        secret.chmod(0o700)
+        (secret / "p.yml").unlink()
+        assert world.run(uses(ref="shelf:doc")).ok
+    finally:
+        secret.chmod(0o700)
+
+
+def test_a_manifest_that_is_a_pipe_gives_no_names(world: World) -> None:
+    """Nobody waits for what it says."""
+    world.write(world.shelf / "part.yml", says("part"))
+    world.write(world.shelf / "doc.yml", uses("k", ref="shelf:part"))
+    os.mkfifo(world.shelf / "manifest.json")
+    said = world.run(uses(ref="shelf:doc"))
+    assert said.ok, said.error
+    os.rename(world.shelf / "manifest.json", world.shelf.parent / "pipe")
+    (world.shelf / "manifest.json").symlink_to("../pipe")
+    assert ASKED in world.run(uses(ref="shelf:doc")).error
+    assert world.run(uses(ref="shelf:doc"), args=("--allow-capabilities", "fs-read")).ok
 
 
 def test_a_slash_at_the_end_of_a_path_says_nothing(world: World) -> None:
