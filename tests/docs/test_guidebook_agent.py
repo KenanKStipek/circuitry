@@ -48,7 +48,8 @@ REPLIES = {
     "prime.drafts.title": "1h30m is refused",
     "prime.drafts.reply": "Thank you.",
     "prime.plan": "1. Allow more than one unit.",
-    "prime.check": "yes",
+    "prime.look.plan": "1. Allow more than one unit.",
+    "prime.look.check": "yes",
 }
 
 
@@ -182,11 +183,12 @@ def test_the_agent_leaves_no_copy_behind(repo: Path) -> None:
 def test_the_agent_looks_at_the_code_only_for_a_bug_with_an_error(repo: Path) -> None:
     agent = EXAMPLES / "07-if.yml"
     bug = _run(agent, repo)["prime"]
-    assert bug["check"]["value"]["branch"] == "then"
+    assert bug["look"]["check"]["value"]["branch"] == "then"
     assert "Second look: this plan can work." in bug["summary"]["value"]
 
     for facts in ('{"kind": "question", "error": ""}', '{"kind": "bug", "error": ""}'):
-        other = _run(agent, repo, facts=facts)["prime"]
-        assert "context" not in other and "bench" not in other
-        assert "Nobody has" in other["plan"]["meta"]["prompt_sent"]
-        assert "Second look" not in other["summary"]["value"]
+        prime = _run(agent, repo, facts=facts)["prime"]
+        assert set(prime["look"]) == {"value", "meta", "plan"}
+        assert "Nobody has" in prime["look"]["plan"]["meta"]["prompt_sent"]
+        assert "Allow more than one unit." in prime["summary"]["value"]
+        assert "Second look" not in prime["summary"]["value"]

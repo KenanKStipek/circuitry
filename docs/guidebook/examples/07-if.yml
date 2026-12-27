@@ -55,6 +55,7 @@ effects:
           Issue: {{input.issue}}
 
   - type: if
+    name: look
     if:
       mode: cel
       expr: >-
@@ -136,18 +137,18 @@ effects:
           Issue: {{input.issue}}
 
           Where the error comes from:
-          {{prime.context.search.value}}
+          {{prime.look.context.search.value}}
 
           The last commits:
-          {{prime.context.history.value}}
-          {{#prime.context.related.value}}
+          {{prime.look.context.history.value}}
+          {{#prime.look.context.related.value}}
 
           Other issues with this error:
-          {{prime.context.related.value}}
-          {{/prime.context.related.value}}
+          {{prime.look.context.related.value}}
+          {{/prime.look.context.related.value}}
 
           What the tests say:
-          {{prime.bench.tests.value}}
+          {{prime.look.bench.tests.value}}
 
       - type: if
         name: check
@@ -157,13 +158,13 @@ effects:
             Would this plan make the failing tests pass?
 
             The code:
-            {{prime.context.search.value}}
+            {{prime.look.context.search.value}}
 
             What the tests say:
-            {{prime.bench.tests.value}}
+            {{prime.look.bench.tests.value}}
 
             The plan:
-            {{prime.plan.value}}
+            {{prime.look.plan.value}}
         then:
           - type: yield
             name: note
@@ -194,8 +195,8 @@ effects:
       {{prime.drafts.reply.value}}
 
       Next:
-      {{prime.plan.value}}
-      {{#prime.check.note.value}}
+      {{prime.look.plan.value}}
+      {{#prime.look.check.note.value}}
 
-      {{prime.check.note.value}}
-      {{/prime.check.note.value}}
+      {{prime.look.check.note.value}}
+      {{/prime.look.check.note.value}}
