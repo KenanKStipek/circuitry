@@ -491,9 +491,10 @@ class _TotalsAccumulator:
 
     def observe(self, effect_path: str, effect_result: dict[str, Any]) -> None:
         meta = effect_result.get("meta")
-        if not isinstance(meta, dict) or not meta.get("completed_at"):
+        if not isinstance(meta, dict):
             return
-        self.effects_run += 1
+        if meta.get("completed_at"):
+            self.effects_run += 1
         # The same keys, precedence and presence rule as this one effect's
         # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
@@ -1318,13 +1319,14 @@ def run(req: RunRequest) -> RunResult:
 
         until: StopAfter | None = None
         rewound: Rewound | None = None
+        load_child = child_loader(runtime_config, state)
         if req.from_path is not None or req.set_values:
             rewound = rewind(
                 root_def,
                 {root_def.name: state.get(root_def.name)},
                 from_path=req.from_path,
                 set_values=req.set_values,
-                load_child=child_loader(runtime_config, state),
+                load_child=load_child,
                 now=_now_iso(),
             )
             state[root_def.name] = rewound.state[root_def.name]
@@ -1341,6 +1343,9 @@ def run(req: RunRequest) -> RunResult:
                 req.until_path,
                 cursor=rewound.cursor if rewound is not None else (),
                 from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
+                state=state,
+                resume=req.resume,
+                load_child=load_child,
             )
             if problem is not None:
                 raise RewindError(problem)
@@ -1418,11 +1423,13 @@ def run(req: RunRequest) -> RunResult:
         effect_observers: list[Callable[[str, dict[str, Any]], None]] = [
             totals_accumulator.observe
         ]
-        if until is not None:
-            effect_observers.append(until.observe)
         dispatch_observers: list[Callable[[str, int, int], None]] = []
         report_observers: list[Callable[[str, str, str, Any], None]] = []
         progress_observers: list[Callable[[str, dict[str, Any]], None]] = []
+        if until is not None:
+            start_observers.append(until.observe_start)
+            effect_observers.append(until.observe)
+            report_observers.append(until.observe_report)
         if event_log is not None:
             start_observers.append(event_log.on_start)
             effect_observers.append(event_log.on_complete)

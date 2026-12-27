@@ -479,10 +479,10 @@ def test_end_sums_a_model_mode_expects_tokens_over_every_retried_attempt(
     assert end["tokens_received"] == 2
 
 
-def test_end_omits_token_keys_without_completed_at(tmp_path: Path) -> None:
-    """#855: the same presence rule the run's own totals use
-    (`_TotalsAccumulator.observe`) -- an effect whose `meta` has token keys
-    but no `completed_at` gains none of them on its own `end` line."""
+def test_end_has_token_keys_without_completed_at(tmp_path: Path) -> None:
+    """An `if` that `--until` ended the run at has asked its question and has no
+    `completed_at` (#1106). What it spent is on its `end` line, as in the run's
+    own totals (`_TotalsAccumulator.observe`)."""
     log = EventLog(tmp_path / "events.jsonl")
     log.on_start("prime.ask", {})
     log.on_complete(
@@ -499,8 +499,7 @@ def test_end_omits_token_keys_without_completed_at(tmp_path: Path) -> None:
     log.close()
 
     end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
-    for key in ("tokens_sent", "tokens_received", "cost_usd"):
-        assert key not in end
+    assert (end["tokens_sent"], end["tokens_received"], end["cost_usd"]) == (4, 6, 0.01)
 
 
 def test_complete_without_a_matching_start_gets_a_null_id_and_no_crash(

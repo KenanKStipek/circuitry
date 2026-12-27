@@ -714,6 +714,7 @@ class ConditionalRuntime:
                 node["value"] = None
             raise
         except Exception as e:
+            stop.failed()
             if node:
                 node["value"] = {
                     "result": result,

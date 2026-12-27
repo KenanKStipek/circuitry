@@ -377,3 +377,257 @@ def test_a_step_that_is_not_there(tmp_path: Path, path: str, sentence: str) -> N
     again, asked = start(tmp_path, WHILE, saved(first), from_path=path)
     assert sentence in str(again.error)
     assert asked == []
+
+
+#: What stands before the step fails or ends with it; nothing may run after "x".
+STOPS = {
+    "a group passes the failure over, and a question comes next": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects: [{type: prompt, name: x, template: "FAIL x"}]
+  - type: if
+    if: {mode: model, template: "MORE?"}
+    then: [{type: prompt, name: b, template: "b"}]
+""",
+        "prime.g.x",
+        ["FAIL x"],
+    ),
+    "the question after the step fails, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - {type: prompt, name: x, template: "x"}
+      - type: if
+        if: {mode: model, template: "FAIL?"}
+        then: [{type: prompt, name: b, template: "b"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["x", "?"],
+    ),
+    "the while after the step fails, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - type: loop
+        name: l
+        max_iterations: 3
+        min_iterations: 1
+        while: {mode: model, template: "FAIL?"}
+        body: [{type: prompt, name: x, template: "x"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.l.iter_0.x",
+        ["x", "?"],
+    ),
+    "a pass that failed at the step asks nothing": (
+        """
+effects:
+  - type: loop
+    name: l
+    max_iterations: 3
+    min_iterations: 1
+    on_error: continue
+    while: {mode: model, template: "MORE?"}
+    body: [{type: prompt, name: x, template: "FAIL x"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.l.iter_0.x",
+        ["FAIL x"],
+    ),
+    "a cleanup with a group in it runs whole": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects: [{type: prompt, name: x, template: "FAIL x"}]
+    finally:
+      - type: dynamic
+        name: tidy
+        effects:
+          - {type: prompt, name: one, template: "one"}
+          - {type: prompt, name: two, template: "two"}
+      - {type: prompt, name: three, template: "three"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["FAIL x", "one", "two", "three"],
+    ),
+    "a cleanup that fails after the step, and a group passes that over": (
+        """
+effects:
+  - type: dynamic
+    name: outer
+    on_error: continue
+    effects:
+      - type: dynamic
+        name: g
+        effects: [{type: prompt, name: x, template: "x"}]
+        finally: [{type: prompt, name: tidy, template: "FAIL tidy"}]
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.outer.g.x",
+        ["x", "FAIL tidy"],
+    ),
+    "a use that tries again": (
+        """
+effects:
+  - type: use
+    name: child
+    retries: {max_attempts: 2, backoff_ms: 0}
+    on_error: continue
+    inline: |
+      interface: {inputs: {}, outputs: {out: prime.x.value}}
+      effects:
+        - {type: prompt, name: before, template: "before"}
+        - {type: prompt, name: x, template: "FAIL x"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.child.x",
+        ["before", "FAIL x", "before", "FAIL x"],
+    ),
+    "a report": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - {type: prompt, name: a, template: "a"}
+      - {type: report, message: "without a name"}
+      - {type: prompt, name: b, template: "b"}
+      - {type: report, name: x, message: "here"}
+      - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g.x",
+        ["a", "b"],
+    ),
+    "a group with a report without a name": (
+        """
+effects:
+  - type: dynamic
+    name: g
+    effects:
+      - {type: report, message: "without a name"}
+      - {type: prompt, name: b, template: "b"}
+  - {type: prompt, name: c, template: "c"}
+""",
+        "prime.g",
+        ["b"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", STOPS)
+def test_a_run_ends_after_the_step_whatever_is_around_it(tmp_path: Path, name: str) -> None:
+    document, step, expected = STOPS[name]
+    stopped, asked = start(tmp_path, document, until_path=step)
+    assert stopped.ok, stopped.error
+    asked = ["?" if "'yes' or 'no'" in prompt else prompt for prompt in asked]
+    assert asked == expected
+    assert last_run(stopped)["stopped_after"] == step
+
+
+PLANS = """
+effects:
+  - type: reflector
+    name: r
+    max_iterations: 2
+    plan_from_step: propose
+    effects: [{type: prompt, name: propose, template: "PLAN"}]
+  - {type: prompt, name: c, template: "c"}
+"""
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("prime.r.inner", 1),
+        ("prime.r.generated.iter_0", 2),
+        ("prime.r.generated.iter_0.p", 2),
+        ("prime.r.generated.iter_1", 4),
+        ("prime.r", 4),
+    ],
+)
+def test_a_reflector_ends_after_its_planning_and_after_a_plan(
+    tmp_path: Path, step: str, expected: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    generate = Replies.generate
+
+    def plan(self: Replies, *, prompt: str, **how: Any) -> GenerateResult:
+        result = generate(self, prompt=prompt, **how)
+        if "PLAN" not in prompt:
+            return result
+        text = "effects: [{type: prompt, name: p, template: p}]"
+        return GenerateResult(text=text, raw={})
+
+    monkeypatch.setattr(Replies, "generate", plan)
+    stopped, asked = start(tmp_path, PLANS, until_path=step)
+    assert stopped.ok, stopped.error
+    assert len(asked) == expected
+    assert last_run(stopped)["stopped_after"] == step
+    reflector = stopped.state["prime"]["r"]
+    assert (reflector["value"] is None) == (expected < 4)
+
+
+def test_until_a_step_that_a_resumed_run_has_done(tmp_path: Path) -> None:
+    document = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - type: dynamic
+    name: g
+    effects:
+      - {type: prompt, name: b, template: "b"}
+      - {type: prompt, name: c, template: "c"}
+      - {type: prompt, name: d, template: "d"}
+"""
+    part, asked = start(tmp_path, document, until_path="prime.g.c")
+    assert asked == ["a", "b", "c"]
+    for done in ("prime.a", "prime.g.b", "prime.g.c"):
+        again, asked = start(tmp_path, document, saved(part), resume=True, until_path=done)
+        assert "This step is finished in the saved state" in str(again.error), done
+        assert asked == []
+    again, asked = start(tmp_path, document, saved(part), resume=True, until_path="prime.g.d")
+    assert again.ok, again.error
+    assert asked == ["d"]
+
+
+def test_until_a_step_in_a_use_that_is_reused(tmp_path: Path) -> None:
+    document = USE.replace("record_children: false", "record_children: true")
+    first, _ = start(tmp_path, document)
+    again, asked = start(
+        tmp_path, document, saved(first), from_path="prime.child.two", until_path="prime.child.one"
+    )
+    assert "so this step is reused and doesn't run" in str(again.error)
+    assert asked == []
+
+
+@pytest.mark.parametrize("step", ["prime.a", "prime.gate.b"])
+def test_the_question_that_a_stopped_run_asked_last_counts_as_spent(
+    tmp_path: Path, step: str
+) -> None:
+    document = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - type: if
+    name: gate
+    if: {mode: model, template: "MORE?"}
+    then:
+      - {type: prompt, name: b, template: "b"}
+      - {type: prompt, name: c, template: "c"}
+"""
+    events = tmp_path / "events.jsonl"
+    stopped, asked = start(tmp_path, document, until_path=step, events_path=events)
+    spent = last_run(stopped)["totals"]
+    assert (spent["tokens_sent"], spent["effects_run"]) == (10 * len(asked), len(asked) - 1)
+    ends = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
+    assert sum(line.get("tokens_sent", 0) for line in ends if line["ev"] == "end") == 10 * len(asked)

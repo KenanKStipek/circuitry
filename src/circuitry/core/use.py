@@ -53,7 +53,7 @@ from .prompt_compose import (
 from .prompt_files import document_folder, document_path, leads_into
 from .resume import Cursor, Resume, ResumeMode
 from .saved_state import canonical_key_order
-from .stop_after import RunStopped
+from .stop_after import RunStopped, stop_after
 from .store import Store
 from .store.store import replace_node
 from .yaml_load import load_yaml
@@ -1724,6 +1724,10 @@ class UseRuntime:
         # loading the child) -- `attempt_index > 0` is then correctly false.
         attempt_index = 0
         attempts: list[dict[str, Any]] = []
+        until = stop_after(self.runtime_config)
+        #: `--until`'s step ended in an attempt that failed. The next attempt
+        #: runs all the same, and the list around this effect stops after it.
+        until_ended = False
 
         # An optional label (#861), rendered against the same context the
         # child's own inputs render against, right before this use's own
@@ -2182,6 +2186,8 @@ class UseRuntime:
                             _console.print(line)
                 except Exception as e:
                     attempt_failure = e
+                    if until is not None and until.take():
+                        until_ended = True
 
                 attempt_child_errors: list[dict[str, Any]] | None = None
                 if child_store is not None:
@@ -2338,6 +2344,7 @@ class UseRuntime:
             if child_store is not None:
                 _graft_child_record(node, child_store.state)
             node["value"] = None
+            until_ended = False
             raise
         except BaseException as e:
             # An interrupt (Ctrl-C, SIGTERM, a cancelled run) is not an
@@ -2371,6 +2378,8 @@ class UseRuntime:
             meta["completed_at"] = _now_iso()
             raise
         finally:
+            if until_ended and until is not None:
+                until.hand_on()
             store.fire_effect_complete(self.defn.name, node)
 
 

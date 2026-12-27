@@ -160,7 +160,8 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     Reads ``meta`` with the exact same precedence
     ``_TotalsAccumulator.observe``/``_run_totals`` use (``<field>_total``
     before the plain field, present only when the adapter reported it, zero
-    included), and the same ``completed_at`` presence rule (#855) --
+    included). What an ``if`` or a loop spent on its question counts also when
+    ``--until`` ended the run there, before it finished (#1106) --
     ``_TotalsAccumulator.observe`` sums this function's own return value,
     so the key list, the precedence and the presence rule are written once
     -- so the sum of every effect's own end-line fields equals the run's
@@ -172,7 +173,7 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     purely from its ``expect:`` check even though it makes no base call of
     its own.
     """
-    if not isinstance(meta, dict) or not meta.get("completed_at"):
+    if not isinstance(meta, dict):
         return {}
     own_fields: dict[str, Any] = {}
     sent = _int_field_optional(meta, "tokens_sent_total", "tokens_sent")

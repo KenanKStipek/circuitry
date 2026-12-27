@@ -530,6 +530,7 @@ class DynamicRuntime:
                                 question_only=stop.only_asks(effect),
                                 )
                         except Exception as e:
+                            stop.failed()
                             wrapped = RuntimeError(f"{effect_path}: {e}")
                             copy_signal_outranked_tag(e, wrapped)
                             raise wrapped from e
@@ -1016,11 +1017,11 @@ class DynamicRuntime:
                 # same way a body failure would — unless this *dynamic's own*
                 # on_error says to degrade that failure too (issue #272).
                 is_cancellation = not isinstance(finally_exc, Exception)
-                if is_cancellation or self.defn.on_error == "fail":
-                    raise finally_exc
                 until = stop_after(self.runtime_config)
                 if stopped is not None and until is not None:
                     until.hand_on()
+                if is_cancellation or self.defn.on_error == "fail":
+                    raise finally_exc
                 logger.warning(
                     "Dynamic %r: finally failed (%s); on_error=%s, continuing with "
                     "the next effect",

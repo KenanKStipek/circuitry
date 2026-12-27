@@ -40,6 +40,7 @@ class StopAfter:
         #: Whether the step ended in this run.
         self.reached = already_set
         self._thread: int | None = None
+        self._started = False
         self._question_next = True
 
     def observe(self, effect_path: str, _node: Mapping[str, Any]) -> None:
@@ -48,6 +49,15 @@ class StopAfter:
             self.reached = True
             self._thread = threading.get_ident()
             self._question_next = True
+
+    def observe_start(self, effect_path: str, _node: Mapping[str, Any]) -> None:
+        self._started = self._started or effect_path == self.path
+
+    def observe_report(self, effect_path: str, *_said: Any) -> None:
+        """A report starts and completes nothing. One without a name comes with
+        the path of the group around it, which has started."""
+        if not self._started:
+            self.observe(effect_path, {})
 
     def hand_on(self) -> None:
         """What this thread is running ended although the step was in it: the
@@ -68,6 +78,10 @@ class StopAfter:
 
 
 def stop_after(runtime_config: Mapping[str, Any]) -> StopAfter | None:
+    """The step that the run stops after. None in a ``finally:``, which always
+    runs whole and never takes the mark of the step that it cleans up after."""
+    if get_token().in_cleanup():
+        return None
     found = runtime_config.get(RUNTIME_CONFIG_KEY)
     return found if isinstance(found, StopAfter) else None
 
@@ -101,6 +115,11 @@ class RegionStop:
             return
         if self._stop.take() or (was_set and self._stop.already_set):
             self.stopping = True
+
+    def failed(self) -> None:
+        """The list ends with an error of its own: what absorbs it ends the run."""
+        if self._stop is not None and (self._stop.take() or self.stopping):
+            self._stop.hand_on()
 
     def at_the_end(self) -> None:
         if self.stopping:

@@ -23,6 +23,7 @@ from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
 from .resume import Cursor, Resume
+from .stop_after import RunStopped, stop_after
 from .store import Store
 from .template_quote import as_template
 from .templates import render_template
@@ -181,10 +182,16 @@ class ReflectorRuntime:
         try:
             iterations = max(1, int(self.defn.max_iterations or 1))
             first = self._cursor.level["iteration"] if self._cursor else 0
+            until = stop_after(self.runtime_config)
             for i in range(first, iterations):
                 rec = self._run_iteration(
                     i=i, store=store, reflector_store=reflector_store
                 )
+                # `--until`: the step was in this plan.
+                if until is not None and until.take():
+                    if not rec.get("error") and not rec.get("stop") and i + 1 < iterations:
+                        raise RunStopped
+                    until.hand_on()
 
                 if rec.get("error"):
                     node["value"] = False
@@ -202,6 +209,9 @@ class ReflectorRuntime:
 
             node["value"] = True
             meta["completed_at"] = _now_iso()
+        except RunStopped:
+            node["value"] = None
+            raise
         except Exception as e:
             node["value"] = False
             meta["error"] = meta.get("error") or str(e)
@@ -273,6 +283,9 @@ class ReflectorRuntime:
         # On the record before the plan runs: a run that ends in the plan can be
         # taken up there later.
         plans.append(rec)
+        until = stop_after(self.runtime_config)
+        if until is not None and until.take():
+            raise RunStopped
 
         # ── Phase 3: Extract plan text from inner step output ────────────
         plan_text = _get_plan_text(

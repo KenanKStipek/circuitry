@@ -1413,6 +1413,8 @@ class LoopRuntime:
             # never empty, or the record would read as finished cleanly.
             from .dynamic import _error_text
 
+            if stopping and until is not None:
+                until.hand_on()
             error_text = str(e) if isinstance(e, Exception) else _error_text(e)
             if meta:
                 meta["error"] = error_text
@@ -2219,6 +2221,7 @@ Answer (yes/no):"""
                     )
 
             except Exception as _body_exc:
+                stop.failed()
                 if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
                     elapsed = time.monotonic() - t0
                     _console.print(
