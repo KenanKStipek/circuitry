@@ -218,9 +218,17 @@ Five steps: the group counts as one.
 
 ## What goes wrong
 
-**A branch reads its neighbor.** You have seen it: the run succeeds, and a gap is in the prompt. `meta.prompt_sent` shows the gap. With `{{> drafts.title}}` instead of the long path, `cof check` would have warned you that the title may not be there yet.
+**A branch reads its neighbor.** You have seen it: the run succeeds, and a gap is in the prompt. `meta.prompt_sent` shows the gap. `cof check` warns you before that:
 
-**The name of the group is missing.** `{{prime.title.value}}` for a title inside `drafts` is a path to nothing, and gives you nothing, without an error.
+```
+effects[0].effects[1]: 'prime.drafts.title' has no value here
+— it is in another branch of the 'flow: tree' dynamic 'drafts'
+('effects[0]'), and the branches run at the same time and don't
+see each other. Read it in a step after the tree, or use
+'flow: chain'.
+```
+
+**The name of the group is missing.** `{{prime.title.value}}` for a title inside `drafts` is a path to nothing, and gives you nothing, without an error. `cof check` warns about this one, too, and tells you the whole path.
 
 **A tree for things that belong in order.** Two steps that write the same file, or one that needs what the other has installed, read nothing from each other's state and still depend on each other. Use a chain.
 

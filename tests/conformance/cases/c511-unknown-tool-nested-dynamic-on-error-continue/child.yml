@@ -1,0 +1,9 @@
+effects:
+  - type: dynamic
+    name: dyn
+    on_error: continue
+    effects:
+      - type: tool
+        name: x
+        provider: nonexistent_tool
+        params: {}

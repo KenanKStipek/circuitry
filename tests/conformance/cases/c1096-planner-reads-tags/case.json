@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A tag in the goal, or one that prime_template writes between other delimiters, is text that the planner reads. The tags of the planning prompt itself are filled in, also in the second cycle.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

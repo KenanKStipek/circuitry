@@ -6,6 +6,7 @@
 
 use crate::ScoreError;
 use electricity_pyre::translate::{ResolvedFlags, translate};
+use electricity_template::{outside_quotes, without_quotes};
 use electricity_value::pycompat::py_strip;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -31,7 +32,7 @@ pub fn extract_references(template: &str) -> Result<(usize, usize), ScoreError> 
     let re = tag_regex();
     let mut references: HashSet<String> = HashSet::new();
     let mut sections: HashSet<String> = HashSet::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -58,7 +59,7 @@ pub fn extract_references(template: &str) -> Result<(usize, usize), ScoreError> 
 pub fn reference_names_sorted(template: &str) -> Result<Vec<String>, ScoreError> {
     let re = tag_regex();
     let mut references: HashSet<String> = HashSet::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -85,7 +86,7 @@ pub fn reference_names_sorted(template: &str) -> Result<Vec<String>, ScoreError>
 pub fn find_tags(template: &str) -> Result<Vec<(String, String)>, ScoreError> {
     let re = tag_regex();
     let mut out = Vec::new();
-    for caps in re.captures_iter(template) {
+    for caps in re.captures_iter(&without_quotes(template, 'x')) {
         let caps = caps
             .map_err(|e| ScoreError::runtime_error(format!("state_references scan failed: {e}")))?;
         let sigil = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -105,6 +106,16 @@ pub fn find_tags(template: &str) -> Result<Vec<(String, String)>, ScoreError> {
 /// extensions rather than refusing them, for the merge template's own
 /// hierarchical reduce).
 pub fn rewrite_tag_prefix(
+    template: &str,
+    old_prefix: &str,
+    new_prefix: &str,
+) -> Result<String, ScoreError> {
+    outside_quotes(template, |part| {
+        rewrite_prefix(part, old_prefix, new_prefix)
+    })
+}
+
+fn rewrite_prefix(
     template: &str,
     old_prefix: &str,
     new_prefix: &str,
@@ -153,6 +164,28 @@ pub fn rewrite_tag_prefix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_that_is_quoted_has_no_tags() {
+        let quoted = electricity_template::as_template("{{a}} {{#a}}x{{/a}}", false);
+        let template = format!("{quoted} {{{{b}}}}");
+        assert_eq!(extract_references(&template).unwrap(), (1, 0));
+        assert_eq!(reference_names_sorted(&template).unwrap(), ["b"]);
+        assert_eq!(find_tags(&template).unwrap().len(), 1);
+        assert_eq!(
+            rewrite_tag_prefix(&format!("{quoted}{{{{a}}}}"), "a", "c").unwrap(),
+            format!("{quoted}{{{{c}}}}")
+        );
+    }
+
+    #[test]
+    fn a_tag_in_other_delimiters_is_no_quote() {
+        let template = "{{=<0% %0>=}}Write {{name}}: <0%input.x%0><0%={{ }}=%0> {{y}}";
+        assert_eq!(
+            reference_names_sorted(template).unwrap(),
+            ["=<0% %0>=", "name", "y"]
+        );
+    }
 
     #[test]
     fn plain_dotted_and_spaced_names_are_references() {

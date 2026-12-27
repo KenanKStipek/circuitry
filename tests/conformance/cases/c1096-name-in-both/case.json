@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "The child and the document around it both have a step a: the child's own counts, and a warning says so. A step in a group of the child doesn't take the name c.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

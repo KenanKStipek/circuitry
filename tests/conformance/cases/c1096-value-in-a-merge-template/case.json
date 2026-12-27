@@ -1,0 +1,7 @@
+{
+  "spec_case": "#1096: a value in the merge template of a split prompt, in an inline child",
+  "description": "split.merge.template is rendered when the parts are done, in the child. The input that the first rendering put into it says {{prime.a.value}} and stays that text; the tag of the template itself reads the child's step.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1096",
+  "description": "The second prompt of a reflector's plan reads the first one in its template.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json"
+}

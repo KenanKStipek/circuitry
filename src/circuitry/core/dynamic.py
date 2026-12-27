@@ -35,6 +35,7 @@ from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import ResumeMode, effect_completed_ok
+from .scope import enter_container
 from .store import Store
 from .templates import pop_bare_effect_scope, push_bare_effect_scope
 
@@ -161,7 +162,7 @@ def _render_ancestors(ancestors: list[AncestorContext], spinner_chars: str) -> l
     return lines
 
 
-def _region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
+def region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
     """The effect names that write straight into the enclosing container's
     own namespace -- every named effect in *effects*, plus (because it has
     no namespace of its own to write into instead) the names an unnamed
@@ -179,10 +180,10 @@ def _region_effect_names(effects: Sequence[Any]) -> frozenset[str]:
         if isinstance(name, str):
             names.add(name)
         elif isinstance(e, ConditionalDefinition):
-            names |= _region_effect_names(e.then_effects)
-            names |= _region_effect_names(e.else_effects)
+            names |= region_effect_names(e.then_effects)
+            names |= region_effect_names(e.else_effects)
         elif isinstance(e, LoopDefinition):
-            names |= _region_effect_names(e.body)
+            names |= region_effect_names(e.body)
     return frozenset(names)
 
 
@@ -310,7 +311,11 @@ class DynamicRuntime:
         self.resume = resume
 
     def execute(
-        self, *, store: Store, ctx_override: dict[str, Any] | None = None
+        self,
+        *,
+        store: Store,
+        ctx_override: dict[str, Any] | None = None,
+        in_body: bool = False,
     ) -> None:
         if self.resume and self.defn.resume == "restart":
             # `resume: restart` (#590): a finished node was already skipped
@@ -345,6 +350,15 @@ class DynamicRuntime:
             meta["completed_at"] = _now_iso()
             dyn["value"] = False
             raise ValueError(meta["error"])
+
+        if ctx_override is not None:
+            ctx_override = enter_container(
+                ctx_override,
+                store=store,
+                name=self.defn.name,
+                node=dyn,
+                in_body=in_body,
+            )
 
         # An optional label (#861), rendered against the same context its
         # own children see -- computed the same way the real `ctx` just
@@ -400,6 +414,9 @@ class DynamicRuntime:
             else {**ctx_override, self.defn.name: dyn}
         )
         child_store = store.child(self.defn.name)
+        if ctx_override is None:
+            # A document of its own: its paths begin with this name.
+            child_store.scope_names = (self.defn.name,)
         # `finally:` shares this dynamic's own child_store namespace and
         # scope (compiler.py), so its own names count too -- a `finally:`
         # effect can shadow, or be shadowed by, a body effect the same way
@@ -414,7 +431,7 @@ class DynamicRuntime:
         # root, and a `use`/reflector/decomposition child's own root (each
         # always called with `ctx_override=None`, like the root itself)
         # share nothing with their caller's own effect names.
-        own_names = _region_effect_names(self.defn.effects) | _region_effect_names(
+        own_names = region_effect_names(self.defn.effects) | region_effect_names(
             self.defn.finally_effects
         )
         bare_scope_token = push_bare_effect_scope(

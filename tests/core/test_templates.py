@@ -709,13 +709,12 @@ def _use_inline_with_partial_input(**extra: Any) -> dict[str, Any]:
     }
 
 
-def test_use_inline_child_partial_produced_at_run_time_fails_through_the_real_runtime(
+def test_use_inline_child_partial_produced_at_run_time_stays_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The child's own tool param is a composable field (#396): an unknown
-    ``{{> evil}}`` produced by the parent's ``inline`` template is a compile
-    error from the child's own ``compile_orchestration`` call, surfacing
-    through the ``use`` effect's failure — never a file read."""
+    """The child's own tool param is rendered twice, and an ``{{> evil}}``
+    that the parent's value puts into it is no tag for the second rendering
+    (#1096): neither an error nor a file read."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "evil.mustache").write_text("LEAKED", encoding="utf-8")
     real_open = io.open
@@ -728,43 +727,11 @@ def test_use_inline_child_partial_produced_at_run_time_fails_through_the_real_ru
     monkeypatch.setattr(io, "open", _guard_open)
 
     store = Store({"input": {"payload": PARTIAL}})
-    with pytest.raises(RuntimeError, match=re.escape("'{{> evil}}' does not name")):
-        DynamicRuntime(
-            compile_orchestration(orch={"effects": [_use_inline_with_partial_input()]}),
-            adapter=RecordingAdapter(),
-            model="m",
-        ).execute(store=store)
-
-
-def test_use_inline_child_partial_produced_at_run_time_honours_on_error_continue(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "evil.mustache").write_text("LEAKED", encoding="utf-8")
-    real_open = io.open
-
-    def _guard_open(path: Any, *args: Any, **kwargs: Any) -> Any:
-        if "evil.mustache" in str(path):
-            raise AssertionError("must not read evil.mustache")
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(io, "open", _guard_open)
-
-    store = Store({"input": {"payload": PARTIAL}})
+    use = _use_inline_with_partial_input()
+    use["outputs"] = {"echo": "prime.c.value"}
     DynamicRuntime(
-        compile_orchestration(
-            orch={
-                "effects": [
-                    _use_inline_with_partial_input(on_error="continue"),
-                    {**_tool(mode="stringify", input="after"), "name": "after"},
-                ]
-            }
-        ),
-        adapter=RecordingAdapter(),
-        model="m",
+        compile_orchestration(orch={"effects": [use]}), adapter=RecordingAdapter(), model="m"
     ).execute(store=store)
 
-    error = store.get("prime.u.meta.error")
-    assert "'{{> evil}}' does not name" in error
-    assert store.get("prime.after.value") == '"after"'
+    assert json.loads(store.get("prime.u.value.echo")) == "{{> evil}}"
     assert "LEAKED" not in json.dumps(store.state)

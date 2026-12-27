@@ -1,0 +1,20 @@
+# Whether the command goes through a shell is what step `a` of the child says.
+# The author hasn't written that, so the child is held to the limits of a
+# generated document, and the service doesn't start.
+name: c1096-waiting-tag-at-a-sensitive-key
+runtime:
+  plugins:
+    service:
+      state_dir: "~/.c1096-conformance-service-state"
+effects:
+  - type: use
+    name: child
+    on_error: continue
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "true"}
+        - {type: yield, name: command, template: "touch started"}
+        - type: tool
+          name: start
+          provider: service
+          params: {action: start, name: c1096-waiting, shell: "{{prime.a.value}}", command: "{{prime.command.value}}"}

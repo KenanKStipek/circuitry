@@ -1,0 +1,14 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - type: prompt
+          name: facts
+          template: "Facts for: {{prime.goal.value}}"
+        - type: prompt
+          name: answer
+          template: "Use this: {{prime.facts.value}} {{#prime.facts}}({{value}}){{/prime.facts}}"
+prime.plan_it.generated.iter_0.facts:
+  - text: "the facts {{prime.goal.value}}"
+prime.plan_it.generated.iter_0.answer:
+  - text: "the answer"

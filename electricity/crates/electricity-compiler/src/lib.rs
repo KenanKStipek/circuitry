@@ -163,6 +163,7 @@ pub mod library_sources;
 pub mod lint;
 pub mod load;
 pub mod overrides;
+mod path_lint;
 pub mod pipeline;
 pub mod profile;
 pub mod project_root;
@@ -174,6 +175,7 @@ pub mod structural;
 pub mod use_children;
 
 pub use compile::compile_document;
+pub use compose::inline_as_written;
 pub use digest::{document_content_digest, legacy_document_sha256};
 pub use inspect::{InspectOptions, Inspection, inspect};
 pub use lint::lint_warnings;

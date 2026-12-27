@@ -57,6 +57,25 @@ Each record includes:
   - Compare with expected execution path in orchestration definition.
   - A loop node's `value.termination.reason` is always present and names why it stopped: `condition_false`, `collection_exhausted`, `max_iterations_reached`, `collection_unresolved`, `condition_error`, or `error`. `max_iterations_reached` also carries `termination.unvisited` when it comes from an `each` loop with `each.truncate: true`.
 
+## A Template Rendered Empty
+
+The path of a value is the names above it, from the top of the document, and it
+is the same from everywhere, also inside a group, a branch or a loop that is still
+running. Run `cof check <orch.yml>`: it names each path that has no value where it
+is read, and the path that has it.
+
+| What `cof check` says | Cause | Fix |
+|---|---|---|
+| `'prime.title' has no value here — 'title' is a step in 'drafts'` | A name above the step is missing | `{{prime.drafts.title.value}}` |
+| `'prime.talk.reply' never resolves` | The path into a loop lacks the pass | After the loop `{{prime.talk.last.reply.value}}`; in its body `{{prime.reply.value}}` |
+| `'prime.talk.prev' has no value outside the loop` | `prev` is for the steps of the body | `{{prime.talk.last.<step>.value}}` |
+| `... in another branch of the 'flow: tree' dynamic 'drafts'` | The branches run at the same time and don't see each other | Read it after the tree, or use `flow: chain` |
+
+In a reflector's plan and in an `inline:` child, a tag that names one of its own
+steps reads that step. If the document around it has a step of that name too, a
+warning of the run says that the child's counts: rename one of them. See
+[The tags of an `inline:` child](orchestration-reference.md#the-tags-of-an-inline-child).
+
 ## A Template Rendered Empty Inside a Loop
 
 Nothing fails: the effect runs, the adapter returns something, and the run is
@@ -64,7 +83,7 @@ green. The tell is in `meta.prompt_sent` — the rendered prompt the adapter
 actually received. Read it before anything else; a missing substitution is
 visible there and nowhere else.
 
-Run `cof validate <orch.yml>` first. Three spellings are warned about by name:
+Run `cof check <orch.yml>` first. It warns about most of these by name:
 
 | Symptom in `meta.prompt_sent` | Cause | Fix |
 |---|---|---|

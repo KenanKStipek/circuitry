@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1096",
+  "description": "The plan of a reflector and the document around it both have a step facts: the plan's own counts, and a warning says so, for the full path, the short one and a partial. The step beside is read under a name that the plan doesn't have.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json"
+}

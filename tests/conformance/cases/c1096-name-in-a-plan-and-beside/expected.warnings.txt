@@ -1,0 +1,3 @@
+WARNING: Reflector 'prime.plan_it': {{prime.facts.value}} names a step of the plan and one of the document around it; the plan's own counts.
+WARNING: Reflector 'prime.plan_it': {{> facts}} names a step of the plan and one of the document around it; the plan's own counts.
+WARNING: Reflector 'prime.plan_it': {{facts.value}} names a step of the plan and one of the document around it; the plan's own counts.
