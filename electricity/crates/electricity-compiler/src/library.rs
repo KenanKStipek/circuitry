@@ -11,7 +11,7 @@
 use crate::CompileError;
 use crate::bundled;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
-use crate::library_sources::Registry;
+use crate::library_sources::{Registry, wrong_source};
 use crate::project_root::default_project_root;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
 use crate::use_children::{iter_use_children, load_child, names_a_missing_file, uses};
@@ -119,7 +119,7 @@ pub fn approval_for(
     runtime: Option<&Value>,
 ) -> Result<Approval, CompileError> {
     let mut approving = Approving {
-        registry: &Registry::from_runtime(runtime).map_err(CompileError)?,
+        registry: &Registry::from_runtime(runtime).map_err(wrong_source)?,
         runtime,
         known: HashMap::new(),
     };
@@ -268,7 +268,7 @@ impl Approving<'_> {
 /// could tell what is in such a file.
 pub fn file_digest(path: &Path, document: &Value, came_in: &Path) -> Result<String, CompileError> {
     let data = crate::file_cache::read_cached(path)
-        .map_err(|err| CompileError(format!("could not read {}: {err}", path.display())))?;
+        .map_err(|err| CompileError::other(format!("could not read {}: {err}", path.display())))?;
     let folder = folder_of(path);
     let mut leads_to: Vec<Vec<u8>> = Vec::new();
     let suffix = path.extension().map(|suffix| suffix.to_string_lossy());

@@ -7,7 +7,8 @@
 //! `ollama::interpret_outcome`, `openai_compat::chat_messages`/
 //! `sampling_fields`/`interpret_outcome`, `openai::interpret_outcome`,
 //! `anthropic::build_request_body`/`interpret_outcome`,
-//! `replicate::interpret_outcome`), plus the pure helpers in
+//! `replicate::interpret_outcome`,
+//! `perplexity::build_request_body`/`interpret_outcome`), plus the pure helpers in
 //! `curl_text.rs`.
 //!
 //! Parsed with `electricity_json::loads`, not `serde_json`: the
@@ -28,7 +29,7 @@ use electricity_adapters::curl_text::{
     classify_curl_outcome, curl_failure_message, parse_error_body, parse_error_code,
 };
 use electricity_adapters::transport::CurlOutcome;
-use electricity_adapters::{anthropic, ollama, openai, openai_compat, replicate};
+use electricity_adapters::{anthropic, ollama, openai, openai_compat, perplexity, replicate};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{ChatMessage, GenerateOptions, ImageInput};
 use electricity_vm::retry::RetryInfo;
@@ -619,6 +620,63 @@ fn anthropic_streaming_outcome_interpretation_matches_circuitry() {
             &expected,
             &format!("anthropic streaming outcome {case:?}"),
         );
+    }
+}
+
+#[test]
+fn perplexity_request_building_matches_circuitry() {
+    for case in list(&corpus(), "perplexity_request_cases") {
+        let spec = get(case, "spec");
+        let options = options_from_json(get(spec, "options"));
+        let model = get(spec, "model").as_str().unwrap();
+        let payload = perplexity::build_request_body(model, "hi", &options, false);
+        assert_eq!(
+            dumps(&Value::Dict(payload)),
+            get(case, "data").as_str().unwrap(),
+            "spec={spec:?}"
+        );
+        assert_headers_match_expected(
+            &openai_compat::request_headers("circuitry-test-fake-key", &[]),
+            case,
+            &format!("perplexity request {spec:?}"),
+        );
+        assert_eq!(get(case, "url").as_str(), Some(PERPLEXITY_URL));
+    }
+}
+
+const PERPLEXITY_URL: &str = "https://api.perplexity.ai/v1/agent";
+
+#[test]
+fn perplexity_outcome_interpretation_matches_circuitry() {
+    for case in list(&corpus(), "perplexity_outcome_cases") {
+        let actual = perplexity::interpret_outcome(
+            "perplexity",
+            &outcome_from_case(case),
+            get(case, "model").as_str().unwrap(),
+            PERPLEXITY_URL,
+            "circuitry-test-fake-key",
+            bool_val(get(case, "stream")),
+        );
+        let expected = get(case, "result");
+        let context = format!("perplexity outcome {case:?}");
+        if let Ok(result) = &actual {
+            assert_eq!(
+                result.citations.as_deref(),
+                get(expected, "citations").as_list(),
+                "{context}: citations"
+            );
+            assert_eq!(
+                result.cost_usd,
+                get(expected, "cost_usd").as_float(),
+                "{context}: cost_usd"
+            );
+            let warnings: Vec<&str> = list(expected, "warnings")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert_eq!(result.warnings, warnings, "{context}: warnings");
+        }
+        assert_matches_expected(actual, &expected_from_result(expected), &context);
     }
 }
 

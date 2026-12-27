@@ -18,6 +18,8 @@ export type Command = {
   menu?: MenuPlace;
   /** Whether it's in the key line: on every screen, or only on those with a tab. */
   keyLine?: "always" | "tabs" | "end";
+  /** It leaves the key line to the screen's own commands while a file is open there. */
+  givesWay?: true;
   /** It runs, stops or deletes something, or can't be undone: the mouse acts when its button comes up. */
   waitsForRelease?: true;
   /** Whether it can be done now. Without it, always. */
@@ -35,7 +37,73 @@ export const COMMANDS: Command[] = [
     keys: "mod+o",
     menu: "file",
     keyLine: "tabs",
-    run: (studio) => void studio.openFolder(),
+    givesWay: true,
+    run: (studio) => studio.openFolder(),
+  },
+  {
+    id: "file.new",
+    name: "New Document…",
+    keys: "mod+n",
+    menu: "file",
+    when: (studio) => studio.folder() !== null,
+    run: (studio) => {
+      studio.show("write");
+      studio.setNewDocumentOpen(true);
+    },
+  },
+  {
+    id: "file.save",
+    name: "Save",
+    keys: "mod+s",
+    screen: "write",
+    menu: "file",
+    keyLine: "always",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => void studio.writing.saveShown(),
+  },
+  {
+    id: "file.close",
+    name: "Close the File",
+    screen: "write",
+    menu: "file",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => studio.closeFile(studio.writing.active()!),
+  },
+  {
+    id: "text.find",
+    name: "Find and Replace",
+    keys: "mod+f",
+    screen: "write",
+    keyLine: "always",
+    menu: "view",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => studio.writing.find(),
+  },
+  {
+    id: "text.problem",
+    name: "Next Problem",
+    keys: "f8",
+    screen: "write",
+    keyLine: "always",
+    when: ({ writing }) => writing.counts().errors + writing.counts().warnings > 0,
+    run: (studio) => studio.writing.nextProblem(),
+  },
+  {
+    id: "text.fix",
+    name: "Fix the Problem",
+    keys: "mod+.",
+    screen: "write",
+    keyLine: "always",
+    when: (studio) => studio.writing.canFix(),
+    run: (studio) => studio.writing.fix(),
+  },
+  {
+    id: "text.goto",
+    name: "Go to the Step That Is Read",
+    keys: "f12",
+    screen: "write",
+    when: (studio) => studio.writing.canGoTo(),
+    run: (studio) => studio.writing.goToRead(),
   },
   ...TABS.map((tab, index): Command => ({
     id: `screen.${tab}`,
@@ -50,6 +118,7 @@ export const COMMANDS: Command[] = [
     keys: "shift+t",
     menu: "view",
     keyLine: "always",
+    givesWay: true,
     run: (studio) => studio.nextTheme(),
   },
   {
@@ -65,9 +134,8 @@ export const COMMANDS: Command[] = [
     id: "drawer.toggle",
     name: "Left Pane",
     keys: "mod+b",
-    screen: "settings",
     keyLine: "always",
-    when: (studio) => studio.narrow(),
+    when: (studio) => studio.drawerTitle() !== null,
     run: (studio) => studio.setDrawerOpen(!studio.drawerOpen()),
   },
   {
@@ -76,6 +144,7 @@ export const COMMANDS: Command[] = [
     keys: "mod+,",
     menu: "app",
     keyLine: "tabs",
+    givesWay: true,
     when: (studio) => studio.screen() !== "settings",
     run: (studio) => studio.openSettings(),
   },
@@ -112,7 +181,15 @@ export function isAvailable(command: Command, studio: Studio): boolean {
 
 /** Whether the command can be started now. While a dialog is open, only the command that opened it can. */
 export function canRun(command: Command, studio: Studio): boolean {
-  const opener = studio.paletteOpen() ? "palette.open" : studio.helpOpen() ? "help.open" : null;
+  const opener = studio.paletteOpen()
+    ? "palette.open"
+    : studio.helpOpen()
+      ? "help.open"
+      : studio.newDocumentOpen()
+        ? "file.new"
+        : studio.leaving() || studio.differenceOpen()
+          ? "none"
+          : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);
 }
 
@@ -124,9 +201,13 @@ export function runCommand(id: string, studio: Studio) {
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
+  const [isSettings, isWriting] = [studio.screen() === "settings", studio.screen() === "write" && studio.writing.active()];
   return COMMANDS.filter(
     (command) =>
-      command.keyLine && isAvailable(command, studio) && !(command.keyLine === "tabs" && studio.screen() === "settings"),
+      command.keyLine &&
+      isAvailable(command, studio) &&
+      !(command.keyLine === "tabs" && isSettings) &&
+      !(command.givesWay && isWriting),
   );
 }
 

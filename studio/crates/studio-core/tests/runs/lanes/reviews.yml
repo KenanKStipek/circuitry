@@ -1,0 +1,30 @@
+# Ten lanes beside each other.
+name: Ten reviews
+adapter: scripted
+model: scripted-model
+effects:
+  - type: loop
+    name: reviews
+    flow: tree
+    max_concurrency: 4
+    each: {in: input.files, as: file}
+    label: "{{file}}"
+    body:
+      - type: tool
+        name: read
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+      - type: prompt
+        name: review
+        template: "Review {{file}}."
+  - type: dynamic
+    name: summary
+    flow: tree
+    effects:
+      - {type: prompt, name: strong, template: "What is good?"}
+      - {type: prompt, name: weak, template: "What is missing?"}
+interface:
+  inputs:
+    files:
+      type: array
+      default: [app.py, cli.py, config.py, errors.py, files.py, format.py, model.py, parse.py, state.py, words.py]

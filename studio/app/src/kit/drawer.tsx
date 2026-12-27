@@ -8,6 +8,10 @@ export type DrawerProps = {
   onClose: () => void;
   /** Its title, which names it for screen readers. */
   title: JSX.Element;
+  /** What has the focus once it's closed, if not what had it before. */
+  focusAfter?: () => HTMLElement | null;
+  /** Adds to the sheet's own classes. */
+  class?: string;
   children?: JSX.Element;
 };
 
@@ -19,7 +23,7 @@ export function Drawer(props: DrawerProps) {
   return (
     <Root open={props.open} onOpenChange={(open) => !open && props.onClose()} side="start">
       <DrawerBackdrop class="kit-backdrop" />
-      <DrawerContent class="kit-drawer">
+      <DrawerContent class={props.class ? `kit-drawer ${props.class}` : "kit-drawer"} finalFocus={props.focusAfter ?? "trigger"}>
         <DrawerTitle class="sr-only">{props.title}</DrawerTitle>
         {props.children}
       </DrawerContent>

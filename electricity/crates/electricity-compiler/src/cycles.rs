@@ -25,7 +25,8 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
-use crate::library_sources::Registry;
+use crate::finding::Code;
+use crate::library_sources::{Registry, wrong_source};
 use crate::prompt_files::document_path;
 use crate::use_children::{collect_use_refs, follow_use, load_child, start};
 use electricity_value::Value;
@@ -113,7 +114,7 @@ pub fn detect_cycles(
     };
     let (folder, came_in) = start(entry_path, came_in, runtime);
     let mut search = Search {
-        registry: Registry::from_runtime(runtime).map_err(CompileError)?,
+        registry: Registry::from_runtime(runtime).map_err(wrong_source)?,
         runtime,
         color: HashMap::new(),
         parent_chain: Vec::new(),
@@ -125,7 +126,11 @@ pub fn detect_cycles(
         folder.as_deref(),
         came_in.as_deref(),
     ) {
-        return Err(CompileError(format!("Cycle: {}", cycle.join(" → "))));
+        return Err(CompileError::new(
+            Code::UseCycle,
+            "",
+            format!("Cycle: {}", cycle.join(" → ")),
+        ));
     }
     Ok(())
 }

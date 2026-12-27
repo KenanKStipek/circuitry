@@ -16,7 +16,7 @@ use crate::render::{Row, RowKind};
 use crate::sightings::{Said, SaidAt, Sighting};
 use crate::track::{TrackCtx, name_with_pass_label};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// When something was seen; `None` when neither the state nor an event
 /// says.
@@ -176,7 +176,7 @@ pub(crate) struct KeptHangers {
     plan_paths: usize,
     host: String,
     phases: Vec<String>,
-    each: Vec<Rc<[Hanger]>>,
+    each: Vec<Arc<[Hanger]>>,
 }
 
 impl KeptHangers {
@@ -198,7 +198,7 @@ pub(crate) fn phase_hangers(
     steps: &[&Row],
     phases: &[&Row],
     ctx: &TrackCtx<'_>,
-) -> Vec<Rc<[Hanger]>> {
+) -> Vec<Arc<[Hanger]>> {
     if phases.is_empty() {
         return Vec::new();
     }
@@ -207,9 +207,9 @@ pub(crate) fn phase_hangers(
             return kept.each.clone();
         }
     }
-    let each: Vec<Rc<[Hanger]>> = find_hangers(host, steps, phases, ctx)
+    let each: Vec<Arc<[Hanger]>> = find_hangers(host, steps, phases, ctx)
         .into_iter()
-        .map(Rc::from)
+        .map(Arc::from)
         .collect();
     *ctx.model.hangers.borrow_mut() = Some(KeptHangers {
         changes: ctx.model.changes(),
@@ -1022,12 +1022,12 @@ mod tests {
             track.phases[0].hangers.clone()
         };
         let first = hangers(&gate("else"), None);
-        assert!(Rc::ptr_eq(&first, &hangers(&gate("else"), None)));
+        assert!(Arc::ptr_eq(&first, &hangers(&gate("else"), None)));
         let new_state = hangers(&gate("then"), None);
         assert_eq!(new_state[0].words(), "+1 routine");
         let new_event = hangers(&gate("then"), Some(report("prime.work", "warning", "slow")));
         assert_eq!(new_event.len(), 2);
-        assert!(Rc::ptr_eq(&new_event, &hangers(&gate("then"), None)));
+        assert!(Arc::ptr_eq(&new_event, &hangers(&gate("then"), None)));
     }
 
     /// Both engines' runs of the same document, from their events and

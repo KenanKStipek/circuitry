@@ -1,19 +1,53 @@
 # Glossary
 
+**Adapter.** The part of Circuitry that talks to one source of models, such as `ollama` or `openai`.
+
+**Attempt.** One try at a step. With `retries` or `provider_fallbacks` a step can have several.
+
+**CEL.** The language of conditions in a document, such as `state.prime.facts.value.kind == 'bug'`. It reads the state, and answers yes or no, or computes a value.
+
+**Chain.** A group whose steps run one after the other. Each can read what the ones before it left.
+
 **Document.** A YAML file that says what a run does: a list of steps, and the limits they work in. The reference also calls it an *orchestration*.
 
 **Effect.** What the reference and the program's messages call a step.
 
+**Exit code.** The number with which a program ends. 0 means that all went well.
+
+**Fallback.** Another model or provider that is asked when the first one fails, or answers in the wrong form.
+
+**Group.** A `dynamic`: a step that holds other steps, and says how they run.
+
 **Input.** A value that the run gets from outside, for instance with `-e name=World`. A document reads it as `{{input.name}}`.
+
+**MCP.** The Model Context Protocol, a common way for services to offer tools to programs that work with models.
 
 **Model.** What answers a prompt: a language model on your computer or at a provider.
 
+**Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
+
 **Prompt.** A step that sends text to a model and keeps the answer.
 
+**Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
+
 **Run.** One execution of a document, from the first step to the last.
+
+**Runtime plugin.** An addition to Circuitry that is switched on in the configuration, and notes or sends on what every run does. A document doesn't call it.
+
+**Schema.** A description of the form that a value must have, in the language JSON Schema.
+
+**Section.** A piece of a template between `{{#path}}` and `{{/path}}`. It repeats for each entry of a list, and is left out if there is nothing at the path.
 
 **State.** The record of a run, and the place where its steps find each other's results: a tree with one entry for each step, under the step's name. The reference calls it the *shadow state*.
 
 **Step.** One entry in a document's list of `effects`, with a type and a name.
 
+**Template.** Text with places in double braces, which are filled in from the state when the step runs.
+
 **Token.** The unit that models read, write and charge for, a little less than a word.
+
+**Tool.** What a `tool` step uses to do something that a model can't: read a file, run a program, send a request.
+
+**Tree.** A group whose steps all start together. None can read what another one leaves.
+
+**Worktree.** A second copy of a Git repository's files, made by Git beside the first.

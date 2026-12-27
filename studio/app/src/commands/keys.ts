@@ -25,7 +25,7 @@ export function matchesKeys(event: KeyboardEvent, keys: string, platform: Platfo
 /** The keys as they are shown: `⌘K`, `Ctrl+K`, `T`, `esc`. */
 export function showKeys(keys: string, platform: Platform): string {
   const { mod, shift, key } = parts(keys);
-  const name = NAMES[key] ?? (mod || shift ? key.toUpperCase() : key);
+  const name = NAMES[key] ?? (mod || shift || isFunctionKey(key) ? key.toUpperCase() : key);
   if (!mod) return name;
   return platform === "macos" ? `⌘${name}` : `Ctrl+${name}`;
 }
@@ -34,6 +34,9 @@ export function showKeys(keys: string, platform: Platform): string {
 export function accelerator(keys: string | undefined): string | null {
   return keys?.startsWith("mod+") ? `CmdOrCtrl+${keys.slice(4).toUpperCase()}` : null;
 }
+
+/** `f8`: no text field has a use for it. */
+export const isFunctionKey = (keys: string) => /^f\d+$/.test(keys);
 
 /** Whether a plain key pressed here is typing. */
 export function isTyping(target: EventTarget | null): boolean {

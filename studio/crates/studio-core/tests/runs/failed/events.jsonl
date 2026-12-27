@@ -1,0 +1,15 @@
+{"v": 1, "seq": 0, "ts": "2026-12-27T01:21:24.285Z", "ev": "run_start", "run_id": "c03253e1-337d-49e1-81d8-d58e8377b562", "orchestration": "checks.yml", "config": "config.json", "engine": "electricity 0.2.2", "pid": 2000000000}
+{"v": 1, "seq": 1, "ts": "2026-12-27T01:21:24.288Z", "ev": "start", "id": 0, "path": "prime"}
+{"v": 1, "seq": 2, "ts": "2026-12-27T01:21:24.289Z", "ev": "start", "id": 1, "path": "prime.intake"}
+{"v": 1, "seq": 3, "ts": "2026-12-27T01:21:24.290Z", "ev": "end", "id": 1, "path": "prime.intake", "ok": true, "ms": 0, "tokens_sent": 58, "tokens_received": 5}
+{"v": 1, "seq": 4, "ts": "2026-12-27T01:21:24.290Z", "ev": "start", "id": 2, "path": "prime.check"}
+{"v": 1, "seq": 5, "ts": "2026-12-27T01:21:24.290Z", "ev": "dispatch", "path": "prime.check", "branches": 2, "concurrency": 2}
+{"v": 1, "seq": 6, "ts": "2026-12-27T01:21:24.290Z", "ev": "start", "id": 3, "path": "prime.check.format"}
+{"v": 1, "seq": 7, "ts": "2026-12-27T01:21:24.299Z", "ev": "start", "id": 4, "path": "prime.check.coverage"}
+{"v": 1, "seq": 8, "ts": "2026-12-27T01:21:24.312Z", "ev": "end", "id": 4, "path": "prime.check.coverage", "ok": false, "ms": 13, "error": "/bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory"}
+{"v": 1, "seq": 9, "ts": "2026-12-27T01:21:24.412Z", "ev": "end", "id": 3, "path": "prime.check.format", "ok": true, "ms": 122}
+{"v": 1, "seq": 10, "ts": "2026-12-27T01:21:24.412Z", "ev": "end", "id": 2, "path": "prime.check", "ok": false, "ms": 122, "error": "check.coverage: /bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory"}
+{"v": 1, "seq": 11, "ts": "2026-12-27T01:21:24.412Z", "ev": "start", "id": 5, "path": "prime.cleaned_up"}
+{"v": 1, "seq": 12, "ts": "2026-12-27T01:21:24.412Z", "ev": "end", "id": 5, "path": "prime.cleaned_up", "ok": true, "ms": 0}
+{"v": 1, "seq": 13, "ts": "2026-12-27T01:21:24.413Z", "ev": "end", "id": 0, "path": "prime", "ok": false, "ms": 124, "error": "prime.check: check.coverage: /bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory"}
+{"v": 1, "seq": 14, "ts": "2026-12-27T01:21:24.415Z", "ev": "run_end", "ok": false, "error": "prime.check: check.coverage: /bin/ls failed (exit 1): ls: there-is-no-report: No such file or directory"}

@@ -3161,6 +3161,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
                 finish_reason: None,
                 warnings: Vec::new(),
                 cost_usd: None,
+                citations: None,
             })
         }
 

@@ -4,7 +4,9 @@
 //! what `cof library refresh` has fetched of a repository. electricity fetches
 //! nothing itself.
 
+use crate::CompileError;
 use crate::bundled;
+use crate::finding::Code;
 use crate::library;
 use crate::prompt_files::{document_path, in_its_folder, leads_into, path_is_inside, real_path_in};
 use electricity_config::FetchedTree;
@@ -255,6 +257,12 @@ fn not_a_repo(at: &str, repo: &str) -> String {
         "{at} (github) 'repo' must be 'owner/name'; got {}.",
         Value::from(repo).py_repr()
     )
+}
+
+/// `cli/library_sources.py::LibrarySourceError`: what [`Registry::from_runtime`]
+/// says is wrong, as a problem of a check.
+pub(crate) fn wrong_source(message: String) -> CompileError {
+    CompileError::new(Code::InvalidConfig, "", message)
 }
 
 /// `core/library_ref.py::ResolvedRef`: what a name in the library leads to,

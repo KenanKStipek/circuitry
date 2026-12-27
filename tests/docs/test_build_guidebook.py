@@ -125,6 +125,14 @@ def test_every_link_inside_the_book_has_its_heading(script: ModuleType) -> None:
     assert links and links <= pinned | titles
 
 
+def test_a_chapter_s_picture_is_in_the_book_itself(script: ModuleType) -> None:
+    chapter = (script.GUIDEBOOK / "03-dynamic.md").read_text(encoding="utf-8")
+    [(caption, target)] = re.findall(r"!\[([^\]]+)\]\(([^)]+)\)", chapter)
+    picture = (script.GUIDEBOOK / target).resolve()
+    assert picture.is_file()
+    assert f"![{caption}]({picture})" in script.assemble(None)
+
+
 def test_the_appendices_from_the_code_are_up_to_date() -> None:
     run = subprocess.run(
         [sys.executable, "scripts/generate-guidebook-appendices.py", "--check"],

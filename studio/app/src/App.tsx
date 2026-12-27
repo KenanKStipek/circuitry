@@ -3,7 +3,7 @@ import { createEffect, For, onSettled, Show } from "solid-js";
 import { canRun, COMMANDS, isAvailable, menuCommands, runCommand } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
-import { isTyping, matchesKeys } from "./commands/keys";
+import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
 import type { Core } from "./core/core";
 import { KeyLine } from "./frame/KeyLine";
 import { TopBar } from "./frame/TopBar";
@@ -14,6 +14,11 @@ import { EmptyScreen } from "./screens/EmptyScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { TABS, useStudio, type Tab } from "./studio";
 import { applyTheme } from "./themes/theme-vars";
+import { Difference } from "./write/Difference";
+import { LeaveDialog } from "./write/LeaveDialog";
+import { NewDocument } from "./write/NewDocument";
+import { WriteScreen } from "./write/WriteScreen";
+import { LOOK_EVERY_MS } from "./write/writing";
 
 /** Below this width the left pane is a drawer. */
 const NARROW = "(width < 1280px)";
@@ -46,7 +51,7 @@ export function App(props: AppProps) {
     if (!command.keys.startsWith("mod+")) {
       // A dialog, a drawer and a text field have plain keys of their own.
       const theirs = !canRun(command, studio) || (studio.drawerOpen() && command.keys === "escape");
-      if (event.defaultPrevented || theirs || isTyping(event.target)) return;
+      if (event.defaultPrevented || theirs || (isTyping(event.target) && !isFunctionKey(command.keys))) return;
     }
     // The native menu can have the same shortcut, so one that is ignored here is still counted.
     const ignored = event.defaultPrevented || event.repeat;
@@ -66,9 +71,17 @@ export function App(props: AppProps) {
     width.addEventListener("change", onWidth);
     props.core
       .setMenu(menuCommands(), (id) => run(id, "menu"))
+      .then(() => props.core.onLeave(() => studio.leaveWindow()))
+      .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
       .catch((error: unknown) => toast.error(String(error)));
+    // Another program can change a file while this window has the focus, but mostly it did before.
+    const look = () => void (document.hasFocus() && studio.writing.look());
+    const looking = setInterval(look, LOOK_EVERY_MS);
+    window.addEventListener("focus", look);
     return () => {
+      clearInterval(looking);
+      window.removeEventListener("focus", look);
       press.set(false);
       document.removeEventListener("keydown", onKeyDown);
       width.removeEventListener("change", onWidth);
@@ -78,6 +91,11 @@ export function App(props: AppProps) {
   createEffect(
     () => studio.shownTheme(),
     (theme) => applyTheme(theme),
+  );
+
+  createEffect(
+    () => studio.writing.unsaved().length > 0,
+    (unsaved) => void props.core.setUnsaved(unsaved),
   );
 
   createEffect(
@@ -96,7 +114,10 @@ export function App(props: AppProps) {
         <For each={TABS}>
           {(tab) => (
             <TabsPanel class="tab-panel" value={tab}>
-              <Show when={tab === "write" && props.write} fallback={<EmptyScreen tab={tab} />}>
+              <Show
+                when={tab === "write" && (props.write ?? (studio.folder() && WriteScreen))}
+                fallback={<EmptyScreen tab={tab} />}
+              >
                 {(write) => write()()}
               </Show>
             </TabsPanel>
@@ -110,9 +131,20 @@ export function App(props: AppProps) {
         <Show
           when={studio.screen() === "settings"}
           fallback={
-            <>
-              <b>Totals</b> <span class="muted">no run yet</span>
-            </>
+            <Show
+              when={studio.screen() === "write" && studio.writing.active()}
+              fallback={
+                <>
+                  <b>Totals</b> <span class="muted">no run yet</span>
+                </>
+              }
+            >
+              {(path) => (
+                <span class="muted">
+                  {studio.folder()?.path}/{path()}
+                </span>
+              )}
+            </Show>
           }
         >
           <Show when={studio.settings().follow_system} fallback={<span class="muted">osi has the same themes.</span>}>
@@ -124,6 +156,9 @@ export function App(props: AppProps) {
       <KeyLine />
       <CommandPalette />
       <HelpSheet />
+      <NewDocument />
+      <Difference />
+      <LeaveDialog />
       <Toasts />
     </Tabs>
   );

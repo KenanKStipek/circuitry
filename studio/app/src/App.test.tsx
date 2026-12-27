@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { EditorView } from "@codemirror/view";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +29,7 @@ async function open({ settings = firstSettings, core = {} }: { settings?: Settin
     core: all,
     themes: recordedThemes as Theme[],
     settings,
-    info: { version: "1.2.3", platform: "linux", folder: null },
+    info: { version: "1.2.3", platform: "linux" },
     systemDark,
   });
   render(() => (
@@ -67,15 +68,40 @@ describe("the screens", () => {
   });
 
   it("show the folder once one is open, and keep the old one when the person changes their mind", async () => {
-    const chooseFolder = vi.fn(async () => "~/code/parse-duration" as string | null);
+    const chooseFolder = vi.fn(() => standInCore(new URLSearchParams()).chooseFolder());
     const { press } = await open({ core: { chooseFolder } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
     await settle();
-    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+    expect(heading()).toBe("issue.yml");
+    expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
     chooseFolder.mockResolvedValue(null);
     await press("o", { ctrlKey: true });
     expect(chooseFolder).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+    expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
+  });
+
+  it("open the folder of the last time at the start", async () => {
+    const openLastFolder = () => standInCore(new URLSearchParams()).chooseFolder();
+    const { studio } = await open({ core: { openLastFolder } });
+    expect(studio.folder()?.folder.files.map(({ path }) => path)).toContain("issue.yml");
+  });
+
+  it("offer the other folders that were opened lately, there and in the palette", async () => {
+    const opened = await standInCore(new URLSearchParams()).chooseFolder();
+    const openRecentFolder = vi.fn(async (path: string) => ({ ...opened!, path }));
+    const recentFolders = async () => ["~/one", "~/two"];
+    const { press } = await open({ core: { openRecentFolder, recentFolders } });
+    fireEvent.click(within(screen.getByRole("region", { name: "Opened Lately" })).getByText("~/one"));
+    await settle();
+    expect(openRecentFolder).toHaveBeenCalledWith("~/one");
+    expect(heading()).toBe("issue.yml");
+    await press("0");
+    expect(within(screen.getByRole("region", { name: "Opened Lately" })).queryByText("~/one")).toBeNull();
+    await press("k", { ctrlKey: true });
+    fireEvent.input(screen.getByRole("combobox"), { target: { value: "two" } });
+    await settle();
+    await press("Enter");
+    expect(openRecentFolder).toHaveBeenLastCalledWith("~/two");
   });
 
   it("tell the person when something fails", async () => {
@@ -83,6 +109,64 @@ describe("the screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
     await settle();
     expect(screen.getByText("Can't save studio.json")).toBeTruthy();
+  });
+});
+
+describe("leaving the window", () => {
+  /** The stand-in's folder with a change that isn't saved, on another screen, and the window asked to close. */
+  async function leaveUnsaved() {
+    let ask = () => {};
+    const leave = vi.fn(async () => {});
+    const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = asked);
+    const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
+    await press("o", { ctrlKey: true });
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, insert: "# mine\n" } });
+    await settle();
+    expect(setUnsaved).toHaveBeenLastCalledWith(true);
+    studio.show("runs");
+    await settle();
+    ask();
+    await settle();
+    const answer = async (name: string) => {
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name }));
+      await settle();
+    };
+    const disk = (window as unknown as { studioDisk: Map<string, string> }).studioDisk;
+    expect(leave).not.toHaveBeenCalled();
+    return { answer, disk, leave, setUnsaved };
+  }
+
+  it("saves the changes first, if one wants that", async () => {
+    const { answer, disk, leave, setUnsaved } = await leaveUnsaved();
+    await answer("Save");
+    expect(disk.get("issue.yml")).toMatch(/^# mine\n/);
+    expect(setUnsaved).toHaveBeenLastCalledWith(false);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves without them, or stays", async () => {
+    const { answer, disk, leave } = await leaveUnsaved();
+    await answer("Cancel");
+    expect(leave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    const again = await leaveUnsaved();
+    await again.answer("Don’t Save");
+    expect(again.leave).toHaveBeenCalledTimes(1);
+    expect(disk.get("issue.yml")).not.toMatch(/^# mine/);
+    expect(again.disk.get("issue.yml")).not.toMatch(/^# mine/);
+  });
+
+  it("shows the file that another program changed, and stays", async () => {
+    const { answer, disk, leave } = await leaveUnsaved();
+    disk.set("issue.yml", "theirs");
+    await answer("Save");
+    expect(leave).not.toHaveBeenCalled();
+    expect(disk.get("issue.yml")).toBe("theirs");
+    expect(heading()).toBe("issue.yml");
+    expect(screen.getByRole("button", { name: /Keep Mine/ })).toBeTruthy();
   });
 });
 
@@ -230,17 +314,18 @@ describe("the commands", () => {
     const { press } = await open();
     await press("?", { shiftKey: true });
     const help = within(screen.getByRole("dialog", { name: "Help" }));
-    for (const { name } of COMMANDS) expect(help.getAllByText(name).length, name).toBeGreaterThan(0);
+    for (const { name } of COMMANDS.filter(({ keys }) => keys)) expect(help.getAllByText(name).length, name).toBeGreaterThan(0);
     expect(help.getByText("Circuitry Studio 1.2.3")).toBeTruthy();
   });
 
   it("have a name in Title Case, an id and keys of their own", () => {
-    const small = /^(a|the|to|of|and|from|here|in)$/;
+    const small = /^(a|the|to|of|and|from|here|in|is)$/;
     for (const { name } of COMMANDS)
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    expect(new Set(COMMANDS.map(({ keys }) => keys)).size).toBe(COMMANDS.length);
+    const keys = COMMANDS.flatMap(({ keys }) => keys ?? []);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("wait for the release of the mouse button when they are marked so", () => {

@@ -8,7 +8,7 @@
 //! word.
 
 use crate::compose::partial_references;
-use crate::finding::{Finding, messages};
+use crate::finding::{Code, Correction, Finding, messages};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use regex::Regex;
@@ -85,9 +85,7 @@ pub(crate) fn lint_findings(document: &Value) -> Vec<Finding> {
         return found;
     };
 
-    let mut own = Vec::new();
-    check_flow(dict_get(dict, "flow"), "top level", &mut own);
-    found.extend(own.into_iter().map(|text| Finding::at("", text)));
+    check_flow(dict_get(dict, "flow"), "top level", &mut found);
 
     let effects = lint_effects_or_steps(dict);
     walk(effects, "effects", &mut found, &[]);
@@ -156,9 +154,7 @@ fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, loops: &[
             loops
         };
 
-        let mut own = Vec::new();
-        check_effect(effect_dict, &here, &mut own, inner);
-        found.extend(own.into_iter().map(|text| Finding::at(&here, text)));
+        check_effect(effect_dict, &here, found, inner);
         for key in CHILD_KEYS {
             walk(
                 dict_get(effect_dict, key),
@@ -318,7 +314,7 @@ fn loop_reference_warning(
 fn check_loop_references(
     effect: &Dict,
     where_: &str,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Finding>,
     loops: &[LoopScope],
 ) {
     let named: Vec<&LoopScope> = loops.iter().filter(|scope| scope.name.is_some()).collect();
@@ -341,7 +337,7 @@ fn check_loop_references(
                     loop_reference_warning(where_, name, body_names, segment, &tag, false)
                 {
                     seen.insert(key);
-                    warnings.push(warning);
+                    warnings.push(Finding::at(where_, Code::LoopReference, warning));
                 }
             }
         }
@@ -366,7 +362,7 @@ fn check_loop_references(
                     loop_reference_warning(where_, name, body_names, segment, &tag, true)
                 {
                     seen.insert(key);
-                    warnings.push(warning);
+                    warnings.push(Finding::at(where_, Code::LoopReference, warning));
                 }
             }
         }
@@ -374,7 +370,7 @@ fn check_loop_references(
 }
 
 /// `core/lint.py::_check_tool_args`.
-fn check_tool_args(params: Option<&Value>, where_: &str, warnings: &mut Vec<String>) {
+fn check_tool_args(params: Option<&Value>, where_: &str, warnings: &mut Vec<Finding>) {
     let Some(params_dict) = params.and_then(Value::as_dict) else {
         return;
     };
@@ -393,18 +389,22 @@ fn check_tool_args(params: Option<&Value>, where_: &str, warnings: &mut Vec<Stri
         } else {
             arg.type_name()
         };
-        warnings.push(format!(
-            "{where_}: params.args[{index}] is not a string — YAML read it as the {kind} \
+        warnings.push(Finding::at(
+            format!("{where_}.params.args[{index}]"),
+            Code::NotAString,
+            format!(
+                "{where_}: params.args[{index}] is not a string — YAML read it as the {kind} \
              {}, so the tool receives the text '{}'. Quote it to pass exactly what you \
              wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
-            arg.py_repr(),
-            arg.py_str()
+                arg.py_repr(),
+                arg.py_str()
+            ),
         ));
     }
 }
 
 /// `core/lint.py::_check_flow`.
-fn check_flow(flow: Option<&Value>, where_: &str, warnings: &mut Vec<String>) {
+fn check_flow(flow: Option<&Value>, where_: &str, warnings: &mut Vec<Finding>) {
     let Some(Value::Str(flow)) = flow else {
         return;
     };
@@ -413,15 +413,23 @@ fn check_flow(flow: Option<&Value>, where_: &str, warnings: &mut Vec<String>) {
         .iter()
         .find(|(alias, _)| *alias == normalized)
     {
-        warnings.push(format!(
-            "{where_}: flow '{flow}' is a deprecated alias — write 'flow: {canonical}'. \
+        warnings.push(
+            Finding::at(
+                if where_ == "top level" { "" } else { where_ },
+                Code::Deprecated,
+                format!(
+                    "{where_}: flow '{flow}' is a deprecated alias — write 'flow: {canonical}'. \
              Both parse; only '{canonical}' is documented."
-        ));
+                ),
+            )
+            .with_key("flow")
+            .with_fix(Correction::Replace(canonical.to_string())),
+        );
     }
 }
 
 /// `core/lint.py::_check_effect`.
-fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<String>, loops: &[LoopScope]) {
+fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>, loops: &[LoopScope]) {
     let effect_type = match dict_get(effect, "type") {
         Some(Value::Str(s)) => py_strip(s).to_lowercase(),
         _ => String::new(),
@@ -431,22 +439,37 @@ fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<String>, loops: 
         .iter()
         .find(|(alias, _)| *alias == effect_type)
     {
-        warnings.push(format!(
-            "{where_}: type '{effect_type}' is a deprecated alias — write 'type: \
+        warnings.push(
+            Finding::at(
+                where_,
+                Code::Deprecated,
+                format!(
+                    "{where_}: type '{effect_type}' is a deprecated alias — write 'type: \
              {canonical}'. Both parse; only '{canonical}' is documented."
-        ));
+                ),
+            )
+            .with_key("type")
+            .with_fix(Correction::Replace(canonical.to_string())),
+        );
     }
 
     check_flow(dict_get(effect, "flow"), where_, warnings);
 
     if let Some(Value::Str(name)) = dict_get(effect, "name") {
         if is_type_keyword(&py_strip(name).to_lowercase()) {
-            warnings.push(format!(
-                "{where_}: effect is named '{name}', which is an effect-type keyword. \
+            warnings.push(
+                Finding::at(
+                    where_,
+                    Code::GenericName,
+                    format!(
+                        "{where_}: effect is named '{name}', which is an effect-type keyword. \
                  Name effects after the job they do (e.g. 'summarize_article'), not \
                  after their type — generic names collide when two of them end up \
                  siblings in the same scope."
-            ));
+                    ),
+                )
+                .with_key("name"),
+            );
         }
     }
 
@@ -460,24 +483,38 @@ fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<String>, loops: 
         && effect.contains_key(&Value::Str("min_iterations".to_string()))
         && matches!(dict_get(effect, "each"), Some(Value::Dict(_)))
     {
-        warnings.push(format!(
-            "{where_}: 'min_iterations' has no effect on an 'each' loop; it only \
+        warnings.push(
+            Finding::at(
+                where_,
+                Code::NoEffect,
+                format!(
+                    "{where_}: 'min_iterations' has no effect on an 'each' loop; it only \
              forces extra passes before a 'while' loop's condition is checked. An \
              'each' loop always runs once per collection element."
-        ));
+                ),
+            )
+            .with_key("min_iterations"),
+        );
     }
 
     if (effect_type == "if" || effect_type == "conditional")
         && effect.contains_key(&Value::Str("threshold".to_string()))
     {
-        warnings.push(format!(
-            "{where_}: 'threshold' has no effect — the built-in evaluator reads a \
+        warnings.push(
+            Finding::at(
+                where_,
+                Code::NoEffect,
+                format!(
+                    "{where_}: 'threshold' has no effect — the built-in evaluator reads a \
              categorical yes/no with no calibrated confidence to cut, so it is \
              recorded on meta.threshold and never consulted. Deprecated: kept \
              schema-valid only so existing documents that set it keep passing; new \
              documents should not set it. A decision model's answer can be cut: \
              'mode: decision' takes a 'threshold' inside the condition."
-        ));
+                ),
+            )
+            .with_key("threshold"),
+        );
     }
 }
 

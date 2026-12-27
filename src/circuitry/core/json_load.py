@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .finding import Finding
+
 __all__ = ["DuplicateKeyError", "load_json"]
 
 
@@ -44,8 +46,13 @@ def _materialize(node: Any, path: str) -> Any:
         for key, value in node.pairs:
             if key in result:
                 raise DuplicateKeyError(
-                    f"duplicate key {key!r} in {location}; "
-                    "JSON would silently keep only the last one"
+                    Finding(
+                        f"duplicate key {key!r} in {location}; "
+                        "JSON would silently keep only the last one",
+                        "duplicate-key",
+                        path,
+                        key=key,
+                    )
                 )
             result[key] = _materialize(value, f"{path}.{key}" if path else key)
         return result

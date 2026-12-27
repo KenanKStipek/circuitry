@@ -2,8 +2,8 @@
 resolver = "3"
 members = ["crates/studio-core", "app/src-tauri"]
 
-# As in ../electricity/Cargo.toml, whose crates check and outline documents here: a patch isn't
-# inherited through a path dependency.
+# As in ../electricity/Cargo.toml, whose crates check and outline documents here: a patch and a
+# profile belong to a workspace, and don't come along with a path dependency.
 [patch.crates-io]
 cel = { path = "../electricity/vendor/cel" }
 

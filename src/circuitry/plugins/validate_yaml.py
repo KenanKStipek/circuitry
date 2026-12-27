@@ -75,7 +75,7 @@ def _validate_document(document: str, *, run_compile: bool) -> list[str]:
     # draft this tool passes is one the runtime will load.
     errors = structural_errors(parsed)
     if errors:
-        return errors
+        return [str(error) for error in errors]
 
     if run_compile:
         # The compiler enforces what the schema cannot: duplicate sibling
