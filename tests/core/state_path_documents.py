@@ -18,6 +18,8 @@ import random
 from collections.abc import Iterator
 from typing import Any
 
+import yaml
+
 Effect = dict[str, Any]
 Path = tuple[str, ...]
 
@@ -329,6 +331,18 @@ def document(seed: int) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         "interface": {"inputs": inputs},
         "effects": effects,
     }, writer.expected
+
+
+def in_a_child(definition: dict[str, Any]) -> dict[str, Any]:
+    """*definition* as the ``inline:`` child of a document around it."""
+    inputs = definition["interface"]["inputs"]
+    use = {
+        "type": "use",
+        "name": "child",
+        "inline": yaml.safe_dump(definition, sort_keys=False),
+        "inputs": {name: {"from": f"input.{name}"} for name in inputs},
+    }
+    return {**definition, "name": f"{definition['name']}-child", "effects": [use]}
 
 
 def readers(prime: Any) -> dict[str, Any]:

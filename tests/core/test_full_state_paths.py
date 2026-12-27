@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 import yaml
-from state_path_documents import ITEMS, document, readers
+from state_path_documents import ITEMS, document, in_a_child, readers
 
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
@@ -147,13 +147,32 @@ def test_the_name_in_the_loop_means_the_step_in_the_loop() -> None:
     assert one_pass["g"]["b"]["value"] == one_pass["c"]["value"] == "inside"
 
 
+def _assert_readers_got(prime: Any, expected: dict[str, dict[str, Any]]) -> None:
+    got = readers(prime)
+    for name, wanted in expected.items():
+        value = json.loads(got[name]) if "json" in wanted else got[name]
+        assert value == next(iter(wanted.values())), name
+
+
 @pytest.mark.parametrize("seed", range(100))
 def test_every_reader_of_a_random_document_gets_what_the_writer_wrote(seed: int) -> None:
     definition, expected = document(seed)
     store = Store(copy.deepcopy(ITEMS))
     compiled = compile_orchestration(orch=definition)
     DynamicRuntime(compiled, adapter=_NoAdapter(), model="m").execute(store=store)
-    got = readers(store.state["prime"])
-    for name, wanted in expected.items():
-        value = json.loads(got[name]) if "json" in wanted else got[name]
-        assert value == next(iter(wanted.values())), name
+    _assert_readers_got(store.state["prime"], expected)
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_it_reads_the_same_as_the_child_of_another_document(seed: int) -> None:
+    """Its templates are rendered twice then (#1096)."""
+    definition, expected = document(seed)
+    store = Store(copy.deepcopy(ITEMS))
+    compiled = compile_orchestration(orch=in_a_child(definition))
+    DynamicRuntime(
+        compiled,
+        adapter=_NoAdapter(),
+        model="m",
+        runtime_config={"runtime": {"state": {"record_children": True}}},
+    ).execute(store=store)
+    _assert_readers_got(store.state["prime"], expected)

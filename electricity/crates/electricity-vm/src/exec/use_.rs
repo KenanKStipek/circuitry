@@ -1417,7 +1417,10 @@ async fn attempt_once<R: ParamsCtx>(
         set_leaf(store, meta_node, "library_ref", pin.clone());
     }
 
-    if matches!(use_op.source, UseSource::Inline(_) | UseSource::InlineDocument(_)) {
+    if matches!(
+        use_op.source,
+        UseSource::Inline(_) | UseSource::InlineDocument(_)
+    ) {
         // Before the first step, not in the middle (#1096).
         let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
         if !unknown.is_empty() {
