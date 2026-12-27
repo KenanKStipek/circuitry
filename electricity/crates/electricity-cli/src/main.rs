@@ -177,8 +177,8 @@ struct RunArgs {
     /// `--label TEXT` (#752, `run` only) -- literal text, never
     /// rendered, that wins over the document's own top-level `name:`.
     label: Option<String>,
-    /// `--quiet` (issue #728, `run` only) -- accepted for parity; has
-    /// no observable effect today (USAGE's own note).
+    /// `--quiet` (issue #728) -- with `--out`, a run that succeeds prints
+    /// nothing ([`print_stdout_contract`]).
     quiet: bool,
     /// `--state <path>`/`-s` (issue #727, `run` only) -- the saved
     /// state this run resumes from (every top-level key, not just

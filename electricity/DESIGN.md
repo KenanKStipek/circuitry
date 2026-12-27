@@ -1210,17 +1210,16 @@ of them fires.
 
 **CLI output** (issue #431's "CLI output" decision, as built): when stdout is not a terminal,
 electricity's own stdout matches `cof run`'s byte for byte — success with `--out` given prints
-nothing; success without `--out` prints the final state as JSON; a run failure prints
+`{"ok": true, "error": null, "warnings": [...], "state_out": ...}` (#1113), or nothing when the
+command line has `--quiet`; success without `--out` prints the final state as JSON; a run failure prints
 `{"ok": false, "error": ..., "warnings": [...], "state_out": ...}` and nothing else, regardless of
 `--out`. A run failure's own error therefore never reaches stderr — it is already in that stdout
 payload — so stderr during a run carries two kinds of line: `Warning: ...` (from `--events`/
 `--live-state` write failures folded into `result.warnings` at the end, plus any "Applied host
 settings" notice from step 6) and `WARNING: ...` (Circuitry's own `logging` module, at its
 reference CLI's default `WARNING` level — there is no `--verbose` flag of electricity's own, and
-`run`'s own `--quiet` (issue #728) is accepted but changes nothing here either: it is parsed for
-parity with `cof run`'s own flag, not wired to anything, since this WARNING-level logging is
-already `cof run --quiet`'s own behavior — so this is always on). The latter are reached through the `log` crate, the same
-facade `electricity-cel`'s own absent-path warning already used before this (its own Cargo.toml
+`--quiet` changes nothing on stderr, as in `cof run` — so this is always on). The latter are
+reached through the `log` crate, the same facade `electricity-cel`'s own absent-path warning already used before this (its own Cargo.toml
 doc comment foretold it): `electricity-vm`'s `core/dynamic.py`/`core/conditional.py` on_error/
 `finally:` degradation warnings, `core/tool.py`'s own invalid-`runtime.tools.timeout_seconds`
 warning, `electricity-config`'s "Unknown environment" warning (config/check time, before a run even
