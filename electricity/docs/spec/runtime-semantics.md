@@ -303,7 +303,7 @@ tagging with zero runtime effect.
 Per-effect-type `meta` (confirmed field sets from live runs):
 
 - **prompt** (`core/prompt.py:453` docstring, confirmed live):
-  `adapter, model, model_reason ("explicit"|"router"|"default"), prompt_type,
+  `adapter, model, model_reason ("explicit"|"router"|"profile"|"default"), prompt_type,
   prompt_sent, prompt_sent_sha256, prompt_chars, tokens_sent, tokens_received,
   tokens_sent_total, tokens_received_total, dry_run, fallback_attempts[], fallback_recovered,
   waiting_for, retries_used?, attempts? (present exactly when retries_used is;

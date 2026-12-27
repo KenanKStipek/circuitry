@@ -28,7 +28,9 @@ use crate::prompt_files::resolve_text_or_file;
 use crate::{CompileError, DocumentOrigin};
 use electricity_value::Value;
 use indexmap::IndexMap;
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 /// A `{{> name}}` name: a declared prompt or effect name, optionally
 /// dotted (`pipeline.outline`) to reach a nested/composed effect's
@@ -53,6 +55,7 @@ fn is_plain_identifier(segment: &str) -> bool {
 /// sigil must immediately follow `{{` with no leading whitespace, and
 /// `{{{>x}}}` (a "no escape" tag, not a partial) is excluded.
 pub(crate) fn partial_references(text: &str) -> BTreeSet<String> {
+    let text: &str = &electricity_template::without_quotes(text, 'x');
     let bytes = text.as_bytes();
     let mut names = BTreeSet::new();
     let mut i = 0;
@@ -230,6 +233,35 @@ pub(crate) fn all_effect_names(document: &Value) -> BTreeSet<String> {
     names
 }
 
+/// `core/prompt_compose.py::inline_as_written` -- the document of an `inline:`
+/// text before it is rendered, as far as it is one: something stands where a
+/// value goes. Tells the names of its steps.
+pub fn inline_as_written(text: &str) -> Option<Value> {
+    // The group is there for a tag that puts in no value.
+    static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\{\{[^{}]*\}\}\}|\{\{([#^/!=]?)[^{}]*\}\}").expect("a valid pattern")
+    });
+    let text = electricity_template::without_quotes(text, 'x');
+    let without_tags = ANY_TAG.replace_all(&text, |tag: &regex::Captures<'_>| {
+        let puts_in_nothing = tag.get(1).is_some_and(|sigil| !sigil.is_empty());
+        if puts_in_nothing { "" } else { "0" }
+    });
+    electricity_yaml::load_yaml(&without_tags).ok()
+}
+
+/// The steps of the `inline:` child that *text* is, if it is one: a
+/// `{{> name}}` in it that names one is left for its own steps.
+fn names_of_child(effect: &Value, text: &str) -> BTreeSet<String> {
+    let inline = effect
+        .as_dict()
+        .and_then(|effect| effect.get(&Value::Str("inline".to_string())))
+        .and_then(Value::as_str);
+    if inline != Some(text) || partial_references(text).is_empty() {
+        return BTreeSet::new();
+    }
+    inline_as_written(text).map_or_else(BTreeSet::new, |child| all_effect_names(&child))
+}
+
 /// One node of the document's own effect tree, as
 /// [`check_prompt_composition`] builds it -- an arena entry rather than
 /// a `Value`-shaped recursive struct, so the tree can be built and
@@ -390,7 +422,7 @@ pub(crate) fn check_prompt_composition(
 /// `lint.rs`'s own flow-alias warning does, duplicated rather than shared:
 /// a 4-entry alias list is cheaper to repeat here than a dependency
 /// between the two modules for it.
-fn is_tree_flow(value: Option<&Value>) -> bool {
+pub(crate) fn is_tree_flow(value: Option<&Value>) -> bool {
     if !is_truthy(value) {
         return false;
     }
@@ -406,7 +438,7 @@ fn is_tree_flow(value: Option<&Value>) -> bool {
 /// "flow") or effect.get("strategy") or "chain")` resolves with, unlike
 /// `Option::or_else`'s missing-key-only fallback (which would miss a
 /// `flow: ""`/`flow: null` alongside a real `strategy: tree`).
-fn flow_or_strategy(effect: &Value) -> Option<&Value> {
+pub(crate) fn flow_or_strategy(effect: &Value) -> Option<&Value> {
     let flow = dict_get(effect, "flow");
     if is_truthy(flow) {
         flow
@@ -415,7 +447,11 @@ fn flow_or_strategy(effect: &Value) -> Option<&Value> {
     }
 }
 
-fn tree_container_label(effect_path: Option<&str>, name: Option<&str>, kind: &str) -> String {
+pub(crate) fn tree_container_label(
+    effect_path: Option<&str>,
+    name: Option<&str>,
+    kind: &str,
+) -> String {
     match effect_path {
         None => "the document's own top-level 'flow: tree'".to_string(),
         Some(path) => match name {
@@ -831,7 +867,8 @@ pub(crate) fn tree_sibling_warnings(
 fn declared_prompt_syntax_errors(declared: &IndexMap<String, String>) -> Vec<Finding> {
     let mut errors = Vec::new();
     for (name, text) in declared {
-        match electricity_template::tokens(text) {
+        let text = electricity_template::without_quotes(text, 'x');
+        match electricity_template::tokens(&text) {
             Err(electricity_template::TokensError::TooDeeplyNested(_)) => {}
             Err(reason) => {
                 errors.push(Finding::at(
@@ -1067,7 +1104,11 @@ fn walk_effects(
     for (idx, effect) in effects.iter().enumerate() {
         let effect_path = format!("{container_path}[{idx}]");
         for text in composable_strings(effect, ctx.origin) {
+            let own = names_of_child(effect, &text);
             for name in partial_references(&text) {
+                if own.contains(name.split('.').next().unwrap_or(&name)) {
+                    continue;
+                }
                 if !name_shape_matches(&name) {
                     errors.push(Finding::at(
                         &effect_path,
@@ -1788,6 +1829,32 @@ mod tests {
             "Prompt composition errors:\n  - effects[0]: '{{> nope}}' does not \
              name a declared prompt or effect."
         );
+    }
+
+    #[test]
+    fn a_text_that_is_quoted_names_nothing() {
+        let quoted = electricity_template::as_template("{{> nope}} {{doc}} {{", false);
+        let doc = document(vec![template_effect(
+            "a",
+            "yield",
+            &format!("{quoted}{{{{x}}}}"),
+        )]);
+        let decl = declared(&[("intro", quoted.as_str())]);
+        assert_eq!(check_prompt_composition(&doc, &decl, &origin()), Ok(()));
+
+        let other = format!("{quoted}{{{{=<% %>=}}}}");
+        let err = check_prompt_composition(&doc, &declared(&[("intro", &other)]), &origin());
+        assert!(
+            err.unwrap_err()
+                .0
+                .contains("(set-delimiter) is not allowed")
+        );
+
+        let steps = "- {type: yield, name: a, template: '{{x}}'}\n- {type: yield, name: b, \
+                     template: '{{y}}'}";
+        let steps =
+            super::inline_as_written(&electricity_template::as_template(steps, false)).unwrap();
+        assert_eq!(steps.as_list().unwrap().len(), 2);
     }
 
     #[test]

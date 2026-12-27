@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "Below the steps that a value brings stands one more of the author's own, so the text is no YAML without that value. The tags of the steps that it brings read the child; a value in the author's step is no tag there, also in a block of text, and neither is one that brings lines of a tool's params or the text below a field that another value brings.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

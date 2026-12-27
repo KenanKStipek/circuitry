@@ -1447,3 +1447,57 @@ fn glance_forwards_sigint_and_exits_130() {
     );
     assert_no_leftover_process(work.path());
 }
+
+/// `--config`, `--profile` by its name, `--state` and `--label` reach the
+/// engine: the document fails without any one of the inputs (#1117).
+#[test]
+fn a_run_gets_its_profile_state_and_label() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        concat!(
+            "interface:\n  inputs:\n",
+            "    a: {type: string, required: true}\n",
+            "    b: {type: string, required: true}\n",
+            "effects:\n  - {type: report, message: \"{{input.a}} and {{input.b}}\"}\n",
+        ),
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let state = write_doc(work.path(), "in.json", r#"{"a": "from-state"}"#);
+    std::fs::create_dir(work.path().join("profiles")).unwrap();
+    let profile = "inputs: {b: from-profile}\n";
+    std::fs::write(work.path().join("profiles/large.yml"), profile).unwrap();
+    let run_dir = work.path().join("run");
+    let child = osi_electricity_command(&home)
+        .arg(&doc)
+        .arg("--config")
+        .arg(&config)
+        .args(["--profile", "large", "--label", "ticket 42", "--state"])
+        .arg(&state)
+        .arg("--out-dir")
+        .arg(&run_dir)
+        .arg("--log")
+        .current_dir(work.path())
+        .spawn()
+        .expect("spawn osi");
+    let (status, stdout, stderr) =
+        wait_with_timeout_capturing_stdout_and_stderr(child, Duration::from_secs(30));
+
+    assert!(status.success(), "{status:?}\n{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("from-state and from-profile"),
+        "stdout:\n{stdout}"
+    );
+    assert!(
+        !stderr.contains("couldn't compile a plan"),
+        "stderr:\n{stderr}"
+    );
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(events.contains("ticket 42"), "{events}");
+}

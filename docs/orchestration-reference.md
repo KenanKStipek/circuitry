@@ -944,7 +944,14 @@ Rules of the form:
   — so a template renders it empty and CEL's `has()` reads false; `.meta` is
   there the same as `.value`. A nested loop's own `prev` is independent of
   any enclosing loop's.
-- **`{{prime.<loop>.<step>.value}}` does not resolve, by design.** `prime.<loop>`
+- **In a group, both spellings of the loop work in its body**: `prime.<loop>.prev`,
+  and the full path `prime.<group>.<loop>.prev`, which also has the passes that
+  are done. After the loop there is only the full path.
+- **A container in the body** — a group, an `if` with a name, another loop — is
+  part of the path as everywhere: `prime.<group>.<step>.value` for a step of this
+  pass, from inside the group and after it.
+- **`{{prime.<loop>.<step>.value}}` does not resolve, by design**, in the loop or
+  after it. `prime.<loop>`
   is the loop's own node — it holds `iter_<N>`, `last`, `collected` and `meta`,
   never body step names. `cof validate` warns on it, and on the equivalent
   `{{> <loop>.<step>}}` partial reference, which reads through the exact same
@@ -969,8 +976,7 @@ The bare form above (`{{<step>.value}}` for `{{prime.<step>.value}}`) works
 the same way in *every* container, not only inside a loop body or an `if`
 branch: at the document root, inside a `dynamic` (`chain` or `tree`), inside
 a `use` effect's own child document, in a `finally:` block, and inside a
-decomposition plan's own generated effects. (Not in a reflector's plan: its
-Mustache tags are rendered before it starts, see [`reflector`](#reflector).) "The
+decomposition or reflector plan's own generated effects. "The
 container's own effects" includes an unnamed (transparent) `if`'s own
 branches and an unnamed loop's own body, at any depth through further
 unnamed nesting — they write their own effects straight into the enclosing
@@ -1057,16 +1063,21 @@ fences around it are tolerated. An empty `effects` list ends the reflector. So d
 and the template of the planning prompt, which renders against the reflector's own
 node and not against the run's root: `{{input.x}}` and `{{prime.x.value}}` are
 empty there, and `{{generated.iter_0.<effect>.value}}` is what an earlier cycle's
-effect left.
+effect left. The planning text itself is not rendered a second time: a `{{...}}` in
+the goal, or one that a `prime_template` writes between other delimiters
+(`{{=<% %>=}}{{prime.<name>.value}}<%={{ }}=%>`), reaches the planner as it is.
 
 **What the plan sees.** It runs as a child document with its own state, so it
-reads neither the parent's `input` nor its `prime`. Its strings are rendered once,
-against the reflector's surroundings, before the child starts. A Mustache tag in a
-plan that names another effect of the same plan is therefore empty; `{from: <path>}`
-and CEL expressions are resolved while the plan runs, and do read it.
+reads neither the parent's `input` nor its `prime`. A Mustache tag in it is filled
+in at one of two times, as in an [`inline:` child](#the-tags-of-an-inline-child):
+one that names a step of the plan when its own step runs, with what that step
+wrote, and any other one before the plan starts, from the reflector's surroundings.
+`{from: <path>}` and CEL expressions are resolved while the plan runs, and read
+only the plan.
 
-**A plan is checked before it runs.** One that isn't a valid orchestration, or
-that has a `use` of a document that can't be found (`ref:`, `path:` or
+**A plan is checked before it runs.** One that isn't a valid orchestration, that
+names a tool there isn't (`prime.look: Unknown plugin: 'grepp'. Supported plugins:
+...`), or that has a `use` of a document that can't be found (`ref:`, `path:` or
 `orchestration:`), fails the reflector before any of the plan's steps runs. The
 reason is in the reflector's `meta.error` and `meta.iterations`. The document is
 looked up where the step itself would look, wherever in the plan the `use` is,
@@ -1112,7 +1123,9 @@ reflector's own generated plan, needs its `{{goal}}`/`{{context}}`/
 `{{max_effects}}` tags protected from the *enclosing* document's own render.**
 A `use: inline:` child's whole text is itself a Mustache template, rendered
 against the parent's context before it is ever parsed as YAML; a reflector's
-generated plan renders every string leaf the same way. Either render reaches
+generated plan renders every string leaf the same way. Only tags that name a step
+of the child [wait](#the-tags-of-an-inline-child), so `{{goal}}` does if the child
+has a step of that name, and the other two never do. Either render reaches
 a nested `prime_template` string before the nested reflector itself ever gets
 to render it, so a literal `{{goal}}` written there is consumed by the outer
 render instead — against the outer context, where `goal` is usually empty —
@@ -2019,8 +2032,37 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
   - **Bare** — `ref: utilities/critique` searches sources in precedence order and takes the first match. If more than one source matches, the run logs a warning naming the others.
   - **Source-qualified** — `ref: hub:utilities/critique` resolves in exactly the source named `hub` and never falls through to another source. A colon only qualifies when the prefix names a configured source, so a value like `C:/tmp/orch.yml` is never mistaken for one.
 - **`path`** — filesystem path. Absolute, cwd-relative, or relative to the parent orchestration's directory. Use this for orchestrations that aren't in the curation library (e.g. project-local helpers).
-- **`inline`** — Mustache template that renders to YAML at runtime. The template typically references a prior prompt's structured output (`{{prime.plan.value}}`) and is fully validated against the schema before execution unless `validate: false`.
+- **`inline`** — Mustache template that renders to YAML at runtime. The template typically references a prior prompt's structured output (`{{prime.plan.value}}`) and is fully validated against the schema before execution unless `validate: false`. Its tags that name a step of the child are filled in while the child runs, see [The tags of an `inline:` child](#the-tags-of-an-inline-child).
 - **`orchestration`** — **deprecated**. Functionally a hybrid of `path` and `ref` with a fallback chain. Existing files still work but emit a deprecation warning at compile time. Migrate to `ref` (for library entries) or `path` (for filesystem references).
+
+#### The tags of an `inline:` child
+
+The text of an `inline:` child is a template of the document around it, and its steps have templates of their own. A tag in it is filled in once, at one of two times:
+
+| The tag names | Filled in | From |
+|---|---|---|
+| a step of the child, at its path in the child (`{{prime.facts.value}}`, `{{prime.group.step.value}}`, `{{prime.loop.prev.step.value}}`, `{{facts.value}}`, `{{> facts}}`, also as a section), or what a loop of the child binds (its `as` name, `iter`) | when the step runs that has the tag | the child's own state |
+| anything else | before the child starts | the document around it |
+
+```yaml
+- type: use
+  name: answer
+  inline: |
+    effects:
+      - type: prompt
+        name: facts
+        template: "List the facts in: {{input.text}}"      # the parent's input
+      - type: prompt
+        name: reply
+        template: "Answer with these: {{prime.facts.value}}"  # the child's step
+```
+
+- **A name that both have means the child's step**, and a warning says so once per run of the effect: ``Use 'answer': {{prime.facts.value}} names a step of the child and one of the document around it; the child's own counts. Rename one of them to read both.``
+- **A value is never a tag.** What is put in before the child starts stays text: a `{{...}}` in an input or in a model's reply is not looked up in the child's state, also not when it writes its braces as an escape that YAML reads (`\x7b`). The one exception is a value that is the document itself (`inline: "{{{prime.plan.value}}}"`), or steps or fields of a step in it, whose tags are the child's. Where the value stands in the text decides that, not what is in it. If its place can't be told, it is text; so are all values on lines of their own, where more than 50 such places would have to be tried. Two values on lines of their own, one below the other, where a step belongs, are both taken for steps: don't put text there.
+- `{from: ...}` and CEL are looked up while the child runs, and only in the child. Hand over a value of the parent with `inputs:`.
+- **A tool that there isn't stops the child before its first step**, with the names of those that there are: `prime.check: Unknown plugin: 'grepp'. Supported plugins: ...`. The `use` fails, under its own `retries` and `on_error`; an `on_error` of the step itself doesn't help.
+
+All of this holds for a [`reflector`](#reflector)'s plan too. Its warning is about a step of the plan and one beside the reflector: ``Reflector 'prime.look': {{prime.facts.value}} names a step of the plan and one of the document around it; the plan's own counts.`` The text of a `path:` or `ref:` child is not rendered by the parent.
 
 **Output namespacing modes:**
 
@@ -2315,7 +2357,8 @@ security-sensitive field (`type`, `provider`, `allow_tools`,
 condition's `mode` that renders to `decision`) that
 only matches the rendered document's value by coincidence rather than
 appearing in the unrendered text verbatim — a Mustache tag that renders to
-`shell` today can render to anything else tomorrow, and a nested
+`shell` today can render to anything else tomorrow, a tag there that waits
+for a step of the child counts too, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that only matches by rendered
 value is never the author's own either.
 
@@ -2459,9 +2502,9 @@ A declared prompt's own text is a template, rendered — recursively, so one dec
 
 The inserted text drops one final line break (`\n` or `\r\n`): `{{> voice}}` alone on its own line does not add a blank line, and `the {{> tone}} tone` stays one sentence. Nothing else about surrounding whitespace changes — no Mustache standalone-partial re-indentation.
 
-`cof check` rejects: an unknown name; a name that is both declared and an effect; an effect that is neither a `yield` nor a text `prompt`; a cycle among declared prompts. A template that reaches a run anyway (a generated reflector/decompose plan, a `use: inline` child) fails the same way, under the effect's `on_error`. A child document run with `use` sees only its own declared `prompts:` — never the parent's.
+`cof check` rejects: an unknown name; a name that is both declared and an effect; an effect that is neither a `yield` nor a text `prompt`; a cycle among declared prompts. A template that reaches a run anyway (a generated reflector/decompose plan, a `use: inline` child) fails the same way, under the effect's `on_error`. In an `inline:` child a `{{> name}}` can also name a step of that child. A child document run with `use` sees only its own declared `prompts:` — never the parent's.
 
-`cof check` also warns — it still compiles and runs — when a `{{> name}}` names an effect that cannot be guaranteed to have run yet: a sibling inside the same `flow: tree` dynamic or `reflector` (or the document's own top-level `flow: tree`), or anything nested under one of that container's children, including inside a loop's body. Tree children dispatch with no fixed order, so the reference renders `""` whenever the named effect has not finished yet; the warning names the reference, the effect it names and the `flow: tree` container it shares one with. No warning for `flow: chain` (the default), where order is defined — including a `flow: tree` dynamic/`reflector` that has already finished entirely before an enclosing `flow: chain` sibling starts; only a container both the reference and the named effect sit inside, at the point their paths diverge, matters. A loop's own `flow` is never the cause: its body runs its steps in order within one pass regardless, whatever the loop's own flow is — only an *enclosing* `flow: tree` container can make a reference inside a loop's body unsafe. A bare `{{> name}}` is resolved exactly the way an unknown-name check already resolves it (see [Bare sibling references everywhere](#bare-sibling-references-everywhere-not-just-inside-a-loopif)): a named `dynamic`'s or `reflector`'s own children are never bare-visible, even to each other — only the dotted form (`{{> dynamic_name.child}}`) reaches them. A reference reached only through a declared prompt is still checked, against the position of the effect whose own template included it (not the declared prompt's own text, which has none of its own).
+`cof check` also warns — it still compiles and runs — when a `{{> name}}` names an effect that cannot be guaranteed to have run yet: a sibling inside the same `flow: tree` dynamic or `reflector` (or the document's own top-level `flow: tree`), or anything nested under one of that container's children, including inside a loop's body. (A tag with the path itself gets [a warning too](#state-path-addressing).) Tree children dispatch with no fixed order, so the reference renders `""` whenever the named effect has not finished yet; the warning names the reference, the effect it names and the `flow: tree` container it shares one with. No warning for `flow: chain` (the default), where order is defined — including a `flow: tree` dynamic/`reflector` that has already finished entirely before an enclosing `flow: chain` sibling starts; only a container both the reference and the named effect sit inside, at the point their paths diverge, matters. A loop's own `flow` is never the cause: its body runs its steps in order within one pass regardless, whatever the loop's own flow is — only an *enclosing* `flow: tree` container can make a reference inside a loop's body unsafe. A bare `{{> name}}` is resolved exactly the way an unknown-name check already resolves it (see [Bare sibling references everywhere](#bare-sibling-references-everywhere-not-just-inside-a-loopif)): a named `dynamic`'s or `reflector`'s own children are never bare-visible, even to each other — only the dotted form (`{{> dynamic_name.child}}`) reaches them. A reference reached only through a declared prompt is still checked, against the position of the effect whose own template included it (not the declared prompt's own text, which has none of its own).
 
 Everywhere else a template renders — an `if`/`while` model template, a decision-mode condition's `question`, `state` and `criteria`, `expect.template`, an asset's `ref` — `{{> name}}` is still unconditionally an error (see the last bullet under [Mustache Template Interpolation](#mustache-template-interpolation)).
 
@@ -2710,6 +2753,8 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` and `--explain-routing` print goes to stderr with `--tail`.
+
 ---
 
 ## Deprecated spellings
@@ -2791,6 +2836,17 @@ orchestration YAML, so every effect compiles as enabled.
 ## State Path Addressing
 
 A run's **shadow state** has the same keys as the orchestration: every effect writes to the path its name and position dictate, one segment per named container, and later effects read it there.
+
+**The path of a value is the names above it, from the top**, and it is the same from everywhere: in the container that is still running, in an `if` branch, in a loop's body, in a template, a section, `{from: ...}` and CEL. A loop adds the pass: `prime.<group>.<loop>.last.<step>.value`. Inside a named loop's body the path of a step of the body begins with what is in the loop, `prime.<step>.value` (see [Referencing a sibling within an iteration](#referencing-a-sibling-within-an-iteration)).
+
+Some paths look right and have no value. A template renders them empty, without an error, so `cof check` warns about them and names the path that has the value, if there is one:
+
+- a step without the names of the containers around it: `prime.title` for the `title` in the group `drafts`
+- a step of a loop without the pass, `prime.<loop>.<step>`, in the loop and after it
+- `iter_<N>` and `last` of a loop in its own body, `prev` outside the loop or in one with `flow: tree`
+- a step in another branch of a `flow: tree` around: the branches run at the same time and don't see each other
+
+It doesn't warn about a step that comes later in the document, about a name that two steps have, or about the documents that a run writes itself. The steps of a `reflector` read its own node and not the state, see [`reflector`](#reflector).
 
 ### Mustache Template Interpolation
 
@@ -3336,7 +3392,15 @@ on the other, and `--last`/`--resume last` read the same stash either
 engine wrote (`~/.config/circuitry/last-run.json`), with the same checks
 and messages: no previous run, an unreadable stash, a different
 orchestration, no `--out`, a gone `--out` file, or a redacted `-e` value
-refusing `--last`. The stash also records the absolute working directory
+refusing `--last`. Beside `--last`, the options that say how the run is
+shown and saved count (`--out`, `--live-state`, `--events`, `--label`,
+`--tail` and the like), and the stash keeps them for the next `--last` or
+`--resume last`; any other option, or a document, is an error that names
+it. `cof run --last --dry-run` is a look at the last run: it writes only to a
+file that you name beside it, and saves nothing in `runtime.persistence`, so the
+next `--last` is the real run again. Runtime plugins, such as `jsonl-file`, hear
+of it as of any dry run.
+The stash also records the absolute working directory
 the run itself used; a bare `--last` replayed from a *different* directory
 resolves the stashed `orchestration`/`--config`/`--state` paths against
 that directory (not the replaying invocation's own cwd) when they're

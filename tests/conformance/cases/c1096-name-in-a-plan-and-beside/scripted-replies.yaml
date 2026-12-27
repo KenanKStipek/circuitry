@@ -1,0 +1,13 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - type: yield
+          name: facts
+          template: "own"
+        - type: yield
+          name: answer
+          template: "{{prime.facts.value}} {{prime.facts.value}} {{goal.value}}"
+        - type: yield
+          name: short
+          template: "{{facts.value}} {{> facts}}"

@@ -1,0 +1,5 @@
+effects:
+  - {type: prompt, name: inherits, template: "inherits"}
+  - {type: prompt, name: names_its_own, model: small, template: "names its own"}
+  - {type: prompt, name: other_adapter, provider: xai, template: "other adapter"}
+  - {type: use, name: deeper, path: ask.yml}

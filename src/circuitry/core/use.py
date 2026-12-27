@@ -14,12 +14,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+import yaml  # type: ignore[import-untyped]
 from rich.markup import escape
 
 from ..adapters import Adapter
 from ..adapters._retry import RetryInfo, next_backoff_delay_ms
 from ..capability_gate import LIBRARY_ROOT_KEY, without_the_users_addresses
-from ..default_models import model_argument
+from ..default_models import (
+    CONFIG_DEFAULT_MODEL_KEY,
+    PROFILE_MODEL_KEY,
+    UNCHOSEN_MODEL_KEY,
+    model_argument,
+    unchosen_model,
+)
+from ..generated_doc import unknown_tool_errors
 from ..output import console as _console
 from .cancellation import (
     RunCancelledBySignal,
@@ -28,6 +36,7 @@ from .cancellation import (
     raise_if_interrupted_outside_cleanup,
     signal_outranked_by_failure,
 )
+from .child_templates import render_child_document, render_child_text
 from .document_check import structural_errors
 from .effect_identity import call_path, model_call, nested_container
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
@@ -612,48 +621,6 @@ def _canonical_json_digest(doc: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _render_inline_document(
-    value: Any,
-    ctx: Mapping[str, Any],
-    *,
-    declared: Mapping[str, str],
-    known_effect_names: frozenset[str],
-) -> Any:
-    """Render every string leaf of *value* through
-    :func:`core.prompt_compose.render_with_composition` -- the same
-    composition an ordinary ``inline:`` field's own text gets as a whole,
-    applied leaf by leaf since there is no whole text here to render (a
-    reflector's generated plan is handed over already parsed, #778).
-
-    Not quite the same as rendering the whole (re-dumped) text once did:
-    a dict's own keys are never rendered (only values are, since a
-    document's structure -- which effect runs, under what name -- is
-    fixed by the model's parsed plan, not by a Mustache tag inside a
-    key), and there is no re-serialized YAML text left for a rendered
-    value's own quoting to break. A Mustache tag inside one *value*
-    still renders the same way either style would.
-    """
-    if isinstance(value, str):
-        return render_with_composition(
-            value, ctx, declared=declared, known_effect_names=known_effect_names, label="inline"
-        )
-    if isinstance(value, dict):
-        return {
-            k: _render_inline_document(
-                v, ctx, declared=declared, known_effect_names=known_effect_names
-            )
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [
-            _render_inline_document(
-                v, ctx, declared=declared, known_effect_names=known_effect_names
-            )
-            for v in value
-        ]
-    return value
-
-
 def _validate_inline_document(parsed: Any) -> tuple[bool, list[str]]:
     """Validate an already-parsed document the way :func:`_validate_inline_yaml`
     validates text — shared by an ordinary ``inline:`` child (parsed from its
@@ -764,7 +731,7 @@ class UseDefinition:
     #: author, and mutually exclusive with ``inline`` (only ``ReflectorRuntime``
     #: builds a ``UseDefinition`` with this set, always alongside
     #: ``force_generated=True``). Every string leaf renders through Mustache
-    #: the same way ``inline``'s own text does (:func:`_render_inline_document`),
+    #: the same way ``inline``'s own text does (:mod:`core.child_templates`),
     #: but unlike ``inline`` there is no YAML dump-and-reparse: the document
     #: itself (keys included) is never rendered as a whole, so the plan runs
     #: with its keys in the order the model wrote them. Its own
@@ -826,6 +793,22 @@ class UseDefinition:
     # context the child's own inputs render against, right before this
     # use's own start fires. See core.label.render_effect_label.
     label: str | None = None
+
+    #: What a profile's ``effects.<path>`` says for this step (#1115), never
+    #: the document: the model and the adapter (or ``adapter:model``) that the
+    #: called document runs with, where its own steps name none.
+    model: str | None = None
+    provider: str | None = None
+
+
+@dataclass(frozen=True)
+class _ChildModel:
+    """The adapter and the model that a called document runs with."""
+
+    adapter: Adapter
+    model: str
+    model_locked: bool
+    timeout_seconds: int
 
 
 class UseRuntime:
@@ -1157,7 +1140,11 @@ class UseRuntime:
         return iface_outputs or None
 
     def _load_child_orch(
-        self, ctx: dict[str, Any], *, file_cache: dict[Path, bytes]
+        self,
+        ctx: dict[str, Any],
+        *,
+        file_cache: dict[Path, bytes],
+        clashes: list[str] | None = None,
     ) -> tuple[dict[str, Any], str, str, str]:
         """Load the child orchestration dict, a display label, a cycle-identity
         string, and the SHA-256 identifying it.
@@ -1179,17 +1166,17 @@ class UseRuntime:
         thrown away right after. Never carried on `runtime_config` — a
         cache that outlived one load/digest/compile cycle let a dispatch
         re-run against bytes a consent decision never saw (#405).
+
+        *clashes* gets the tags of an inline child that name one of its steps
+        as well as one of the document around it.
         """
         if self.defn.inline_document is not None:
-            # Every string leaf composes against *ctx* exactly as an
-            # ordinary 'inline:' field's own text does -- the parsed
-            # document is new (#778), but the plan's own effects still see
-            # the reflector's enclosing scope the same way.
-            rendered = _render_inline_document(
+            rendered = render_child_document(
                 self.defn.inline_document,
                 ctx,
                 declared=declared_prompts(self.runtime_config),
                 known_effect_names=known_effect_names(self.runtime_config),
+                clashes=clashes if clashes is not None else [],
             )
             if self.defn.validate:
                 ok, errors = _validate_inline_document(rendered)
@@ -1207,28 +1194,38 @@ class UseRuntime:
 
         if self.defn.inline is not None:
             # Render Mustache template against parent context
-            raw_yaml = render_with_composition(
-                self.defn.inline,
-                ctx,
-                declared=declared_prompts(self.runtime_config),
-                known_effect_names=known_effect_names(self.runtime_config),
-                label="inline",
-            )
-            cleaned = _clean_yaml_fences(raw_yaml)
-
-            # Validate against schema
-            if self.defn.validate:
-                ok, errors = _validate_inline_yaml(cleaned)
-                if not ok:
-                    raise ValueError(
-                        "Inline orchestration validation failed:\n"
-                        + "\n".join(f"  - {e}" for e in errors)
+            problems: list[str] = []
+            try:
+                child = render_child_text(
+                    self.defn.inline,
+                    ctx,
+                    declared=declared_prompts(self.runtime_config),
+                    known_effect_names=known_effect_names(self.runtime_config),
+                    clean=_clean_yaml_fences,
+                    clashes=clashes if clashes is not None else [],
+                )
+            except yaml.YAMLError as e:
+                if not self.defn.validate:
+                    raise
+                problems = [f"YAML parse error: {e}"]
+            else:
+                # Validate against schema
+                if self.defn.validate:
+                    _, problems = (
+                        _validate_inline_yaml(child.text)
+                        if child.document is None
+                        else _validate_inline_document(child.document)
                     )
+            if problems:
+                raise ValueError(
+                    "Inline orchestration validation failed:\n"
+                    + "\n".join(f"  - {e}" for e in problems)
+                )
 
-            parsed = load_yaml(cleaned)
+            parsed = load_yaml(child.text) if child.document is None else child.document
             if not isinstance(parsed, dict):
                 raise ValueError("Inline orchestration must be a YAML mapping with an 'effects' key.")
-            digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(child.text.encode("utf-8")).hexdigest()
             return parsed, "inline", f"inline:{digest[:16]}", digest
 
         # File-based resolution
@@ -1542,6 +1539,35 @@ class UseRuntime:
         )
         return installs
 
+    def _model_for_child(self, child_runtime_config: dict[str, Any]) -> _ChildModel:
+        """The run's own adapter and model, or what a profile says for this
+        step. A model chosen there is one the user chose, as one for the whole
+        run is; *child_runtime_config* is told so."""
+        from ..adapters.factory import build_adapter, configured_timeout_seconds
+        from ..allowlist_gate import allowed_adapters, require_adapter
+
+        adapter, model, timeout_seconds = self.adapter, self.model, self.timeout_seconds
+        adapter_name, _, named_model = (self.defn.provider or "").partition(":")
+        adapter_name = adapter_name.strip()
+        if adapter_name and adapter_name != getattr(adapter, "name", ""):
+            require_adapter(adapter_name, allowed_adapters(child_runtime_config))
+            adapter = build_adapter(adapter_name=adapter_name, runtime=child_runtime_config)
+            timeout_seconds = (
+                configured_timeout_seconds(adapter_name, child_runtime_config) or 120
+            )
+            global_default = child_runtime_config.get(UNCHOSEN_MODEL_KEY)
+            if global_default is not None:
+                model = unchosen_model(
+                    adapter_name, child_runtime_config, global_default
+                ).model
+        chosen = named_model.strip() or self.defn.model
+        if not chosen:
+            return _ChildModel(adapter, model, self.model_locked, timeout_seconds)
+        child_runtime_config.pop(UNCHOSEN_MODEL_KEY, None)
+        child_runtime_config.pop(CONFIG_DEFAULT_MODEL_KEY, None)
+        child_runtime_config[PROFILE_MODEL_KEY] = True
+        return _ChildModel(adapter, chosen, True, timeout_seconds)
+
     def _child_on_write(
         self, store: Store, node: dict[str, Any], node_path: str
     ) -> Callable[[dict[str, Any]], None] | None:
@@ -1749,9 +1775,25 @@ class UseRuntime:
             #
             # Every attempt runs what was checked here, from the bytes read here:
             # looking the child up again could find another file by then.
+            clashes: list[str] = []
             loaded_orch, resolved_label, identity, digest = self._load_child_orch(
-                ctx, file_cache=file_cache
+                ctx, file_cache=file_cache, clashes=clashes
             )
+            for tag in dict.fromkeys(clashes):
+                if self.defn.inline_document is not None:
+                    logger.warning(
+                        "Reflector %r: %s names a step of the plan and one of the "
+                        "document around it; the plan's own counts.",
+                        self.defn.generating_effect_path_override or self.defn.name,
+                        tag,
+                    )
+                else:
+                    logger.warning(
+                        "Use %r: %s names a step of the child and one of the document "
+                        "around it; the child's own counts. Rename one of them to read both.",
+                        self.defn.name,
+                        tag,
+                    )
             child_limits = self._limits_of_child(
                 loaded_orch, resolved_label, identity, file_cache=file_cache
             )
@@ -1815,6 +1857,11 @@ class UseRuntime:
                         meta["resolved_path"] = resolved_label
                     if self._pin is not None:
                         meta["library_ref"] = self._pin
+                    if meta["inline"]:
+                        # Before the first step, not in the middle (#1096).
+                        unknown = unknown_tool_errors(child_orch)
+                        if unknown:
+                            raise ValueError("; ".join(unknown))
                     self._check_allowlists(child_orch, label)
                     (
                         child_is_generated,
@@ -1968,6 +2015,7 @@ class UseRuntime:
                     # rendering.
                     auto_outputs = self._check_interface(child_orch, child_inputs, unresolved)
                     meta["inputs"] = copy.deepcopy(child_inputs)
+                    child_model = self._model_for_child(child_runtime_config)
                     child_state: dict[str, Any] = {"input": child_inputs}
 
                     # `cof run --resume` (#567): the saved child record comes
@@ -2026,12 +2074,12 @@ class UseRuntime:
                     with nested_container(store, self.defn.name):
                         DynamicRuntime(
                             child_root,
-                            adapter=self.adapter,
-                            model=self.model,
-                            model_locked=self.model_locked,
+                            adapter=child_model.adapter,
+                            model=child_model.model,
+                            model_locked=child_model.model_locked,
                             runtime_config=child_runtime_config,
                             dry_run=self.dry_run,
-                            timeout_seconds=self.timeout_seconds,
+                            timeout_seconds=child_model.timeout_seconds,
                             verbose=self.verbose,
                             progress_display=self.progress_display,
                             depth=self.depth + 1,

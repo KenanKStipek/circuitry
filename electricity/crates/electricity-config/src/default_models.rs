@@ -10,6 +10,10 @@ use electricity_value::Value;
 /// model when nobody chose one; absent otherwise.
 pub const UNCHOSEN_MODEL_KEY: &str = "_unchosen_model";
 
+/// `PROFILE_MODEL_KEY`: the `runtime_config` key, `true` inside a document
+/// whose `use` step a profile gave a model.
+pub const PROFILE_MODEL_KEY: &str = "_profile_model";
+
 /// `UnchosenModel`: what a call to one adapter uses when nobody chose a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnchosenModel {
@@ -71,6 +75,15 @@ pub fn unchosen_model(
 /// The global default model, when nobody chose one for this run.
 pub fn global_default_if_unchosen(runtime_config: &Value) -> Option<&str> {
     get(runtime_config.as_dict()?, UNCHOSEN_MODEL_KEY)?.as_str()
+}
+
+/// Whether the model of the run is the one that a profile gave the `use` step
+/// that called this document ([`PROFILE_MODEL_KEY`]).
+pub fn is_profile_model(runtime_config: &Value) -> bool {
+    runtime_config
+        .as_dict()
+        .and_then(|config| get(config, PROFILE_MODEL_KEY))
+        == Some(&Value::Bool(true))
 }
 
 /// `model_argument`: *model*, the run's own, as the adapter gets it. Empty

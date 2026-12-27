@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from ..adapters import Adapter, build_adapter
+from ..adapters import Adapter, HostClaudeAdapter, build_adapter
 from ..adapters.factory import (
     adapter_api_key_env_errors,
     alias_config_errors,
@@ -68,7 +68,11 @@ from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.state_ns import migrate_legacy_state
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
-from ..default_models import UNCHOSEN_MODEL_KEY, unchosen_model
+from ..default_models import (
+    CONFIG_DEFAULT_MODEL_KEY,
+    UNCHOSEN_MODEL_KEY,
+    unchosen_model,
+)
 from ..plugins.factory import build_plugin
 from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
@@ -87,7 +91,7 @@ from .allowlist import (
     tool_params_in,
     walk_orchestration_refs,
 )
-from .config import CircuitryConfig, trust_store_path
+from .config import CircuitryConfig, trust_store_path, where_a_plugin_is_configured
 from .document_consent import ConsentPrompt, enforce_consent
 from .effective_settings import (
     ORCHESTRATION_RUNTIME_KEYS,
@@ -298,6 +302,9 @@ class RunRequest:
     # for a bare run-id resume (no single file the state came from) or any
     # non-resumed run.
     resume_default_out: Path | None = None
+    # `cof run --last --dry-run`: load from the persistence backend, but save no
+    # snapshot there. The next run would start from this one's empty values.
+    skip_persistence_save: bool = False
 
 
 @dataclass(frozen=True)
@@ -545,6 +552,10 @@ def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
     plugins: list[RuntimePlugin] = []
+    # Loaded, and told that the run started: a failure before either still
+    # reaches them (see the except branch below).
+    plugins_loaded = plugins_started = False
+    run_label = _clean_label(req.label_override) or None if req.label_override else None
     run_id: str | None = None
     runtime_config: dict[str, Any] = {}
     # Bound inside the try once the orchestration's runtime.persistence is
@@ -710,7 +721,26 @@ def run(req: RunRequest) -> RunResult:
             document_name=req.orchestration_path.name,
             resume_default_out=req.resume_default_out if req.resume else None,
         )
-        if req.adapter is not None and effective.unchosen_model is not None:
+        config_default_for_other_adapters = False
+        if isinstance(req.adapter, HostClaudeAdapter):
+            if not (
+                req.model_override is not None
+                or (profile is not None and profile.model is not None)
+                or orch.get("model") is not None
+            ):
+                # In a chat the assistant is the model: one that only the
+                # config or an adapter's default names isn't meant for it.
+                sources = dict(effective.sources)
+                if sources.get("model") != "router":
+                    sources["model"] = "default"
+                config_default_for_other_adapters = not cfg.default_model_is_built_in
+                effective = replace(
+                    effective,
+                    model="",
+                    sources=sources,
+                    unchosen_model=cfg.default_model or "",
+                )
+        elif req.adapter is not None and effective.unchosen_model is not None:
             # The injected instance is what a prompt calls, not the config's
             # adapter; its own default counts as one from config.
             choice = unchosen_model(
@@ -806,6 +836,8 @@ def run(req: RunRequest) -> RunResult:
         )
         if effective.unchosen_model is not None:
             runtime_config[UNCHOSEN_MODEL_KEY] = effective.unchosen_model
+        if config_default_for_other_adapters:
+            runtime_config[CONFIG_DEFAULT_MODEL_KEY] = True
         # The ceiling a generated plan (reflector/decompose) inside this
         # document may not exceed (#275 rule 4) — `None` (a path-run or
         # plain library-name document) leaves it unrestricted.
@@ -839,8 +871,9 @@ def run(req: RunRequest) -> RunResult:
             )
         persistence = build_persistence_backend(effective.runtime)
         plugins, plugin_events = _initialize_plugins(
-            effective.plugins, allowed=cfg.enabled_plugins
+            effective.plugins, cfg=cfg, document=req.orchestration_path, warnings=warnings
         )
+        plugins_loaded = True
 
         loaded_from_persistence = False
         if (
@@ -987,6 +1020,7 @@ def run(req: RunRequest) -> RunResult:
                 APPROVED_FILES_KEY,
                 UNCHOSEN_MODEL_KEY,
                 LIBRARY_PINS_KEY,
+                CONFIG_DEFAULT_MODEL_KEY,
             )
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
         }
@@ -1033,6 +1067,7 @@ def run(req: RunRequest) -> RunResult:
             }
 
         if not req.validate_only:
+            plugins_started = True
             start_events = invoke_plugins(
                 plugins=plugins,
                 hook_name="on_run_start",
@@ -1044,6 +1079,7 @@ def run(req: RunRequest) -> RunResult:
                     validate_only=req.validate_only,
                     runtime_config=effective.runtime,
                     environment=cfg.environment,
+                    label=run_label,
                 ),
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
@@ -1357,6 +1393,7 @@ def run(req: RunRequest) -> RunResult:
                 validate_only=req.validate_only,
                 runtime_config=effective.runtime,
                 environment=cfg.environment,
+                label=run_label,
             )
 
             def _notify_plugins_start(
@@ -1462,11 +1499,12 @@ def run(req: RunRequest) -> RunResult:
                 validate_only=req.validate_only,
                 runtime_config=effective.runtime,
                 environment=cfg.environment,
+                label=run_label,
             ),
         )
         state["runtime"]["plugins"]["events"].extend(success_events)
 
-        if persistence is not None:
+        if persistence is not None and not req.skip_persistence_save:
             try:
                 persistence.save_run_snapshot(
                     orchestration_path=str(req.orchestration_path),
@@ -1557,20 +1595,46 @@ def run(req: RunRequest) -> RunResult:
                 events = plugins_meta.get("events")
                 if not isinstance(events, list):
                     plugins_meta["events"] = []
+                failure_cfg = req.config or CircuitryConfig()
+                if not (plugins_loaded or interrupted or req.validate_only):
+                    # The run failed before it knew all its settings: the
+                    # plugins of the config, not those of the document.
+                    plugins, load_events = _initialize_plugins(
+                        failure_cfg.plugins,
+                        cfg=failure_cfg,
+                        document=req.orchestration_path,
+                        warnings=warnings,
+                    )
+                    plugins_meta["configured"] = list(failure_cfg.plugins)
+                    plugins_meta["loaded"] = [
+                        getattr(p, "name", type(p).__name__) for p in plugins
+                    ]
+                    plugins_meta["events"].extend(load_events)
+                failure_context = PluginContext(
+                    run_id=run_id,
+                    orchestration_path=req.orchestration_path,
+                    dry_run=req.dry_run,
+                    validate_only=req.validate_only,
+                    runtime_config=runtime_config or failure_cfg.runtime or {},
+                    environment=failure_cfg.environment,
+                    label=run_label,
+                )
+                if not (plugins_started or req.validate_only):
+                    # A plugin reads its settings when the run starts, so a
+                    # failure alone would find it without any.
+                    plugins_meta["events"].extend(
+                        invoke_plugins(
+                            plugins=plugins,
+                            hook_name="on_run_start",
+                            state=state,
+                            context=failure_context,
+                        )
+                    )
                 failure_events = invoke_plugins(
                     plugins=plugins,
                     hook_name="on_run_failure",
                     state=state,
-                    context=PluginContext(
-                        run_id=run_id,
-                        orchestration_path=req.orchestration_path,
-                        dry_run=req.dry_run,
-                        validate_only=req.validate_only,
-                        runtime_config=runtime_config,
-                        environment=(
-                            req.config.environment if req.config is not None else "dev"
-                        ),
-                    ),
+                    context=failure_context,
                     error=error_message,
                 )
                 plugins_meta["events"].extend(failure_events)
@@ -1583,7 +1647,11 @@ def run(req: RunRequest) -> RunResult:
                 isinstance(persistence_node, dict)
                 and persistence_node.get("status") == "load_failed"
             )
-            if persistence is not None and not already_broken:
+            if (
+                persistence is not None
+                and not already_broken
+                and not req.skip_persistence_save
+            ):
                 # A failed run is exactly the one `--resume <run-id>` most
                 # needs to find — a snapshot that only ever saved on
                 # success made run-id resume of a failed run impossible.
@@ -2756,12 +2824,19 @@ def _require_resolved_settings(
 def _initialize_plugins(
     plugin_ids: list[str],
     *,
-    allowed: list[str] | None = None,
+    cfg: CircuitryConfig,
+    document: Path,
+    warnings: list[str],
 ) -> tuple[list[RuntimePlugin], list[dict[str, Any]]]:
     loaded_plugins: list[RuntimePlugin] = []
     events: list[dict[str, Any]] = []
 
-    for result in load_plugins(plugin_ids, allowed=allowed):
+    for result in load_plugins(plugin_ids, allowed=cfg.enabled_plugins):
+        if result.wrong_name:
+            place = where_a_plugin_is_configured(result.plugin_id, cfg, document)
+            warnings.append(
+                f"{result.error} It is in 'plugins' in {place}. The run goes on without it."
+            )
         if result.plugin is not None:
             loaded_plugins.append(result.plugin)
             events.append(

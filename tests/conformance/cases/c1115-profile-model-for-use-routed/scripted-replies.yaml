@@ -1,0 +1,4 @@
+prime.plain.ask:
+  - {text: "one", tokens_sent: 1, tokens_received: 1}
+prime.sized.ask:
+  - {text: "two", tokens_sent: 1, tokens_received: 1}

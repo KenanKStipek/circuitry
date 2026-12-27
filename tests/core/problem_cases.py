@@ -7,6 +7,11 @@ from __future__ import annotations
 import json
 
 STEP = "  - {type: yield, name: look, template: x}\n"
+TREE = (
+    "      - type: dynamic\n        name: t\n        flow: tree\n        effects:\n"
+    "        - {type: yield, name: look, template: x}\n"
+    "        - {type: yield, name: a, template: '{{prime.t.look.value}}'}\n"
+)
 INPUT = "interface: {inputs: {topic: {type: string}}}\n"
 
 
@@ -197,6 +202,42 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "effects:\n  - {type: dynamic, name: outer, effects: [" + STEP.strip()[2:] + "]}\n"
         + cel("look.value == 'x'").replace("name: look", "name: b"),
         "unknown-state-path", "effects[1].if.expr", "\"look.value == 'x'\"", None,
+    ),
+    "a step of a loop, after the loop": (
+        "effects:\n  - {type: loop, name: l, each: {in: input.items}, body: [" + STEP.strip()[2:] + "]}\n"
+        "  - {type: yield, name: a, template: '{{prime.l.look.value}}'}\n",
+        "loop-reference", "effects[1]", "{type: yield, name: a, template: '{{prime.l.look.value}}'}", None,
+    ),
+    "a step of a group, without the group": (
+        "effects:\n  - {type: dynamic, name: g, effects: [" + STEP.strip()[2:] + "]}\n"
+        "  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+        "unknown-state-path", "effects[1]", "{type: yield, name: a, template: '{{prime.look.value}}'}", None,
+    ),
+    "a step in another branch": (
+        "flow: tree\neffects:\n" + STEP + "  - {type: yield, name: a, template: '{{prime.look.value}}'}\n",
+        "sibling-reference", "effects[1]", "{type: yield, name: a, template: '{{prime.look.value}}'}", None,
+    ),
+    "a step in another branch, in a loop without a name": (
+        "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n" + TREE,
+        "sibling-reference", "effects[0].body[0].effects[1]",
+        "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
+    ),
+    "a step in another branch, in a loop with a name": (
+        "effects:\n  - type: loop\n    name: l\n    each: {in: input.items}\n    body:\n" + TREE,
+        "sibling-reference", "effects[0].body[0].effects[1]",
+        "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
+    ),
+    "a step in another branch, in two loops": (
+        "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n"
+        "    - type: loop\n      name: l\n      each: {in: input.items}\n      body:\n" + TREE,
+        "sibling-reference", "effects[0].body[0].body[0].effects[1]",
+        "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
+    ),
+    "a step in another branch, in a loop with branches": (
+        "effects:\n  - type: loop\n    each: {in: input.items}\n    body:\n"
+        "    - type: loop\n      flow: tree\n      each: {in: input.items}\n      body:\n" + TREE,
+        "sibling-reference", "effects[0].body[0].body[0].effects[1]",
+        "{type: yield, name: a, template: '{{prime.t.look.value}}'}", None,
     ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",

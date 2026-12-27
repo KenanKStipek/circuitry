@@ -177,8 +177,8 @@ struct RunArgs {
     /// `--label TEXT` (#752, `run` only) -- literal text, never
     /// rendered, that wins over the document's own top-level `name:`.
     label: Option<String>,
-    /// `--quiet` (issue #728, `run` only) -- accepted for parity; has
-    /// no observable effect today (USAGE's own note).
+    /// `--quiet` (issue #728) -- with `--out`, a run that succeeds prints
+    /// nothing ([`print_stdout_contract`]).
     quiet: bool,
     /// `--state <path>`/`-s` (issue #727, `run` only) -- the saved
     /// state this run resumes from (every top-level key, not just
@@ -194,9 +194,10 @@ struct RunArgs {
     /// `--force` (issue #727, `run` only).
     force: bool,
     /// `--last` (issue #760, `run` only) -- replay the most recently
-    /// stashed run's own arguments, overwriting every other field this
-    /// struct holds (`run_action`'s own `if run_args.last` block),
-    /// exactly as `cof run`'s own `if last:` block does.
+    /// stashed run's own arguments (`run_action`'s own `if run_args.last`
+    /// block). What says how the run is shown and saved counts beside it;
+    /// anything else is refused (`options_refused_beside_last`), exactly
+    /// as in `cof run`.
     last: bool,
     /// Whether this came from `electricity run <doc> ...` rather than
     /// the legacy `electricity <config.json> <doc> ...` form -- the one
@@ -372,7 +373,7 @@ const OPTION_TABLE: &[OptionRow] = &[
         flags: "--quiet",
         metavar: None,
         scope: Scope::Both,
-        help: "Suppress non-essential output (accepted for parity).",
+        help: "Suppress non-essential output: with --out, a run that succeeds prints nothing.",
     },
     OptionRow {
         flags: "--profile",
@@ -419,9 +420,11 @@ const OPTION_TABLE: &[OptionRow] = &[
         metavar: None,
         scope: Scope::Run,
         help: "Replay the most recent run's own arguments from the stash cof run --last \
-               uses (same file, keys and redaction). Every other flag on the line is \
-               replaced from the stash, including the orchestration, which may then be \
-               omitted. Can't be combined with --resume.",
+               uses (same file, keys and redaction). The options that say how the run is \
+               shown and saved count beside it, for this run and the next --last: --out, \
+               --pretty, --live-state, --events, --label, --quiet. So does \
+               --allow-capabilities, for this run only. Any other option is an error, and \
+               so is an orchestration.",
     },
 ];
 
@@ -1450,12 +1453,6 @@ fn classify_run(args: &[String]) -> Action {
         }),
         [orchestration] => Action::Run(RunArgs {
             config: parsed.config,
-            // `cof run bogus.yml --last` ignores `bogus.yml` outright
-            // (confirmed directly) -- `run_action`'s own `if
-            // run_args.last` block overwrites this with the stash's own
-            // value before anything reads it, same as the `[]` arm above,
-            // so a positional given alongside `--last` here is harmless,
-            // never validated against.
             orchestration: orchestration.clone(),
             inputs: parsed.inputs,
             out: parsed.out,
@@ -1710,8 +1707,9 @@ fn install_secret_safe_panic_hook() {
 
 /// `electricity`'s own non-TTY stdout contract (issue #431's "CLI
 /// output" decision, "Same as `cof` when stdout is not a terminal"):
-/// success with `--out` prints nothing; success without `--out` prints
-/// the state JSON; a failure prints `{"ok": false, ...}` regardless of
+/// success with `--out` prints `{"ok": true, ...}` (#1113), or nothing when
+/// this command line has `--quiet`; success without
+/// `--out` prints the state JSON; a failure prints `{"ok": false, ...}` regardless of
 /// `--out`. `--pretty` governs only the success-without-`--out` case --
 /// `--out`'s own file is `electricity::out::write_out`'s job, not this
 /// function's. A config error ([`run_action`]'s own early exit) never
@@ -1732,6 +1730,7 @@ fn print_stdout_contract(
     result: &RunResult,
     out_path: Option<&Path>,
     pretty: bool,
+    quiet: bool,
 ) -> Result<(), String> {
     if !result.ok {
         // `state_out` names *out_path* only when a file was actually
@@ -1740,20 +1739,26 @@ fn print_stdout_contract(
         // (PR #441), so this is `None` whenever
         // `result.state` is, regardless of what the caller asked for.
         let state_out = out_path.filter(|_| result.state.is_some());
-        write_stdout(&electricity::out::failure_payload(
-            result.error.as_deref().unwrap_or(""),
+        write_stdout(&electricity::out::result_payload(
+            Some(result.error.as_deref().unwrap_or("")),
             &result.warnings,
             state_out,
         ));
         return Ok(());
     }
-    if out_path.is_none() {
-        if let Some(state) = &result.state {
-            let rendered = electricity::out::render_state_for_stdout(state, pretty)
-                .map_err(|err| err.to_string())?;
-            write_stdout(&rendered);
-            write_stdout("\n");
+    if out_path.is_some() {
+        if !quiet {
+            write_stdout(&electricity::out::result_payload(
+                None,
+                &result.warnings,
+                out_path,
+            ));
         }
+    } else if let Some(state) = &result.state {
+        let rendered = electricity::out::render_state_for_stdout(state, pretty)
+            .map_err(|err| err.to_string())?;
+        write_stdout(&rendered);
+        write_stdout("\n");
     }
     Ok(())
 }
@@ -1846,6 +1851,55 @@ fn parse_allow_capabilities(value: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// What `--last` doesn't take: each of these would make it another run
+/// (`cli/app.py::_refuse_beside_last`, in the order of `cof run`'s options).
+fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
+    let mut refused = Vec::new();
+    if !run_args.orchestration.is_empty() {
+        refused.push(run_args.orchestration.as_str());
+    }
+    for (given, flag) in [
+        (run_args.config.is_some(), "--config"),
+        (run_args.state.is_some(), "--state"),
+        (!run_args.inputs.is_empty(), "-e"),
+        (run_args.force, "--force"),
+        (run_args.profile.is_some(), "--profile"),
+        (run_args.adapter.is_some(), "--adapter"),
+    ] {
+        if given {
+            refused.push(flag);
+        }
+    }
+    refused
+}
+
+/// The options that count beside `--last`, by their keys in the stash: what
+/// the next `--last` and `--resume last` have to find there. Not
+/// `--allow-capabilities`, which approves one run.
+fn changed_beside_last(run_args: &RunArgs) -> Vec<(&'static str, electricity_value::Value)> {
+    use electricity_value::Value;
+    let mut changed = Vec::new();
+    for (key, path) in [
+        ("out", &run_args.out),
+        ("live_state", &run_args.live_state),
+        ("events", &run_args.events),
+    ] {
+        if let Some(path) = path {
+            changed.push((key, Value::Str(normalize_path_str(path))));
+        }
+    }
+    if let Some(label) = &run_args.label {
+        changed.push(("label", Value::Str(label.clone())));
+    }
+    if run_args.pretty {
+        changed.push(("pretty", Value::Bool(true)));
+    }
+    if run_args.quiet {
+        changed.push(("quiet", Value::Bool(true)));
+    }
+    changed
+}
+
 fn run_action(mut run_args: RunArgs) -> ExitCode {
     // `cof run`'s own very first check in `run_cmd`, before anything
     // else -- including config/orchestration resolution, both of which
@@ -1853,6 +1907,21 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     if run_args.resume.is_some() && run_args.last {
         write_stdout("Error: --resume and --last are mutually exclusive.\n");
         return ExitCode::from(1);
+    }
+    // Not the last run's: a run into a pipe is always stashed as a quiet one.
+    let silent_success = run_args.quiet;
+    let mut last_stash_update: Option<electricity_value::Dict> = None;
+    if run_args.last {
+        let refused = options_refused_beside_last(&run_args);
+        if !refused.is_empty() {
+            write_stdout(&format!(
+                "Error: --last repeats the last run with its own document, inputs and \
+                 settings, so it can't be combined with {}. Run the document itself with \
+                 what you want to change.\n",
+                refused.join(", ")
+            ));
+            return ExitCode::from(1);
+        }
     }
 
     // `--last` (issue #760): replay the most recent stashed run's own
@@ -1931,10 +2000,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
         // `cof run`'s own `if last:` block overwrites every one of these
-        // unconditionally from the stash -- including `orchestration`,
-        // silently ignoring whatever positional this invocation itself
-        // gave (confirmed directly: `cof run bogus.yml --last` replays
-        // the stash, never refusing on `bogus.yml` not existing).
+        // from the stash, unless this invocation has an option that
+        // counts beside `--last`.
         run_args.orchestration = stash.orchestration();
         run_args.config = stash.config_path().map(path_to_string);
         run_args.state = stash.state_path().map(path_to_string);
@@ -1980,12 +2047,44 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             }
         }
         run_args.inputs = stash.env_pairs();
-        run_args.out = stash.out_path().map(path_to_string);
-        run_args.pretty = stash.pretty();
-        run_args.live_state = stash.live_state_path().map(path_to_string);
-        run_args.events = stash.events_path().map(path_to_string);
-        run_args.label = stash.label();
-        run_args.quiet = stash.quiet();
+        let changed = changed_beside_last(&run_args);
+        if !changed.is_empty() {
+            use electricity_value::Value;
+            let mut args = stash.args.clone();
+            for (key, path) in [
+                ("orchestration", Some(&run_args.orchestration)),
+                ("config", run_args.config.as_ref()),
+                ("state", run_args.state.as_ref()),
+            ] {
+                if let Some(path) = path {
+                    args.insert(Value::Str(key.to_string()), Value::Str(path.clone()));
+                }
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                args.insert(
+                    Value::Str("cwd".to_string()),
+                    Value::Str(cwd.display().to_string()),
+                );
+            }
+            for (key, value) in changed {
+                args.insert(Value::Str(key.to_string()), value);
+            }
+            last_stash_update = Some(args);
+        }
+        if run_args.out.is_none() {
+            run_args.out = stash.out_path().map(path_to_string);
+        }
+        run_args.pretty |= stash.pretty();
+        if run_args.live_state.is_none() {
+            run_args.live_state = stash.live_state_path().map(path_to_string);
+        }
+        if run_args.events.is_none() {
+            run_args.events = stash.events_path().map(path_to_string);
+        }
+        if run_args.label.is_none() {
+            run_args.label = stash.label();
+        }
+        run_args.quiet |= stash.quiet();
         // `--allow-capabilities` stays this invocation's own: it approves one
         // run, and what a library child does may have changed since the last.
         run_args.profile = stash.profile();
@@ -2183,7 +2282,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 signal: None,
                 resume_refused: true,
             };
-            if let Err(err) = print_stdout_contract(&result, None, run_args.pretty) {
+            if let Err(err) = print_stdout_contract(&result, None, run_args.pretty, silent_success)
+            {
                 print_stderr_contract(&result);
                 write_stderr(&format!(
                     "electricity: could not serialize run state: {err}\n"
@@ -2254,16 +2354,23 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // own comment: "a failed run must leave a stash too, or `--resume
     // last` would have no record to find its --out through"), skipped
     // only when this run itself replayed one via `--last` (`cli/app.py`'s
-    // own `if not last:` guard) -- a replay must never overwrite the
-    // stash it just read, confirmed directly against a real `cof run
-    // --last` -- or when `result.resume_refused`: `cli/app.py::
+    // own guard) -- a plain replay must never overwrite the stash it
+    // just read -- or when `result.resume_refused`: `cli/app.py::
     // _resolve_resume_state`'s own document-hash refusal raises entirely
     // in the CLI layer, before `cof run`'s own `run()` (and so
     // `_save_last_run`) is ever reached, so a refused resume must leave
     // the stash exactly as it found it too. Best-effort:
     // `electricity_config::write_last_run` already swallows a write
     // failure silently, exactly as the reference does.
-    if !run_args.last && !result.resume_refused {
+    // A `--last` with an option that counts beside it is another run to
+    // repeat, so it updates the stash.
+    if let Some(args) = last_stash_update {
+        if let Some(path) =
+            std::env::home_dir().map(|home| electricity_config::last_run_path(&home))
+        {
+            electricity_config::write_last_run(&path, args);
+        }
+    } else if !run_args.last && !result.resume_refused {
         let home = std::env::home_dir();
         if let Some(path) = home.as_deref().map(electricity_config::last_run_path) {
             electricity_config::write_last_run(
@@ -2285,8 +2392,12 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // comment).
     signal_guard.disarm();
 
-    if let Err(err) = print_stdout_contract(&result, effective_out_path.as_deref(), run_args.pretty)
-    {
+    if let Err(err) = print_stdout_contract(
+        &result,
+        effective_out_path.as_deref(),
+        run_args.pretty,
+        silent_success,
+    ) {
         print_stderr_contract(&result);
         write_stderr(&format!(
             "electricity: could not serialize run state: {err}\n"
@@ -2962,11 +3073,7 @@ mod unit_tests {
 
     #[test]
     fn run_subcommand_last_flag_with_a_positional_still_sets_last() {
-        // `cof run bogus.yml --last` ignores `bogus.yml` outright
-        // (confirmed directly against a real `cof run`) -- `run_action`
-        // overwrites `orchestration` from the stash before anything
-        // reads it, so the positional is merely parsed here, never
-        // validated against.
+        // `run_action` refuses it, as `cof run bogus.yml --last` does.
         match classify(&[
             "run".to_string(),
             "bogus.yml".to_string(),

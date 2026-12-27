@@ -40,10 +40,11 @@ Skip adapter calls; validate/plan only.
 Machine-readable output only (minimal logs).
 .TP
 .B --quiet
-Suppress non-essential output.
+Suppress non-essential output. With --out and without --json, a run that
+succeeds prints nothing.
 .TP
 .B --verbose, -v
-Show detailed progress.
+Show detailed progress; with --tail, on stderr.
 .TP
 .B --live-state
 \fILIVE_STATE\fR Mirror state atomically to this file while the run goes (at
@@ -70,7 +71,14 @@ unless this is given.
 Print only the final effect's value as plain text. Ideal for piping.
 .TP
 .B --last
-Re-run the most recent orchestration with the same arguments.
+Re-run the most recent orchestration with the same arguments. The options that
+say how the run is shown and saved count beside it, for this run and the next
+--last: --out, --pretty, --print, --json, --quiet, --verbose, --tail,
+--live-state, --events, --explain-routing, --decompose-out, --label,
+--skip-preflight. So do --allow-capabilities and --dry-run, for this run only.
+A dry run beside it is a look: it writes only to a file that you name beside
+it, and the next --last is the real run again. Any other option is an error,
+and so is an orchestration.
 .TP
 .B --resume
 \fIRESUME\fR Resume an interrupted or failed run of the SAME orchestration
@@ -117,7 +125,7 @@ the orchestration.
 .B --explain-routing
 Print each prompt effect's complexity score, band, and model choice as it
 dispatches. Needs runtime.complexity.scoring.enabled; prints nothing if
-scoring is off. Suppressed by --quiet/--json.
+scoring is off. Suppressed by --quiet/--json; with --tail, on stderr.
 .TP
 .B --decompose-out
 \fIDECOMPOSE_OUT\fR Write every triggered decomposition's generated

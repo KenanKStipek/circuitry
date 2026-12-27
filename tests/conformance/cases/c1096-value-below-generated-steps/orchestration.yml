@@ -1,0 +1,64 @@
+name: c1096-value-below-generated-steps
+effects:
+  - {type: yield, name: plan, template: "{{{input.plan}}}"}
+  - type: use
+    name: document
+    inline: |
+      {{{prime.plan.value}}}
+        - {type: yield, name: last, template: "{{{input.text}}} {{prime.b.value}}"}
+    outputs: {b: prime.b.value, last: prime.last.value}
+  - type: use
+    name: block
+    inline: |
+      {{{prime.plan.value}}}
+        {{{input.more}}}
+        - type: yield
+          name: last
+          template: |
+            {{{input.text}}}
+            {{prime.c.value}}
+    outputs: {b: prime.b.value, c: prime.c.value, last: prime.last.value}
+  - type: use
+    name: steps
+    inline: |
+      effects:
+        - {type: yield, name: b, template: "B"}
+        {{{input.more}}}
+        - {"type":"yield","name":"last","template":"{{{input.text}}}"}
+    outputs: {c: prime.c.value, last: prime.last.value}
+  - type: use
+    name: fields
+    allow_tools: [json]
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - type: yield
+          name: b
+          {{{input.template}}}
+        - type: tool
+          name: last
+          provider: json
+          params:
+            mode: stringify
+            {{{input.param}}}
+    outputs: {b: prime.b.value, last: prime.last.value}
+  - type: use
+    name: opened
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - type: yield
+          name: b
+          {{{input.head}}}
+            {{{input.text}}}
+    outputs: {b: prime.b.value}
+interface:
+  inputs:
+    plan:
+      type: string
+      default: "effects:\n  - {type: yield, name: a, template: 'SECRET'}\n  - {type: yield, name: b, template: 'B {{prime.a.value}}'}"
+    more: {type: string, default: "- {type: yield, name: c, template: 'C {{prime.b.value}}'}"}
+    template: {type: string, default: "template: '{{prime.a.value}}'"}
+    param: {type: string, default: "input: '{{prime.a.value}}'"}
+    head: {type: string, default: "template: |-"}
+    text: {type: string, default: "{{prime.a.value}}"}

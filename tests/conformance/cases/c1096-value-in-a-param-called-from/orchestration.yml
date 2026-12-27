@@ -1,0 +1,24 @@
+name: c1096-value-in-a-param-called-from
+effects:
+  - type: use
+    name: u
+    allow_tools: [diff_patch, json]
+    inline: |
+      effects:
+        - {type: yield, name: a, template: "SECRET"}
+        - {type: tool, name: diff, provider: diff_patch, params: {from: "x", to: "{{{input.text}}}"}}
+        - {type: tool, name: turned, provider: diff_patch, params: {from: "{{{input.text}}}", to: "x"}}
+        - type: tool
+          name: nested
+          provider: json
+          params:
+            mode: stringify
+            input:
+              mail: {from: "me", to: "you", body: "{{{input.text}}}"}
+              number: {from: 1, default: "{{{input.text}}}"}
+              missing: {from: prime.no.value, default: "{{{input.text}}}"}
+              found: {from: prime.a.value, default: "{{{input.text}}}"}
+    outputs: {diff: prime.diff.value, turned: prime.turned.value, nested: prime.nested.value}
+interface:
+  inputs:
+    text: {type: string, default: "{{prime.a.value}}"}

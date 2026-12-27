@@ -1,0 +1,13 @@
+{
+  "spec_case": "issue #1115",
+  "description": "A profile's `model` and `provider` for a `use` step count for the document it calls, and for what that one calls: `sized` runs with `big`, except the prompt that names its own model; `moved` asks the other adapter for its own default model; `both` names adapter and model in one, which beats its `model`. `plain` isn't in the profile. `meta.model_reason` is `profile` where the profile chose the model.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "fake_credentials": {
+    "GROQ_API_KEY": "circuitry-test-fake-groq-key",
+    "XAI_API_KEY": "circuitry-test-fake-xai-key"
+  },
+  "profile": "profiles/large.yml",
+  "mock_http_fixture": "mock-http.yaml"
+}

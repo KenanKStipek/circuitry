@@ -232,6 +232,8 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
         "generating_effect_path_override",
         "effects::UseOp::generating_effect_path_override",
     );
+    add("UseDefinition", "model", "effects::UseOp::model");
+    add("UseDefinition", "provider", "effects::UseOp::provider");
 
     // YieldDefinition -> effects::YieldOp
     add("YieldDefinition", "name", "op::Op::name");

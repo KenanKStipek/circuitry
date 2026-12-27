@@ -20,6 +20,10 @@ fn tags<'a>(
 ) {
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
+        if let Some((_, length)) = electricity_template::quoted_at(&rest[start..]) {
+            rest = &rest[start + length..];
+            continue;
+        }
         let Some((is_partial, path, after)) = value_tag(&rest[start + 2..]) else {
             rest = &rest[start + 1..];
             continue;
@@ -137,5 +141,10 @@ mod tests {
         assert_eq!(paths, ["x", "y.0", "z", "list", "a.b", "find", "q"]);
         assert_eq!(found[0].1, "{{{x}}}");
         assert_eq!(found[5].1, "{{> find}}");
+
+        let mut found = Vec::new();
+        let quoted = electricity_template::as_template("{{x}} {{", false) + "{{y}}";
+        tags(&quoted, &declared, &mut BTreeSet::new(), &mut found);
+        assert_eq!(found, [("y", "{{{y}}}".to_string())]);
     }
 }

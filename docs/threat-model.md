@@ -484,17 +484,22 @@ supplied or skipped — never a value. Implementation:
 
 `circuitry.service.RestTriggerService` is a building block for embedding a
 network-reachable trigger into a host's own HTTP stack ([Embedding](guidebook/19-embedding.md#issues-label-themselves)) — it is not a deployment
-by itself, but a host that wires it up is exposing `orchestration_path` (and
-optionally `out_path`) to whoever can reach the endpoint.
+by itself, but a host that wires it up is exposing `orchestration_path`
+to whoever can reach the endpoint.
 
 **Mitigation.** A falsy `auth_token` no longer means "no check": construction
 raises unless the embedder passes a token or explicitly opts out with
 `allow_unauthenticated=True`, so there is no accidental open trigger from an
-unset env var. Every request's `orchestration_path`/`out_path` is resolved
-(relative paths against `orchestration_root`, absolute paths as given) and
+unset env var. Every request's `orchestration_path` is resolved
+(a relative path against `orchestration_root`, an absolute one as given) and
 must land inside `orchestration_root` — the service's working directory at
 construction, or an explicit path — or the request is refused with a 400
-before anything runs. `config=`, when the embedder omits it, is no longer a
+before anything runs. A caller names a document and nothing that is written: a
+request with an `out_path` is refused, because the state has keys of the caller's
+choosing and could be a document or a configuration file wherever it lands. The
+answer has the outputs of the document's interface and nothing else of the state.
+
+`config=`, when the embedder omits it, is no longer a
 bare, allowlist-open `CircuitryConfig()`: the service resolves the host
 config the same way `cof run` would for a document under
 `orchestration_root` (global config, then a project config discovered there
@@ -507,7 +512,10 @@ has that win outright. Implementation:
 
 **Residual risk.** `orchestration_root` confines *which file* a request can
 name; the document it points to is otherwise limited the same way any
-REST/MCP-reached document is (see §6 above). A host that wires this up still
+REST/MCP-reached document is (see §6 above). With `runtime.persistence`, a
+snapshot has what the caller sent, and a `cof run` of the same file without a state
+of its own starts from the newest one: give the service a backend or a table of its
+own. A host that wires this up still
 needs to choose its own transport-level protections (TLS, network ACLs) —
 this class has none.
 
@@ -798,7 +806,8 @@ structure — except at a security-sensitive key (`type`, `provider`,
 `allow_tools`, `allowed_commands`, `shell`, `inline`, `path`, `ref`,
 `orchestration`, and a condition's `mode` that renders to `decision`), where even a value that merely *renders to* what the
 author could have written counts as generated: a Mustache tag that renders
-to `shell` today can render to anything else tomorrow, and a nested
+to `shell` today can render to anything else tomorrow, a tag there that
+waits for a step of the child counts too, and a nested
 `inline:`/`path:`/`ref:`/`orchestration:` that renders to a different
 document than the author wrote must never pass as the author's own just
 because the surrounding structure still matches. A parse failure (the

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1096",
+  "description": "A value that writes its braces so that only YAML reads them, as an escape or on two lines, stays text in an inline child, in the child of that one and in a reflector's plan. JSON reads such an escape in params_json too, and what it gives isn't rendered once more.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "config": "config.json"
+}

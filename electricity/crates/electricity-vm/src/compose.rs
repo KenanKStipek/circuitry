@@ -77,24 +77,40 @@ fn drop_one_trailing_newline(text: &str) -> &str {
 /// own tags never escape wherever they land once spliced into an
 /// including template (#397), even one that keeps escaping everything
 /// else (a tool param, say). A set-delimiter tag is rejected -- a
-/// declared prompt may not carry one. *label* is `"prompts.{name}"`,
+/// declared prompt may not carry one. Text that is quoted
+/// ([`electricity_template::as_template`]) stays it: its quote puts the
+/// delimiters back. *label* is `"prompts.{name}"`,
 /// the declared prompt's own attribution.
 fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
-    let tokens = electricity_template::tokens_raw(text).map_err(|err| match err {
-        electricity_template::RawTokensError::Syntax(msg)
-        | electricity_template::RawTokensError::Render(msg) => {
-            format!("{label}: malformed Mustache template: {msg}")
-        }
-        electricity_template::RawTokensError::TooDeeplyNested(depth) => format!(
-            "{label}: template nesting too deep ({depth} levels, max {}).",
-            electricity_template::MAX_SECTION_DEPTH
-        ),
-    })?;
+    let raw_tokens = |text: &str| {
+        electricity_template::tokens_raw(text).map_err(|err| match err {
+            electricity_template::RawTokensError::Syntax(msg)
+            | electricity_template::RawTokensError::Render(msg) => {
+                format!("{label}: malformed Mustache template: {msg}")
+            }
+            electricity_template::RawTokensError::TooDeeplyNested(depth) => format!(
+                "{label}: template nesting too deep ({depth} levels, max {}).",
+                electricity_template::MAX_SECTION_DEPTH
+            ),
+        })
+    };
+    let own_tokens = raw_tokens(&electricity_template::without_quotes(text, 'x'))?;
+    if own_tokens
+        .iter()
+        .any(|token| matches!(token, electricity_template::TokenKind::SetDelimiter(_)))
+    {
+        return Err(format!(
+            "{label}: a declared prompt may not use '{{{{=...=}}}}' \
+             (set-delimiter) — it would change the delimiters of the \
+             template that includes it."
+        ));
+    }
+    let tokens = raw_tokens(text)?;
     let mut out = String::with_capacity(text.len());
     for token in tokens {
         use electricity_template::TokenKind;
         match token {
-            TokenKind::Literal(s) => out.push_str(&s),
+            TokenKind::Literal(s) => out.push_str(&electricity_template::as_template(&s, true)),
             TokenKind::Variable(key) | TokenKind::NoEscape(key) => {
                 out.push_str("{{&");
                 out.push_str(&key);
@@ -125,13 +141,9 @@ fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
                 out.push_str(&key);
                 out.push_str("}}");
             }
-            TokenKind::SetDelimiter(_) => {
-                return Err(format!(
-                    "{label}: a declared prompt may not use '{{{{=...=}}}}' \
-                     (set-delimiter) — it would change the delimiters of the \
-                     template that includes it."
-                ));
-            }
+            // The delimiters of a quote; `as_template` has put its own around
+            // the text.
+            TokenKind::SetDelimiter(_) => {}
         }
     }
     Ok(out)
@@ -141,13 +153,18 @@ fn unescape_variable_tags(text: &str, label: &str) -> Result<String, String> {
 /// [`expand`] call a render makes -- `core/prompt_compose.py`'s own
 /// *counter*/*extra*/*budget* trio, each threaded the same way through
 /// `_expand`'s own recursion.
-struct ExpandState {
+struct ExpandState<'k> {
     counter: u64,
     extra: IndexMap<String, String>,
     budget: usize,
+    keep: Option<KeepPartial<'k>>,
 }
 
-impl ExpandState {
+/// Gets each `{{> name}}` as it is written, its name and whether a declared
+/// prompt has that name, and can say what to put there instead.
+pub(crate) type KeepPartial<'k> = &'k mut dyn FnMut(&str, &str, bool) -> Option<String>;
+
+impl ExpandState<'_> {
     fn charge(&mut self, size: usize, where_label: &str) -> Result<(), String> {
         self.budget += size;
         if self.budget > MAX_EXPANDED_CHARS {
@@ -238,7 +255,22 @@ fn expand<R: ScopeRoot>(
     known_names: &BTreeSet<String>,
     label: &str,
     seen: &BTreeSet<String>,
-    state: &mut ExpandState,
+    state: &mut ExpandState<'_>,
+) -> Result<String, String> {
+    electricity_template::outside_quotes(template, |part| {
+        expand_part(part, ctx, declared, known_names, label, seen, state)
+    })
+}
+
+/// A part of a template that isn't quoted, for [`expand`].
+fn expand_part<R: ScopeRoot>(
+    template: &str,
+    ctx: &R,
+    declared: &IndexMap<String, String>,
+    known_names: &BTreeSet<String>,
+    label: &str,
+    seen: &BTreeSet<String>,
+    state: &mut ExpandState<'_>,
 ) -> Result<String, String> {
     let bytes = template.as_bytes();
     let mut out = String::with_capacity(template.len());
@@ -273,8 +305,16 @@ fn expand<R: ScopeRoot>(
                 if bytes.get(brace_idx + 1) == Some(&b'}') {
                     let raw_name = &template[after..brace_idx];
                     let name = electricity_value::pycompat::py_strip(raw_name);
-                    let replacement =
-                        replace_one(name, ctx, declared, known_names, label, seen, state)?;
+                    let is_declared = !name.contains('.') && declared.contains_key(name);
+                    let tag = &template[start..brace_idx + 2];
+                    let kept = match &mut state.keep {
+                        Some(keep) if is_valid_name(name) => keep(tag, name, is_declared),
+                        _ => None,
+                    };
+                    let replacement = match kept {
+                        Some(kept) => kept,
+                        None => replace_one(name, ctx, declared, known_names, label, seen, state)?,
+                    };
                     out.push_str(&replacement);
                     i = brace_idx + 2;
                 } else {
@@ -303,7 +343,7 @@ fn replace_one<R: ScopeRoot>(
     known_names: &BTreeSet<String>,
     label: &str,
     seen: &BTreeSet<String>,
-    state: &mut ExpandState,
+    state: &mut ExpandState<'_>,
 ) -> Result<String, String> {
     if !is_valid_name(name) {
         return Err(format!("{label}: '{{{{> {name}}}}}' is not a valid name."));
@@ -466,6 +506,7 @@ pub fn render_with_composition<R: ScopeRoot>(
         counter: 0,
         extra: IndexMap::new(),
         budget: 0,
+        keep: None,
     };
     let seen = BTreeSet::new();
     let rewritten = expand(
@@ -477,19 +518,60 @@ pub fn render_with_composition<R: ScopeRoot>(
         &seen,
         &mut state,
     )?;
-    if state.extra.is_empty() {
-        electricity_template::render_template_with_root_and_escape(&rewritten, ctx, label, escape)
+    render_expanded(&rewritten, ctx, &state.extra, label, escape)
+}
+
+/// Renders a template whose `{{> name}}` are expanded, with the variables that
+/// this put into it.
+pub(crate) fn render_expanded<R: ScopeRoot>(
+    expanded: &str,
+    ctx: &R,
+    extra: &IndexMap<String, String>,
+    label: &str,
+    escape: bool,
+) -> Result<String, String> {
+    if extra.is_empty() {
+        electricity_template::render_template_with_root_and_escape(expanded, ctx, label, escape)
             .map_err(|err| err.to_string())
     } else {
         let overlay = HiddenOverlay {
-            hidden: &state.extra,
+            hidden: extra,
             inner: ctx,
         };
         electricity_template::render_template_with_root_and_escape(
-            &rewritten, &overlay, label, escape,
+            expanded, &overlay, label, escape,
         )
         .map_err(|err| err.to_string())
     }
+}
+
+/// `core/prompt_compose.py::expand_partials` -- *template* with every
+/// `{{> name}}` expanded, and the variables that this put into it.
+pub(crate) fn expand_partials<R: ScopeRoot>(
+    template: &str,
+    ctx: &R,
+    declared_prompts: &IndexMap<String, String>,
+    effect_names: &BTreeSet<String>,
+    label: &str,
+    keep: KeepPartial<'_>,
+) -> Result<(String, IndexMap<String, String>), String> {
+    let mut state = ExpandState {
+        counter: 0,
+        extra: IndexMap::new(),
+        budget: 0,
+        keep: Some(keep),
+    };
+    let seen = BTreeSet::new();
+    let expanded = expand(
+        template,
+        ctx,
+        declared_prompts,
+        effect_names,
+        label,
+        &seen,
+        &mut state,
+    )?;
+    Ok((expanded, state.extra))
 }
 
 /// `core/decompose.py::_expand_sources` (issue #682): every *sources*
@@ -510,6 +592,7 @@ pub(crate) fn expand_sources<R: ScopeRoot>(
         counter: 0,
         extra: IndexMap::new(),
         budget: 0,
+        keep: None,
     };
     let seen = BTreeSet::new();
     let mut expanded = Vec::with_capacity(sources.len());

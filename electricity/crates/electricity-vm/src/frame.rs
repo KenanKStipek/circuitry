@@ -179,6 +179,14 @@ pub struct Frame {
     /// no thread-copying trick to each see the chain as it stood when
     /// they branched off.
     bare_effect_chain: Rc<Vec<(String, Rc<std::collections::BTreeSet<String>>)>>,
+    /// `core/store/store.py::Store.scope_names`: the path at which the node
+    /// of the container that is running is read, name by name from the top
+    /// (`["prime", "group"]`). A pass of a named loop starts again at
+    /// `["prime"]` (#1095).
+    scope_names: Rc<Vec<String>>,
+    /// Whether the effects run directly in an `if` branch or a loop's body,
+    /// where the ones after a container read it as `prime.<name>`.
+    in_body: bool,
     /// `core/prompt.py`'s own container-nesting display depth
     /// (`structure.depth`, a.k.a. the `structural_position` signal) --
     /// issue #516's §4(c) table, superseding the one-value-per-run
@@ -293,6 +301,8 @@ impl Frame {
             generating_effect_path: Rc::new(String::new()),
             allow_tools_available: true,
             bare_effect_chain: Rc::new(Vec::new()),
+            scope_names: Rc::new(Vec::new()),
+            in_body: false,
             library_pins: LibraryPins::default(),
         }
     }
@@ -333,6 +343,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -366,6 +378,8 @@ impl Frame {
             generating_effect_path: Rc::new(generating_effect_path),
             allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -529,6 +543,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -564,6 +580,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -589,6 +607,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -615,6 +635,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -682,6 +704,8 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::new(new_chain),
+            scope_names: Rc::clone(&self.scope_names),
+            in_body: self.in_body,
             library_pins: self.library_pins.clone(),
         }
     }
@@ -691,6 +715,39 @@ impl Frame {
     /// field doc comment. Nearest enclosing container first.
     pub fn bare_effect_chain(&self) -> &[(String, Rc<std::collections::BTreeSet<String>>)] {
         &self.bare_effect_chain
+    }
+
+    /// The path of the container that is running, from the top.
+    pub(crate) fn scope_names(&self) -> &[String] {
+        &self.scope_names
+    }
+
+    pub(crate) fn in_body(&self) -> bool {
+        self.in_body
+    }
+
+    /// This frame, for what runs in the container at *names*.
+    pub(crate) fn with_scope_names(&self, names: Vec<String>) -> Frame {
+        Frame {
+            scope_names: Rc::new(names),
+            in_body: false,
+            ..self.clone()
+        }
+    }
+
+    /// This frame, for what runs in the container *name* of this one.
+    pub(crate) fn within(&self, name: &str) -> Frame {
+        let mut names = (*self.scope_names).clone();
+        names.push(name.to_string());
+        self.with_scope_names(names)
+    }
+
+    /// This frame, for the effects of an `if` branch or a loop's body.
+    pub(crate) fn for_a_body(&self) -> Frame {
+        Frame {
+            in_body: true,
+            ..self.clone()
+        }
     }
 }
 

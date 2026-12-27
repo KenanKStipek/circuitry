@@ -759,6 +759,7 @@ version = "0.3.0"
 dependencies = [
  "electricity-config",
  "electricity-pyre",
+ "electricity-template",
  "electricity-value",
  "fancy-regex 0.14.0",
 ]

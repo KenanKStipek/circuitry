@@ -526,7 +526,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -590,7 +592,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -2176,7 +2180,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -2579,7 +2585,9 @@
       "errors": [
         "Loop 'shots' at 'prime.effects[0]': 'prime.shots.prev' is not defined in flow: tree — tree passes run in parallel, so there is no previous pass to read. Use flow: chain (the default) if the body needs the previous pass, or remove the reference."
       ],
-      "warnings": []
+      "warnings": [
+        "effects[0].body[0]: 'prime.shots.prev' has no value in a loop with 'flow: tree' — its passes run at the same time, so there is none before. Use 'flow: chain' if the body needs the pass before."
+      ]
     },
     "run_error": "Loop 'shots' at 'prime.effects[0]': 'prime.shots.prev' is not defined in flow: tree — tree passes run in parallel, so there is no previous pass to read. Use flow: chain (the default) if the body needs the previous pass, or remove the reference.",
     "definition": null,
@@ -2777,7 +2785,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -8904,7 +8914,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -8971,7 +8983,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9039,7 +9053,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9109,7 +9125,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9177,7 +9195,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9246,7 +9266,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9315,7 +9337,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",
@@ -9385,7 +9409,9 @@
           "allow_tools": [],
           "force_generated": false,
           "generating_effect_path_override": null,
-          "label": null
+          "label": null,
+          "model": null,
+          "provider": null
         }
       ],
       "flow": "chain",

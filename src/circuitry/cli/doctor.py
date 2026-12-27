@@ -26,6 +26,7 @@ from .config import (
     last_user_env_result,
     resolve_config,
     trust_store_path,
+    where_a_plugin_is_configured,
 )
 from .detect import detect_all
 from .document_consent import enforce_consent
@@ -353,9 +354,11 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
         ):
             display = load_result.plugin_id
             if load_result.plugin is None:
-                table.add_row(
-                    escape(display), "[red]load failed[/red]", escape(str(load_result.error))
-                )
+                message = str(load_result.error)
+                if load_result.wrong_name:
+                    place = where_a_plugin_is_configured(load_result.plugin_id, cfg)
+                    message += f" It is in 'plugins' in {place}."
+                table.add_row(escape(display), "[red]load failed[/red]", escape(message))
                 any_failed = True
                 continue
             r = call_check(load_result.plugin)

@@ -496,6 +496,7 @@ dependencies = [
  "electricity-config",
  "electricity-json",
  "electricity-pyre",
+ "electricity-template",
  "electricity-value",
  "fancy-regex",
 ]

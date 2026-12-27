@@ -1,0 +1,11 @@
+name: c1096-name-in-a-plan-and-beside
+adapter: scripted
+model: test
+effects:
+  - {type: yield, name: facts, template: "around"}
+  - {type: yield, name: goal, template: "the goal"}
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}

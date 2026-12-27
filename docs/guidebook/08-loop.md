@@ -224,7 +224,7 @@ A step in a loop has more than one value, one for each pass. So there are severa
 - `prime.talk.iter_0.reply.value`: a certain pass.
 - `prime.kinds.collected.value`: one step from all passes, if there is a `collect`.
 
-If the loop is in a group, the group's name belongs in the paths after the loop, and not in those inside it. The agent's loop is in a group called `repair`. Inside it, the pass before is `prime.attempts.prev`. After it, the last pass is `prime.repair.attempts.last`.
+If the loop is in a group, the group's name belongs in its path, as everywhere. The agent's loop is in a group called `repair`. After it, the last pass is `prime.repair.attempts.last`, and inside it, the pass before is `prime.repair.attempts.prev`. Inside the loop, you may leave out the names around it: `prime.attempts.prev` is the same pass.
 
 What was there before the loop, you read inside it as you always did: `{{input.issue}}`, or `{{prime.look.plan.value}}`. If a step in the loop has the same name as one before it, the name means the step in the loop.
 
@@ -279,7 +279,7 @@ With `continue`, a list of a hundred issues gets its answers even when one of th
 
 ## Loops in loops
 
-The body can hold any steps, also an `if`, or another loop. (Groups are better left out. In a body, they change the paths once more.) The inner loop can go through a list that is a part of the outer one's entry:
+The body can hold any steps, also a group, an `if`, or another loop. With a name, they are a part of the path, as you know it: a step `cause` in a group `why` is `prime.why.cause.value` in this pass, and `prime.talk.last.why.cause.value` after the loop. The inner loop can go through a list that is a part of the outer one's entry:
 
 ```yaml
 - type: loop
@@ -459,7 +459,7 @@ A path that doesn't begin with `input`, `prime` or `runtime` (or with the entry 
 
 `cof check` warns about it. What was meant is `{{prime.trace.value}}`, the trace of this pass.
 
-**The step is looked for in the loop itself.** `{{prime.talk.reply.value}}` is empty, after the loop and inside it. Under the name of the loop are its passes, not its steps. Write `last`, or one of the other paths from above.
+**The step is looked for in the loop itself.** `{{prime.talk.reply.value}}` is empty, after the loop and inside it. Under the name of the loop are its passes, not its steps. Write `last`, or one of the other paths from above. `cof check` warns about this one, too, and names the path that has the value.
 
 **`collect` without a name.** The list needs a place, and only a loop with a name has one:
 

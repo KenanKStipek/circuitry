@@ -251,7 +251,7 @@ fn build_attempts(
 /// adapter_names::ADAPTER_NAMES`) but this build has no builder for it
 /// at all -- never an ordinary "unknown adapter" failure, a fatal
 /// refusal instead.
-fn is_unbuildable(name: &str, run_ctx: &RunContext<'_>) -> bool {
+pub(super) fn is_unbuildable(name: &str, run_ctx: &RunContext<'_>) -> bool {
     crate::adapter_names::ADAPTER_NAMES.contains(&name)
         && !run_ctx
             .adapters
@@ -261,7 +261,7 @@ fn is_unbuildable(name: &str, run_ctx: &RunContext<'_>) -> bool {
 
 /// `allowlist_gate.py::allowed_adapters` -- the run's `enabled_adapters`,
 /// or `None` (default-open) when `_allowlists.adapters` isn't a list.
-fn allowed_adapters(runtime_config: &Value) -> Option<Vec<String>> {
+pub(super) fn allowed_adapters(runtime_config: &Value) -> Option<Vec<String>> {
     let entry = runtime_config
         .as_dict()?
         .get(&key("_allowlists"))?
@@ -1356,9 +1356,12 @@ pub(crate) async fn execute_prompt(
     // A model that `provider: "adapter:model"` names (#1102) is the first
     // attempt's alone: the rest of the chain has `resolved_model`, and
     // `chain_reason` says who chose that one.
-    let mut chain_reason = match explicit_model {
-        Some(_) => "explicit",
-        None => "default",
+    let mut chain_reason = if explicit_model.is_some() {
+        "explicit"
+    } else if default_models::is_profile_model(run_ctx.runtime_config) {
+        "profile"
+    } else {
+        "default"
     };
     let provider = prompt.provider.as_deref().unwrap_or("");
     let from_provider = match parse_provider_token(provider, run_adapter) {

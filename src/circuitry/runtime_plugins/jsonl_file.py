@@ -59,6 +59,7 @@ class JsonlFilePlugin:
         self._lock = threading.Lock()
         self._path: Path | None = None
         self._include_effects: bool = True
+        self._label: str | None = None
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         del state
@@ -74,6 +75,7 @@ class JsonlFilePlugin:
                 or "./circuitry-runs.jsonl"
             )
             self._path = Path(raw_path).expanduser()
+            self._label = context.label
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._include_effects = _coerce_bool(
                 os.environ.get("CIRCUITRY_JSONL_INCLUDE_EFFECTS"),
@@ -162,6 +164,8 @@ class JsonlFilePlugin:
     def _append(self, record: dict[str, Any]) -> None:
         if self._path is None:
             return
+        if self._label:
+            record["label"] = self._label
         line = json.dumps(record, default=str) + "\n"
         # Open / append per record so partial runs aren't lost on
         # crash and so concurrent writers (different runs sharing the

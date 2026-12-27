@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1096",
+  "description": "The expression of a cel tool is never rendered, and neither is a key. A value with braces is there as it is, and so is a tag of the child.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

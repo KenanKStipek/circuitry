@@ -12,9 +12,8 @@ import circuitry.mcp.runs as runs_module
 from circuitry.cli.runtime_shim import RunRequest
 from circuitry.mcp.runs import RunManager, RunStatus
 
-# Test orchestrations explicitly pin `model: claude-sonnet-4` so they don't
-# depend on the user's local config default (which may be a non-Claude model
-# that would be rejected by host_claude's strict gate).
+# Test orchestrations explicitly pin `model: claude-sonnet-4`, a name that the
+# host takes and that shows up in the pending prompts.
 
 
 def _write_yml(tmp_path: Path, name: str, body: str) -> Path:
@@ -825,6 +824,93 @@ def test_a_run_without_a_model_leaves_it_to_the_host(
     mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text="resp")
     assert _wait_until(lambda: run.status == RunStatus.COMPLETED)
     assert run.state["prime"]["ask"]["value"] == "resp"
+
+
+def _with_config(monkeypatch: pytest.MonkeyPatch, **settings: Any) -> None:
+    config = replace(runs_module.resolve_config(), **settings)
+    monkeypatch.setattr(runs_module, "resolve_config", lambda: config)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"default_model": "gemma3:4b", "default_model_is_built_in": False},
+        {"runtime": {"adapters": {"host_claude": {"default_model": "gemma3:4b"}}}},
+        {
+            "runtime": {
+                "complexity": {
+                    "scoring": {"enabled": True},
+                    "routing": {"enabled": True, "bands": [{"model": "gemma3:4b"}]},
+                }
+            }
+        },
+    ],
+    ids=["default_model", "adapter_default", "routing"],
+)
+def test_a_model_that_only_the_config_names_is_left_out_in_the_chat(
+    mgr: RunManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: dict[str, Any]
+) -> None:
+    """#1111: the config's model is for the other runs, the host is this one's."""
+    monkeypatch.delenv("CIRCUITRY_MODEL", raising=False)
+    _with_config(monkeypatch, **settings)
+    p = _write_yml(tmp_path, "no_model.yml", """
+        effects:
+          - type: prompt
+            name: ask
+            template: "hi"
+    """)
+    run = mgr.start_run(orchestration_path=p)
+    pid = _single_pending_id(run)
+    assert run.pending_prompts[pid].model == ""
+    mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text="resp")
+    assert _wait_until(lambda: run.status == RunStatus.COMPLETED)
+    assert run.state["prime"]["ask"]["meta"]["model"] == ""
+    assert run.state["runtime"]["effective_settings"]["model"] == ""
+    assert run.warnings == []
+
+
+def test_a_step_that_names_its_model_still_gets_the_message(
+    mgr: RunManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even the very name that the config has: here a step chose it (#1111)."""
+    _with_config(monkeypatch, default_model="gemma3:4b", default_model_is_built_in=False)
+    p = _write_yml(tmp_path, "pinned.yml", """
+        effects:
+          - type: prompt
+            name: ask
+            model: gemma3:4b
+            template: "hi"
+    """)
+    run = mgr.start_run(orchestration_path=p)
+    assert _wait_until(lambda: run.status.is_terminal)
+    assert run.status == RunStatus.FAILED
+    assert "gemma3:4b" in (run.error or "")
+    assert "override_model=True" in (run.error or "")
+
+
+def test_a_step_with_its_own_provider_keeps_the_config_model(
+    mgr: RunManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """That call isn't the host's, so the config's model is meant for it (#1111)."""
+    replies = tmp_path / "replies.json"
+    replies.write_text('{"prime.ask": [{"text": "scripted"}]}', encoding="utf-8")
+    _with_config(
+        monkeypatch,
+        default_model="gemma3:4b",
+        default_model_is_built_in=False,
+        runtime={"adapters": {"scripted": {"replies_file": str(replies)}}},
+    )
+    p = _write_yml(tmp_path, "provider.yml", """
+        effects:
+          - type: prompt
+            name: ask
+            provider: scripted
+            template: "hi"
+    """)
+    run = mgr.start_run(orchestration_path=p)
+    assert _wait_until(lambda: run.status.is_terminal)
+    assert run.status == RunStatus.COMPLETED, run.error
+    assert run.state["prime"]["ask"]["meta"]["model"] == "gemma3:4b"
 
 
 def test_default_strict_rejects_non_claude_pin(mgr: RunManager, tmp_path: Path) -> None:

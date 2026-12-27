@@ -180,6 +180,47 @@ pub fn watched_run_inputs(
     Ok(inputs)
 }
 
+/// The inputs `osi <doc>` compiles its plan with: `set` (its `-e` entries)
+/// over the inputs of the `--state` file, over those of the profile, as both
+/// engines lay them (#1117). A file that can't be read gives none: the engine
+/// says what is wrong with it. `Err` is a malformed `-e` entry.
+pub fn started_run_inputs(
+    orchestration: &Path,
+    profile: Option<&Path>,
+    state: Option<&Path>,
+    set: &[String],
+) -> Result<indexmap::IndexMap<String, String>, String> {
+    let mut input = profile
+        .and_then(|file| {
+            let document = electricity_compiler::load_document(orchestration).ok()?;
+            let profile = electricity_compiler::profile::load_profile(file, &document).ok()?;
+            let inputs = profile.inputs.iter();
+            Some(
+                inputs
+                    .filter_map(|(key, value)| {
+                        Some((key.as_str()?.to_string(), serde_json::to_value(value).ok()?))
+                    })
+                    .collect::<serde_json::Map<String, Value>>(),
+            )
+        })
+        .unwrap_or_default();
+    let saved = state
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(Value::Object(saved)) = saved {
+        match saved.get("input") {
+            Some(Value::Object(saved)) => input.extend(saved.clone()),
+            Some(_) => {}
+            // A state without `input` has its inputs at the top
+            // (`state_ns::migrate_legacy_state`).
+            None => input.extend(saved.into_iter().filter(|(key, _)| {
+                !matches!(key.as_str(), "prime" | "runtime") && !key.starts_with('_')
+            })),
+        }
+    }
+    watched_run_inputs(&serde_json::json!({ "input": input }), set)
+}
+
 /// A document's own top-level `description:` (issue #908): a string,
 /// or `None` with none at all (an engine refuses a non-string one
 /// when it loads the document, so osi never shows one), or when the
@@ -2032,6 +2073,33 @@ mod tests {
     use super::*;
     use electricity_bytecode::{LeafKind, LoopId, LoopSpec, NodeKind, OnError, Op, Region};
 
+    #[test]
+    fn a_started_runs_inputs_are_its_own_over_the_states_over_the_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let document = file("do.yml", "effects: []\n");
+        let profile = file("p.yml", "inputs: {a: profile, b: profile, c: [1]}\n");
+        let saved = file("saved.json", r#"{"input": {"b": "state"}, "_run_id": "x"}"#);
+        let bare = file(
+            "bare.json",
+            r#"{"b": "state", "_run_id": "x", "prime": {}}"#,
+        );
+        for state in [&saved, &bare] {
+            let set = ["a=own".to_string()];
+            let inputs = started_run_inputs(&document, Some(&profile), Some(state), &set).unwrap();
+            let mut inputs: Vec<_> = inputs
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            inputs.sort_unstable();
+            assert_eq!(inputs, [("a", "own"), ("b", "state"), ("c", "[1]")]);
+        }
+    }
+
     fn tool_op(path: EffectPath, name: &str) -> Op {
         Op {
             path,
@@ -2446,6 +2514,8 @@ mod tests {
                         allow_tools: std::collections::BTreeSet::new(),
                         force_generated: false,
                         generating_effect_path_override: None,
+                        model: None,
+                        provider: None,
                     }))),
                     on_error: OnError::Fail,
                     labels: None,
@@ -3165,6 +3235,8 @@ effects:
                         allow_tools: std::collections::BTreeSet::new(),
                         force_generated: false,
                         generating_effect_path_override: None,
+                        model: None,
+                        provider: None,
                     }))),
                     on_error: OnError::Fail,
                     labels: None,

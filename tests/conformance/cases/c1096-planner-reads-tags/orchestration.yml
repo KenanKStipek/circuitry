@@ -1,0 +1,21 @@
+# What the planner is told about tags reaches it as it is written.
+name: c1096-planner-reads-tags
+adapter: scripted
+model: test
+prompts:
+  voice: "Write short sentences."
+effects:
+  - {type: yield, name: goal, template: "{{{input.goal}}}"}
+  - type: reflector
+    name: plan_it
+    max_iterations: 2
+    prime_template: |
+      Read an earlier step like this: {{=<% %>=}}{{prime.<name>.value}}<%={{ }}=%>
+      Goal: {{goal}}
+    effects:
+      - type: prompt
+        name: propose_steps
+        template: "{{> voice}} The cycle before wrote [{{generated.iter_0.b.value}}]."
+interface:
+  inputs:
+    goal: {type: string, default: "Explain {{prime.goal.value}}, {{{x}}}, {{> voice}}, {{#s}}a{{/s}}, {{=<% %>=}}, {{{{ and {."}

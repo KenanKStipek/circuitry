@@ -317,6 +317,13 @@ pub struct UseOp {
     /// path is the generating effect); `Some` for the reflector's own
     /// synthetic 'use', set to the reflector's own path.
     pub generating_effect_path_override: Option<String>,
+    /// `UseDefinition.model` (#1115): what a profile says for this step, never
+    /// the document -- the model that the called document runs with, where its
+    /// own steps name none.
+    pub model: Option<String>,
+    /// `UseDefinition.provider` (#1115): the same for the adapter, or
+    /// `adapter:model`.
+    pub provider: Option<String>,
 }
 
 /// `YieldDefinition`, minus `name`/`on_error`/`enabled`.

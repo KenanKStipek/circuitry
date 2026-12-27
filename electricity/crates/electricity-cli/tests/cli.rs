@@ -1616,11 +1616,12 @@ fn run_subcommand_resume_with_no_out_writes_back_to_the_state_file() {
         .output()
         .unwrap();
     assert_eq!(second.status.code(), Some(0), "{:?}", second.stderr);
-    // No --out at all, and yet stdout is empty (the "no --out" success
-    // contract would otherwise print the state there instead) -- the
-    // only place the final state could have gone is back into the
-    // file --state itself named.
-    assert!(second.stdout.is_empty(), "{:?}", second.stdout);
+    // No --out at all, and yet stdout names the file --state itself named:
+    // that is where the final state went (a run that saves none would print
+    // it there instead).
+    let printed: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(printed["ok"], true);
+    assert_eq!(printed["state_out"], state_path.to_str().unwrap());
     let second_mtime = fs::metadata(&state_path).unwrap().modified().unwrap();
     assert!(
         second_mtime >= first_mtime,

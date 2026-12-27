@@ -16,7 +16,7 @@ CYBERDINER_TOKEN=... osi do-thing.yml config.json
 **Decided by the owner:**
 
 - osi lives in its own top-level folder, `oscilloscope/`, in the Circuitry repository. It is its own Cargo workspace, uses electricity's crates by path, and has its own CI workflow and release jobs.
-- Configs are JSON only and are passed to the engine unchanged. The CLI is `osi <orchestration> [config.json]`, and the environment is inherited.
+- Configs are JSON only and are passed to the engine unchanged. The CLI is `osi <orchestration> [config.json]` (or `--config`), and the environment is inherited.
 
 **Sources.** Every statement in §1 was measured unless it is marked *(from code)*. The measurements used `cof` 0.1.0 with the `scripted` adapter: no network and no credentials, a temporary `HOME`, and a 60 s limit per run. Each probe used 1 to 2 s `sleep` steps, and the `--live-state` file was sampled every 0.1 s. Thirteen runs were made, covering:
 
@@ -387,10 +387,16 @@ at all under the run directory; an invalid document still gets its own
 `--out` (electricity's `fail!` macro saves state before returning the
 error).
 
-- `electricity <config.json> <orchestration.yml> -e k=v... --out
-  <dir>/state.json [--events <dir>/events.jsonl] [--live-state
-  <dir>/state.live.json]` -- the same argv shape `ElectricityEngine::
-  command` builds (`oscilloscope-core/src/engine.rs`), in that order.
+- `electricity run <orchestration.yml> --config <config.json> -e k=v...
+  [--profile <path>] [--state <file>] --out <dir>/state.json [--events
+  <dir>/events.jsonl] [--live-state <dir>/state.live.json]` -- the same
+  argv shape `ElectricityEngine::command` builds
+  (`oscilloscope-core/src/engine.rs`), in that order. A build whose
+  `--help` has no `--state` gets `<config.json> <orchestration.yml>`
+  in place of `run`, and neither `--label` nor `--state`: that form has
+  never had them (#1117).
+- electricity's `--profile` is a path, so `engine::find_profile` looks a
+  name up as `cof run --profile` does, and takes a path as well.
 - `ElectricityEngine::detect` probes `electricity --help` for both
   `--events` and `--live-state`, the same way `CofEngine::detect`
   probes `cof run --help` for `--events` alone (`cof`'s own
@@ -417,7 +423,7 @@ error).
   `--out`), so osi's plan join, status inference and `--log` output
   work unchanged.
 
-**Argument order.** The documented form is `osi <orchestration> [config]`; osi maps it to `electricity <config> <orchestration>`. Neither file can be recognised by its extension (an orchestration may be `.json`). osi therefore keeps the order strict. It gives a hint only when the first argument has no `effects` key and the second has one.
+**Argument order.** The documented form is `osi <orchestration> [config]`; osi maps it to `electricity run <orchestration> --config <config>`. Neither file can be recognised by its extension (an orchestration may be `.json`). osi therefore keeps the order strict. It gives a hint only when the first argument has no `effects` key and the second has one.
 
 **Missing config.** With no config, osi tells the user that electricity needs one. It does not invent a `{}` config, because that would silently drop the user's global settings, which `cof` would have applied.
 

@@ -151,6 +151,32 @@ def test_run_library_tail_can_be_piped(tmp_path: Path) -> None:
     assert "mutually exclusive" not in result.output
 
 
+def test_run_library_tail_leaves_stdout_to_the_value(tmp_path: Path) -> None:
+    """What `--explain-routing` and `--verbose` say goes to stderr (#1113)."""
+    lib_root = tmp_path / "library"
+    config_path = tmp_path / "config.json"
+    _write_library_asset(lib_root, "welcome", "1.0.0", "hello-tail")
+    asset = lib_root / "welcome" / "1.0.0.yml"
+    _write(
+        asset,
+        asset.read_text(encoding="utf-8") + "  - {type: report, name: say, message: done}\n",
+    )
+    _write_config(config_path, lib_root)
+
+    result = runner.invoke(
+        app,
+        [
+            "run-library", "welcome", "--config", str(config_path), "--dry-run",
+            "--scoring", "--explain-routing", "--verbose", "--tail",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["message"] == "done"
+    assert "▸ prime.greet score" in result.stderr
+    assert "✓" in result.stderr
+
+
 def test_run_library_accepts_skip_preflight_and_profile_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

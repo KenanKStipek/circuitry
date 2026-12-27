@@ -75,7 +75,10 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use crate::adapter::Adapter;
+use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
+use crate::exec::prompt::{allowed_adapters, is_unbuildable};
 use crate::exec::{CtxChain, store_err};
 use crate::observer::{InstanceId, ProgressData};
 use crate::params::ParamsCtx;
@@ -88,11 +91,13 @@ use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
 use electricity_compiler::use_children::{NamedUse, find_file};
 use electricity_compiler::{bundled, library};
-use electricity_value::pycompat::PyExc;
+use electricity_config::default_models;
+use electricity_value::pycompat::{PyExc, py_strip};
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// `core/use.py`'s own `_CHILD_ROOT`.
 const CHILD_ROOT: &str = "prime";
@@ -433,54 +438,6 @@ pub fn canonical_json_digest(value: &Value) -> Result<String, String> {
     let canonical =
         electricity_json::dumps_default_str(&ordered, mode).map_err(|e| e.to_string())?;
     Ok(sha256_hex(canonical.as_bytes()))
-}
-
-/// `core/use.py::_render_inline_document` -- renders every string leaf
-/// of *value* through [`crate::compose::render_with_composition`], the
-/// same composition an ordinary `inline:` field's own text gets as a
-/// whole, applied leaf by leaf since there is no whole text here to
-/// render (a reflector's generated plan is handed over already parsed,
-/// #778).
-fn render_inline_document<R: electricity_template::ScopeRoot>(
-    value: &Value,
-    ctx: &R,
-    declared_prompts: &IndexMap<String, String>,
-    effect_names: &BTreeSet<String>,
-) -> Result<Value, String> {
-    match value {
-        Value::Str(s) => crate::compose::render_with_composition(
-            s,
-            ctx,
-            declared_prompts,
-            effect_names,
-            "inline",
-            true,
-        )
-        .map(Value::Str),
-        Value::Dict(dict) => {
-            let mut rendered = Dict::new();
-            for (k, v) in dict {
-                rendered.insert(
-                    k.clone(),
-                    render_inline_document(v, ctx, declared_prompts, effect_names)?,
-                );
-            }
-            Ok(Value::Dict(rendered))
-        }
-        Value::List(items) => {
-            let mut rendered = Vec::with_capacity(items.len());
-            for item in items {
-                rendered.push(render_inline_document(
-                    item,
-                    ctx,
-                    declared_prompts,
-                    effect_names,
-                )?);
-            }
-            Ok(Value::List(rendered))
-        }
-        other => Ok(other.clone()),
-    }
 }
 
 /// `core/outputs.py::normalize_one_output`, against a raw interface-
@@ -841,6 +798,9 @@ fn check_plan_documents(
 /// A loaded, validated, parsed child document, ready to compile --
 /// [`load_child`]'s own result.
 struct LoadedChild {
+    /// The tags of an inline child that name one of its steps as well as one
+    /// of the document around it.
+    clashes: Vec<String>,
     document: Value,
     /// The path as resolved/displayed (`meta.resolved_path`'s own
     /// value for a file child), or `"inline"`.
@@ -959,24 +919,15 @@ async fn load_child<R: ParamsCtx>(
     };
     match source {
         UseSource::Inline(text) => {
-            let rendered = crate::compose::render_with_composition(
-                &text.source,
+            let around = Around {
                 ctx,
-                run_ctx.declared_prompts,
-                run_ctx.effect_names,
-                "inline",
-                matches!(text.escape, electricity_bytecode::Escape::Html),
-            )?;
-            let cleaned = clean_yaml_fences(&rendered);
-            // `core/use.py::_resolve_orchestration`'s own inline branch
-            // (`use.py:566-577`): with `validate: true`, *every* failure
-            // -- a YAML parse error included -- goes through
-            // `_validate_inline_yaml`'s own `(ok, errors)` and is wrapped
-            // in the "Inline orchestration validation failed:" text; with
-            // `validate: false`, a parse error propagates with no prefix
-            // at all (`str(yaml_error)`), and a non-mapping result gives
-            // the bare "...must be a YAML mapping..." text with no
-            // wrapper, since `_validate_inline_yaml` is never called.
+                declared_prompts: run_ctx.declared_prompts,
+                effect_names: run_ctx.effect_names,
+                escape: matches!(text.escape, electricity_bytecode::Escape::Html),
+            };
+            let mut clashes = Vec::new();
+            let child = render_child_text(&text.source, &around, &mut clashes)?;
+            let cleaned = child.text;
             let document = if validate {
                 // A calendar-invalid timestamp's bare `ValueError`
                 // (issue #528's own comment) is never a `yaml.YAMLError`
@@ -989,7 +940,7 @@ async fn load_child<R: ParamsCtx>(
                 // Parsed once: the inline text's own cost of parsing
                 // doesn't need paying three times over to tell these
                 // three outcomes apart.
-                match electricity_yaml::load_yaml(&cleaned) {
+                match child.document {
                     Err(e @ electricity_yaml::YamlError::InvalidTimestampValue { .. }) => {
                         return Err(e.cof_message());
                     }
@@ -1013,7 +964,7 @@ async fn load_child<R: ParamsCtx>(
                     }
                 }
             } else {
-                let parsed = electricity_yaml::load_yaml(&cleaned).map_err(|e| e.cof_message())?;
+                let parsed = child.document.map_err(|e| e.cof_message())?;
                 if parsed.as_dict().is_none() {
                     return Err(
                         "Inline orchestration must be a YAML mapping with an 'effects' key."
@@ -1033,6 +984,7 @@ async fn load_child<R: ParamsCtx>(
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                clashes,
                 program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
@@ -1052,8 +1004,14 @@ async fn load_child<R: ParamsCtx>(
             // ordinary 'inline:' field's own text does -- the parsed
             // document is new (#778), but the plan's own effects still
             // see the reflector's enclosing scope the same way.
-            let rendered =
-                render_inline_document(doc, ctx, run_ctx.declared_prompts, run_ctx.effect_names)?;
+            let around = Around {
+                ctx,
+                declared_prompts: run_ctx.declared_prompts,
+                effect_names: run_ctx.effect_names,
+                escape: true,
+            };
+            let mut clashes = Vec::new();
+            let rendered = render_child_document(doc, &around, &mut clashes)?;
             let document = if validate {
                 if let Err(errors) = validate_inline_yaml(&rendered) {
                     return Err(format!(
@@ -1080,6 +1038,7 @@ async fn load_child<R: ParamsCtx>(
             let document_dir = run_ctx.orchestration_dir.to_path_buf();
             let origin = electricity_compiler::DocumentOrigin::Generated;
             Ok(LoadedChild {
+                clashes,
                 program: compile(&document, &origin),
                 document,
                 label: "inline".to_string(),
@@ -1197,6 +1156,7 @@ async fn load_child<R: ParamsCtx>(
                 }
             };
             Ok(LoadedChild {
+                clashes: Vec::new(),
                 program: compile(&document, &origin),
                 document,
                 label: label.clone(),
@@ -1239,6 +1199,110 @@ enum AttemptProblem {
         message: String,
         child_record: Option<NodeRef>,
     },
+}
+
+fn warn_of_clashes(name: &str, use_op: &UseOp, clashes: &[String]) {
+    let repr = |name: &str| Value::Str(name.to_string()).py_repr();
+    let mut said = BTreeSet::new();
+    for tag in clashes.iter().filter(|tag| said.insert(*tag)) {
+        if matches!(use_op.source, UseSource::InlineDocument(_)) {
+            let reflector = use_op.generating_effect_path_override.as_deref();
+            log::warn!(
+                "Reflector {}: {tag} names a step of the plan and one of the document around it; \
+                 the plan's own counts.",
+                repr(reflector.unwrap_or(name))
+            );
+        } else {
+            log::warn!(
+                "Use {}: {tag} names a step of the child and one of the document around it; the \
+                 child's own counts. Rename one of them to read both.",
+                repr(name)
+            );
+        }
+    }
+}
+
+/// The adapter and the model that a called document runs with.
+struct ChildModel {
+    adapter_name: String,
+    adapter: Rc<dyn Adapter>,
+    model: String,
+    model_locked: bool,
+    timeout_seconds: u32,
+    /// The child's `runtime_config`, when a profile chose its model.
+    runtime_config: Option<Value>,
+}
+
+/// `UseRuntime._model_for_child` (#1115): the run's own adapter and model, or
+/// what a profile says for this step. A model chosen there is one the user
+/// chose, as one for the whole run is; the child's `runtime_config` says so.
+fn model_for_child(
+    op: &Op,
+    use_op: &UseOp,
+    run_ctx: &RunContext<'_>,
+    child_config: &Value,
+) -> Result<ChildModel, AttemptProblem> {
+    let mut child = ChildModel {
+        adapter_name: run_ctx.adapter.to_string(),
+        adapter: Rc::clone(&run_ctx.default_adapter),
+        model: run_ctx.model.to_string(),
+        model_locked: run_ctx.model_locked,
+        timeout_seconds: run_ctx.adapter_timeout_seconds,
+        runtime_config: None,
+    };
+    let provider = use_op.provider.as_deref().unwrap_or_default();
+    let (adapter_name, named_model) = provider.split_once(':').unwrap_or((provider, ""));
+    let adapter_name = py_strip(adapter_name);
+    if !adapter_name.is_empty() && adapter_name != run_ctx.default_adapter.name() {
+        let normalized = adapter_name.to_lowercase();
+        let resolved =
+            crate::adapter::alias_target(&normalized, child_config).unwrap_or(normalized);
+        if is_unbuildable(&resolved, run_ctx) {
+            return Err(AttemptProblem::Fatal(VmError::Refused {
+                refusal: electricity_bytecode::Refusal {
+                    path: op.path.clone(),
+                    reason: electricity_bytecode::RefusalReason::UnsupportedAdapter(resolved),
+                },
+                child_label: None,
+            }));
+        }
+        electricity_config::require_adapter(
+            adapter_name,
+            allowed_adapters(child_config).as_deref(),
+        )
+        .map_err(not_retried)?;
+        child.adapter = run_ctx
+            .adapters
+            .build(adapter_name, child_config)
+            .map_err(|err| not_retried(err.message))?
+            .into();
+        child.adapter_name = child.adapter.name().to_string();
+        child.timeout_seconds =
+            electricity_config::configured_timeout_seconds(adapter_name, Some(child_config))
+                .and_then(|seconds| u32::try_from(seconds).ok())
+                .unwrap_or(120);
+        if let Some(global_default) = default_models::global_default_if_unchosen(child_config) {
+            child.model =
+                default_models::unchosen_model(adapter_name, Some(child_config), global_default)
+                    .model;
+        }
+    }
+    let chosen = match py_strip(named_model) {
+        "" => use_op.model.as_deref().unwrap_or_default(),
+        named => named,
+    };
+    if !chosen.is_empty() {
+        let mut config = child_config.as_dict().cloned().unwrap_or_default();
+        config.shift_remove(&Value::from(default_models::UNCHOSEN_MODEL_KEY));
+        config.insert(
+            Value::from(default_models::PROFILE_MODEL_KEY),
+            Value::Bool(true),
+        );
+        child.runtime_config = Some(Value::Dict(config));
+        child.model = chosen.to_string();
+        child.model_locked = true;
+    }
+    Ok(child)
 }
 
 fn not_retried(message: String) -> AttemptProblem {
@@ -1428,6 +1492,9 @@ async fn attempt_once<R: ParamsCtx>(
     .map_err(not_retried)?;
     let child_limits =
         limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
+    if !is_retry {
+        warn_of_clashes(name, use_op, &loaded.clashes);
+    }
     *label = loaded.label.clone();
     set_leaf(
         store,
@@ -1445,6 +1512,17 @@ async fn attempt_once<R: ParamsCtx>(
     }
     if let Some(pin) = &loaded.pin {
         set_leaf(store, meta_node, "library_ref", pin.clone());
+    }
+
+    if matches!(
+        use_op.source,
+        UseSource::Inline(_) | UseSource::InlineDocument(_)
+    ) {
+        // Before the first step, not in the middle (#1096).
+        let unknown = crate::generated_doc::unknown_tool_errors(&loaded.document);
+        if !unknown.is_empty() {
+            return Err(not_retried(unknown.join("; ")));
+        }
     }
 
     // `_check_allowlists` -- the child's own adapter/tool references
@@ -1738,6 +1816,13 @@ async fn attempt_once<R: ParamsCtx>(
         }));
     }
 
+    let child_model = model_for_child(
+        op,
+        use_op,
+        run_ctx,
+        child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+    )?;
+
     // `cof run --resume` (#567, #590): taken off *effect_node* only now
     // that the inputs rendered and the interface check above both
     // succeeded (`core/use.py::execute`'s own ordering) -- unconditionally,
@@ -1769,15 +1854,19 @@ async fn attempt_once<R: ParamsCtx>(
     let child_run_ctx = RunContext {
         registry: run_ctx.registry,
         limiter: run_ctx.limiter,
-        model: run_ctx.model,
-        adapter: run_ctx.adapter,
-        runtime_config: child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
+        model: &child_model.model,
+        adapter: &child_model.adapter_name,
+        runtime_config: child_model
+            .runtime_config
+            .as_ref()
+            .or(child_limits.as_ref())
+            .unwrap_or(run_ctx.runtime_config),
         dry_run: run_ctx.dry_run,
         armed: run_ctx.armed,
         adapters: run_ctx.adapters,
-        default_adapter: std::rc::Rc::clone(&run_ctx.default_adapter),
-        model_locked: run_ctx.model_locked,
-        adapter_timeout_seconds: run_ctx.adapter_timeout_seconds,
+        default_adapter: child_model.adapter,
+        model_locked: child_model.model_locked,
+        adapter_timeout_seconds: child_model.timeout_seconds,
         complexity: run_ctx.complexity,
         // `core/use.py::_run_isolated_child`'s child `RunConfig` copies
         // `_decomposition_depth` unchanged (`use.py:877-879`) -- only
@@ -2863,6 +2952,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3002,6 +3093,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3210,6 +3303,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3324,6 +3419,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3441,6 +3538,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3627,6 +3726,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3889,6 +3990,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),
@@ -3991,6 +4094,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             allow_tools: std::collections::BTreeSet::new(),
             force_generated: false,
             generating_effect_path_override: None,
+            model: None,
+            provider: None,
         };
         let op = Op {
             path: EffectPath::root().push_name("step"),

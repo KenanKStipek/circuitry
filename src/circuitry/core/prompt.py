@@ -37,7 +37,12 @@ from ..agent_live import LivePublisher
 from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
 from ..capability_gate import as_the_document_reads_it, without_the_users_addresses
 from ..cli.redaction import redact
-from ..default_models import UNCHOSEN_MODEL_KEY, model_argument, unchosen_model
+from ..default_models import (
+    PROFILE_MODEL_KEY,
+    UNCHOSEN_MODEL_KEY,
+    model_argument,
+    unchosen_model,
+)
 from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
@@ -736,10 +741,12 @@ class PromptRuntime:
 
     ``model`` is the resolved model and ``model_reason`` says who chose it:
     ``"explicit"`` when the definition names its own, in ``model:`` or in
-    ``provider: "adapter:model"`` (which is also how a profile effect override
-    arrives — it is overlaid onto the definition), ``"router"`` when the complexity router substituted a band's
-    model for the run default, and ``"default"`` when the effect simply
-    inherited the run's model.
+    ``provider: "adapter:model"`` (which is also how a profile effect
+    override arrives — it is overlaid onto the definition), ``"router"``
+    when the complexity router substituted a band's model for the run
+    default, ``"profile"`` when a profile named the model for the ``use``
+    step that called this document, and ``"default"`` when the effect
+    simply inherited the run's model.
 
     ``complexity`` is the one conditional key: it is present only when
     ``runtime.complexity.scoring.enabled`` is true, and absent entirely — not
@@ -898,7 +905,12 @@ class PromptRuntime:
         provider_adapter, provider_model = self._parse_provider_token(
             self.defn.provider or ""
         )
-        chain_reason = "explicit" if self.defn.model else "default"
+        if self.defn.model:
+            chain_reason = "explicit"
+        elif self.runtime_config.get(PROFILE_MODEL_KEY) is True:
+            chain_reason = "profile"
+        else:
+            chain_reason = "default"
 
         # Record metadata
         meta["created_at"] = _now_iso()
@@ -907,9 +919,10 @@ class PromptRuntime:
         meta["model"] = provider_model or resolved_model
         # "explicit" when this effect names its own model (a per-effect
         # ``model:``, a ``provider:`` with one, or a profile override overlaid
-        # onto the definition), "default" when it inherits the run's.
-        # Overwritten with "router" below if the router substitutes a band's
-        # model for the default.
+        # onto the definition), "profile" when it inherits the one a profile
+        # gave the `use` step that called this document, "default" when it
+        # inherits the run's. Overwritten with "router" below if the router
+        # substitutes a band's model for the default.
         meta["model_reason"] = "explicit" if provider_model else chain_reason
         meta["prompt_type"] = self.defn.prompt_type
         # What ``runtime.state.prompt_sent`` leaves of the text, plus the two
