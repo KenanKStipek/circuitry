@@ -79,7 +79,7 @@ def _slug(text: str) -> str:
 def _anchors(path: Path) -> set[str]:
     text = ANY_FENCE.sub("", path.read_text(encoding="utf-8"))
     seen: dict[str, int] = {}
-    anchors: set[str] = set()
+    anchors: set[str] = set(re.findall(r'<a (?:id|name)="([^"]+)"', text))
     for heading in HEADING.findall(text):
         slug = _slug(heading)
         count = seen.get(slug, 0)

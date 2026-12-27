@@ -36,5 +36,5 @@ The run record *is* the observability. Three layers, from cheapest to most durab
 
 ## See also
 
-- [Orchestration Reference → Watching a Run](../orchestration-reference.md#watching-a-run-live-state-vs-events) — the format of every event.
+- [Orchestration Reference → Watching a Run](../orchestration-reference.md#watching-a-run-cof-run---events) — the format of every event.
 - [Terminal UI](../tui.md) · [Runtime Plugin Catalog](../runtime-plugins.md) · [Plugin Extension Guide](../plugins.md).

@@ -231,5 +231,5 @@ Transport is inferred from the shape (`command` → stdio, `url` → HTTP). The 
 ## See also
 
 - [Plugin Extension Guide](../plugins.md).
-- [`docs/plugins/ffmpeg.md`](../plugins/ffmpeg.md) · [`docs/plugins/comfyui.md`](../plugins/comfyui.md) · [`docs/plugins/surrealdb.md`](../plugins/surrealdb.md) · [`docs/plugins/postgres.md`](../plugins/postgres.md) · [`docs/plugins/agent.md`](../plugins/agent.md) · [Binary tool plugins](../plugins/binary-tools.md) · [Runtime Plugin Catalog](../runtime-plugins.md).
+- [`docs/plugins/ffmpeg.md`](../plugins/ffmpeg.md) · [`docs/plugins/comfyui.md`](../plugins/comfyui.md) · [`docs/plugins/surrealdb.md`](../plugins/surrealdb.md) · [`docs/plugins/postgres.md`](../plugins/postgres.md) · [`docs/plugins/agent.md`](../plugins/agent.md) · [`docs/plugins/systemone.md`](../plugins/systemone.md) · [Binary tool plugins](../plugins/binary-tools.md) · [Runtime Plugin Catalog](../runtime-plugins.md).
 - [Trust](12-trust.md) — which tools a document may use, and what they may do.

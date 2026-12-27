@@ -4,10 +4,13 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 
 ## The language
 
-- [**The Guidebook**](./guidebook/README.md) — the long-form tour, fourteen chapters in three acts, one running example. Also built as [PDF](./guidebook/circuitry-guidebook.pdf) and [EPUB](./guidebook/circuitry-guidebook.epub).
-  - Part I — Basics: [Prompt](./guidebook/02-prompt.md) · [Dynamic](./guidebook/03-dynamic.md) · [Shadow state](./guidebook/04-state.md) · [Configuration](./guidebook/11-configuration.md) · [Errors](./guidebook/06-errors.md)
-  - Part II — Cybernetics: [If](./guidebook/07-if.md) · [Loop](./guidebook/08-loop.md) · [Reflector](./guidebook/09-reflector.md)
-  - Part III — The machine in the world: [Composition](./guidebook/10-composition.md) · [Complexity](./guidebook/13-complexity.md) · [Decomposition](./guidebook/14-decomposition.md) · [Surfaces](./guidebook/15-running.md) · [Tools and persistence](./guidebook/05-tools.md) · [Issue to pull request](./guidebook/20-issue-to-pull-request.md)
+- [**The Guidebook**](./guidebook/README.md) — the long-form tour: twenty chapters, from a first run to an agent that takes a bug report to a pull request. Also built as [PDF](./guidebook/circuitry-guidebook.pdf) and [EPUB](./guidebook/circuitry-guidebook.epub).
+  - Start: [First run](./guidebook/01-first-run.md)
+  - Part I, The machine: [Prompt](./guidebook/02-prompt.md) · [Dynamic](./guidebook/03-dynamic.md) · [State](./guidebook/04-state.md) · [Tools](./guidebook/05-tools.md) · [Errors](./guidebook/06-errors.md)
+  - Part II, The machine steering itself: [If](./guidebook/07-if.md) · [Loop](./guidebook/08-loop.md) · [Reflector](./guidebook/09-reflector.md)
+  - Part III, Documents and models: [Composition](./guidebook/10-composition.md) · [Configuration](./guidebook/11-configuration.md) · [Trust](./guidebook/12-trust.md) · [Complexity](./guidebook/13-complexity.md) · [Decomposition](./guidebook/14-decomposition.md)
+  - Part IV, Running it: [Running](./guidebook/15-running.md) · [Watching a run](./guidebook/16-watching.md) · [Keeping and resuming runs](./guidebook/17-resuming.md) · [Testing](./guidebook/18-testing.md) · [Embedding](./guidebook/19-embedding.md) · [Issue to pull request](./guidebook/20-issue-to-pull-request.md)
+  - Appendices: [Commands and options](./guidebook/options.md) · [Catalog of tools, adapters and runtime plugins](./guidebook/catalog.md) · [Glossary](./guidebook/glossary.md)
 - [Orchestration Reference](./orchestration-reference.md) — every field of every effect, state path addressing, and patterns and antipatterns.
 - [Grammar](./guidebook/grammar.md) — the formal grammar, derived from `orchestration.schema.json`.
 - [Troubleshooting State Paths](./troubleshooting-state-paths.md) — the workflow for a run that diverged, and the symptom table for loop paths.
