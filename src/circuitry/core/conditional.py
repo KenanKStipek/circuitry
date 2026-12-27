@@ -28,7 +28,7 @@ from .resume import (
     Cursor,
     RegionResume,
     Resume,
-    can_go_on,
+    begin_step,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
@@ -574,12 +574,8 @@ class ConditionalRuntime:
                 # effect either — it fires no effect_start/effect_complete,
                 # so treating it as the pivot would re-run every
                 # already-completed sibling after it.
-                effect_resume = region.goes_into(idx, existing_node)
-                note_writer(
-                    child_store,
-                    getattr(effect, "name", None),
-                    effect_key,
-                    goes_on=bool(effect_resume) and can_go_on(effect),
+                effect_resume = begin_step(
+                    child_store, effect, effect_key, region.goes_into(idx, existing_node)
                 )
                 if not is_report:
                     region.ran()

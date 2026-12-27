@@ -40,7 +40,7 @@ from .resume import (
     RegionResume,
     Resume,
     ResumeMode,
-    can_go_on,
+    begin_step,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
@@ -1345,12 +1345,7 @@ class DynamicRuntime:
                 else:
                     _console.print(line)
             return "resumed"
-        note_writer(
-            store,
-            getattr(effect, "name", None),
-            record_key,
-            goes_on=bool(effective_resume) and can_go_on(effect),
-        )
+        effective_resume = begin_step(store, effect, record_key, effective_resume)
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
             if cb_start is not None:

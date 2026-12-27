@@ -526,3 +526,30 @@ effects:
     again, now = start(tmp_path, text, {**saved(broken), **files()}, resume=True)
     assert again.ok, again.error
     assert now.asked == ["good c"]
+
+
+def test_a_resumed_run_never_goes_into_the_group_of_another_step(tmp_path: Path) -> None:
+    text = """
+effects:
+  - type: dynamic
+    name: g
+    on_error: continue
+    effects:
+      - {type: prompt, name: a, template: "first a"}
+      - {type: prompt, name: b, template: "{{input.b}} b"}
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - type: dynamic
+        name: g
+        effects:
+          - {type: prompt, name: a, template: "second a"}
+          - {type: prompt, name: b, template: "second b"}
+  - {type: prompt, name: z, template: "{{input.z}} z {{prime.g.a.value}}"}
+"""
+    broken, _ = start(tmp_path, text, {"input": {"b": "FAIL", "z": "FAIL"}})
+    healed = {**saved(broken), "input": {"b": "good", "z": "good"}}
+    again, now = start(tmp_path, text, healed, resume=True)
+    assert again.ok, again.error
+    # The group that failed runs again, and so does everything after it.
+    assert now.asked == ["first a", "good b", "second a", "second b", "good z <second a>"]

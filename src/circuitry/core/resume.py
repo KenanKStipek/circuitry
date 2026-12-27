@@ -53,7 +53,7 @@ __all__ = [
     "RegionResume",
     "Resume",
     "ResumeMode",
-    "can_go_on",
+    "begin_step",
     "drop_bad_writes",
     "effect_completed_ok",
     "forget_effects",
@@ -395,7 +395,19 @@ def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) 
     return next((v["node"] for v in before if v["by"] == place), WRITTEN_OVER)
 
 
-def can_go_on(effect: Any) -> bool:
+def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
+    """*effect* at *place* begins, and isn't reused. Notes it, and says what it is told:
+    *resume*, or False if the node that is there is from another step."""
+    name = getattr(effect, "name", None)
+    if place is not None and name in store.noted:
+        last = last_write(store.record_node, place, name)
+        if last is None or last["by"] != place:
+            resume = False
+        note_writer(store, name, place, goes_on=bool(resume) and _can_go_on(effect))
+    return resume
+
+
+def _can_go_on(effect: Any) -> bool:
     """Whether a resumed run can go into *effect*, instead of running it anew."""
     from .conditional import ConditionalDefinition
     from .dynamic import DynamicDefinition

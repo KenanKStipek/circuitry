@@ -162,7 +162,19 @@ fn grafted_snapshot(root: &Value, node_path: &str, child_snapshot: &Value) -> Va
         return root.clone();
     }
     let segments: Vec<&str> = node_path.split('.').collect();
-    overlay_at_path(root, &segments, &mirrored)
+    // `core/use.py::_records_of`: the `meta` of the `use` has them.
+    let meta = child_effects.get(&Value::from("meta"));
+    let records: Dict = ["unnamed", "writes"]
+        .into_iter()
+        .filter_map(|name| Some((Value::from(name), meta?.as_dict()?.get(&Value::from(name))?)))
+        .map(|(name, record)| (name, record.clone()))
+        .collect();
+    let root = overlay_at_path(root, &segments, &mirrored);
+    if records.is_empty() {
+        return root;
+    }
+    let in_meta: Vec<&str> = segments.into_iter().chain(["meta"]).collect();
+    overlay_at_path(&root, &in_meta, &records)
 }
 
 /// Walks *root* down *segments*, returning a full copy with the dict at

@@ -81,7 +81,7 @@ use crate::adapter::Adapter;
 use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
 use crate::exec::prompt::{allowed_adapters, is_unbuildable};
-use crate::exec::{CtxChain, store_err};
+use crate::exec::{CtxChain, key, store_err};
 use crate::observer::{InstanceId, ProgressData};
 use crate::params::ParamsCtx;
 use crate::rewind::{Child, ChildLoader};
@@ -166,6 +166,7 @@ fn read_key(store: &Store, node: &NodeRef, key: &str) -> Value {
 /// overlay is ever built with a `use` effect's own node as its
 /// `fallback`.
 fn clear_child_record(node: &NodeRef) {
+    put_records(node, Vec::new());
     node.borrow_mut()
         .retain(|key, _| matches!(key, Value::Str(s) if s == "value" || s == "meta"));
 }
@@ -235,8 +236,32 @@ impl SavedChildRun {
     }
 }
 
-/// `core/use.py::_take_child_record` -- every key but `value`/`meta`
-/// *node* carries, removed and returned, preserving each one's own
+/// `core/use.py::_records_of`: what a child's root says of its effects without a name,
+/// and of who wrote its nodes. Where the child's effects go, the `meta` of the `use` has it.
+fn records_of(node: &NodeRef) -> Vec<(Value, Slot)> {
+    let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
+        return Vec::new();
+    };
+    let meta = meta.borrow();
+    [key("unnamed"), key("writes")]
+        .into_iter()
+        .filter_map(|name| meta.get(&name).cloned().map(|slot| (name, slot)))
+        .collect()
+}
+
+/// `core/use.py::_put_records`, in the `meta` of the `use` *node*.
+fn put_records(node: &NodeRef, records: Vec<(Value, Slot)>) {
+    let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
+        return;
+    };
+    let mut meta = meta.borrow_mut();
+    meta.shift_remove(&key("unnamed"));
+    meta.shift_remove(&key("writes"));
+    meta.extend(records);
+}
+
+/// `core/use.py::_take_child_record`, in the form of a child's root -- every key but
+/// `value`/`meta` *node* carries, removed and returned, preserving each one's own
 /// [`Slot`] (a grafted loop's `last` stays an alias of its own sibling,
 /// not a flattened copy -- see [`graft_child_record`]'s own doc
 /// comment for why that identity matters).
@@ -247,7 +272,10 @@ fn take_child_record(node: &NodeRef) -> IndexMap<Value, Slot> {
         .filter(|(key, _)| !matches!(key, Value::Str(s) if s == "value" || s == "meta"))
         .map(|(key, _)| key.clone())
         .collect();
-    let mut taken = IndexMap::new();
+    let records = records_of(node);
+    put_records(node, Vec::new());
+    let meta = Slot::Node(node_from_entries(records.into_iter().collect()));
+    let mut taken = IndexMap::from([(key("meta"), meta)]);
     let mut node_map = node.borrow_mut();
     for key in keys {
         if let Some(slot) = node_map.shift_remove(&key) {
@@ -602,6 +630,8 @@ pub fn graft_child_record(node: &NodeRef, child_prime: &NodeRef) {
     for (key, slot) in entries {
         node_map.insert(key, slot);
     }
+    drop(node_map);
+    put_records(node, records_of(child_prime));
 }
 
 /// `allowlist_gate.py::allowed_adapters`/`allowed_tools`, against
