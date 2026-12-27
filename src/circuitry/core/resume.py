@@ -283,8 +283,8 @@ def start_writes(
     if begun and not has_writes_for(node, effects, cleanup, prefix=prefix):
         return frozenset()
     if not begun:
-        node["meta"].pop("writes", None)
         if not written_again(effects, cleanup):
+            node["meta"].pop("writes", None)
             return frozenset()
         node["meta"]["writes"] = {}
     return frozenset(region_effect_names([*effects, *cleanup]))

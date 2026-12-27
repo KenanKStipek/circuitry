@@ -231,10 +231,6 @@ pub(crate) fn execute_dynamic<'a>(
         if resume == Resume::No {
             super::unnamed::forget_records(store, &dyn_node, None);
         }
-        let cleanup = finally.map_or(&[][..], region_ops);
-        let goes_on = resume != Resume::No;
-        let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
-        let records = RecordRegion::of_group(&dyn_node, noted);
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
 
         // *ctx_chain* for this dynamic's own children always extends the
@@ -303,6 +299,10 @@ pub(crate) fn execute_dynamic<'a>(
         let effect_path = frame.effect_path(&op.path);
         let instance = observer.effect_start(&effect_path, own_label.as_deref());
 
+        let cleanup = finally.map_or(&[][..], region_ops);
+        let goes_on = resume != Resume::No;
+        let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
+        let records = RecordRegion::of_group(&dyn_node, noted);
         let body_result = match body {
             Region::Block { ops, .. } => {
                 execute_chain(

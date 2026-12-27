@@ -233,6 +233,11 @@ pub(crate) async fn execute_loop(
     let loop_name = op.name.as_deref();
     let is_named = loop_name.is_some();
 
+    let body_ops: &[Op] = match body {
+        Region::Block { ops, .. } => ops.as_slice(),
+        _ => unreachable!("a loop body is always compiled as Region::Block"),
+    };
+    let mut noted = super::noted::Noted::default();
     let (node, meta): (Option<NodeRef>, Option<NodeRef>) = if let Some(name) = loop_name {
         let node = store.ensure_dict(parent, key(name)).map_err(store_err)?;
         // `node.setdefault("value", None)` -- a reused node (a named
@@ -249,11 +254,13 @@ pub(crate) async fn execute_loop(
             max_iterations,
             min_iterations,
             op.labels.as_ref(),
-            spec,
         );
         if resume == Resume::No {
             super::unnamed::forget_records(store, &node, None);
         }
+        let goes_on = resume != Resume::No;
+        noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);
+        write_loop_mode(store, &meta, spec);
         (Some(node), Some(meta))
     } else {
         (None, None)
@@ -262,10 +269,6 @@ pub(crate) async fn execute_loop(
     let write_parent: NodeRef = node.clone().unwrap_or_else(|| parent.clone());
     let baseline: HashSet<Value> = write_parent.borrow().keys().cloned().collect();
 
-    let body_ops: &[Op] = match body {
-        Region::Block { ops, .. } => ops.as_slice(),
-        _ => unreachable!("a loop body is always compiled as Region::Block"),
-    };
     let own_names: HashSet<Value> = super::dynamic::region_effect_names(body, None)
         .into_iter()
         .map(Value::Str)
@@ -429,9 +432,7 @@ pub(crate) async fn execute_loop(
     if !tree {
         state.failed_passes = std::mem::take(&mut kept_failed);
     }
-    if let Some(node) = &node {
-        state.noted = super::noted::start(store, node, body_ops, &[], "", resume != Resume::No);
-    }
+    state.noted = noted;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
@@ -632,7 +633,6 @@ fn write_loop_meta_start(
     max_iterations: Option<u32>,
     min_iterations: u32,
     labels: Option<&Value>,
-    spec: &LoopSpec,
 ) {
     store.set_leaf(meta, key("created_at"), Value::Str(now_iso()));
     store.set_leaf(meta, key("completed_at"), Value::None);
@@ -646,6 +646,9 @@ fn write_loop_meta_start(
         Value::from(i64::from(min_iterations)),
     );
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
+}
+
+fn write_loop_mode(store: &Store, meta: &NodeRef, spec: &LoopSpec) {
     match spec {
         LoopSpec::Each {
             in_path, as_name, ..

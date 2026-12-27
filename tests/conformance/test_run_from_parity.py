@@ -147,9 +147,11 @@ class Engines:
             *(o for path, value in how.get("set_values", ()) for o in ("--set", f"{path}.value={value}")),
             *(["--until", how["until_path"]] if "until_path" in how else []),
         ]
-        cof = self.cof(state, **how)
-        assert not list(_differences(cof, self.electricity(state, *options)))
-        return cof
+        told = [self.cof(state, **how), self.electricity(state, *options)]
+        assert not list(_differences(*told))
+        cof, electricity = (json.dumps(engine["prime"]) for engine in told)
+        assert cof == electricity, "the keys are in another order"
+        return told[0]
 
     def cof(self, state: Any, **how: Any) -> Any:
         events = self.folder / "cof.jsonl"
