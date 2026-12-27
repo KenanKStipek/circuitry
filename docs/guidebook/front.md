@@ -24,4 +24,4 @@ Circuitry runs documents that call language models and tools. You write down the
 
 **How to read the examples.** Every document in this book is checked by Circuitry's own tests. An example marked **✗** is wrong on purpose, and `cof check` refuses it. One marked **⚠** gets a warning. A few mistakes only show while a document runs; those are marked **✗ at run time**, and the text says what happens. What a model answers in an example is what one really answered. Yours will answer in other words.
 
-**Which version.** The book describes the version that is printed on its second page. Circuitry is young, and a new version may change things; its changelog says what.
+**Which version.** The page behind the title says which version this book describes. Circuitry is young, and a new version may change things; its changelog says what.

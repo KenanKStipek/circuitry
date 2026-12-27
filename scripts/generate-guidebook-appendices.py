@@ -328,10 +328,21 @@ def catalog() -> str:
     return "".join(out)
 
 
+#: Options, variables and settings (with `: true` or `: false`) in the command line's plain texts.
+_CODE = re.compile(
+    r"(?<![\w-])--[a-z][a-z-]*|CIRCUITRY_[A-Z_]*[A-Z]|(?<![\w/.])[a-z_]{3,}(?:\.(?:[a-z_]{3,}|<\w+>))+(?:: (?:true|false)\b)?"
+)
+
+
 def _prose(text: str) -> str:
-    """*text* of the command line as Markdown: one line, and what stands
-    outside of its code spans means nothing to Markdown or to a table."""
+    """*text* of the command line as Markdown: one line, options and settings
+    as code, and what stands outside of code means nothing to Markdown or to a
+    table."""
     text = re.sub(r"\s+", " ", text).strip().replace("|", "\\|")
+    text = "".join(
+        p if p.startswith("`") else _CODE.sub(r"`\g<0>`", p)
+        for p in re.split(r"(`[^`]*`)", text)
+    )
     parts = re.split(r"(`[^`]*`)", text)
     return "".join(
         p if p.startswith("`") else re.sub(r"([<>*\[\]])", r"\\\1", p) for p in parts
