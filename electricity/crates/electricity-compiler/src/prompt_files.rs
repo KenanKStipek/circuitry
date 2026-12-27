@@ -28,7 +28,8 @@
 //!   OS-specific suffix is compared by location only (DESIGN.md §1,
 //!   §12).
 
-use crate::{CompileError, DocumentOrigin, bundled};
+use crate::bundled::{self, BundledPath};
+use crate::{CompileError, DocumentOrigin};
 use electricity_bytecode::DispatchFile;
 use electricity_platform::paths::{follow, is_elsewhere, is_whole};
 use electricity_value::Value;
@@ -558,17 +559,21 @@ pub fn read_dispatch_file(
         )));
     }
 
-    if !resolved.exists() {
-        return Err(fail(format!(
-            "file {} does not exist.",
-            repr_str(raw_path_str)
-        )));
-    }
-    if !resolved.is_file() {
-        return Err(fail(format!(
-            "file {} is not a regular file.",
-            repr_str(raw_path_str)
-        )));
+    match bundled::file_size(&resolved) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err(fail(format!(
+                "file {} is not a regular file.",
+                repr_str(raw_path_str)
+            )));
+        }
+        // (As `Path.exists`: any reason not to find it is as good as another.)
+        Err(_) => {
+            return Err(fail(format!(
+                "file {} does not exist.",
+                repr_str(raw_path_str)
+            )));
+        }
     }
     let read_error = |err: io::Error| {
         fail(format!(
@@ -576,14 +581,7 @@ pub fn read_dispatch_file(
             repr_str(raw_path_str)
         ))
     };
-    let mut bytes = Vec::new();
-    {
-        use std::io::Read;
-        let file = std::fs::File::open(&resolved).map_err(read_error)?;
-        file.take(MAX_PROMPT_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(read_error)?;
-    }
+    let bytes = bundled::read_start(&resolved, MAX_PROMPT_FILE_BYTES + 1).map_err(read_error)?;
     if bytes.len() as u64 > MAX_PROMPT_FILE_BYTES {
         return Err(fail(format!(
             "file {} is over the {MAX_PROMPT_FILE_BYTES}-byte limit for a prompt file.",
@@ -668,9 +666,9 @@ pub(crate) fn in_its_folder(entry: &Path) -> PathBuf {
 /// [`real_path`]. *only_in*: the folders that a path somebody else wrote may
 /// lead into; none for any.
 pub(crate) fn real_path_in(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
-    match bundled::owns(path) {
-        true => bundled::follow(path, only_in),
-        false => follow(path, only_in),
+    match BundledPath::of(path) {
+        Some(bundled) => bundled.follow(only_in),
+        None => follow(path, only_in),
     }
 }
 
@@ -682,7 +680,7 @@ pub fn followed(path: &Path) -> PathBuf {
 /// `core/prompt_files.py::document_path`: where the document at *path* is,
 /// links followed, or as far as that goes.
 pub fn document_path(path: &Path) -> PathBuf {
-    if bundled::owns(path) {
+    if bundled::is_bundled(path) {
         return followed(path);
     }
     electricity_platform::paths::located(path).unwrap_or_else(|_| followed(path))

@@ -10,6 +10,7 @@ What a consent covers is compared over random trees of documents by
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -74,6 +75,11 @@ class Said:
             world.left_over, replies_file=world.case / "replies.json" if world.replies else None
         )
         self.error = "" if self.ok else _error_in(shown(result.stdout))
+        live = world.case / f"{engine}.live.json"
+        #: All that this run printed and wrote.
+        self.everything = result.stdout + result.stderr + "".join(
+            file.read_text(encoding="utf-8") for file in (out, events, live) if file.is_file()
+        )
 
 
 def _error_in(stdout: str) -> str:
@@ -100,6 +106,7 @@ class World:
             {"type": "github", "name": "hub", "repo": "owner/hub"},
             {"type": "curation"},
         ]
+        self.plugins: dict[str, Any] = {}
         self.replies: dict[str, Any] | None = None
         self.left_over = self.case / "left-over.json"
 
@@ -113,7 +120,7 @@ class World:
         return {**env, "CIRCUITRY_TEST_SCRIPTED_LEFTOVER_REPLIES_FILE": str(self.left_over)}
 
     def config(self) -> None:
-        config: dict[str, Any] = {"runtime": {"library": {"sources": self.sources}}}
+        config: dict[str, Any] = {"runtime": {"library": {"sources": self.sources}, "plugins": self.plugins}}
         if self.replies is not None:
             replies = self.case / "replies.json"
             replies.write_text(json.dumps(self.replies), encoding="utf-8")
@@ -131,13 +138,15 @@ class World:
 
     def one(self, engine: str, document: Path, *args: str) -> Said:
         self.config()
-        for left in (self.case / f"{engine}.json", self.case / f"{engine}.jsonl", self.left_over):
-            left.unlink(missing_ok=True)
+        for left in ("json", "jsonl", "live.json"):
+            (self.case / f"{engine}.{left}").unlink(missing_ok=True)
+        self.left_over.unlink(missing_ok=True)
         program = [str(self.binary)]
         if engine == "cof":
             program = [sys.executable, "-m", "circuitry.cli.app"]
         command = [*program, "run", str(document), "--config", "config.json"]
-        command += ["--out", f"{engine}.json", "--events", f"{engine}.jsonl", *args]
+        command += ["--out", f"{engine}.json", "--events", f"{engine}.jsonl"]
+        command += ["--live-state", f"{engine}.live.json", *args]
         result = subprocess.run(
             command, cwd=self.case, env=self._env(), capture_output=True, text=True, timeout=60,
             check=False,
@@ -234,6 +243,14 @@ def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
     for engine in ENGINES:
         said = world.one(engine, document, "--verbose") if engine == "cof" else world.one(engine, document)
         assert warned in " ".join(said.stderr.split()), (engine, said.stderr)
+    # Once for a step, however often that is tried.
+    world.write(world.shelf / "both.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+    again = uses(ref="both", retries={"max_attempts": 3, "backoff_ms": 1}, on_error="continue")
+    document = world.write(world.case / "doc.yml", again)
+    for engine in ENGINES:
+        said = world.one(engine, document, "--verbose") if engine == "cof" else world.one(engine, document)
+        assert len(said.state["prime"]["u"]["meta"]["attempts"]) == 3
+        assert " ".join(said.stderr.split()).count(warned) == 1, (engine, said.stderr)
 
 
 def _critique(score: int, *issues: str) -> dict[str, str]:
@@ -575,6 +592,160 @@ def test_an_entry_is_limited_like_any_library_document(world: World) -> None:
     assert "a limited document's 'within' must stay inside it" in world.run(uses(ref="shelf:reads")).error
     world.write(world.shelf / "reads.yml", uses("up", path=str(world.case / "doc.yml")))
     assert "nobody has consented to: fs-read." in world.run(uses(ref="shelf:reads")).error
+
+
+#: Ways through the folder that only electricity has, `/(circuitry)/curation`, and out of
+#: it again. `<at>` is a whole path on the disk, which is where each of them leads.
+THROUGH_THE_BUNDLED_LIBRARY = (
+    "/(circuitry)/..<at>",
+    "/(circuitry)/curation/../..<at>",
+    "/(circuitry)/curation/learn/../../..<at>",
+    "/(circuitry)/curation/learn/hello.yml/../../../..<at>",
+    "/(circuitry)/curation/nowhere/../../..<at>",
+    "/(circuitry)/../(circuitry)/..<at>",
+    "/(circuitry)/curation/../curation/../../(circuitry)/curation/../..<at>",
+    "/../(circuitry)/..<at>",
+    "//(circuitry)//..//<at>",
+    "/./(circuitry)/././../.<at>",
+    "/(circuitry)/..<at>/.",
+    "/(circuitry)/..<at>/",
+)
+SECRET = "THE USER'S OWN SECRET"
+
+
+@pytest.fixture
+def secret(world: World) -> World:
+    """A file of the user's beside their library `shelf`, which has a link to the
+    folder that it is in. Nothing that a document of that library starts does
+    anything."""
+    (world.case.parent / "secret.txt").write_text(SECRET, encoding="utf-8")
+    world.write(world.case.parent / "secret.yml", says(SECRET))
+    (world.shelf / "link").symlink_to(world.case.parent)
+    nothing = shutil.which("false")
+    world.plugins = {
+        "agent": {"claude_code": {"binary": nothing}},
+        "systemone": {"base_url": "http://127.0.0.1:9"},
+    }
+    return world
+
+
+def _ways_to(world: World, name: str) -> list[str]:
+    """Every way to the file *name* beside the library, straight and behind a link, and to
+    one that isn't there."""
+    places = [world.case.parent, world.shelf / "link", world.shelf / "nowhere/../.."]
+    return [
+        way.replace("<at>", f"{place}/{file}")
+        for way in THROUGH_THE_BUNDLED_LIBRARY
+        for place in places
+        for file in (name, f"no-{name}")
+    ]
+
+
+def _told(world: World, document: Path, *args: str) -> tuple[Said, str]:
+    """What electricity made of *document*, and the error of both engines. Nothing of the
+    secret is in anything that they print or write."""
+    cof, electricity = (world.one(engine, document, *args) for engine in ENGINES)
+    # (`Said` has a name of its own for the bundled library, which this isn't in.)
+    errors = [said.error.replace("<bundled>", "/(circuitry)/curation") for said in (cof, electricity)]
+    assert SECRET not in cof.everything + electricity.everything
+    assert electricity.ok == cof.ok
+    assert errors[1] == errors[0]
+    return electricity, errors[0]
+
+
+def _answer(world: World, name: str, *args: str) -> str:
+    """What the entry `reads` of `shelf` is told for every one of `_ways_to` the file
+    *name*, given to it as `at`: one answer for them all, but for the path itself."""
+    paths = _ways_to(world, name)
+    steps = [
+        uses(f"s{n}", ref="shelf:reads", inputs={"at": path}, on_error="continue")
+        for n, path in enumerate(paths)
+    ]
+    world.replies = {f"prime.s{n}.p": [{"text": "read"}] for n in range(len(paths))}
+    document = world.write(world.case / "doc.yml", *steps)
+    cof, electricity = (world.one(engine, document, *args) for engine in ENGINES)
+    told = set()
+    for n, path in enumerate(paths):
+        for said in (cof, electricity):
+            error = said.state["prime"][f"s{n}"]["meta"]["error"]
+            assert error is not None, (said is electricity, path)
+            told.add(error.replace("<bundled>", "/(circuitry)/curation").replace(path, "<path>"))
+    assert SECRET not in cof.everything + electricity.everything
+    assert len(told) == 1, told
+    return str(told.pop())
+
+
+GIVEN = {"inputs": {"at": {"type": "string"}, "name": {"type": "string", "default": "secret.txt"}}}
+#: What an entry may do in these: all but read files.
+ALLOWED = ("--allow-capabilities", "network,shell,fs-write")
+
+
+def _reads(world: World, *effects: dict[str, Any]) -> None:
+    world.write(world.shelf / "reads.yml", *effects, interface=GIVEN)
+
+
+def test_a_path_through_the_bundled_library_leads_where_it_leads(secret: World) -> None:
+    """For a library's document, that is out of its folder, whoever reads the file."""
+    shelf = str(secret.shelf)
+    file = {"file": {"from": "input.at"}, "within": shelf}
+    outside = f"file '<path>' resolves outside 'within' ({shelf})."
+    prompt = {"type": "prompt", "name": "p"}
+    _reads(secret, {**prompt, "template": file})
+    assert outside in _answer(secret, "secret.txt")
+    _reads(secret, {**prompt, "messages": [{"role": "user", "content": file}]})
+    assert outside in _answer(secret, "secret.txt")
+    # What an agent is asked, and what a model is given to judge.
+    asked = {"engine": "claude_code", "prompt": file}
+    _reads(secret, {"type": "tool", "name": "p", "provider": "agent", "params": asked})
+    assert outside in _answer(secret, "secret.txt", *ALLOWED)
+    judged = {"model": "m", "state_file": {"from": "input.at"}, "within": shelf}
+    judged["questions"] = {"q": {"type": "noul", "instructions": "?"}}
+    _reads(secret, {"type": "tool", "name": "p", "provider": "systemone", "params": judged})
+    refused = "params.state_file '<path>' resolves outside params.within"
+    assert refused in _answer(secret, "secret.txt", *ALLOWED)
+
+
+def test_a_folder_named_through_the_bundled_library_is_not_the_documents_own(secret: World) -> None:
+    within = {"file": {"from": "input.name"}, "within": {"from": "input.at"}}
+    _reads(secret, {"type": "prompt", "name": "p", "template": within})
+    refused = "a limited document's 'within' must stay inside it."
+    assert refused in _answer(secret, ".")
+    document = secret.write(secret.case / "doc.yml", uses(ref="shelf:reads"))
+    for way in _ways_to(secret, "")[::11]:
+        _reads(secret, {"type": "prompt", "name": "p", "template": {**within, "within": way}})
+        said, error = _told(secret, document)
+        assert not said.ok and refused in error, way
+
+
+def test_a_document_named_through_the_bundled_library_is_the_users(secret: World) -> None:
+    """To use one takes `fs-read`, whether it is there or not."""
+    _reads(secret, uses("k", inline="effects: [{type: use, name: y, path: '{{{input.at}}}'}]"))
+    assert "'<path>', not in the document's own folder, needs fs-read" in _answer(secret, "secret.yml")
+    document = secret.write(secret.case / "doc.yml", uses(ref="shelf:reads"))
+    for way in _ways_to(secret, "secret.yml")[::11]:
+        _reads(secret, uses("y", path=way))
+        said, error = _told(secret, document)
+        assert "nobody has consented to: fs-read." in error and "prime" not in said.state, way
+
+
+@pytest.mark.parametrize(
+    "provider,params,refused",
+    [
+        ("shell", {"command": "ls", "allowed_commands": ["ls"], "cwd": "<at>"}, "consented to: shell."),
+        ("fs", {"mode": "read", "path": "<at>"}, "consented to: fs-write."),
+        ("http", {"url": "http://127.0.0.1:9/", "save_to": "<at>"}, "params.save_to: only a document run by path may"),
+    ],
+)
+def test_a_tool_with_a_path_through_the_bundled_library_needs_the_same_yes(
+    secret: World, provider: str, params: dict[str, Any], refused: str
+) -> None:
+    document = secret.write(secret.case / "doc.yml", uses(ref="shelf:reads"))
+    args = ALLOWED if provider == "http" else ()
+    for way in _ways_to(secret, "secret.txt")[:2]:
+        given = {key: way if value == "<at>" else value for key, value in params.items()}
+        _reads(secret, {"type": "tool", "name": "t", "provider": provider, "params": given})
+        said, error = _told(secret, document, *args)
+        assert not said.ok and refused in error, error
 
 
 def test_a_resumed_run_keeps_what_it_used(world: World) -> None:

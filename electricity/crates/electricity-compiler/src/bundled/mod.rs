@@ -9,8 +9,9 @@ mod files;
 
 use electricity_platform::paths::{NotFollowed, is_around, through_another_folder};
 use electricity_value::Value;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -27,97 +28,141 @@ pub fn root() -> PathBuf {
         .collect()
 }
 
-/// The path of *file* in it.
-fn path_of(file: &str) -> PathBuf {
-    root().join(crate::use_children::python_path(file))
+/// The path of *file* in it, where that is one.
+fn path_of(file: &str) -> Option<BundledPath> {
+    BundledPath::of(&root().join(crate::use_children::python_path(file)))
 }
 
-/// Whether *path* is one that only this program has, whether or not there is
-/// anything. Never look for it on the disk.
-pub(crate) fn owns(path: &Path) -> bool {
-    let mut parts = path.components();
-    parts.next() == Some(Component::RootDir)
-        && parts.next() == Some(Component::Normal(PROGRAM.as_ref()))
-}
-
-/// `electricity_platform::paths::follow`, for a *path* that this program
-/// [`owns`]: it has no links in it. What leads out again is not followed on the
+/// A path that leads into the bundled library. Only [`BundledPath::of`] makes
+/// one, and whatever reads the library or treats a document as part of it asks
+/// for one, so nothing else says what is in this program and what is on the
 /// disk.
-pub(crate) fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
-    let mut so_far = PathBuf::from(std::path::MAIN_SEPARATOR_STR);
-    let mut parts = path.components();
-    while let Some(part) = parts.next() {
-        match part {
-            Component::Normal(name) => so_far.push(name),
-            Component::ParentDir if only_in.is_empty() || is_around(&so_far, only_in) => {
-                so_far.pop();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundledPath {
+    /// As it was written.
+    path: PathBuf,
+    /// Where it leads, as [`files::FILES`] has it. `None` when that is through
+    /// a folder which isn't there.
+    name: Option<String>,
+}
+
+impl BundledPath {
+    /// *path* as one in the library, whether there is anything or not. `None`
+    /// when it doesn't begin there or a `..` in it leads out, if only on the
+    /// way: how a path begins doesn't say where it leads. That one is a path of
+    /// the disk like any other, with every link in it followed.
+    pub fn of(path: &Path) -> Option<Self> {
+        let mut parts = path.components();
+        for part in root().components() {
+            if parts.next()? != part {
+                return None;
             }
-            Component::ParentDir => {
+        }
+        let mut names: Vec<Cow<'_, str>> = Vec::new();
+        let mut is_found = true;
+        for part in parts {
+            match part {
+                // (No file of the library has a name that isn't UTF-8.)
+                Component::Normal(name) => names.push(name.to_string_lossy()),
+                Component::ParentDir => {
+                    is_found &= is_folder(&names.join("/"));
+                    names.pop()?;
+                }
+                _ => {}
+            }
+        }
+        Some(BundledPath {
+            path: path.to_path_buf(),
+            name: is_found.then(|| names.join("/")),
+        })
+    }
+
+    /// `electricity_platform::paths::follow`. There are no links in the
+    /// library.
+    pub(crate) fn follow(&self, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
+        let mut so_far = PathBuf::new();
+        let mut parts = self.path.components();
+        while let Some(part) = parts.next() {
+            if part != Component::ParentDir {
+                so_far.push(part);
+            } else if only_in.is_empty() || is_around(&so_far, only_in) {
+                so_far.pop();
+            } else {
                 so_far.push(part);
                 so_far.extend(parts);
                 let why = through_another_folder();
                 return Err(NotFollowed { so_far, why });
             }
-            _ => {}
         }
+        Ok(so_far)
     }
-    Ok(so_far)
+
+    /// What the file there holds, if there is one.
+    pub fn read(&self) -> Option<&'static [u8]> {
+        let wanted = self.name.as_deref()?;
+        let (_, data) = files::FILES.iter().find(|(name, _)| *name == wanted)?;
+        Some(data)
+    }
 }
 
-/// `cli/document_consent.py::is_bundled`: whether the file at *path*, resolved,
-/// is one of Circuitry's own library: a part of the program, which nobody is
-/// asked about once more when a document uses it.
+/// Whether the library has a folder of that *name*, itself included (`""`).
+fn is_folder(name: &str) -> bool {
+    let is_in_it = |file: &str| match file.strip_prefix(name) {
+        Some(rest) => name.is_empty() || rest.starts_with('/'),
+        None => false,
+    };
+    files::FILES.iter().any(|(file, _)| is_in_it(file))
+}
+
+/// `cli/document_consent.py::is_bundled`: whether *path* leads into Circuitry's
+/// own library ([`BundledPath::of`]). A document there is a part of the program,
+/// which nobody is asked about once more when another one uses it.
 pub fn is_bundled(path: &Path) -> bool {
-    path.starts_with(root())
+    BundledPath::of(path).is_some()
 }
 
-/// *path* in the bundled library, as [`files::FILES`] has it. `None` for one
-/// that leads out of it, or through a folder that isn't there.
-fn name_of(path: &Path) -> Option<String> {
-    let mut folders: Vec<&str> = Vec::new();
-    for part in path.strip_prefix(root()).ok()?.components() {
-        match part {
-            Component::Normal(name) => folders.push(name.to_str()?),
-            Component::ParentDir => {
-                let folder = folders.join("/") + "/";
-                let is_there = files::FILES
-                    .iter()
-                    .any(|(name, _)| name.starts_with(&folder));
-                if !is_there {
-                    return None;
-                }
-                folders.pop()?;
-            }
-            _ => {}
-        }
-    }
-    Some(folders.join("/"))
-}
-
-/// What the file at *path* in the bundled library holds.
-pub fn read(path: &Path) -> Option<&'static [u8]> {
-    let wanted = name_of(path)?;
-    let (_, data) = files::FILES.iter().find(|(name, _)| *name == wanted)?;
-    Some(data)
+/// What the system says of a file that isn't there.
+fn not_there() -> io::Error {
+    io::Error::from_raw_os_error(2) // `ENOENT`, and Windows' `ERROR_FILE_NOT_FOUND`.
 }
 
 /// `Path.is_file`, in this program and on the disk.
 pub(crate) fn is_file(path: &Path) -> bool {
-    match owns(path) {
-        true => read(path).is_some(),
-        false => path.is_file(),
+    match BundledPath::of(path) {
+        Some(bundled) => bundled.read().is_some(),
+        None => path.is_file(),
     }
 }
 
 /// How long the file at *path* is, in this program or on the disk. `None` when
 /// what is there is no regular file.
-pub(crate) fn file_size(path: &Path) -> io::Result<Option<u64>> {
-    if owns(path) {
-        let data = read(path).ok_or(io::ErrorKind::NotFound)?;
-        return Ok(Some(data.len() as u64));
+pub fn file_size(path: &Path) -> io::Result<Option<u64>> {
+    if let Some(bundled) = BundledPath::of(path) {
+        return match bundled.read() {
+            Some(data) => Ok(Some(data.len() as u64)),
+            None if bundled.name.is_some_and(|name| is_folder(&name)) => Ok(None),
+            None => Err(not_there()),
+        };
     }
     let metadata = std::fs::metadata(path)?;
     Ok(metadata.is_file().then_some(metadata.len()))
+}
+
+/// What the file at *path* begins with, *limit* bytes at the most, in this
+/// program or on the disk.
+pub fn read_start(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    match BundledPath::of(path) {
+        Some(bundled) => {
+            let all = bundled.read().ok_or_else(not_there)?;
+            all.take(limit).read_to_end(&mut data)?;
+        }
+        None => {
+            let file = std::fs::File::open(path)?;
+            file.take(limit).read_to_end(&mut data)?;
+        }
+    }
+    Ok(data)
 }
 
 /// One entry of the manifest.
@@ -130,7 +175,8 @@ struct Entry {
 fn index() -> &'static [Entry] {
     static INDEX: OnceLock<Vec<Entry>> = OnceLock::new();
     INDEX.get_or_init(|| {
-        let data = read(&root().join("manifest.json")).unwrap_or_default();
+        let data = path_of("manifest.json").and_then(|file| file.read());
+        let data = data.unwrap_or_default();
         let manifest = electricity_json::loads(&String::from_utf8_lossy(data));
         let manifest = manifest.unwrap_or(Value::None);
         let entries = manifest
@@ -157,21 +203,18 @@ fn index() -> &'static [Entry] {
 /// *name*, by the manifest or by its path, never out of the library: a
 /// document can name anything here.
 pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
+    let there = |file: &str| Some(path_of(file).filter(|file| file.read().is_some())?.path);
     let in_manifest = index().iter().find_map(|entry| {
-        let file = path_of(&entry.file);
         let is_named = name_matches(name, &entry.name, &python_stem(&entry.file));
-        (is_named && read(&file).is_some()).then_some(file)
+        is_named.then(|| there(&entry.file))?
     });
     in_manifest.or_else(|| {
         if !name.contains(['/', '_', '-']) {
             return None;
         }
         let slashed = name.replace('-', "_");
-        // (For a whole path, `join` gives one that is on the disk.)
-        [".yml", ".yaml"]
-            .map(|suffix| path_of(&format!("{slashed}{suffix}")))
-            .into_iter()
-            .find(|file| read(file).is_some())
+        let mut suffixes = [".yml", ".yaml"].into_iter();
+        suffixes.find_map(|suffix| there(&format!("{slashed}{suffix}")))
     })
 }
 
@@ -214,7 +257,7 @@ mod tests {
     use super::*;
 
     fn found(name: &str) -> Option<String> {
-        name_of(&resolve(name)?)
+        BundledPath::of(&resolve(name)?)?.name
     }
 
     #[test]
@@ -237,7 +280,6 @@ mod tests {
             "utilities",
             "nowhere/../learn/hello",
             "../../etc/passwd",
-            "../curation/learn/hello",
             "/etc/hosts",
             "manifest",
             "manifest.json",
@@ -257,22 +299,134 @@ mod tests {
     fn every_entry_of_the_manifest_is_there() {
         assert!(index().len() > 20);
         for entry in index() {
-            assert!(read(&root().join(&entry.file)).is_some(), "{}", entry.file);
+            assert!(is_file(&root().join(&entry.file)), "{}", entry.file);
             assert!(resolve(&entry.name).is_some(), "{}", entry.name);
         }
     }
 
-    /// The disk is never asked about a path in this program, nor the other way
-    /// round.
+    /// `cof` takes `..` out of a name before it looks where that leads, so this
+    /// one finds a document there. Here it has left the library.
     #[test]
-    fn it_is_apart_from_the_disk() {
-        let file = root().join("learn/hello.yml");
-        assert!(is_file(&file));
-        assert!(!file.exists());
-        assert!(owns(&root().join("../../etc/hosts")));
-        assert!(!is_file(&root().join("../../etc/hosts")));
-        for real in ["/", "/etc/hosts", "(circuitry)/curation/learn/hello.yml"] {
-            assert!(!owns(Path::new(real)), "{real}");
+    fn a_name_that_leaves_the_library_finds_nothing_where_cof_finds_a_document() {
+        assert_eq!(found("../curation/learn/hello"), None);
+    }
+
+    #[test]
+    fn a_path_in_the_library_stays_in_it() {
+        for (path, name) in [
+            ("/(circuitry)/curation", Some("")),
+            (
+                "/(circuitry)/curation/learn/hello.yml",
+                Some("learn/hello.yml"),
+            ),
+            (
+                "/(circuitry)/curation/patterns/../utilities/critique.yml",
+                Some("utilities/critique.yml"),
+            ),
+            (
+                "//(circuitry)/./curation//learn/./hello.yml/",
+                Some("learn/hello.yml"),
+            ),
+            ("/(circuitry)/curation/nowhere.yml", Some("nowhere.yml")),
+            // There is nothing to go up from, as on the disk.
+            ("/(circuitry)/curation/nowhere/../learn/hello.yml", None),
+            ("/(circuitry)/curation/learn/hello.yml/../hello.yml", None),
+        ] {
+            if cfg!(windows) && path.starts_with("//") {
+                continue; // The name of another computer.
+            }
+            let bundled = BundledPath::of(Path::new(path)).expect(path);
+            assert_eq!(bundled.name.as_deref(), name, "{path}");
+            let is_there = name.is_some_and(|name| name.ends_with("hello.yml"));
+            let is_there = is_there || path.ends_with("critique.yml");
+            assert_eq!(bundled.read().is_some(), is_there, "{path}");
+            assert_eq!(is_file(Path::new(path)), is_there, "{path}");
+            assert!(!Path::new(path).exists(), "{path}");
+        }
+        let folder = root().join("learn");
+        assert_eq!(file_size(&folder).unwrap(), None);
+        let missing = file_size(&root().join("nowhere.yml")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// However it begins, a path is on the disk when it leads there.
+    #[test]
+    fn a_path_that_leads_out_of_the_library_is_one_of_the_disk() {
+        let dir = std::env::temp_dir().join(format!("e_bundled_out_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = electricity_platform::paths::canonical(&dir).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "x").unwrap();
+        electricity_platform::test_support::symlink(&secret, &dir.join("link"));
+        let names = secret
+            .components()
+            .filter(|part| matches!(part, Component::Normal(_)));
+        let on_drive: PathBuf = names.collect();
+        for way in [
+            "/",
+            "/(circuitry)",
+            "/(circuitry)/..",
+            "/(circuitry)/curation/..",
+            "/(circuitry)/curation/../..",
+            "/(circuitry)/curation/../curation",
+            "/(circuitry)/../(circuitry)/curation",
+            "/(circuitry)/curation/learn/../../..",
+            "/(circuitry)/curation/learn/hello.yml/../../../..",
+            "/(circuitry)/curation/nowhere/../../..",
+            "/(circuitry)/curation/learn/../../curation/learn/hello.yml",
+            "/../(circuitry)/curation/learn/hello.yml",
+            "/x/../(circuitry)/curation/learn/hello.yml",
+            "/(Circuitry)/curation/learn/hello.yml",
+            "(circuitry)/curation/learn/hello.yml",
+        ] {
+            assert_eq!(BundledPath::of(Path::new(way)), None, "{way}");
+            let further = Path::new(way).join(&on_drive);
+            assert_eq!(BundledPath::of(&further), None, "{way}");
+        }
+        #[cfg(unix)]
+        for way in ["/(circuitry)/..", "/(circuitry)/curation/learn/../../.."] {
+            // So the links in it are followed.
+            let link = Path::new(way).join(dir.strip_prefix("/").unwrap());
+            let link = link.join("link");
+            assert_eq!(crate::prompt_files::real_path(&link).unwrap(), secret);
+            assert!(!crate::prompt_files::leads_into(&link, &dir));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Windows has more ways to write a path. The library is on no drive, and
+    /// no name of the system's is one in it.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_of_windows_is_in_the_library_only_as_it_is_written_there() {
+        let hello = r"\(circuitry)\curation\learn\hello.yml";
+        for path in [
+            hello,
+            r"\(circuitry)/curation\.\learn/hello.yml",
+            r"\(circuitry)\curation\utilities\..\learn\hello.yml",
+        ] {
+            assert!(is_bundled(Path::new(path)), "{path}");
+            assert!(is_file(Path::new(path)), "{path}");
+        }
+        for path in [
+            format!(r"C:{hello}"),
+            format!(r"\\?\C:{hello}"),
+            format!(r"\\.\C:{hello}"),
+            format!(r"\\?{hello}"),
+            format!(r"\\.{hello}"),
+            format!(r"\{hello}"),
+            r"\(circuitry).\curation\learn\hello.yml".to_string(),
+            r"\(circuitry)\curation \learn\hello.yml".to_string(),
+            r"\(circuitry)\..\Users".to_string(),
+            r"\(circuitry)\curation\..\..\Users".to_string(),
+            r"\(circuitry)\curation\learn\..\../..\Users".to_string(),
+        ] {
+            assert!(!is_bundled(Path::new(&path)), "{path}");
+        }
+        // In the library, a name is only itself, whatever the system would drop.
+        for path in ["hello.yml.", "hello.yml ", "hello.yml::$DATA", "HELLO.YML"] {
+            let path = root().join("learn").join(path);
+            assert!(is_bundled(&path) && !is_file(&path), "{path:?}");
         }
     }
 
@@ -301,6 +455,43 @@ mod tests {
             ("/etc/hosts", "must be a relative path"),
         ] {
             let refused = compile(out).unwrap_err().0;
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
+
+    /// The same when a step names the file.
+    #[test]
+    fn a_step_of_a_document_of_it_reads_files_of_it() {
+        let folder = root().join("learn").display().to_string();
+        let source = electricity_bytecode::DispatchFile {
+            path_from: "input.path".to_string(),
+            within: Some(folder),
+            within_from: None,
+            confine_to: Some(root().display().to_string()),
+        };
+        let read = |file: &str| {
+            let file = Value::from(file);
+            crate::prompt_files::read_dispatch_file(&source, Some(&file), None, "template", "x")
+        };
+        if cfg!(windows) {
+            return; // A path without a drive is no absolute one there.
+        }
+        let hello = BundledPath::of(&root().join("learn/hello.yml")).unwrap();
+        for file in [
+            "hello.yml",
+            "../learn/hello.yml",
+            "/(circuitry)/curation/learn/hello.yml",
+        ] {
+            let text = read(file).unwrap().text;
+            assert_eq!(text.as_bytes(), hello.read().unwrap(), "{file}");
+        }
+        for (file, why) in [
+            ("nowhere.yml", "does not exist"),
+            ("", "expected a file path"),
+            (".", "is not a regular file"),
+            ("../utilities/critique.yml", "resolves outside 'within'"),
+        ] {
+            let refused = read(file).unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
     }

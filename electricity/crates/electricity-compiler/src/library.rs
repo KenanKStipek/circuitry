@@ -47,7 +47,7 @@ pub(crate) fn env_vars() -> HashMap<String, String> {
 /// Whether *path* is inside the library cache. *runtime* is a config's own
 /// `runtime:` block, whose sources can keep a cache elsewhere.
 pub fn is_cached(path: &Path, runtime: Option<&Value>) -> bool {
-    !bundled::owns(path)
+    !bundled::is_bundled(path)
         && electricity_config::is_cache_path(
             path,
             &env_vars(),
@@ -208,7 +208,7 @@ impl Approving<'_> {
         own: &mut Uses,
     ) -> Result<(), CompileError> {
         let label = relative_label(&own.folder, file);
-        let digest = match own.nested && bundled::is_bundled(file) {
+        let digest = match own.nested && bundled::is_bundled(named) {
             // Which one it is, not what this version has in it.
             true => format!("bundled {}", relative_label(&bundled::root(), file)),
             false => file_digest(named, document, &own.came_in)?,
@@ -323,7 +323,7 @@ fn folder_of(path: &Path) -> PathBuf {
 /// `cli/profiles.py::profiles_beside`: every profile that came with a document
 /// in *folder*, in the folder next to it, by name.
 fn profiles_beside(folder: &Path) -> Vec<PathBuf> {
-    if bundled::owns(folder) {
+    if bundled::is_bundled(folder) {
         return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir(folder.join("profiles")) else {
@@ -404,7 +404,7 @@ pub fn limits_of(
     let ceiling: BTreeSet<String> = consented.union(allowed).cloned().collect();
     let missing: BTreeSet<String> = required.difference(&ceiling).cloned().collect();
     if !missing.is_empty() {
-        return Err(match bundled::is_bundled(&document_path(path)) {
+        return Err(match bundled::is_bundled(path) {
             true => bundled::refusal_message(label, &missing),
             false => electricity_config::refusal_message(label, &missing),
         });

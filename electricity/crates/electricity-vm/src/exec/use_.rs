@@ -361,7 +361,7 @@ fn validation_failed_text(label: &str, errors: &[String]) -> String {
 /// (issue #521, §2): `electricity-tools`'s own `validate_yaml` tool
 /// needs it too, and that crate cannot depend on this one. Every
 /// existing caller of `exec::use_::clean_yaml_fences` (this file's own
-/// `resolve_path_child`, `tests/use_corpus.rs`) is unaffected.
+/// `load_child`, `tests/use_corpus.rs`) is unaffected.
 pub use electricity_yaml::clean_yaml_fences;
 
 /// `core/use.py::_validate_inline_yaml` -- `Ok(())` once *cleaned* (as
@@ -907,8 +907,10 @@ fn limits_of_child(
         return Ok(Some(Value::Dict(config)));
     };
     let label = format!("use '{name}': child {}", loaded.label);
-    let is_approved = loaded.resolved_path.is_none()
-        || bundled::is_bundled(Path::new(&loaded.identity))
+    // (An `inline:` child is part of the file it is in, and Circuitry's own are
+    // part of the program: the path that was opened says so.)
+    let opened = loaded.resolved_path.as_deref().map(Path::new);
+    let is_approved = opened.is_none_or(bundled::is_bundled)
         || electricity_config::is_approved_file(
             &loaded.identity,
             &loaded.approval.digest,
@@ -938,6 +940,10 @@ fn limits_of_child(
 /// structural check included (Python's own `if self.defn.validate:
 /// errors = structural_errors(...)` sits inside the same function for
 /// both source kinds).
+///
+/// *is_retry*: for a later attempt of a step, which was warned about already.
+/// (`cof` looks a child up once for all of them.)
+#[allow(clippy::too_many_arguments)]
 async fn load_child<R: ParamsCtx>(
     name: &str,
     source: &UseSource,
@@ -946,6 +952,7 @@ async fn load_child<R: ParamsCtx>(
     ctx: &R,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
+    is_retry: bool,
 ) -> Result<LoadedChild, String> {
     let compile = |document: &Value, origin: &electricity_compiler::DocumentOrigin| {
         electricity_compiler::compile_document(document, origin).map_err(|err| err.0)
@@ -1098,7 +1105,7 @@ async fn load_child<R: ParamsCtx>(
             let pin = entry.as_ref().map(|entry| entry.as_pin(now_text()));
             if let (Some(entry), Some(pin)) = (&entry, &pin) {
                 frame.library_pins().record(pin.clone());
-                if !entry.also_in.is_empty() {
+                if !is_retry && !entry.also_in.is_empty() {
                     let reference = Value::Str(entry.reference.clone()).py_repr();
                     log::warn!(
                         "use '{name}': ref {reference} matched multiple sources; using {}:{} \
@@ -1276,6 +1283,7 @@ async fn resolved_inputs_now<R: ParamsCtx>(
         ctx,
         frame,
         run_ctx,
+        false,
     )
     .await
     .ok()?;
@@ -1404,6 +1412,7 @@ async fn attempt_once<R: ParamsCtx>(
     // before that point must leave the saved record in place, since
     // this attempt never consulted it).
     resume_record: Option<&SavedChildRun>,
+    is_retry: bool,
 ) -> Result<(), AttemptProblem> {
     let loaded = load_child(
         name,
@@ -1413,6 +1422,7 @@ async fn attempt_once<R: ParamsCtx>(
         ctx,
         frame,
         run_ctx,
+        is_retry,
     )
     .await
     .map_err(not_retried)?;
@@ -2344,6 +2354,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             record_children,
             &mut attempt_children,
             resume_record,
+            attempt_index > 0,
         )
         .await;
 
@@ -2922,6 +2933,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             true, // record_children
             &mut None,
             None,
+            false,
         )
         .await;
 
@@ -3060,6 +3072,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &mut None,
             None,
+            false,
         )
         .await;
 
@@ -3381,6 +3394,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &mut None,
             None,
+            false,
         )
         .await;
         assert!(result.is_ok(), "a model expect answered 'yes' must succeed");
@@ -3682,6 +3696,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &mut None,
             None,
+            false,
         )
         .await
     }
@@ -3751,11 +3766,21 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             true,
             electricity_bytecode::Escape::Html,
         ));
-        let loaded =
-            match load_child("step", &source, true, false, &ctx, &Frame::root(), &run_ctx).await {
-                Ok(loaded) => loaded,
-                Err(e) => panic!("expected load_child to succeed, got: {e}"),
-            };
+        let loaded = match load_child(
+            "step",
+            &source,
+            true,
+            false,
+            &ctx,
+            &Frame::root(),
+            &run_ctx,
+            false,
+        )
+        .await
+        {
+            Ok(loaded) => loaded,
+            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+        };
         let description = loaded
             .document
             .as_dict()
@@ -3783,11 +3808,21 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             true,
             electricity_bytecode::Escape::Html,
         ));
-        let err =
-            match load_child("step", &source, true, false, &ctx, &Frame::root(), &run_ctx).await {
-                Err(e) => e,
-                Ok(_) => panic!("expected load_child to fail"),
-            };
+        let err = match load_child(
+            "step",
+            &source,
+            true,
+            false,
+            &ctx,
+            &Frame::root(),
+            &run_ctx,
+            false,
+        )
+        .await
+        {
+            Err(e) => e,
+            Ok(_) => panic!("expected load_child to fail"),
+        };
         assert_eq!(
             err,
             "inline: '{{> nope}}' does not name a declared prompt or effect."
@@ -3892,6 +3927,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &mut None,
             None,
+            false,
         )
         .await
         {
@@ -3993,6 +4029,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
             &mut None,
             None,
+            false,
         )
         .await
         {
@@ -4104,6 +4141,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &ctx,
             &Frame::root(),
             &run_ctx,
+            false,
         )
         .await
         {
@@ -4211,11 +4249,21 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             electricity_bytecode::Escape::Html,
         ));
         let ctx = Value::Dict(Dict::new());
-        let loaded =
-            match load_child("step", &source, true, true, &ctx, &Frame::root(), &run_ctx).await {
-                Ok(loaded) => loaded,
-                Err(e) => panic!("expected load_child to succeed, got: {e}"),
-            };
+        let loaded = match load_child(
+            "step",
+            &source,
+            true,
+            true,
+            &ctx,
+            &Frame::root(),
+            &run_ctx,
+            false,
+        )
+        .await
+        {
+            Ok(loaded) => loaded,
+            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+        };
         assert_eq!(
             loaded.origin,
             electricity_compiler::DocumentOrigin::Generated

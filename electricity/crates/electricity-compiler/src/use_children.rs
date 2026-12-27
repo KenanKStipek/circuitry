@@ -172,7 +172,7 @@ impl Found {
     fn at(named: &Path) -> Self {
         Found {
             path: document_path(named),
-            named: match bundled::owns(named) {
+            named: match bundled::is_bundled(named) {
                 true => named.to_path_buf(),
                 false => std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf()),
             },

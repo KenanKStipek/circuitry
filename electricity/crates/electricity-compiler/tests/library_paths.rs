@@ -91,6 +91,8 @@ mod on_windows {
         let there = library.root.join("cache/hub/abc/part.yml");
         let there = there.to_str().unwrap().replace('/', "\\");
         let on_drive = &there[2..];
+        let secret = library.root.join("secret.yml");
+        let secret = secret.to_str().unwrap()[2..].replace('/', "\\");
         [
             "part.yml:stream",
             "part.yml::$DATA",
@@ -114,6 +116,10 @@ mod on_windows {
             format!(r"//localhost/{}${on_drive}", &there[..1]),
             format!(r"\\?\UNC\localhost\{}${on_drive}", &there[..1]),
             format!(r"\\?\GLOBALROOT{on_drive}"),
+            // Through the library that is a part of the program, and out again.
+            format!(r"\(circuitry)\..{secret}"),
+            format!(r"/(circuitry)/curation/../..{secret}"),
+            format!(r"\(circuitry)\curation\learn\..\..\..{secret}"),
         ])
         .collect()
     }
@@ -233,6 +239,8 @@ mod on_windows {
                 .unwrap()
                 .to_string(),
             format!(r"\\localhost\{}${}", &text[..1], &text[2..]),
+            format!(r"\(circuitry)\..{}", &text[2..]),
+            format!(r"\(circuitry)\curation\..\..{}", &text[2..]),
         ] {
             assert!(!Path::new(&name).is_file() || cached(&name), "{name}");
         }
