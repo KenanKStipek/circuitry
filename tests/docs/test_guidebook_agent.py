@@ -1,6 +1,7 @@
 """The guidebook's issue agent runs, and is the agent that its chapters show.
 
-`docs/guidebook/examples/NN-name.yml` is the agent as it stands after a chapter.
+`docs/guidebook/examples/NN-name.yml` is the agent as it stands after a chapter;
+the other documents there are the ones that it uses.
 Each one runs here with the `scripted` adapter: the words are made up, the
 steps, the paths and the programs are not. `git` and `pytest` are the real
 ones, on a copy of `examples/durations`. `rg` and `gh` are stand-ins, since not
@@ -27,7 +28,7 @@ from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 
 GUIDEBOOK = Path("docs/guidebook")
 EXAMPLES = GUIDEBOOK / "examples"
-AGENTS = sorted(EXAMPLES.glob("*.yml"))
+AGENTS = sorted(EXAMPLES.glob("[0-9][0-9]-*.yml"))
 FENCE = re.compile(r"^```(\w+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ISSUE = (
     "parse_duration fails on 1h30m with ValueError: invalid duration. 90m works."
@@ -121,7 +122,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The small repository with its two commits, and the programs on `PATH`."""
     programs = {
         # The text to find is the last argument but one.
-        "rg": 'for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
+        "rg": '[ "$*" = --files ] && exec ls; for a; do text=$path; path=$a; done; exec grep -rnF -- "$text" .',
         "gh": "echo 'no git remotes found' >&2; exit 1",
         "pytest": f'exec "{sys.executable}" -m pytest -p no:cacheprovider "$@"',
     }
@@ -149,7 +150,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(
-    agent: Path, repo: Path, replies: dict[str, str] | None = None
+    agent: Path, repo: Path, replies: dict[str, str | list[str]] | None = None
 ) -> dict[str, Any]:
     """The state after *agent* ran, with *replies* over `REPLIES`."""
     code = (EXAMPLES / "durations" / "durations.py").read_text(encoding="utf-8")
@@ -157,10 +158,15 @@ def _run(
         "prime.repair.attempts.iter_0.code": code.replace("match is None", "match"),
         "prime.repair.attempts.iter_1.code": REPAIRED,
     }
-    texts = REPLIES | attempts | (replies or {})
+    texts: dict[str, str | list[str]] = {**REPLIES, **attempts, **(replies or {})}
     replies_file = repo.parent / "replies.yml"
     replies_file.write_text(
-        yaml.safe_dump({path: [{"text": text}] for path, text in texts.items()}),
+        yaml.safe_dump(
+            {
+                path: [{"text": t} for t in ([text] if isinstance(text, str) else text)]
+                for path, text in texts.items()
+            }
+        ),
         encoding="utf-8",
     )
     result = run_orchestration(
@@ -247,3 +253,66 @@ def test_the_agent_stops_after_three_attempts(repo: Path) -> None:
     value = prime["repair"]["attempts"]["value"]
     assert value["iterations"] == 3
     assert value["termination"]["reason"] == "max_iterations_reached"
+
+
+def _plan(repo: Path, *providers: str) -> str:
+    steps = [
+        {
+            "type": "tool",
+            "name": f"look_{n}",
+            "provider": provider,
+            "params": {"args": ["--line-number", "seconds", "."], "cwd": str(repo)},
+        }
+        for n, provider in enumerate(providers)
+    ]
+    return yaml.safe_dump({"done": False, "effects": steps})
+
+
+QUESTION = {"prime.facts": '{"kind": "question", "error": ""}'}
+RESEARCH = "prime.look.research"
+
+
+def test_the_reflector_chapter_shows_the_steps_of_its_documents() -> None:
+    lookup, *fragments = _blocks("09-reflector", "yaml")
+    shown = {step["name"]: step for step in yaml.safe_load(lookup)["effects"]}
+    research = _steps(
+        yaml.safe_load((EXAMPLES / "research.yml").read_text("utf-8"))["effects"]
+    )
+    for name in ("files", "research", "found"):
+        assert shown[name] == research[name], name
+    assert shown["answer"]["template"] == research["answer"]["template"]
+
+    agent = yaml.safe_load((EXAMPLES / "09-reflector.yml").read_text("utf-8"))
+    (look,) = [s for s in agent["effects"] if s.get("name") == "look"]
+    assert look["else"] in [yaml.safe_load(fragment) for fragment in fragments]
+
+
+def test_a_refused_plan_is_written_again_with_the_reason(repo: Path) -> None:
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": [
+            _plan(repo, "ripgrep", "git"),
+            _plan(repo, "ripgrep", "ripgrep"),
+        ],
+        f"{RESEARCH}.answer": "Divide it by 60.",
+    }
+    prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+
+    child = prime["look"]["research"]
+    refused, ran = child["research"]["meta"]["iterations"]
+    assert "add 'git' to allow_tools" in refused["error"]
+    assert ran["error"] is None
+    assert "add 'git' to allow_tools" in child["goal"]["value"]
+    assert len(child["found"]["value"]) == 2
+    asked = child["answer"]["meta"]["prompt_sent"]
+    assert "Return the number of seconds in a duration." in asked
+    assert "Divide it by 60." in prime["summary"]["value"]
+
+
+def test_without_a_plan_nobody_is_asked_for_an_answer(repo: Path) -> None:
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": [_plan(repo, "git")] * 3,
+    }
+    prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+    assert "Nothing was found out." in prime["summary"]["value"]

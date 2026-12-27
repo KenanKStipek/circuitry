@@ -33,10 +33,11 @@ import yaml
 from circuitry import validate_orchestration
 
 GUIDEBOOK = Path("docs/guidebook")
-# The running example as it stands after a chapter: NN-name.yml.
+# The running example as it stands after a chapter, NN-name.yml, and the documents
+# that it uses.
 EXAMPLES = sorted((GUIDEBOOK / "examples").glob("*.yml"))
 # Chapters whose code fits a printed page.
-FITTING_CHAPTERS = [path.name for path in sorted(GUIDEBOOK.glob("0[1-8]-*.md"))]
+FITTING_CHAPTERS = [path.name for path in sorted(GUIDEBOOK.glob("0[1-9]-*.md"))]
 PAGE_WIDTH = 68
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -161,7 +162,8 @@ def test_guidebook_has_examples() -> None:
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
 def test_example_file(path: Path) -> None:
-    assert (GUIDEBOOK / f"{path.stem}.md").exists(), "named after no chapter"
+    if path.name[0].isdigit():
+        assert (GUIDEBOOK / f"{path.stem}.md").exists(), "named after no chapter"
     report = validate_orchestration(orchestration_path=path)
     assert report["ok"], report["errors"]
     assert not report["warnings"]

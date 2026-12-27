@@ -1,0 +1,326 @@
+prompts:
+  voice: |
+    Write short, plain sentences, without exclamation marks.
+    Promise nothing beyond what you are told to say.
+
+effects:
+  - type: prompt
+    name: facts
+    prompt_type: json
+    schema:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [bug, feature, question]
+        error:
+          type: string
+      required: [kind, error]
+    template: |
+      Read this issue. Return ONLY a JSON object with two fields:
+      "kind" is bug, feature or question.
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
+
+      Issue: {{input.issue}}
+      {{#input.labels}}
+      Somebody gave it the label "{{.}}".
+      {{/input.labels}}
+
+  - type: dynamic
+    name: drafts
+    flow: tree
+    effects:
+      - type: prompt
+        name: title
+        template: |
+          {{> voice}}
+
+          Write a title for this issue, at most eight words.
+          Reply with the title only.
+
+          Issue: {{input.issue}}
+
+      - type: prompt
+        name: reply
+        template: |
+          {{> voice}}
+
+          Reply as the maintainer to whoever filed this issue
+          (it is a {{prime.facts.value.kind}}).
+          Thank them, and say that somebody will look at it this
+          week. Two sentences.
+
+          Issue: {{input.issue}}
+
+  - type: if
+    name: look
+    if:
+      mode: cel
+      expr: >-
+        state.prime.facts.value.kind == 'bug'
+        && state.prime.facts.value.error != ''
+    then:
+      - type: dynamic
+        name: context
+        flow: tree
+        effects:
+          - type: tool
+            name: search
+            provider: ripgrep
+            params:
+              args:
+                - --line-number
+                - --context=8
+                - --fixed-strings
+                - --
+                - {from: prime.facts.value.error}
+                - "."
+              cwd: {from: input.repo}
+              allow_nonzero: true
+
+          - type: tool
+            name: history
+            provider: git
+            params:
+              args: [log, --oneline, "-5"]
+              cwd: {from: input.repo}
+
+          - type: tool
+            name: related
+            provider: gh
+            on_error: skip
+            timeout_ms: 20000
+            params:
+              args:
+                - issue
+                - list
+                - --state=all
+                - --search
+                - {from: prime.facts.value.error}
+              cwd: {from: input.repo}
+
+      - type: dynamic
+        name: bench
+        effects:
+          - type: tool
+            name: checkout
+            provider: git
+            params:
+              args: [worktree, add, --detach, ../agent-bench]
+              cwd: {from: input.repo}
+
+          - type: tool
+            name: tests
+            provider: pytest
+            timeout_ms: 120000
+            params:
+              args: [-q, --tb=short]
+              cwd: "{{{input.repo}}}/../agent-bench"
+              allow_nonzero: true
+        finally:
+          - type: tool
+            name: clean_up
+            provider: git
+            params:
+              args: [worktree, remove, --force, ../agent-bench]
+              cwd: {from: input.repo}
+
+      - type: tool
+        name: failing
+        provider: regex
+        params:
+          pattern: "^FAILED (\\S+)"
+          flags: [MULTILINE]
+          input: {from: prime.look.bench.tests.value}
+
+      - type: loop
+        name: reasons
+        each:
+          in: prime.look.failing.value
+          as: test
+        flow: tree
+        max_concurrency: 4
+        collect: reason
+        body:
+          - type: prompt
+            name: reason
+            template: |
+              Why does the test {{test}} fail?
+              One sentence: what does the code do wrong?
+
+              The code:
+              {{prime.look.context.search.value}}
+
+              What the tests say:
+              {{prime.look.bench.tests.value}}
+
+      - type: prompt
+        name: plan
+        template: |
+          Plan the repair of a bug, for the engineer who will do it.
+          At most three steps, one line each. Name the function and
+          the line to change. Write no code.
+
+          Issue: {{input.issue}}
+
+          Where the error comes from:
+          {{prime.look.context.search.value}}
+
+          The last commits:
+          {{prime.look.context.history.value}}
+          {{#prime.look.context.related.value}}
+
+          Other issues with this error:
+          {{prime.look.context.related.value}}
+          {{/prime.look.context.related.value}}
+
+          Why the tests fail:
+          {{#prime.look.reasons.collected.value}}
+          - {{.}}
+          {{/prime.look.reasons.collected.value}}
+
+      - type: tool
+        name: file
+        provider: regex
+        params:
+          mode: search
+          pattern: "^(\\S+?):\\d+:"
+          flags: [MULTILINE]
+          input: {from: prime.look.context.search.value}
+    else:
+      - type: if
+        if:
+          mode: cel
+          expr: "state.prime.facts.value.kind == 'question'"
+        then:
+          - type: use
+            name: research
+            path: research.yml
+            inputs:
+              question: {from: input.issue}
+              repo: {from: input.repo}
+
+          - type: yield
+            name: plan
+            template: "{{prime.look.research.answer.value}}"
+        else:
+          - type: prompt
+            name: plan
+            template: |
+              This issue is a {{prime.facts.value.kind}}. Nobody has
+              looked at the code. Say in two sentences what the
+              maintainer has to decide or to ask for.
+
+              Issue: {{input.issue}}
+
+  - type: if
+    if:
+      mode: cel
+      expr: >-
+        size(state.prime.look.failing.value) > 0
+        && size(state.prime.look.file.value) > 0
+    then:
+      - type: dynamic
+        name: repair
+        effects:
+          - type: tool
+            name: checkout
+            provider: git
+            params:
+              args: [worktree, add, --detach, ../agent-bench]
+              cwd: {from: input.repo}
+
+          - type: tool
+            name: target
+            provider: cel
+            params:
+              expr: >-
+                state.input.repo + '/../agent-bench/'
+                + state.prime.look.file.value[0]
+
+          - type: loop
+            name: attempts
+            while:
+              mode: cel
+              expr: "state.prime.tests.meta.exit_code != 0"
+            min_iterations: 1
+            max_iterations: 3
+            body:
+              - type: tool
+                name: before
+                provider: fs
+                params:
+                  path: {from: prime.repair.target.value}
+
+              - type: prompt
+                name: code
+                template: |
+                  Repair this file. Answer with the whole new file
+                  and nothing else: no explanation, no backticks.
+
+                  The plan:
+                  {{prime.look.plan.value}}
+
+                  The file:
+                  {{prime.before.value}}
+
+                  What the tests say about it:
+                  {{#prime.attempts.prev}}
+                  {{prime.attempts.prev.tests.value}}
+                  {{/prime.attempts.prev}}
+                  {{^prime.attempts.prev}}
+                  {{prime.look.bench.tests.value}}
+                  {{/prime.attempts.prev}}
+
+              - type: tool
+                name: save
+                provider: fs
+                params:
+                  mode: write
+                  path: {from: prime.repair.target.value}
+                  content: "{{{prime.code.value}}}\n"
+
+              - type: tool
+                name: tests
+                provider: pytest
+                timeout_ms: 120000
+                params:
+                  args: [-q, --tb=short]
+                  cwd: "{{{input.repo}}}/../agent-bench"
+                  allow_nonzero: true
+
+          - type: tool
+            name: diff
+            provider: git
+            params:
+              args: [diff]
+              cwd: "{{{input.repo}}}/../agent-bench"
+        finally:
+          - type: tool
+            name: clean_up
+            provider: git
+            params:
+              args: [worktree, remove, --force, ../agent-bench]
+              cwd: {from: input.repo}
+
+  - type: yield
+    name: summary
+    template: |
+      {{prime.drafts.title.value}}
+      Kind: {{prime.facts.value.kind}}
+      {{#prime.facts.value.error}}
+      Error: {{prime.facts.value.error}}
+      {{/prime.facts.value.error}}
+
+      {{prime.drafts.reply.value}}
+
+      Next:
+      {{prime.look.plan.value}}
+      {{#prime.repair.diff.value}}
+
+      The change, and what the tests say about it:
+      {{prime.repair.diff.value}}
+      {{prime.repair.attempts.last.tests.value}}
+      {{/prime.repair.diff.value}}

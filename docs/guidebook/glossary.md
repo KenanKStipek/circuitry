@@ -34,9 +34,13 @@
 
 **Path.** Where a value is in the state: the names from the top down to it, such as `prime.facts.value.kind`.
 
+**Plan.** A list of steps that a model writes for a `reflector` while the document runs. It is checked and then run as a document of its own.
+
 **Prompt.** A step that sends text to a model and keeps the answer.
 
 **Reference.** `{from: <path>}` in a step's parameters. It hands over the value at that path as it is.
+
+**Reflector.** A step that asks a model for a plan, checks it, and runs it.
 
 **Run.** One execution of a document, from the first step to the last.
 

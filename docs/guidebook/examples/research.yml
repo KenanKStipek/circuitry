@@ -1,0 +1,90 @@
+effects:
+  - type: tool
+    name: files
+    provider: ripgrep
+    params:
+      args: [--files]
+      cwd: {from: input.repo}
+
+  - type: loop
+    while:
+      mode: cel
+      expr: "!state.prime.research.value"
+    min_iterations: 1
+    max_iterations: 3
+    on_error: continue
+    body:
+      - type: yield
+        name: goal
+        template: |
+          Find out what is needed to answer this question about a
+          program: {{input.question}}
+
+          The files of the program are:
+          {{prime.files.value}}
+
+          A step that searches these files looks like this:
+
+          - type: tool
+            name: uses_of_json
+            provider: ripgrep
+            params:
+              args:
+                - --line-number
+                - --context=8
+                - --max-count=20
+                - --max-columns=200
+                - "json"
+                - "."
+              cwd: {{input.repo}}
+              allow_nonzero: true
+          {{#prime.research.meta.error}}
+
+          Your last plan did not work:
+          {{prime.research.meta.error}}
+          {{/prime.research.meta.error}}
+
+      - type: reflector
+        name: research
+        max_effects: 4
+        effects:
+          - type: prompt
+            name: propose_steps
+            template: |
+              Plan the searches that reach the goal. Every step is a
+              search as in the example: the same provider, the same
+              cwd, and a name of its own. No prompts, no groups. Do
+              not answer the question. Write the plan now.
+
+  - type: if
+    if:
+      mode: cel
+      expr: "state.prime.research.value"
+    then:
+      - type: tool
+        name: found
+        provider: cel
+        params:
+          expr: >-
+            state.prime.research.generated.iter_0
+              .filter(name, !(name in ['value', 'meta']))
+              .map(name,
+                state.prime.research.generated.iter_0[name].value)
+
+      - type: prompt
+        name: answer
+        template: |
+          Answer this question about a program, in at most four
+          sentences. Use only what you read here. If it does not
+          say, say so.
+
+          Question: {{input.question}}
+
+          {{#prime.found.value}}
+          {{.}}
+
+          {{/prime.found.value}}
+    else:
+      - type: yield
+        name: answer
+        template: "Nothing was found out. Please look yourself."

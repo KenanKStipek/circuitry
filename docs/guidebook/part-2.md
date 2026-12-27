@@ -12,7 +12,7 @@ Circuitry is not an implementation of this theory, and a language model that rea
 
 **Going round again is the work, not a failure.** Let one prompt write and another one criticize, put both in a `loop`, and you have an exchange of explanation and correction. It ends when they agree, or at the limit you set.
 
-**A system can choose its own next goal.** Pask wrote of "control mechanisms that lay their own plans",[^pask-1961] and, about people: "In general, the generation of new goals involves operations in which the human being becomes his own observer."[^pask-1970] A `reflector` observes what the run has done so far, and writes what it should do next.
+**A system can choose its own next goal.** Pask wrote of "control mechanisms that lay their own plans",[^pask-1961] and, about people: "In general, the generation of new goals involves operations in which the human being becomes his own observer."[^pask-1970] A `reflector` lets a model write the next steps of the run that it is in.
 
 So far, every document in this book was an open loop. Each decision was made before the run began: by you, at your desk. A chain of a hundred prompts can't surprise you, because nothing that it finds out changes what it does next. From here on it can.
 

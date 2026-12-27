@@ -81,6 +81,7 @@ NAMED_BY_NUMBER = {
     "06-errors.md": ["resuming", "if", "state", "prompt", "configuration", "state", "testing"],
     "07-if.md": ["state", "errors", "tools", "state", "tools", "composition"],
     "08-loop.md": ["state", "dynamic", "if", "composition", "errors", "if", "if", "tools", "trust"],
+    "09-reflector.md": ["if", "loop", "trust", "loop", "configuration"],
     "10-composition.md": ["errors", "testing", "resuming"],
     "11-configuration.md": ["complexity"],
     "14-decomposition.md": ["reflector", "dynamic", "composition", "state"],
