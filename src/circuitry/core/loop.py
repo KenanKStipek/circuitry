@@ -328,7 +328,7 @@ class LoopRuntime:
         # Set only by the each-loop bounds check (a collection longer than
         # max_iterations under on_error: break/continue): the one "error"
         # termination with no failed pass of its own to carry the detail —
-        # see LoopBoundsError and the ch.7 termination-reasons table.
+        # see LoopBoundsError and the ch. 8 termination-reasons table.
         termination_detail: str | None = None
         # The previous *completed* pass's own writes (same shape as
         # _local_writes), exposed to the next pass's body as

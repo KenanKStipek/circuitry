@@ -1,0 +1,8 @@
+930x86
+step effects[0] at 10,14 185x62 "added_lines" "tool · regex"
+step effects[1] at 247,14 200x62 "removed_lines" "tool · regex"
+step effects[2] at 498.5,14 185x62 "line_counts" "tool · cel"
+step effects[3] at 735.5,14 185x62 "review" "prompt"
+wire effects[0] next effects[1]: 195,45 244,45
+wire effects[1] next effects[2]: 446.5,45 495.5,45
+wire effects[2] next effects[3]: 683.5,45 732.5,45

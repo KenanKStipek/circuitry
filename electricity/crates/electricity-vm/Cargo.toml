@@ -15,6 +15,7 @@ electricity-bytecode = { path = "../electricity-bytecode" }
 # ("config → compiler, vm, tools, adapters, runtime-plugins": everyone
 # reads config, config reads nothing).
 electricity-config = { path = "../electricity-config" }
+electricity-platform = { path = "../electricity-platform" }
 # `complexity::score_and_route` (issue #516) calls straight
 # into `electricity-complexity`'s own pure scorer/router library.
 electricity-complexity = { path = "../electricity-complexity" }

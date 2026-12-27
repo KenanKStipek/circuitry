@@ -163,8 +163,8 @@ pub fn resolve_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::make_executable;
     use electricity_value::Value;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn run_error_to_adapter_only_the_timeout_is_retryable() {
@@ -188,17 +188,19 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("claude");
+        let path = dir.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&path, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_executable(&path);
         let result = check_binary("claude_code", &path.to_string_lossy());
         assert!(result.ok);
         assert!(result.missing.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)] // Nobody needs a right to execute on Windows.
     #[test]
     fn check_binary_reports_missing_for_a_non_executable_absolute_path() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "electricity-adapters-check-binary-noexec-{}",
             std::process::id()

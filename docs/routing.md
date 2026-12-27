@@ -119,7 +119,7 @@ Per-run flags (`--scoring/--no-scoring`, `--routing/--no-routing`,
 single `cof run` without touching any file, and the TUI's launch form offers
 the same four switches as tri-state dropdowns. Both are documented in full — including
 the flags' own precedence and the `--no-routing`-overrides-a-pin rule — in
-[Complexity Configuration §Per-run flags](complexity-config.md#per-run-flags-cof-run---scoringroutingdecompose).
+[Complexity Configuration §Per-run flags](complexity-config.md#per-run-flags-cof-run---scoring--routing--decompose--split).
 
 ## Precedence
 

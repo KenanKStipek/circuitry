@@ -7,6 +7,8 @@
 //! file format is `electricity/docs/spec/scripted-replies.md`.
 
 use async_trait::async_trait;
+use electricity_platform::errors::{errno, strerror};
+use electricity_platform::paths::expanded_by_python;
 use electricity_value::{Dict, IntValue, Value};
 use electricity_vm::adapter::{
     Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
@@ -14,7 +16,7 @@ use electricity_vm::adapter::{
 use electricity_vm::retry::RetryInfo;
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------
@@ -30,74 +32,21 @@ struct ResolvedPath {
     display: String,
 }
 
-fn split_components(raw: &str) -> (bool, Vec<String>) {
-    let mut absolute = false;
-    let mut parts = Vec::new();
-    for component in Path::new(raw).components() {
-        match component {
-            Component::RootDir => absolute = true,
-            Component::CurDir => {}
-            Component::ParentDir => parts.push("..".to_string()),
-            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::Prefix(_) => {}
-        }
-    }
-    (absolute, parts)
-}
-
-fn render_path(absolute: bool, parts: &[String]) -> String {
-    if absolute {
-        if parts.is_empty() {
-            "/".to_string()
-        } else {
-            format!("/{}", parts.join("/"))
-        }
-    } else if parts.is_empty() {
-        ".".to_string()
-    } else {
-        parts.join("/")
-    }
-}
-
 /// `Path(raw).expanduser()` -- only the plain `~` (current user's own
 /// `$HOME`) form is substituted; a `~username` form is left unchanged
 /// (a documented, narrow divergence, never exercised by a hermetic
 /// test run under a temp `$HOME`).
 fn expand_user_path(raw: &str) -> ResolvedPath {
-    let (mut absolute, mut parts) = split_components(raw);
-    if !absolute && parts.first().map(String::as_str) == Some("~") {
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() {
-                let (home_absolute, home_parts) = split_components(&home);
-                parts.remove(0);
-                let mut merged = home_parts;
-                merged.extend(parts);
-                parts = merged;
-                absolute = home_absolute;
-            }
-        }
-    }
-    let display = render_path(absolute, &parts);
+    let display = expanded_by_python(raw);
     ResolvedPath {
         buf: PathBuf::from(&display),
         display,
     }
 }
 
-/// `exc.strerror`: the bare OS error message, without Rust's own
-/// `io::Error::to_string()` " (os error N)" suffix -- duplicated from
-/// `electricity-tools::fs`'s own `strerror` (same reason as above).
-fn strerror(err: &io::Error) -> String {
-    let text = err.to_string();
-    match text.rfind(" (os error ") {
-        Some(idx) if text.ends_with(')') => text[..idx].to_string(),
-        _ => text,
-    }
-}
-
 /// CPython's `OSError.__str__`: `[Errno N] <strerror>: '<path>'`.
 fn os_error_text(err: &io::Error, display: &str) -> String {
-    let errno = err.raw_os_error().unwrap_or(0);
+    let errno = errno(err).unwrap_or(0);
     format!("[Errno {errno}] {}: '{display}'", strerror(err))
 }
 
@@ -1609,6 +1558,7 @@ mod tests {
     #[test]
     fn expand_user_path_normalizes_a_double_slash_and_a_leading_dot_slash() {
         assert_eq!(expand_user_path("./r.yaml").display, "r.yaml");
-        assert_eq!(expand_user_path("a//b.yaml").display, "a/b.yaml");
+        let doubled = expand_user_path("a//b.yaml").display;
+        assert_eq!(doubled.replace(std::path::MAIN_SEPARATOR, "/"), "a/b.yaml");
     }
 }

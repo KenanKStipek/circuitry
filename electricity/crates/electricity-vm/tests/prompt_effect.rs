@@ -2201,7 +2201,7 @@ impl Scratch {
             std::env::temp_dir().join(format!("electricity-578-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Scratch(std::fs::canonicalize(&dir).unwrap())
+        Scratch(electricity_platform::paths::canonical(&dir).unwrap())
     }
 
     fn path(&self) -> &str {
@@ -2259,7 +2259,7 @@ async fn a_template_file_is_read_at_dispatch_verbatim_and_recorded() {
     );
     assert_eq!(
         get(record, "path"),
-        Some(&Value::Str(format!("{}/p.txt", scratch.path())))
+        Some(&Value::Str(scratch.0.join("p.txt").display().to_string()))
     );
     assert_eq!(
         get(record, "chars"),

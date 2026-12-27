@@ -42,7 +42,7 @@ the manifest entry; `--goal` is the only thing you must supply. Run it from a
 the same way: the wizard is resolved from the installed package, the same way
 `cof check` resolves everything else in `curation/`.
 
-`cof wizard` is **not** [`cof gen`](guidebook/12-surfaces.md#cof-gen-and-cof-wizard): `gen` runs
+`cof wizard` is **not** [`cof gen`](guidebook/15-running.md#cof-gen-and-cof-wizard): `gen` runs
 one turn of `agents/wizard.yml` with `always_draft: true`, so it never asks a
 question — it drafts, validates the draft and repairs it, and writes the draft
 only when it validates; a draft that still fails prints the errors, exits 1 and

@@ -18,10 +18,10 @@ fn temp_dir(tag: &str) -> TempDir {
     let root = std::env::temp_dir().join(format!(
         "electricity-file-cache-pipeline-{tag}-{}-{:?}",
         std::process::id(),
-        std::time::SystemTime::now()
+        std::time::UNIX_EPOCH.elapsed().unwrap()
     ));
     std::fs::create_dir_all(&root).unwrap();
-    TempDir(std::fs::canonicalize(&root).unwrap())
+    TempDir(electricity_platform::paths::canonical(&root).unwrap())
 }
 
 /// A document declaring one prompt sourced from `voice.md`, written with
