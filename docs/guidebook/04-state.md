@@ -220,7 +220,7 @@ It makes a difference. For the issue "Durations of more than a day.", which coul
 **The two languages get mixed up.** `state.` belongs in expressions and not in templates:
 
 ```yaml
-# ✗ a template knows no state.
+# ⚠ a template knows no state.
 - type: prompt
   name: title
   template: "Write a title for this issue: {{state.input.issue}}"

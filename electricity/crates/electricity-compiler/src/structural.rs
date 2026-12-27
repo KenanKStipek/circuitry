@@ -12,9 +12,9 @@
 use crate::difflib;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::schema_instance::to_schema_instance;
-use electricity_schema::SchemaRule;
+use electricity_schema::{SchemaError, SchemaRule};
 use electricity_value::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// `core/document_check.py::_LEAF_EFFECT_TYPES`.
@@ -105,6 +105,13 @@ pub(crate) fn close_names(name: &str, known: &BTreeSet<String>) -> Vec<String> {
     let sorted: Vec<String> = known.iter().cloned().collect();
     let close = difflib::get_close_matches(&normalized, &sorted, 3, 0.8);
     close.into_iter().map(str::to_string).collect()
+}
+
+/// `core/document_check.py::only_close_name`: the one of *known* that *name*
+/// is a misspelling of, if no other is close as well.
+pub(crate) fn only_close_name(name: &str, known: &BTreeSet<String>) -> Option<String> {
+    let mut close = close_names(name, known);
+    if close.len() == 1 { close.pop() } else { None }
 }
 
 /// `type(x).__name__` -- the *unqualified* class name Python's own
@@ -247,6 +254,18 @@ fn walk_unknown_keys(
                 }
             }
         }
+        if dict.get(&Value::Str("type".to_string())).is_none() {
+            // Without its type nothing else is known about the step.
+            let only_type = BTreeSet::from(["type".to_string()]);
+            for key in dict.keys() {
+                if key
+                    .as_str()
+                    .is_some_and(|key| near_miss(key, &only_type).is_some())
+                {
+                    report_unknown_key(key, &only_type, &here, "an effect", errors, warnings);
+                }
+            }
+        }
         for child_key in CHILD_KEYS {
             walk_unknown_keys(
                 dict.get(&Value::Str(child_key.to_string())),
@@ -317,37 +336,141 @@ pub fn unknown_key_warnings(document: &Value) -> Vec<String> {
 /// see `electricity_schema::orchestration_errors`'s own doc comment for
 /// how.
 pub fn schema_errors(document: &Value) -> Vec<String> {
-    messages(schema_findings(document))
+    messages(schema_findings(document, &[]))
 }
 
-fn schema_findings(document: &Value) -> Vec<Finding> {
+/// *misspelled* are the keys that [`unknown_keys`] named. What only follows
+/// from one of them, or from one found here, is left out.
+fn schema_findings(document: &Value, misspelled: &[Finding]) -> Vec<Finding> {
     let instance = to_schema_instance(document);
-    electricity_schema::orchestration_errors(document, &instance)
-        .into_iter()
-        .map(|err| {
-            let message = err.describe();
-            let path = if err.location == TOP_LEVEL {
-                ""
-            } else {
-                &err.location
-            };
-            let code = match &err.rule {
-                SchemaRule::AdditionalProperties(_) => Code::UnknownKey,
-                SchemaRule::Required => Code::MissingKey,
-                SchemaRule::Type => Code::WrongType,
-                SchemaRule::ExclusiveKeys => Code::ConflictingKeys,
-                SchemaRule::Enum if path.ends_with("].type") => Code::UnknownType,
-                SchemaRule::Enum | SchemaRule::Other => Code::InvalidValue,
-            };
-            Finding {
-                key: match err.rule {
-                    SchemaRule::AdditionalProperties(key) => key,
-                    _ => None,
-                },
-                ..Finding::at(path, code, message)
+    let mut found: Vec<(SchemaRule, Finding)> = Vec::new();
+    for err in electricity_schema::orchestration_errors(document, &instance) {
+        // The slips that keep a value from being one of the alternatives it may
+        // be say more than that it is none of them.
+        let mut slips: Vec<(SchemaRule, Finding)> = Vec::new();
+        for slip in &err.alternatives {
+            let finding = schema_finding(slip);
+            let is_new = slips
+                .iter()
+                .all(|(_, other)| other.message != finding.message);
+            if finding.fix.is_some() && is_new {
+                slips.push((slip.rule.clone(), finding));
             }
-        })
-        .collect()
+        }
+        if slips.is_empty() {
+            let finding = schema_finding(&err);
+            slips.push((err.rule, finding));
+        }
+        found.append(&mut slips);
+    }
+    let named = renamed_keys(misspelled.iter());
+    let renamed = renamed_keys(
+        misspelled
+            .iter()
+            .chain(found.iter().map(|(_, finding)| finding)),
+    );
+    let follows: Vec<bool> = found
+        .iter()
+        .map(|(rule, finding)| follows_from_a_slip(rule, &finding.path, &named, &renamed))
+        .collect();
+    let kept = found
+        .into_iter()
+        .zip(follows)
+        .filter(|(_, follows)| !follows);
+    kept.map(|((_, finding), _)| finding).collect()
+}
+
+/// `core/document_check.py::_describe_schema_error`.
+fn schema_finding(err: &SchemaError) -> Finding {
+    let path = if err.location == TOP_LEVEL {
+        ""
+    } else {
+        &err.location
+    };
+    let code = match &err.rule {
+        SchemaRule::AdditionalProperties { .. } => Code::UnknownKey,
+        SchemaRule::Required(_) => Code::MissingKey,
+        SchemaRule::Type => Code::WrongType,
+        SchemaRule::ExclusiveKeys { .. } => Code::ConflictingKeys,
+        SchemaRule::Enum { .. } if path.ends_with("].type") => Code::UnknownType,
+        SchemaRule::Enum { .. } | SchemaRule::Other => Code::InvalidValue,
+    };
+    // `_meant`: the allowed value, or the known key, that is a slip away.
+    let (key, fix) = match &err.rule {
+        SchemaRule::AdditionalProperties { unexpected, known } => {
+            let key = unexpected.first().cloned().flatten();
+            let known: BTreeSet<String> = known.iter().cloned().collect();
+            let meant = match &key {
+                Some(key) if unexpected.len() == 1 => near_miss(key, &known),
+                _ => None,
+            };
+            (key, meant.map(Correction::Rename))
+        }
+        SchemaRule::Enum {
+            value: Some(value),
+            allowed,
+        } => {
+            let allowed: BTreeSet<String> = allowed.iter().cloned().collect();
+            (
+                None,
+                only_close_name(value, &allowed).map(Correction::Replace),
+            )
+        }
+        _ => (None, None),
+    };
+    let mut message = err.describe();
+    if let Some(Correction::Rename(meant) | Correction::Replace(meant)) = &fix {
+        message.push_str(&format!(" — did you mean '{meant}'?"));
+    }
+    Finding {
+        key,
+        fix,
+        ..Finding::at(path, code, message)
+    }
+}
+
+/// The misspelled keys that findings name, by the path of their mapping, each
+/// with the key that was meant.
+type RenamedKeys<'a> = BTreeMap<&'a str, BTreeMap<&'a str, &'a str>>;
+
+fn renamed_keys<'a>(findings: impl Iterator<Item = &'a Finding>) -> RenamedKeys<'a> {
+    let mut renamed = RenamedKeys::new();
+    for finding in findings {
+        if let (Some(key), Some(Correction::Rename(meant))) = (&finding.key, &finding.fix) {
+            let slips = renamed.entry(&finding.path).or_default();
+            slips.insert(key, meant);
+        }
+    }
+    renamed
+}
+
+/// `core/document_check.py::_follows_from_a_slip`: whether a problem goes away
+/// once the misspelled keys of its mapping are put right. *named* are those
+/// that have a sentence of their own already.
+fn follows_from_a_slip(
+    rule: &SchemaRule,
+    path: &str,
+    named: &RenamedKeys<'_>,
+    renamed: &RenamedKeys<'_>,
+) -> bool {
+    let is_named = |key: &Option<String>| {
+        let slips = named.get(path);
+        key.as_deref()
+            .is_some_and(|key| slips.is_some_and(|slips| slips.contains_key(key)))
+    };
+    let Some(slips) = renamed.get(path) else {
+        return false;
+    };
+    let meant = |key: &str| slips.values().any(|meant| *meant == key);
+    match rule {
+        SchemaRule::AdditionalProperties { unexpected, .. } => unexpected.iter().all(is_named),
+        SchemaRule::Required(key) => meant(key),
+        SchemaRule::ExclusiveKeys { present, ways } => {
+            let is_there = |key: &String| present.contains(key) || meant(key);
+            ways.iter().filter(|way| way.iter().all(is_there)).count() == 1
+        }
+        _ => false,
+    }
 }
 
 /// `core/document_check.py::group_field_errors`.
@@ -446,13 +569,24 @@ fn interface_unknown_type_findings(document: &Value) -> Vec<Finding> {
                 continue;
             }
         }
+        let known = INTERFACE_TYPE_NAMES.map(str::to_string).into();
+        let meant = declared_type
+            .as_str()
+            .and_then(|name| only_close_name(name, &known));
+        let hint = match &meant {
+            Some(meant) => format!(" Did you mean '{meant}'?"),
+            None => String::new(),
+        };
         let message = format!(
-            "interface.inputs.{}.type: {} is not a recognized type — expected one of {allowed}.",
+            "interface.inputs.{}.type: {} is not a recognized type — expected one of {allowed}.{hint}",
             key.py_str(),
             declared_type.py_repr(),
         );
         let path = format!("interface.inputs.{}", key.py_str());
-        errors.push(Finding::at(path, Code::InvalidValue, message).with_key("type"));
+        errors.push(Finding {
+            fix: meant.map(Correction::Replace),
+            ..Finding::at(path, Code::InvalidValue, message).with_key("type")
+        });
     }
     errors
 }
@@ -522,7 +656,8 @@ pub fn structural_errors(document: &Value) -> Vec<String> {
 /// [`structural_errors`], each with its place. *errors* are
 /// [`unknown_keys`]'s own, which a check has already.
 pub(crate) fn structural_findings(document: &Value, mut errors: Vec<Finding>) -> Vec<Finding> {
-    errors.extend(schema_findings(document));
+    let schema = schema_findings(document, &errors);
+    errors.extend(schema);
     errors.extend(group_field_findings(document));
     errors.extend(interface_unknown_type_findings(document));
     errors.extend(interface_default_type_findings(document));
@@ -1040,7 +1175,7 @@ mod tests {
             errors,
             vec![
                 "interface.inputs.x.type: 'stringg' is not a recognized type — expected \
-                 one of string, number, integer, boolean, array, object."
+                 one of string, number, integer, boolean, array, object. Did you mean 'string'?"
                     .to_string()
             ]
         );

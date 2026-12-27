@@ -261,14 +261,6 @@
         ]
       },
       {
-        "code": "conflicting-keys",
-        "severity": "error",
-        "message": "effects[0]: value is not valid under any of the given schemas ('each' is a required property)",
-        "document_path": "effects[0]",
-        "span": "2:4@30-7:62@187",
-        "fix": null
-      },
-      {
         "code": "invalid-value",
         "severity": "error",
         "message": "effects[1].effects: value should be non-empty",
@@ -3849,10 +3841,13 @@
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision']",
+        "message": "effects[0].while.mode: 'Decision' is not one of ['model', 'cel', 'decision'] — did you mean 'decision'?",
         "document_path": "effects[0].while.mode",
         "span": "3:18@56-3:26@64",
-        "fix": null
+        "fix": [
+          "3:18@56-3:26@64",
+          "decision"
+        ]
       },
       {
         "code": "wrong-type",
@@ -5071,10 +5066,13 @@
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "interface.inputs.x.type: 'stringg' is not a recognized type — expected one of string, number, integer, boolean, array, object.",
+        "message": "interface.inputs.x.type: 'stringg' is not a recognized type — expected one of string, number, integer, boolean, array, object. Did you mean 'string'?",
         "document_path": "interface.inputs.x.type",
         "span": "2:8@29-2:12@33",
-        "fix": null
+        "fix": [
+          "2:14@35-2:21@42",
+          "string"
+        ]
       }
     ]
   },
@@ -5800,10 +5798,13 @@
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: 'Conditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: 'Conditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'conditional'?",
         "document_path": "effects[0].type",
         "span": "1:10@19-1:21@30",
-        "fix": null
+        "fix": [
+          "1:10@19-1:21@30",
+          "conditional"
+        ]
       },
       {
         "code": "deprecated",
@@ -5889,7 +5890,7 @@
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: '\\x1cconditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: '\\x1cconditional' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'conditional'?",
         "document_path": "effects[0].type",
         "span": "1:10@19-1:27@36",
         "fix": null
@@ -6157,22 +6158,6 @@
           "1:28@37-1:35@44",
           "template"
         ]
-      },
-      {
-        "code": "missing-key",
-        "severity": "error",
-        "message": "effects[0]: 'template' is a required property",
-        "document_path": "effects[0]",
-        "span": "1:4@13-1:40@49",
-        "fix": null
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
-        "document_path": "effects[0].templte",
-        "span": "1:27@36-1:36@45",
-        "fix": null
       }
     ]
   },
@@ -6480,14 +6465,14 @@
   {
     "name": "a type there isn't",
     "entry": "doc.yml",
-    "text": "effects:\n  - {type: yeild, name: a, template: x}\n",
+    "text": "effects:\n  - {type: answer, name: a, template: x}\n",
     "problems": [
       {
         "code": "unknown-type",
         "severity": "error",
-        "message": "effects[0].type: 'yeild' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
+        "message": "effects[0].type: 'answer' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report']",
         "document_path": "effects[0].type",
-        "span": "1:11@20-1:16@25",
+        "span": "1:11@20-1:17@26",
         "fix": null
       }
     ]
@@ -6651,7 +6636,7 @@
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[0].while: Additional properties are not allowed ('exprr' was unexpected)",
+        "message": "effects[0].while: Additional properties are not allowed ('exprr' was unexpected) — did you mean 'expr'?",
         "document_path": "effects[0].while.exprr",
         "span": "1:59@68-1:64@73",
         "fix": null
@@ -7218,6 +7203,201 @@
     ]
   },
   {
+    "name": "near miss of a type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: promt, name: a, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-type",
+        "severity": "error",
+        "message": "effects[0].type: 'promt' is not one of ['prompt', 'dynamic', 'if', 'conditional', 'loop', 'reflector', 'tool', 'use', 'yield', 'report'] — did you mean 'prompt'?",
+        "document_path": "effects[0].type",
+        "span": "1:11@20-1:16@25",
+        "fix": [
+          "1:11@20-1:16@25",
+          "prompt"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a flow",
+    "entry": "doc.yml",
+    "text": "flow: chian\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "flow: 'chian' is not one of ['chain', 'chain_of_thought', 'cot', 'tree', 'tree_of_thought', 'tot'] — did you mean 'chain'?",
+        "document_path": "flow",
+        "span": "0:6@6-0:11@11",
+        "fix": [
+          "0:6@6-0:11@11",
+          "chain"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a flow close to two",
+    "entry": "doc.yml",
+    "text": "flow: ot\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "flow: 'ot' is not one of ['chain', 'chain_of_thought', 'cot', 'tree', 'tree_of_thought', 'tot']",
+        "document_path": "flow",
+        "span": "0:6@6-0:8@8",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "near miss of a value, in capitals",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {}, on_error: Skip}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].on_error: 'Skip' is not one of ['fail', 'skip', 'continue'] — did you mean 'skip'?",
+        "document_path": "effects[0].on_error",
+        "span": "1:64@73-1:68@77",
+        "fix": [
+          "1:64@73-1:68@77",
+          "skip"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a mode",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cell, expr: \"true\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].if.mode: 'cell' is not one of ['model', 'cel', 'decision'] — did you mean 'cel'?",
+        "document_path": "effects[0].if.mode",
+        "span": "1:26@35-1:30@39",
+        "fix": [
+          "1:26@35-1:30@39",
+          "cel"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a mode in an expect",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {}, expect: {mode: ce, expr: 'true'}}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "effects[0].expect.mode: 'ce' is not one of ['cel', 'model'] — did you mean 'cel'?",
+        "document_path": "effects[0].expect.mode",
+        "span": "1:69@78-1:71@80",
+        "fix": [
+          "1:69@78-1:71@80",
+          "cel"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of an input's type",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {n: {type: strng}}}\neffects:\n  - {type: yield, name: look, template: x}\n",
+    "problems": [
+      {
+        "code": "invalid-value",
+        "severity": "error",
+        "message": "interface.inputs.n.type: 'strng' is not a recognized type — expected one of string, number, integer, boolean, array, object. Did you mean 'string'?",
+        "document_path": "interface.inputs.n.type",
+        "span": "0:25@25-0:29@29",
+        "fix": [
+          "0:31@31-0:36@36",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key that is needed",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, name: l, each: {in: input.x}, bdy: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'bdy' on a 'loop' effect — did you mean 'body'? As written it is ignored.",
+        "document_path": "effects[0].bdy",
+        "span": "1:47@56-1:50@59",
+        "fix": [
+          "1:47@56-1:50@59",
+          "body"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of one of two keys",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: prompt, name: a, templat: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'templat' on a 'prompt' effect — did you mean 'template'? As written it is ignored.",
+        "document_path": "effects[0].templat",
+        "span": "1:28@37-1:35@44",
+        "fix": [
+          "1:28@37-1:35@44",
+          "template"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of a key in a condition",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: if, if: {mode: cel, exp: \"true\"}, then: [{type: yield, name: look, template: x}]}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0].if: Additional properties are not allowed ('exp' was unexpected) — did you mean 'expr'?",
+        "document_path": "effects[0].if.exp",
+        "span": "1:31@40-1:34@43",
+        "fix": [
+          "1:31@40-1:34@43",
+          "expr"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "near miss of the key of the type",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {typ: yield, name: a, template: x}\n",
+    "problems": [
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "effects[0]: unknown key 'typ' on an effect — did you mean 'type'? As written it is ignored.",
+        "document_path": "effects[0].typ",
+        "span": "1:5@14-1:8@17",
+        "fix": [
+          "1:5@14-1:8@17",
+          "type"
+        ]
+      }
+    ]
+  },
+  {
     "name": "Windows line endings and text beyond ASCII",
     "entry": "doc.yml",
     "text": "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
@@ -7232,14 +7412,6 @@
           "2:40@71-2:44@75",
           "label"
         ]
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('labl' was unexpected)",
-        "document_path": "effects[0].labl",
-        "span": "2:40@71-2:44@75",
-        "fix": null
       }
     ]
   },
@@ -7318,22 +7490,6 @@
           "0:70@70-0:77@77",
           "template"
         ]
-      },
-      {
-        "code": "missing-key",
-        "severity": "error",
-        "message": "effects[0]: 'template' is a required property",
-        "document_path": "effects[0]",
-        "span": "0:13@13-0:84@84",
-        "fix": null
-      },
-      {
-        "code": "unknown-key",
-        "severity": "error",
-        "message": "effects[0]: Additional properties are not allowed ('templte' was unexpected)",
-        "document_path": "effects[0].templte",
-        "span": "0:69@69-0:78@78",
-        "fix": null
       }
     ]
   },

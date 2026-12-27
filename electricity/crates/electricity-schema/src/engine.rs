@@ -84,19 +84,43 @@ pub(crate) struct Violation<'a> {
 }
 
 impl Violation<'_> {
-    /// Whether each of the schema's `oneOf` only names a key that has to be
-    /// there.
-    pub(crate) fn chooses_between_keys(&self) -> bool {
-        let ways = self
-            .local_schema
-            .as_dict()
-            .and_then(|schema| get(schema, "oneOf"));
-        let only_required = |way: &Value| {
-            way.as_dict()
-                .is_some_and(|way| way.len() == 1 && get(way, "required").is_some())
-        };
-        matches!(ways, Some(Value::List(ways)) if ways.iter().all(only_required))
+    fn keyword(&self, name: &str) -> Option<&Value> {
+        self.local_schema.as_dict().and_then(|dict| get(dict, name))
     }
+
+    /// The keys that the schema has a place for.
+    pub(crate) fn known_keys(&self) -> Vec<String> {
+        let properties = self.keyword("properties").and_then(Value::as_dict);
+        texts(properties.into_iter().flat_map(Dict::keys))
+    }
+
+    /// The texts among the schema's `enum`.
+    pub(crate) fn allowed_texts(&self) -> Vec<String> {
+        texts(list(self.keyword("enum")))
+    }
+
+    /// The keys that each of the schema's `oneOf` asks for, if it asks for
+    /// nothing else.
+    pub(crate) fn ways_of_only_keys(&self) -> Option<Vec<Vec<String>>> {
+        let ways = list(self.keyword("oneOf")).iter().map(|way| {
+            let way = way.as_dict().filter(|way| way.len() == 1)?;
+            Some(texts(list(Some(get(way, "required")?))))
+        });
+        ways.collect()
+    }
+}
+
+fn list(value: Option<&Value>) -> &[Value] {
+    match value {
+        Some(Value::List(items)) => items,
+        _ => &[],
+    }
+}
+
+/// Those of *values* that are texts.
+pub(crate) fn texts<'a>(values: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    let texts = values.into_iter().filter_map(Value::as_str);
+    texts.map(str::to_string).collect()
 }
 
 /// One `error.path`/`error.relative_path` segment -- a `properties`/

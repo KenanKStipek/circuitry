@@ -90,8 +90,8 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     ),
     "no type": ("effects:\n  - {name: a}\n", "missing-key", "effects[0]", "{name: a}", None),
     "a type there isn't": (
-        "effects:\n  - {type: yeild, name: a, template: x}\n",
-        "unknown-type", "effects[0].type", "yeild", None,
+        "effects:\n  - {type: answer, name: a, template: x}\n",
+        "unknown-type", "effects[0].type", "answer", None,
     ),
     "malformed template": (
         "effects:\n  - {type: tool, name: a, provider: json, params: {b: ['{{x']}}\n",
@@ -275,6 +275,48 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "state in a template, and no namespace": (
         "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
         "unknown-state-path", "effects[0].template", "'{{state.topic}}'", None,
+    ),
+    "near miss of a type": (
+        "effects:\n  - {type: promt, name: a, template: x}\n",
+        "unknown-type", "effects[0].type", "promt", "prompt",
+    ),
+    "near miss of a flow": (
+        "flow: chian\neffects:\n" + STEP, "invalid-value", "flow", "chian", "chain",
+    ),
+    "a flow close to two": (
+        "flow: ot\neffects:\n" + STEP, "invalid-value", "flow", "ot", None,
+    ),
+    "near miss of a value, in capitals": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {}, on_error: Skip}\n",
+        "invalid-value", "effects[0].on_error", "Skip", "skip",
+    ),
+    "near miss of a mode": (
+        "effects:\n" + cel("true").replace("mode: cel", "mode: cell"),
+        "invalid-value", "effects[0].if.mode", "cell", "cel",
+    ),
+    "near miss of a mode in an expect": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {}, expect: {mode: ce, expr: 'true'}}\n",
+        "invalid-value", "effects[0].expect.mode", "ce", "cel",
+    ),
+    "near miss of an input's type": (
+        "interface: {inputs: {n: {type: strng}}}\neffects:\n" + STEP,
+        "invalid-value", "interface.inputs.n.type", "type", "string",
+    ),
+    "near miss of a key that is needed": (
+        "effects:\n  - {type: loop, name: l, each: {in: input.x}, bdy: [" + STEP.strip()[2:] + "]}\n",
+        "unknown-key", "effects[0].bdy", "bdy", "body",
+    ),
+    "near miss of one of two keys": (
+        "effects:\n  - {type: prompt, name: a, templat: x}\n",
+        "unknown-key", "effects[0].templat", "templat", "template",
+    ),
+    "near miss of a key in a condition": (
+        "effects:\n" + cel("true").replace("expr:", "exp:"),
+        "unknown-key", "effects[0].if.exp", "exp", "expr",
+    ),
+    "near miss of the key of the type": (
+        "effects:\n  - {typ: yield, name: a, template: x}\n",
+        "unknown-key", "effects[0].typ", "typ", "type",
     ),
     "Windows line endings and text beyond ASCII": (
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
