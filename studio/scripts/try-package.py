@@ -250,6 +250,10 @@ def try_installer(package: Path, version: str, computer: Windows) -> None:
     try_it(computer, version)
     printed = computer.start(folder / "circuitry-studio.exe")
     expect(f"electricity {version} in " in printed, "the Studio finds it")
+    for program in folder.glob("*.exe"):
+        # A new Windows doesn't have the C runtime's DLLs.
+        needs_them = b"vcruntime140" in program.read_bytes().lower()
+        expect(not needs_them, f"{program.name} runs on a new Windows")
     added = computer.path()[0].split(";")
     expect(str(computer.own.parent) in added, "its folder is on the user's Path")
 
