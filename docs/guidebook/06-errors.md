@@ -94,7 +94,7 @@ Not everything is tried again. It depends on whether it could help:
 | Step | Tried again | Given up at once |
 | --- | --- | --- |
 | `prompt` | provider busy or broken, no connection, time is up, answer in the wrong form | wrong key, unknown model, request refused |
-| `http`, `web_fetch`, `webhook`, `linear`, `systemone` | busy (429), broken (500 and above), no answer | every other status, such as 404 |
+| `http`, `web_fetch`, `webhook`, `linear`, `systemone` | busy (429), too slow (408), broken (500 and above), no answer | every other status, such as 404 |
 | every other tool, `web_search` too | every failure, even a wrong key | |
 
 `meta.retries_used` says how many more attempts it took, and `meta.attempts` has every attempt with its error. The tokens of all attempts count.
