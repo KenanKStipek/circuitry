@@ -6,5 +6,6 @@
     "electricity"
   ],
   "expect": "failure",
-  "config": "config.json"
+  "config": "config.json",
+  "windows_skip": "the path in its message has no quotes, which one with `\\` gets"
 }

@@ -4,6 +4,7 @@
 
 use electricity_compiler::library::approval_for;
 use electricity_compiler::load_document;
+use electricity_compiler::use_children::find_file;
 use electricity_platform::paths::canonical;
 use electricity_value::Value;
 use std::fs;
@@ -74,6 +75,24 @@ fn a_consent_digest_is_the_same_on_every_system() {
         library.digest(&path),
         "46a85490d5ce81c30a966c6953f5f7d5a3f6039e9ae6dd4794b8a5dfb376f4d9"
     );
+}
+
+/// A Unix finds nothing by `gone/..` without a folder `gone`. Windows, and
+/// Python there, take both off the name before they look. A yes covers the files
+/// that a run opens on the system that it is on.
+#[test]
+fn a_yes_covers_a_file_named_through_a_missing_folder_where_a_run_opens_it() {
+    let library = Library::new("missing-folder");
+    let part = library.write("part.yml", "effects: []\n", "cache/hub/abc");
+    let part = canonical(&part).unwrap();
+    let path = library.document("effects:\n  - {type: use, name: a, path: gone/../part.yml}\n");
+    let folder = path.parent();
+    let opened = find_file("gone/../part.yml", folder, folder);
+    assert_eq!(opened.is_some(), cfg!(windows));
+    let document = load_document(&path).unwrap();
+    let approval = approval_for(&path, &document, Some(&library.runtime)).unwrap();
+    let covered = approval.files.contains_key(part.to_str().unwrap());
+    assert_eq!(covered, opened.is_some(), "{:?}", approval.files);
 }
 
 #[cfg(windows)]

@@ -806,7 +806,7 @@ mod tests {
     use electricity_platform::test_support::with_slashes;
     use electricity_value::{Dict, Value};
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn supported_with_use_only() -> Supported<'static> {
         Supported {
@@ -968,10 +968,8 @@ mod tests {
         };
         assert_eq!(labels("library:thing"), Vec::<String>::new());
         let critique = crate::bundled::root().join("utilities/critique.yml");
-        assert_eq!(
-            labels("utilities/critique"),
-            [critique.display().to_string()]
-        );
+        let found = labels("utilities/critique");
+        assert_eq!(found.iter().map(Path::new).collect::<Vec<_>>(), [critique]);
         let _ = fs::remove_dir_all(&dir);
     }
 

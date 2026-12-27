@@ -51,6 +51,23 @@ fn plant(case: &Value, number: usize) -> Tree {
     Tree(root)
 }
 
+/// Whether a document of the *case* that is planted at *root* names another
+/// through a folder that isn't there, by `./sub/../d2.yml` without a `sub`. A
+/// Unix finds nothing there. Windows, and Python there, take `sub/..` off the
+/// name before they look: a run opens that document, a yes covers it, and what
+/// was recorded on a Unix says neither.
+fn holds_on_a_unix_only(case: &Value, root: &Path) -> bool {
+    pairs(get(case, "files")).any(|(name, text)| {
+        let folder = root.join(name).parent().unwrap().to_path_buf();
+        let mut named = text.split("./sub/../").skip(1);
+        !folder.join("sub").is_dir()
+            && named.any(|rest| {
+                let end = rest.find(['"', '\\']).unwrap();
+                folder.join(&rest[..end]).is_file()
+            })
+    })
+}
+
 /// *value* with `<root>` in its texts as *root*, with the separators of a Unix.
 fn placed(value: &Value, root: &Path) -> Value {
     let root = with_slashes(&root.display().to_string());
@@ -117,6 +134,9 @@ fn a_yes_covers_what_it_covers_in_cof() {
     let mut documents = 0;
     for (number, case) in recorded.as_list().unwrap().iter().enumerate() {
         let tree = plant(case, number);
+        if cfg!(windows) && holds_on_a_unix_only(case, &tree.0) {
+            continue;
+        }
         let runtime = placed(get(case, "runtime"), &tree.0);
         for expected in get(case, "documents").as_list().unwrap() {
             let expected = placed(expected, &tree.0);

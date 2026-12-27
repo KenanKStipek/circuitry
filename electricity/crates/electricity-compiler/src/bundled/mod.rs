@@ -205,7 +205,7 @@ fn index() -> &'static [Entry] {
 pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
     let there = |file: &str| Some(path_of(file).filter(|file| file.read().is_some())?.path);
     let in_manifest = index().iter().find_map(|entry| {
-        let is_named = name_matches(name, &entry.name, &python_stem(&entry.file));
+        let is_named = name_matches(name, &entry.name, &python_stem(Path::new(&entry.file)));
         is_named.then(|| there(&entry.file))?
     });
     in_manifest.or_else(|| {
@@ -231,9 +231,8 @@ pub(crate) fn name_matches(query: &str, name: &str, stem: &str) -> bool {
 
 /// `Path(file).stem`: the last segment of *file* without its suffix, all of it
 /// for one that starts with its only dot.
-pub(crate) fn python_stem(file: &str) -> String {
-    let name = file.trim_end_matches('/').rsplit('/').next();
-    let name = name.unwrap_or_default();
+pub(crate) fn python_stem(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
     match name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => name[..dot].to_string(),
         _ => name.to_string(),
@@ -357,7 +356,6 @@ mod tests {
         let dir = electricity_platform::paths::canonical(&dir).unwrap();
         let secret = dir.join("secret.txt");
         std::fs::write(&secret, "x").unwrap();
-        electricity_platform::test_support::symlink(&secret, &dir.join("link"));
         let names = secret
             .components()
             .filter(|part| matches!(part, Component::Normal(_)));
@@ -383,6 +381,8 @@ mod tests {
             let further = Path::new(way).join(&on_drive);
             assert_eq!(BundledPath::of(&further), None, "{way}");
         }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, dir.join("link")).unwrap();
         #[cfg(unix)]
         for way in ["/(circuitry)/..", "/(circuitry)/curation/learn/../../.."] {
             // So the links in it are followed.
@@ -505,7 +505,10 @@ mod tests {
             ("a.", "a."),
             ("", ""),
         ] {
-            assert_eq!(python_stem(file), stem, "{file}");
+            assert_eq!(python_stem(Path::new(file)), stem, "{file}");
         }
+        // A whole path, written as the system writes it.
+        let file = root().join("learn").join("hello.yml");
+        assert_eq!(python_stem(&file), "hello");
     }
 }

@@ -63,7 +63,7 @@ impl Folder {
     fn resolve(&self, name: &str, hides: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         let entries = self.entries.get_or_init(|| self.scan());
         let is_it = |(entry, file): &&(String, PathBuf)| {
-            let stem = bundled::python_stem(&file.to_string_lossy());
+            let stem = bundled::python_stem(file);
             bundled::name_matches(name, entry, &stem) && !hides(file)
         };
         entries.iter().find(is_it).map(|(_, file)| file.clone())
@@ -79,7 +79,7 @@ impl Folder {
                 .rsplit_once('.')
                 .map_or(file.as_str(), |(name, _)| name);
             let given = names.get(&file).or_else(|| names.get(name)).cloned();
-            let stem = || bundled::python_stem(&file);
+            let stem = || bundled::python_stem(Path::new(&file));
             let name = match given.flatten() {
                 Some(given) => given,
                 None if name.is_empty() => stem(),

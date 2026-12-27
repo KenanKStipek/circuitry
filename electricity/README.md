@@ -233,6 +233,7 @@ so in its own `case.json` (`windows_skip`):
 - `env-vars-get-and-list`: Windows keeps an environment in an order of its own.
 - `preflight-adapter-and-tool-joined`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
 - `preflight-tool-binary-not-executable`: its path, /does/not/exist/awk, names no drive, so it is no absolute path.
+- `use-ref-needs-consent`: the path in its message has no quotes, which one with `\` gets.
 <!-- /windows-skips -->
 
 ## Build and test
