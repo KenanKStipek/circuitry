@@ -1,8 +1,9 @@
 name: rust release build
 
 # Reusable workflow: builds a Rust workspace's release archives (musl Linux
-# x86_64/aarch64 via cargo-zigbuild, macOS aarch64 natively, and with
-# `inputs.windows` Windows x86_64/aarch64 natively). Generalized
+# x86_64/aarch64 via cargo-zigbuild, macOS aarch64 natively, with
+# `inputs.macos-intel` macOS x86_64 too, and with `inputs.windows` Windows
+# x86_64/aarch64 natively). Generalized
 # from electricity's own build (issue #420) so oscilloscope's `osi` reuses
 # it unchanged — `inputs.build-image` keeps the container-image job
 # electricity-only, since osi ships no image. This workflow never pushes
@@ -30,6 +31,10 @@ on:
         description: "Also build (never push) a container image from the two musl binaries"
         type: boolean
         default: true
+      macos-intel:
+        description: "Also build the archive for a Mac with an Intel processor"
+        type: boolean
+        default: false
       windows:
         description: "Also build the two Windows archives"
         type: boolean
@@ -63,17 +68,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
-            zigbuild: true
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-latest
-            zigbuild: true
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-            zigbuild: false
-    runs-on: ${{ matrix.runner }}
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - aarch64-apple-darwin
+          # An empty one is left out below.
+          - ${{ inputs.macos-intel && 'x86_64-apple-darwin' || '' }}
+        exclude:
+          - target: ""
+    runs-on: ${{ contains(matrix.target, 'apple') && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -88,22 +91,22 @@ jobs:
           key: ${{ inputs.workspace-dir }}-${{ matrix.target }}
 
       - name: Install zig
-        if: matrix.zigbuild
+        if: ${{ contains(matrix.target, 'linux') }}
         uses: mlugg/setup-zig@v2
 
       - name: Install cargo-zigbuild
-        if: matrix.zigbuild
+        if: ${{ contains(matrix.target, 'linux') }}
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild
 
       - name: Build (cargo-zigbuild)
-        if: matrix.zigbuild
+        if: ${{ contains(matrix.target, 'linux') }}
         working-directory: ${{ inputs.workspace-dir }}
         run: cargo zigbuild --release --target ${{ matrix.target }} -p ${{ inputs.binary-crate }}
 
       - name: Build (cargo)
-        if: ${{ !matrix.zigbuild }}
+        if: ${{ contains(matrix.target, 'apple') }}
         working-directory: ${{ inputs.workspace-dir }}
         run: cargo build --release --target ${{ matrix.target }} -p ${{ inputs.binary-crate }}
 

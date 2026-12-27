@@ -93,7 +93,7 @@ fn electricity_only(install: bool) -> Result<(), String> {
         chosen: chosen.as_deref(),
         brought: runs::brought().as_deref(),
     }
-    .look(|| shell::environment(shell::TIME_LIMIT));
+    .look(|| shell::of_a_new_terminal(shell::TIME_LIMIT));
     runs::print(report)
 }
 

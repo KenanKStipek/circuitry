@@ -216,7 +216,7 @@ impl Runs {
     /// Looks for electricity at the Studio's start, with the one that it *brought*, if it did.
     pub fn look_for_electricity(&self, brought: Option<&Path>) -> ElectricityReport {
         self.at_desk(brought, |desk| {
-            desk.look(|| shell::environment(shell::TIME_LIMIT))
+            desk.look(|| shell::of_a_new_terminal(shell::TIME_LIMIT))
         })
     }
 

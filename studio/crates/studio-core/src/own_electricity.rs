@@ -129,9 +129,9 @@ impl Desk<'_> {
     }
 
     /// Looks for electricity. Without any, the Studio's own is put in place, and an older one that
-    /// the Studio put there is updated. *ask_the_shell* is for its environment as it is after that:
-    /// many profiles have `~/.local/bin` on the `PATH` only once it exists.
-    pub fn look(&self, ask_the_shell: impl FnOnce() -> Environment) -> ElectricityReport {
+    /// the Studio put there is updated. *new_terminal* is for the environment that a terminal has
+    /// after that: many profiles have `~/.local/bin` on the `PATH` only once it exists.
+    pub fn look(&self, new_terminal: impl FnOnce() -> Environment) -> ElectricityReport {
         let mut note = Note::read(self.places);
         let found = self.find();
         let mut report = ElectricityReport::default();
@@ -167,7 +167,7 @@ impl Desk<'_> {
         };
         report.line = self.line(found.as_ref(), report.older.as_ref());
         if let Some(found) = found.filter(|_| !note.told_of_path && cfg!(not(windows))) {
-            report.path_advice = self.path_advice(&found.path, ask_the_shell);
+            report.path_advice = self.path_advice(&found.path, new_terminal);
             if report.path_advice.is_some() {
                 note.told_of_path = true;
                 // It would only be said again.
@@ -271,14 +271,14 @@ impl Desk<'_> {
     fn path_advice(
         &self,
         program: &Path,
-        ask_the_shell: impl FnOnce() -> Environment,
+        new_terminal: impl FnOnce() -> Environment,
     ) -> Option<PathAdvice> {
         let folder = engine::own_folder(&self.places.home, self.environment);
         let has_it = |environment: &Environment| {
             let path = environment.get("PATH").unwrap_or_default();
             std::env::split_paths(&path).any(|on_path| on_path == folder)
         };
-        if folder_of(program) != folder || has_it(self.environment) || has_it(&ask_the_shell()) {
+        if folder_of(program) != folder || has_it(self.environment) || has_it(&new_terminal()) {
             return None;
         }
         let shell = self.environment.get("SHELL").unwrap_or_default();

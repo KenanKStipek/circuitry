@@ -1,0 +1,44 @@
+name: studio packages
+
+# The Studio's packages, built and tried as release.yml does it, for a change of
+# what they are made of. Nothing is published.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: &paths
+      - "studio/Cargo.toml"
+      - "studio/app/src-tauri/tauri*.json"
+      - "studio/app/src-tauri/windows/**"
+      - "studio/app/src-tauri/src/main.rs"
+      - "studio/crates/studio-core/src/own_electricity.rs"
+      - "studio/crates/studio-core/src/shell.rs"
+      - "studio/scripts/try-package.py"
+      - ".github/workflows/studio-packages.yml"
+      - ".github/workflows/studio-release-build.yml"
+      - ".github/workflows/rust-release-build.yml"
+  push:
+    branches:
+      - main
+      - master
+    paths: *paths
+
+# A push ends the run for the commit before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  electricity:
+    uses: ./.github/workflows/rust-release-build.yml
+    with:
+      build-image: false
+      macos-intel: true
+      windows: true
+
+  packages:
+    needs: electricity
+    uses: ./.github/workflows/studio-release-build.yml
