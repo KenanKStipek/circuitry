@@ -23,6 +23,7 @@ import yaml
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
 from circuitry.cli.config import CircuitryConfig
+from circuitry.core.tool import _HTTP_FAMILY_PROVIDERS
 
 GUIDEBOOK = Path("docs/guidebook")
 EXAMPLES = GUIDEBOOK / "examples"
@@ -76,6 +77,20 @@ def test_a_chapter_shows_the_steps_of_its_agent(chapter: str) -> None:
 def test_the_chapter_shows_the_repository_it_works_on() -> None:
     files = [path.read_text("utf-8") for path in (EXAMPLES / "durations").glob("*.py")]
     assert sorted(_blocks("05-tools", "python")) == sorted(files)
+
+
+def test_the_list_of_tools_is_not_called_a_lock() -> None:
+    """An agent that may write files and run `pytest` can run any code."""
+    text = (GUIDEBOOK / "05-tools.md").read_text(encoding="utf-8")
+    (warning,) = re.findall(r"^\*\*The agent is not locked in\.\*\*.*$", text, re.MULTILINE)
+    assert "`pytest` runs the code that the agent has written" in warning
+    assert "nothing else" not in warning
+
+
+def test_the_retry_table_names_the_tools_that_give_up_at_once() -> None:
+    text = (GUIDEBOOK / "06-errors.md").read_text(encoding="utf-8")
+    (row,) = re.findall(r"^\| (`http`.*?) \|", text, re.MULTILINE)
+    assert set(re.findall(r"`(\w+)`", row)) == _HTTP_FAMILY_PROVIDERS
 
 
 @pytest.fixture

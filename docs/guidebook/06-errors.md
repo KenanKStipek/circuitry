@@ -87,15 +87,15 @@ Some errors pass. A provider is busy for a second, a connection drops. `retries`
     Issue: {{input.issue}}
 ```
 
-That is three attempts in all. `backoff_ms` is the wait before the second one, here half a second. After that it gets longer each time, up to a minute. If the provider says how long to wait, Circuitry does what it says.
+That is three attempts in all. `backoff_ms` is the longest wait before the second one, here half a second. That limit doubles each time, up to a minute, and the wait is a random time below it, so that many steps that failed together don't all come back together. If the provider says how long to wait, Circuitry waits that long, but never more than a minute.
 
 Not everything is tried again. It depends on whether it could help:
 
 | Step | Tried again | Given up at once |
 | --- | --- | --- |
 | `prompt` | provider busy or broken, no connection, time is up, answer in the wrong form | wrong key, unknown model, request refused |
-| `http` and other web tools | busy (429), broken (500 and above), no answer | every other status, such as 404 |
-| tools that run a program | every failure | |
+| `http`, `web_fetch`, `webhook`, `linear`, `systemone` | busy (429), broken (500 and above), no answer | every other status, such as 404 |
+| every other tool, `web_search` too | every failure, even a wrong key | |
 
 `meta.retries_used` says how many more attempts it took, and `meta.attempts` has every attempt with its error. The tokens of all attempts count.
 
