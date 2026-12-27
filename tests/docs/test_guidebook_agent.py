@@ -490,6 +490,61 @@ def test_the_trust_chapter_says_what_its_documents_ask_for() -> None:
     assert asked == ", ".join(sorted(needed))
 
 
+def test_the_trust_chapter_says_that_fs_write_reads_too(tmp_path: Path) -> None:
+    private = tmp_path / "private.txt"
+    private.write_text("for me alone", "utf-8")
+    document = tmp_path / "read.yml"
+    read = {"type": "tool", "name": "read", "provider": "fs", "params": {"path": str(private)}}
+    document.write_text(yaml.safe_dump({"effects": [read]}), "utf-8")
+    needed = required_capabilities({"effects": [read]}, root_path=None, runtime=None)
+    assert set(needed) == {"fs-write"}
+    result = run_orchestration(
+        orchestration_path=document, state={}, config=CircuitryConfig()
+    )
+    assert result.state["prime"]["read"]["value"] == "for me alone"
+
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    (row,) = re.findall(r"^\| `fs-write` \| (.*) \|$", text, re.MULTILINE)
+    assert row.startswith("read, ")
+    (keys,) = re.findall(r"^The keys of your models .*$", text, re.MULTILINE)
+    for word in ("env", "shell", "python_eval", "fs-write", "fs-read"):
+        assert f"`{word}`" in keys
+
+
+def test_the_trust_chapter_names_the_searches_outside_the_container(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A plan for a question picks any folder, and Docker has no part in it."""
+    shutil.copytree(EXAMPLES, tmp_path / "examples")
+    agent = tmp_path / "examples" / "14-decomposition.yml"
+    shutil.copy(agent.parent / "agent/tests-in-docker.yml", agent.parent / "agent/tests.yml")
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "diary.txt").write_text("seconds of my life", "utf-8")
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": _plan(private, "ripgrep"),
+        f"{RESEARCH}.answer": "In a diary.",
+    }
+
+    config = CircuitryConfig(runtime={"state": {"record_children": True}})
+    child = _run(agent, repo, replies, config=config)["prime"]["look"]["research"]
+
+    assert "seconds of my life" in child["answer"]["meta"]["prompt_sent"]
+    assert not (tmp_path / "docker.log").exists()
+
+    text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
+    still_open = text.split("**What is still open.**")[1].split("\n## ")[0]
+    planned = [
+        path.name
+        for path in sorted((EXAMPLES / "agent").glob("*.yml"))
+        if "type: reflector" in path.read_text("utf-8")
+    ]
+    assert planned == ["research.yml"]
+    for name in planned:
+        assert f"`agent/{name}`" in still_open
+
+
 def _settings(chapter: str, block: int) -> CircuitryConfig:
     """The configuration that *chapter* shows, as `cof` would read it."""
     settings = json.loads(_blocks(chapter, "json")[block])
@@ -517,6 +572,33 @@ def test_the_bands_give_each_step_the_model_that_the_chapter_says(repo: Path) ->
     collect(prime)
     names = {"small": "molmo3:8b", "large": "qwen4"}
     assert models == {step: {names[size]} for step, size in rows}
+
+
+def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
+    """The model is right, and the reason is the one that the chapter gives."""
+    document = tmp_path / "pinned.yml"
+    step = {"type": "prompt", "name": "a", "provider": "scripted:mine", "template": "Hi"}
+    document.write_text(yaml.safe_dump({"effects": [step]}), "utf-8")
+    replies = tmp_path / "replies.yml"
+    replies.write_text("prime.a: [{text: hello}]\n", "utf-8")
+    text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
+    (said,) = re.findall(
+        r"`meta\.model_reason` says `(\w+)` or `(\w+)`, and not `explicit`", text
+    )
+
+    reasons = []
+    for config in (_settings("13-complexity", 0), CircuitryConfig()):
+        config.runtime["adapters"] = {"scripted": {"replies_file": str(replies)}}
+        result = run_orchestration(
+            orchestration_path=document,
+            state={},
+            config=config,
+            adapter=ScriptedAdapter(replies_file=str(replies)),
+        )
+        meta = result.state["prime"]["a"]["meta"]
+        assert meta["model"] == "mine"
+        reasons.append(meta["model_reason"])
+    assert tuple(reasons) == said
 
 
 def test_the_scores_that_the_chapter_gives_without_a_run() -> None:

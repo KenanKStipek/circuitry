@@ -181,7 +181,7 @@ effects:
 
 The reply goes to the model of the band `heavy`, whatever its score is. The title stays out of it, and gets the model that it would get without any bands.
 
-The state says who decided, for every step. `meta.model_reason` is `router` if it was the score, `explicit` if somebody has named the model for this step, and `default` otherwise. `meta.complexity.band` is the band that would fit the score. It is there even if somebody else had the last word, so you can see what you have overruled.
+The state says who decided. `meta.model_reason` is `router` if it was the score, `explicit` if somebody has named the model for this step, and `default` otherwise. `meta.complexity.band` is the band that would fit the score. It is there even if somebody else had the last word, so you can see what you have overruled.
 
 If you want the bands to win against everything, set `respect_explicit: false` beside them. That is good for an experiment, to see what a run would cost with small models only. It is a nuisance in a configuration that you share, because then nobody's `model` counts any more.
 
@@ -266,7 +266,7 @@ resolves to a model.
 
 **The band says one thing and the model is another.** `band heavy · model molmo3:8b · why explicit` is no contradiction. The score would have chosen the large model, but somebody has named the small one.
 
-**A step has its own provider.** The band chooses only the model. A step with `provider: openai` asks OpenAI for `molmo3:8b`, and fails. Name both, as in chapter 11: with `provider: "openai:gpt-6-luna"`, the step uses that model whatever the band is.
+**A step has its own provider.** The band chooses only the model. A step with `provider: openai` asks OpenAI for `molmo3:8b`, and fails. Name both, as in chapter 11: with `provider: "openai:gpt-6-luna"`, the step uses that model whatever the band is. `meta.model` has its name then, but `meta.model_reason` says `router` or `default`, and not `explicit`.
 
 **A new model, and the old line.** The line depends on what your small model can do. When you change the model, look for the line again.
 

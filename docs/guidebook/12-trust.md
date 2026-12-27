@@ -60,12 +60,14 @@ The list is made of these words. Circuitry's messages call them *capabilities*:
 | --- | --- |
 | `shell` | start programs: `git`, `gh`, `rg`, `pytest`, `docker`, a coding agent |
 | `python_eval` | run Python that is in the document |
-| `fs-write` | write and delete files |
+| `fs-write` | read, write and delete files |
 | `fs-read` | read files |
 | `network` | send and fetch |
 | `env` | read environment variables, where your keys are |
 
 They name kinds, not actions. With `shell`, a document can ask `git` for its history, and it can also push. And a program can do whatever you can: read, write, delete, send. So `shell` includes all the others, whether they are on the list or not.
+
+**Reading isn't always on the list.** `shell`, `python_eval` and `fs-write` can read files too, so a tool with one of those doesn't ask for `fs-read` as well. A document that reads a private file with `fs` and sends it away with `http` has only `fs-write, network` on its list. Together, those two words mean that it can send any file that you can read.
 
 A document with none of these words can still send its prompts to your model, with everything that you gave it as an input, and that costs what it costs. Its answer is a text by a stranger. Read it, but don't let a step run it as a command.
 
@@ -207,7 +209,7 @@ with open("../support.txt", "w") as f:
 
 After the run there was a new file beside our repository, with the names of 73 variables. The values would have been as easy to get. The copy of the repository was gone, as it should be. The file was not in it.
 
-No wording of a prompt prevents this for certain, and no check of the answer does. Two things help. Don't give a step more than it needs. In the agent, a stranger's text becomes a word to search for, or a text for you to read, and only in one place something that runs. And in that one place, lock it in.
+No wording of a prompt prevents this for certain, and no check of the answer does. Two things help. Don't give a step more than it needs. In most of the agent, a stranger's text becomes a word to search for, or a text for you to read. But in two places it leads to something that runs: the repaired code, which the tests try out, and the searches that a model plans when the issue is a question (chapter 9). The next section locks in the first, and says what to do about the second.
 
 ## What really locks code in
 
@@ -262,9 +264,18 @@ E   PermissionError: [Errno 13] Permission denied:
     '../support.txt'
 ```
 
-**What is still open.** The other steps run on your computer as before, but they run programs that you know, on arguments that you chose. The change comes back to you as a text. When you put it into your code and run it, it runs without a container, so read it first. And a container is a strong wall, not a perfect one. On Linux it shares the core of the system with everything else that runs there. For work that must not go wrong, use a computer of its own.
+**What is still open.** Only the tests are in the container. Everything else runs on your computer as before, and one part of it needs your attention.
 
-**A coding agent** (chapter 5) starts programs all by itself, and this document doesn't hold it. Lock in the whole run instead: start `cof` in a container or a virtual machine that has nothing in it but the repository, and only the keys that the work needs.
+**The searches for a question are not locked in.** In `agent/research.yml`, a model that has read the issue writes the steps. Circuitry checks that they use no other tool than `ripgrep` and `cel`. It doesn't check the options, or the folder. So a sentence in an issue can lead to a search in any folder that you can read. What is found goes to your model, and it can end up in the answer. And with one of its options, `rg` starts another program for each file. There are two ways to close this:
+
+- Take the loop from the end of chapter 9 in the place of the reflector. The model then writes a list of words, and `rg` gets each of them as a text to look for, never as an option.
+- Or lock in the whole run, as for a coding agent below.
+
+Until you have done one of the two, read every issue before the agent gets it, not only the questions. A model decides what is a question, and the text of the issue can talk it into that, too.
+
+**The repaired code comes home.** The change comes back to you as a text. When you put it into your code and run it, it runs without a container, so read it first. And a container is a strong wall, not a perfect one. On Linux it shares the core of the system with everything else that runs there. For work that must not go wrong, use a computer of its own.
+
+**A coding agent** (chapter 5) starts programs all by itself, and `tests-in-docker.yml` doesn't hold it. Lock in the whole run instead: start `cof` in a container or a virtual machine that has nothing in it but the repository, and only the keys that the work needs.
 
 ## Keys and other secrets
 
@@ -320,7 +331,7 @@ There are two places for a secret: a header of `http`, and the environment of a 
 
 Only a document that you run by its file, and the ones that it calls by `path`, may name a secret. In a library's document or a model's steps it is an error. `cof check` prints a line with the secrets that a document names, and whether they are defined.
 
-The keys of your models need no name. The adapters read them from the environment by themselves (chapter 11). But they are in the environment, so a document that may use `env` or `shell` can get at them.
+The keys of your models need no name. The adapters read them from the environment by themselves (chapter 11). But they are in the environment, so a document that may use `env` or `shell` can get at them. If they are in the file `.env`, any document that can read files can read them there: one with `fs-read`, and also one with `shell`, `python_eval` or `fs-write`.
 
 A document that you share with a team can bring the definitions along, under `runtime` and `secrets` at its top. They say where a key is, not what it is. [The reference](../orchestration-reference.md#secrets-in-http-headers-and-a-subprocess-tools-env) has the details.
 
@@ -334,7 +345,7 @@ cp agent/tests-in-docker.yml agent/tests.yml
 
 Nothing else has to change. `bug.yml` and `repair.yml` call `tests.yml` and get the same three outputs. This is what an interface is for. With the larger model, the agent repaired the function as before, and a container is ready in less than a second.
 
-If you don't have Docker, keep the old one, and run the agent on issues whose text you have read.
+If you don't have Docker, keep the old one, and run the agent on issues whose text you have read. With Docker, read them too, as long as the searches for a question run outside the container.
 
 ## What goes wrong
 
@@ -384,5 +395,5 @@ Write `{secret: tracker, prefix: "Bearer "}`. If a key has been in a state file,
 - `cof run` with a file asks nothing. `cof trust` with a file tells you what it needs.
 - You are asked about documents called by `ref` and about libraries on GitHub, once, until they change. A yes is for a kind of thing, not for one action.
 - The settings in a document count only if you run its file, and a project's configuration only after `cof trust`.
-- A model's steps get the tools of the document around them, and a stranger's text can become an instruction. Run the code that comes out of it in a container.
+- A model's steps get the tools of the document around them, and a stranger's text can become an instruction. Run the code that comes out of it in a container. Searches that a model plans run outside it: let the model choose only the words, or lock in the whole run.
 - A secret has a name in the document and a place in your configuration.
