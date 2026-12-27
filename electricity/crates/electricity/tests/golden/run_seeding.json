@@ -8,7 +8,7 @@
     },
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -243,7 +243,7 @@
     },
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "_tag": "x",
@@ -481,7 +481,7 @@
     },
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {

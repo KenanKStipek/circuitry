@@ -3,7 +3,7 @@
     "name": "success_chain",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -642,7 +642,7 @@
     "name": "tool_error_skip",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -987,7 +987,7 @@
     "name": "retries_expect_exhausts",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -1364,7 +1364,7 @@
     "name": "retries_expect_passes",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -1662,7 +1662,7 @@
     "name": "cel_expect_raises",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -1993,7 +1993,7 @@
     "name": "params_json_merge",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -2287,7 +2287,7 @@
     "name": "non_string_param_keys",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
@@ -2581,7 +2581,7 @@
     "name": "redaction_in_params_rendered",
     "result": {
       "returncode": 0,
-      "stdout": "{\n  \"ok\": true,\n  \"error\": null,\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "",
       "stderr": "",
       "state": {
         "input": {},
