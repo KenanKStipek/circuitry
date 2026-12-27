@@ -14,6 +14,7 @@
 //! the whole run with the preview marker, before preflight ever tries
 //! to build it -- not an ordinary preflight failure.
 
+use electricity_compiler::Entry;
 use electricity_config::preflight::{self, CheckResult as PreflightCheckResult};
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -268,13 +269,13 @@ pub fn known_tool_names(results: &[PreflightResult], runtime: Option<&Value>) ->
 /// document came in.
 pub fn library_refs(
     document: &Value,
-    path: &Path,
+    entry: Entry<'_>,
     came_in: Option<&Path>,
     config_runtime: Option<&Value>,
 ) -> Result<Vec<PreflightResult>, String> {
     let refs = electricity_compiler::use_children::unfetched_refs(
         document,
-        Some(path),
+        Some(entry),
         came_in,
         config_runtime,
     )?;

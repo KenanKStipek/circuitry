@@ -34,6 +34,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
     RunRequest {
         config_path: Some(config_path),
         orchestration_path,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -556,6 +557,7 @@ async fn a_document_that_passes_every_check_still_writes_full_observability_toda
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -605,6 +607,7 @@ async fn run_start_names_only_the_config_files_own_file_name() {
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -656,6 +659,7 @@ async fn a_token_cancelled_before_execute_root_starts_is_an_interrupted_run() {
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -786,6 +790,7 @@ fn a_run_with_no_live_state_never_touches_tokios_timer_driver() {
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -811,6 +816,52 @@ fn a_run_with_no_live_state_never_touches_tokios_timer_driver() {
         electricity::run_orchestration(&req, &token).await
     });
     assert!(result.ok, "{:?}", result.error);
+}
+
+/// #1130: an embedder's own text, which is in no file at all, stands for a
+/// document that isn't there. What it uses gets the files beside that path.
+#[tokio::test]
+async fn a_text_runs_as_the_document_that_it_stands_for() {
+    let dir = temp_dir("text-as");
+    let config = write(&dir, "config.json", "{}");
+    write(
+        &dir,
+        "part.yml",
+        "effects: [{type: yield, name: p, template: a part}]\n",
+    );
+    write(&dir, "voice.md", "the voice\n");
+    let mut req = request(config, dir.join("issue.yml"));
+    req.text = Some(electricity::DocumentText {
+        bytes: b"prompts: {voice: {file: voice.md}}\neffects:\n\
+                 - {type: yield, name: said, template: '{{> voice}}'}\n\
+                 - {type: use, name: part, path: part.yml}\n"
+            .to_vec(),
+        read_from: PathBuf::from("an editor.yml"),
+    });
+
+    let result = run(&req).await;
+
+    assert!(result.ok, "{:?}", result.error);
+    let state = result.state.unwrap();
+    let said = as_dict(dict_get(
+        as_dict(dict_get(as_dict(&state), "prime")),
+        "said",
+    ));
+    assert_eq!(dict_get(said, "value").as_str(), Some("the voice"));
+    let last_run = as_dict(dict_get(
+        as_dict(dict_get(as_dict(&state), "runtime")),
+        "last_run",
+    ));
+    let issue = dir.join("issue.yml");
+    assert_eq!(
+        dict_get(last_run, "orchestration_path").as_str(),
+        issue.to_str()
+    );
+    assert_eq!(
+        dict_get(last_run, "text_path").as_str(),
+        Some("an editor.yml")
+    );
+    assert!(!issue.exists());
 }
 
 fn dict_get<'a>(
@@ -1273,6 +1324,7 @@ async fn a_secret_echoed_by_the_server_is_masked_everywhere_a_run_writes() {
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,
@@ -1378,6 +1430,7 @@ async fn a_secret_straddling_the_error_excerpts_cut_leaves_no_fragment_in_any_ru
     let req = RunRequest {
         config_path: Some(config),
         orchestration_path: doc,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,

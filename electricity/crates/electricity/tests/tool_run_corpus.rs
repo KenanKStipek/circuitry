@@ -281,6 +281,7 @@ async fn run_case(name: &str, orchestration: &str, config: &str) -> Json {
     let req = RunRequest {
         config_path: Some(config_path),
         orchestration_path: doc_path,
+        text: None,
         inputs: IndexMap::new(),
         out_path: Some(out_path.clone()),
         pretty: false,

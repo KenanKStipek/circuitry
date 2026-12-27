@@ -18,6 +18,7 @@ from rich.panel import Panel
 from rich.table import Table
 from typer.core import TyperGroup
 
+from ..core.document_text import Document, DocumentText, document_bytes, place_of
 from ..core.label import clean_label
 from ..core.prompt_compose import document_content_digest
 from ..core.prompt_files import document_folder, document_path
@@ -73,6 +74,7 @@ from .orchestration_loader import load_orchestration_file, serialize_orchestrati
 from .profiles import ProfileError, ProfileSettings, load_profile
 from .redaction import REDACTED, redact_env_pairs
 from .registry import eject_destination, load_index, resolve_bundled, write_ejected
+from .run_as import read_text_as
 from .run_from import parse_set, remembered_set, source_file_error
 from .score import register_score
 from .setup import register_setup
@@ -461,7 +463,7 @@ def _raw_env_var_text(env_vars: list[str] | None) -> dict[str, str]:
 
 
 def _restore_raw_text_for_string_inputs(
-    inline: dict[str, Any], raw: dict[str, str], orch_path: Path
+    inline: dict[str, Any], raw: dict[str, str], document: Document
 ) -> None:
     """Give back the exact `-e` text for any key `interface.inputs` declares
     `type: string`, undoing `_parse_env_vars`'s JSON-sniffing for it — so
@@ -474,7 +476,7 @@ def _restore_raw_text_for_string_inputs(
     only restores fidelity, it never blocks the run.
     """
     try:
-        doc = load_orchestration_file(orch_path)
+        doc = load_orchestration_file(document)
     except Exception:
         return
     if not isinstance(doc, dict):
@@ -491,7 +493,7 @@ def _restore_raw_text_for_string_inputs(
 
 
 def _warn_resumed_input_changes(
-    *, orch_path: Path, saved_input: dict[str, Any], overrides: dict[str, Any]
+    *, document: Document, saved_input: dict[str, Any], overrides: dict[str, Any]
 ) -> None:
     """WARNING, through the usual ``circuitry`` logger, when a `--resume`'s
     own `-e` overrides change a value from the saved run's (#584) --
@@ -512,7 +514,7 @@ def _warn_resumed_input_changes(
         return
     declared_order: list[str] = []
     try:
-        doc = load_orchestration_file(orch_path)
+        doc = load_orchestration_file(document)
     except Exception:
         doc = None
     if isinstance(doc, dict):
@@ -711,9 +713,10 @@ def _resolve_last_run_cwd(
     config: Path | None,
     state: Path | None,
     profile_from_state: Path | None,
-) -> tuple[str, Path | None, Path | None, Path | None]:
+    as_path: Path | None,
+) -> tuple[str, Path | None, Path | None, Path | None, Path | None]:
     """Resolve a ``--last`` stash's relative ``orchestration``/``config``/
-    ``state``/``profile_from_state`` against the working directory the
+    ``state``/``profile_from_state``/``as`` against the working directory the
     stashed run itself ran from (#776), printing one line naming what it
     resolved when that directory differs from this invocation's own. A
     stash with no ``cwd`` key (written before this change), or one
@@ -723,7 +726,7 @@ def _resolve_last_run_cwd(
     """
     cwd = stashed.get("cwd")
     if not cwd:
-        return orchestration, config, state, profile_from_state
+        return orchestration, config, state, profile_from_state, as_path
     base = Path(cwd)
     try:
         same_cwd = base == Path.cwd()
@@ -733,11 +736,14 @@ def _resolve_last_run_cwd(
         # Replaying from the same directory needs no explicit resolution:
         # a relative path already resolves against today's cwd on its
         # own, the same as a stash with no ``cwd`` key at all.
-        return orchestration, config, state, profile_from_state
+        return orchestration, config, state, profile_from_state, as_path
     resolved: list[str] = []
     if orchestration and not Path(orchestration).is_absolute():
         orchestration = str(base / orchestration)
         resolved.append("orchestration")
+    if as_path is not None and not as_path.is_absolute():
+        as_path = base / as_path
+        resolved.append("as")
     if config is not None and not config.is_absolute():
         config = base / config
         resolved.append("config")
@@ -753,7 +759,7 @@ def _resolve_last_run_cwd(
             "(the last run's working directory).",
             highlight=False, soft_wrap=True, markup=False,
         )
-    return orchestration, config, state, profile_from_state
+    return orchestration, config, state, profile_from_state, as_path
 
 
 def _resolve_resume_state(
@@ -762,6 +768,7 @@ def _resolve_resume_state(
     force: bool,
     state_arg: Path | None,
     orch_path: Path,
+    document: Document,
     env_vars: list[str] | None,
     cfg: CircuitryConfig,
     trust_document: bool,
@@ -811,9 +818,9 @@ def _resolve_resume_state(
             )
         if not stash.ok:
             raise typer.BadParameter(f"{stash.error} Nothing to resume from.")
-        if Path(stash.orchestration) != orch_path and stash.orchestration != str(orch_path):
+        if Path(stash.document) != orch_path and stash.document != str(orch_path):
             raise typer.BadParameter(
-                f"The last run was {stash.orchestration!r}, not {orch_path} — "
+                f"The last run was {stash.document!r}, not {orch_path} — "
                 "run that orchestration again, or pass --state <file> to "
                 "resume a specific saved state instead of 'last'."
             )
@@ -837,7 +844,7 @@ def _resolve_resume_state(
         # its own `-e`, checked against `loaded["input"]` below.
     else:
         try:
-            orch = load_orchestration_file(orch_path)
+            orch = load_orchestration_file(document)
             effective = resolve_effective_settings(
                 cfg=cfg,
                 orch=orch,
@@ -905,17 +912,18 @@ def _resolve_resume_state(
             # document this check reads and the one that run loads,
             # digests and compiles are the exact same read, never two.
             candidate_file_cache: dict[Path, bytes] = {}
-            current_orch = load_orchestration_file(orch_path, file_cache=candidate_file_cache)
+            current_orch = load_orchestration_file(document, file_cache=candidate_file_cache)
             document_dir = document_folder(orch_path)
             confinement_root = confinement_root_for_document(
                 orch_path,
                 document_dir,
                 library_registry=library_registry,
-                is_cache_path=library_registry.is_cache_path(orch_path),
+                is_cache_path=isinstance(document, Path)
+                and library_registry.is_cache_path(document),
                 remote_library_source=remote_library_source,
             )
             current_hash = document_content_digest(
-                orch_path,
+                document,
                 current_orch,
                 confinement_root=confinement_root,
                 file_cache=candidate_file_cache,
@@ -940,7 +948,11 @@ def _resolve_resume_state(
                         orch_path,
                         current_orch,
                         confinement_root=confinement_root,
-                        file_cache=candidate_file_cache,
+                        # It reads the document from here, too.
+                        file_cache={
+                            **candidate_file_cache,
+                            orch_path: document_bytes(document, candidate_file_cache),
+                        },
                     )
                     == recorded_hash
                 )
@@ -962,6 +974,7 @@ def _do_validate(
     *,
     config: Path | None = None,
     skip_preflight: bool = False,
+    as_path: Path | None = None,
 ) -> None:
     """Shared validation logic for validate and check commands."""
     # Resolve config (incl. allowlist + env-var overlays) so allowlist
@@ -970,6 +983,12 @@ def _do_validate(
     # contexts where binaries / hosts are not available. Resolved before
     # the header so a bad --config prints the error alone.
     cfg = resolve_config(explicit_path=config)
+    document: Document = orchestration
+    if as_path is not None:
+        try:
+            document = read_text_as(orchestration, as_path, runtime=cfg.runtime)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
     if not json_out:
         _print_header("Circuitry · Validate")
         console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
@@ -977,7 +996,7 @@ def _do_validate(
         # The argument is always a path the user named: trusted like `cof run
         # ./file.yml`, so the report matches what that run would apply.
         result = validate(
-            orchestration,
+            document,
             config=cfg,
             skip_preflight=skip_preflight,
             trust_document=True,
@@ -999,7 +1018,7 @@ def _do_validate(
             # stays in --json's secret_children).
             from .runtime_shim import _relative_to_root
 
-            root_dir = document_folder(orchestration)
+            root_dir = document_folder(place_of(document))
             parts = []
             for name in result["secrets"]:
                 namers = children.get(name)
@@ -1149,6 +1168,7 @@ RUN_EPILOG = """
   cof run ./my-orch.yml --state ./run.json --resume x
   cof run ./my-orch.yml --state ./run.json --from prime.draft --until prime.draft
   cof run ./my-orch.yml --state ./run.json --set prime.draft.value=@draft.txt
+  cof run ./changed.yml --as ./my-orch.yml
 
 [bold]Resolution order:[/bold] local file path > bundled orchestration name.
 
@@ -1169,6 +1189,10 @@ on after it. [bold]--until[/bold] ends the run after a step, and after the quest
 that comes right after it. The earlier run comes from --state <file>, --resume or
 --last, and its file isn't changed; --out says where the new state goes. With
 --dry-run you see what would be reused.
+
+[bold]--as[/bold] tries a changed text without touching the document: it is read from
+the file, and everything else is as if it stood in the document at the path.
+A saved run of that document needs --force, as for any changed one.
 
 [bold]Trust:[/bold] a file you name by path applies its whole runtime: block
 and plugins: list, with one notice naming any host settings among them; a
@@ -1298,6 +1322,15 @@ def run_cmd(
             "named loop resumes at its first unfinished pass. Combine with "
             "--state <file> to resume from a specific saved state file "
             "directly instead of 'last'/a run-id."
+        ),
+    ),
+    as_path: Path | None = typer.Option(
+        None, "--as",
+        metavar="PATH",
+        help=(
+            "Run the text of the file as if it stood in the document at this path: "
+            "relative paths, profiles and names are those of that document. It isn't "
+            "read or changed, and needn't be there; its folder does."
         ),
     ),
     from_path: str | None = typer.Option(
@@ -1489,8 +1522,9 @@ def run_cmd(
         profile_from_state = (
             Path(stashed["profile_from_state"]) if stashed.get("profile_from_state") else None
         )
-        orchestration, config, state, profile_from_state = _resolve_last_run_cwd(
-            stashed, orchestration, config, state, profile_from_state
+        as_path = Path(stashed["as"]) if stashed.get("as") else None
+        orchestration, config, state, profile_from_state, as_path = _resolve_last_run_cwd(
+            stashed, orchestration, config, state, profile_from_state, as_path
         )
         out = replayed_path("out", out)
         pretty = replayed("pretty", pretty, False)
@@ -1588,7 +1622,14 @@ def run_cmd(
 
     # Resolve orchestration: local file path > library source name
     run_registry = _library_registry(config, cfg=cfg)
-    orch_path = _resolve_orchestration(
+    text: DocumentText | None = None
+    if as_path is not None:
+        try:
+            text = read_text_as(Path(orchestration), as_path, runtime=cfg.runtime)
+        except ValueError as exc:
+            console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+            raise typer.Exit(code=1) from exc
+    orch_path = as_path or _resolve_orchestration(
         orchestration,
         registry=run_registry,
         on_warning=_warn,
@@ -1607,7 +1648,9 @@ def run_cmd(
     # it) must not trust that block either.
     from .runtime_shim import effective_document_trust as _effective_document_trust
 
-    trust_document = _effective_document_trust(trust_document, orch_path, run_registry)
+    # What is read: the file there, or the text that stands for it.
+    document: Document = text or orch_path
+    trust_document = _effective_document_trust(trust_document, document, run_registry)
     remote_library_source = (
         stashed_remote_library_source
         if stashed_remote_library_source is not None
@@ -1647,6 +1690,7 @@ def run_cmd(
                 force=force,
                 state_arg=state,
                 orch_path=orch_path,
+                document=document,
                 env_vars=env_vars,
                 cfg=cfg,
                 trust_document=trust_document,
@@ -1701,7 +1745,12 @@ def run_cmd(
     def show_header() -> None:
         _print_header("Circuitry · Run")
         console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
-        orch_label = orchestration if str(orch_path) == orchestration else f"{orchestration} ({orch_path})"
+        if text is not None:
+            orch_label = f"{orch_path} (the text of {orchestration})"
+        elif str(orch_path) == orchestration:
+            orch_label = orchestration
+        else:
+            orch_label = f"{orchestration} ({orch_path})"
         console.print(f"[bold]Orchestration:[/bold] {escape(str(orch_label))}")
         console.print(f"[bold]State (in):[/bold] {escape(str(state or '—'))}")
         console.print(f"[bold]State (out):[/bold] {escape(str(out or '—'))}")
@@ -1753,20 +1802,20 @@ def run_cmd(
         inline = _parse_env_vars(effective_env_vars)
         if inline:
             _restore_raw_text_for_string_inputs(
-                inline, _raw_env_var_text(effective_env_vars), orch_path
+                inline, _raw_env_var_text(effective_env_vars), document
             )
             saved_input = resumed_state.get("input")
             saved_input = dict(saved_input) if isinstance(saved_input, dict) else {}
             initial_state = apply_inline_overrides(resumed_state, inline)
             _warn_resumed_input_changes(
-                orch_path=orch_path, saved_input=saved_input, overrides=inline
+                document=document, saved_input=saved_input, overrides=inline
             )
         else:
             initial_state = resumed_state
     else:
         inline = _parse_env_vars(env_vars)
         if inline:
-            _restore_raw_text_for_string_inputs(inline, _raw_env_var_text(env_vars), orch_path)
+            _restore_raw_text_for_string_inputs(inline, _raw_env_var_text(env_vars), document)
             if state:
                 try:
                     initial_state = _read_state_file(state)
@@ -1801,6 +1850,7 @@ def run_cmd(
 
     req = RunRequest(
         orchestration_path=orch_path,
+        text=text,
         state_path=state if initial_state is None else None,
         initial_state=initial_state,
         # `--resume`'s own change check already read this document once
@@ -1888,7 +1938,9 @@ def run_cmd(
         starts_at = source_path if starts_from_step else state
         _save_last_run({
             **stashed,
-            "orchestration": str(orch_path),
+            # What was typed: with `--as`, the file that the text comes from.
+            "orchestration": str(orch_path if text is None else text.read_from),
+            "as": str(as_path) if as_path else None,
             "cwd": _current_cwd_or_none(),
             "config": str(config) if config else None,
             "state": str(starts_at) if starts_at else None,
@@ -3144,8 +3196,22 @@ def validate_cmd(
         False, "--skip-preflight",
         help="Skip dependency-readiness checks; only verify structure / schema.",
     ),
+    as_path: Path | None = typer.Option(
+        None, "--as",
+        metavar="PATH",
+        help=(
+            "Check the text of the file as if it stood in the document at this path, "
+            "as `cof run --as` runs it."
+        ),
+    ),
 ):
-    _do_validate(orchestration, json_out, config=config, skip_preflight=skip_preflight)
+    _do_validate(
+        orchestration,
+        json_out,
+        config=config,
+        skip_preflight=skip_preflight,
+        as_path=as_path,
+    )
 
 
 @app.command("check", help="Validate an orchestration file against the schema. (alias of `validate`)")
@@ -3164,8 +3230,22 @@ def check_cmd(
         False, "--skip-preflight",
         help="Skip dependency-readiness checks; only verify structure / schema.",
     ),
+    as_path: Path | None = typer.Option(
+        None, "--as",
+        metavar="PATH",
+        help=(
+            "Check the text of the file as if it stood in the document at this path, "
+            "as `cof run --as` runs it."
+        ),
+    ),
 ):
-    _do_validate(orchestration, json_out, config=config, skip_preflight=skip_preflight)
+    _do_validate(
+        orchestration,
+        json_out,
+        config=config,
+        skip_preflight=skip_preflight,
+        as_path=as_path,
+    )
 
 
 @app.command("inspect", help="Show orchestration metadata.")

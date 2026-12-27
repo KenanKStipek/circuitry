@@ -69,6 +69,17 @@ impl LastRun {
         self.str_field("orchestration").unwrap_or_default()
     }
 
+    /// `as`: the path that its text stood for.
+    pub fn as_path(&self) -> Option<PathBuf> {
+        self.str_field("as").map(PathBuf::from)
+    }
+
+    /// `LastRun.document`: the document that the run was a run of, which is the
+    /// one that its text stood for, with `--as`.
+    pub fn document(&self) -> String {
+        self.str_field("as").unwrap_or_else(|| self.orchestration())
+    }
+
     /// `LastRun.out_path`.
     pub fn out_path(&self) -> Option<PathBuf> {
         self.str_field("out").map(PathBuf::from)

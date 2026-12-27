@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry, LibrarySource
+    from .document_text import Document
 
 #: Where the runtime config has the run's :class:`LibraryPins`. A `use` hands its
 #: child a copy of that dict, which has the same object.
@@ -192,7 +193,7 @@ def record_pin(runtime_config: dict[str, Any] | None, resolved: ResolvedRef) -> 
 def check_use_refs(
     orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
 ) -> list[tuple[str, str]]:

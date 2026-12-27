@@ -995,6 +995,134 @@ def test_from_set_and_until_say_and_keep_the_same_on_both_engines(
     assert codes == [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0]
 
 
+CHANGED_TEXT = """
+prompts: {voice: {file: prompts/voice.md}}
+effects:
+  - {type: yield, name: a, template: "{{> voice}}, {{input.word}}"}
+  - {type: use, name: part, path: part.yml}
+  - {type: use, name: back, path: back.yml}
+  - {type: tool, name: c, provider: json, params: {mode: stringify, input: {a: "{{prime.a.value}}"}}}
+"""
+
+
+def test_a_text_run_as_another_document_does_the_same_on_both_engines(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    """`--as` (#1130). Each command in turn: what it prints, the states that are
+    there then, and what `--last` finds after it."""
+    fetched = "home/.cache/circuitry/library/hub/sha1"
+    files = {
+        "config.json": "{}",
+        "work/issue.yml": "effects: [{type: yield, name: saved, template: the file}]\n",
+        "work/loop.yml": "effects: [{type: use, name: again, path: loop.yml}]\n",
+        "work/part.yml": "effects: [{type: yield, name: p, template: a part}]\n",
+        "work/back.yml": "runtime: {state: {record_children: true}}\n"
+        "effects: [{type: use, name: doc, path: issue.yml}]\n",
+        "work/prompts/voice.md": "the voice\n",
+        "tries/changed.yml": CHANGED_TEXT,
+        "tries/other.yml": CHANGED_TEXT + "# another text\n",
+        "tries/text.json": '{\n\t"effects": [{"type": "yield", "name": "a", "template": "json"}]}',
+        "tries/twice.yml": "effects: []\neffects: []\n",
+        "tries/itself.yml": "effects: [{type: use, name: d, path: loop.yml}]\n",
+        "tries/shell.yml": "runtime: {max_concurrency: 2}\neffects: [{type: tool, name: a, "
+        "provider: shell, params: {command: echo, args: [hi]}}]\n",
+        "tries/uses.yml": "effects: [{type: use, name: d, path: theirs.yml}]\n",
+        f"{fetched}/entry.yml": "effects: []\n",
+        f"{fetched}/theirs.yml": SHELL_ORCHESTRATION,
+        f"{fetched}/profiles/p.yml": "out: theirs.json\n",
+    }
+    issue = ["--as", "work/issue.yml"]
+    entry = ["--as", f"{fetched}/entry.yml"]
+    commands: list[tuple[int, list[str]]] = [
+        (0, ["tries/changed.yml", *issue, "-e", "word=w", "--out", "one.json", "--events", "e.jsonl"]),
+        (0, ["--last"]),
+        (0, ["--last", "--until", "prime.a", "--out", "two.json"]),
+        (1, ["--last", *issue]),
+        # The checksum is the text's.
+        (0, ["tries/changed.yml", *issue, "--state", "one.json", "--from", "prime.c", "--out", "two.json"]),
+        (1, ["tries/other.yml", *issue, "--state", "one.json", "--from", "prime.c", "--out", "two.json"]),
+        (0, ["tries/other.yml", *issue, "--state", "one.json", "--from", "prime.c", "--force",
+             "--out", "two.json"]),
+        (0, ["tries/changed.yml", *issue, "-e", "word=w", "--out", "one.json"]),
+        (0, ["tries/changed.yml", *issue, "--resume", "last"]),
+        (1, ["work/part.yml", "--resume", "last"]),
+        # The document needn't be there, its folder does.
+        (0, ["tries/changed.yml", "--as", "./work/new.yml", "--out", "two.json"]),
+        (1, ["tries/changed.yml", "--as", "nowhere/new.yml", "--out", "two.json"]),
+        (1, ["tries/changed.yml", "--as", "utilities/critique", "--out", "two.json"]),
+        (1, ["tries/changed.yml", "--as", "work", "--out", "two.json"]),
+        (1, ["utilities/critique", *issue, "--out", "two.json"]),
+        (0, ["tries/text.json", *issue, "--out", "two.json"]),
+        # Each names the document.
+        (1, ["tries/twice.yml", *issue, "--out", "two.json"]),
+        (1, ["tries/itself.yml", "--as", "work/loop.yml", "--out", "two.json"]),
+        # In a library's folder, the text is still one's own, and nothing else is.
+        (0, ["tries/shell.yml", *entry, "--out", "two.json"]),
+        (1, ["tries/uses.yml", *entry, "--out", "two.json"]),
+        (0, ["tries/shell.yml", *entry, "--profile", "PROFILE"]),
+        (1, [f"{fetched}/theirs.yml", *issue, "--out", "two.json"]),
+    ]  # fmt: skip
+    told: dict[str, list[Any]] = {}
+    for engine, profile in (("cof", "p"), ("electricity", f"{fetched}/profiles/p.yml")):
+        case_dir = tmp_path / engine
+        for name, text in files.items():
+            (case_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (case_dir / name).write_text(text, encoding="utf-8")
+        told[engine] = []
+        for _code, command in commands:
+            typed = [profile if word == "PROFILE" else word for word in command]
+            result = _run(engine, electricity_binary, case_dir, case_dir / "home", typed)
+            stash_path = case_dir / "home" / ".config" / "circuitry" / "last-run.json"
+            stash = json.loads(stash_path.read_text(encoding="utf-8"))
+            if stash["profile"] == profile:
+                stash["profile"] = "PROFILE"
+            printed: Any = " ".join(result.stdout.split())
+            states = [
+                json.loads(path.read_text(encoding="utf-8")) for path in sorted(case_dir.glob("*.json"))
+            ]
+            if result.stdout.startswith("{"):
+                printed = json.loads(result.stdout)
+                if "prime" in printed:
+                    states.append(printed)
+                    printed = "the state"
+                elif printed["error"] and printed["state_out"] is None:
+                    # What `cof` refuses before a run, it says in a line of text.
+                    printed = f"Error: {printed['error']}"
+            kept = [
+                {
+                    "values": {
+                        k: v["value"]
+                        for k, v in state.get("prime", {}).items()
+                        if k not in ("value", "meta")
+                    },
+                    "last_run": {
+                        k: v
+                        for k, v in state["runtime"]["last_run"].items()
+                        if k in ("orchestration_path", "text_path", "document_hash", "stopped_after")
+                    },
+                    "keys": list(state["runtime"]["last_run"])[:4],
+                }
+                for state in states
+                if "runtime" in state
+            ]
+            text = json.dumps([printed, stash, kept]).replace(str(case_dir), "<case>")
+            told[engine].append((result.returncode, json.loads(text)))
+        started = json.loads((case_dir / "e.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        assert started["orchestration"] == "issue.yml"
+        assert not (case_dir / "work" / "new.yml").exists()
+        assert (case_dir / "work" / "issue.yml").read_text(encoding="utf-8") == files["work/issue.yml"]
+    for (code, command), cof, electricity in zip(
+        commands, told["cof"], told["electricity"], strict=True
+    ):
+        assert cof == electricity, command
+        assert cof[0] == code, (command, cof)
+    _code, (_printed, stash, (one, *_)) = told["cof"][0]
+    assert (stash["orchestration"], stash["as"]) == ("tries/changed.yml", "work/issue.yml")
+    assert one["values"]["a"] == "the voice, w"
+    assert one["last_run"]["orchestration_path"] == "work/issue.yml"
+    assert one["last_run"]["text_path"] == "tries/changed.yml"
+
+
 @pytest.mark.parametrize("resume_engine", ENGINES)
 @pytest.mark.parametrize("write_engine", ENGINES)
 def test_resume_last_resumes_the_same_state_regardless_of_which_engine_wrote_or_reads_the_stash(

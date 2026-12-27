@@ -53,10 +53,26 @@ pub fn document_content_digest(
         CompileError::other(format!("could not read {}: {err}", resolved_path.display()))
     };
     let document_bytes = crate::file_cache::read_cached(resolved_path).map_err(unreadable)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&document_bytes);
+    Ok(content_digest_of(
+        &document_bytes,
+        resolved_path,
+        document,
+        confinement_root,
+    ))
+}
 
-    let document_path = document_path(resolved_path);
+/// [`document_content_digest`] of the document at *path* whose text is
+/// *document_bytes*.
+pub(crate) fn content_digest_of(
+    document_bytes: &[u8],
+    path: &Path,
+    document: &Value,
+    confinement_root: &Path,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(document_bytes);
+
+    let document_path = document_path(path);
     let document_dir = document_path.parent().unwrap_or(&document_path);
     let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
     for (_, file_value) in referenced_files(document) {
@@ -73,7 +89,7 @@ pub fn document_content_digest(
         hasher.update((data.len() as u64).to_be_bytes());
         hasher.update(&data);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    format!("{:x}", hasher.finalize())
 }
 
 /// `core/prompt_compose.py::iter_referenced_prompt_file_refs`: `(path, value)`
@@ -118,10 +134,26 @@ pub fn legacy_document_sha256(
     confinement_root: &Path,
 ) -> io::Result<String> {
     let document_bytes = crate::file_cache::read_cached(resolved_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&document_bytes);
+    Ok(legacy_sha256_of(
+        &document_bytes,
+        resolved_path,
+        document,
+        confinement_root,
+    ))
+}
 
-    if let Some(document_dir) = document_path(resolved_path).parent() {
+/// [`legacy_document_sha256`] of the document at *path* whose text is
+/// *document_bytes*.
+pub(crate) fn legacy_sha256_of(
+    document_bytes: &[u8],
+    path: &Path,
+    document: &Value,
+    confinement_root: &Path,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(document_bytes);
+
+    if let Some(document_dir) = document_path(path).parent() {
         let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
         for value in referenced_file_values(document) {
             let Some(file_value) = file_shaped(value) else {
@@ -142,7 +174,7 @@ pub fn legacy_document_sha256(
             }
         }
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    format!("{:x}", hasher.finalize())
 }
 
 /// Every value that could be a `{file: ...}` prompt source: the

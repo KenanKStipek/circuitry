@@ -228,6 +228,7 @@ async fn run_case(name: &str, orchestration: &str, inputs: &[(&str, &str)]) -> R
     let req = RunRequest {
         config_path: Some(config_path),
         orchestration_path: doc_path,
+        text: None,
         inputs: input_map,
         out_path: Some(out_path.clone()),
         pretty: false,

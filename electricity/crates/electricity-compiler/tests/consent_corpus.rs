@@ -3,6 +3,7 @@
 //! digests, of the same files, for the same capabilities. A yes given to `cof`
 //! holds on electricity only if they are.
 
+use electricity_compiler::Entry;
 use electricity_compiler::library::{approval_for, entries_used, library_root, needed_by};
 use electricity_compiler::load_document;
 use electricity_compiler::use_children::iter_use_children;
@@ -78,7 +79,13 @@ fn holds_on_a_unix_only(case: &Value, root: &Path) -> bool {
 fn uses_a_link_into_a_library(path: &Path, runtime: &Value, root: &Path) -> bool {
     let (document, runtime) = (load(path), Some(runtime));
     let came_in = library_root(path, runtime);
-    let children = iter_use_children(&document, Some(path), Some(&came_in), runtime, true);
+    let children = iter_use_children(
+        &document,
+        Some(Entry::File(path)),
+        Some(&came_in),
+        runtime,
+        true,
+    );
     let is_in = |file: &Option<PathBuf>, folder: &str| {
         let folder = root.join(folder);
         file.as_ref().is_some_and(|file| file.starts_with(folder))
@@ -124,7 +131,7 @@ fn found(path: &Path, runtime: &Value) -> Value {
     let (document, runtime) = (load(path), Some(runtime));
     let approval = approval_for(path, &document, runtime).unwrap();
     let files = approval.files.into_iter();
-    let entries = entries_used(path, &document, runtime).into_iter();
+    let entries = entries_used(Entry::File(path), &document, runtime).into_iter();
     let entries = entries.map(|(file, entry)| {
         let digest = approval_for(&file, &entry, runtime).unwrap().digest;
         Value::List(vec![

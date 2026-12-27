@@ -30,6 +30,7 @@
 //! | [`prompt_files`] | `core/prompt_files.py` |
 //! | [`overrides`] (#518) | `core/compiler.py::apply_effect_overrides`/`_overlay_effect`/`_disable_subtree` |
 //! | [`digest`] | `core/prompt_compose.py::document_content_digest` |
+//! | [`document_text`] (#1130) | `core/document_text.py`, `cli/run_as.py` |
 //! | [`bundled`] (#1045) | `cli/registry.py`, with Circuitry's own library inside the binary |
 //! | [`library_sources`] (#1045) | `cli/library_sources.py`, `cli/github_source.py`, `core/library_ref.py` |
 //! | [`library`] | `cli/document_consent.py` |
@@ -154,6 +155,7 @@ pub mod compose;
 pub mod cycles;
 pub mod difflib;
 pub mod digest;
+pub mod document_text;
 pub mod file_cache;
 mod finding;
 pub mod groups;
@@ -177,13 +179,14 @@ pub mod use_children;
 pub use compile::compile_document;
 pub use compose::inline_as_written;
 pub use digest::{document_content_digest, legacy_document_sha256};
+pub use document_text::{DocumentText, Entry};
 pub use inspect::{InspectOptions, Inspection, inspect};
 pub use lint::lint_warnings;
 pub use load::load_document;
 pub use pipeline::{
     Loaded, apply_declared_inputs, build_input_namespace, build_input_namespace_best_effort,
     check_for_run, check_report, merged_runtime_block, post_state_checks, pre_input_checks,
-    pre_state_checks, prepare_document, seeded_input_namespace,
+    pre_state_checks, prepare_document, prepare_text, seeded_input_namespace,
 };
 pub use structural::{structural_errors, unknown_key_warnings};
 

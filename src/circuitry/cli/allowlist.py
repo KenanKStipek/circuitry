@@ -25,6 +25,7 @@ from typing import Any
 from ..allowlist_gate import adapter_denial, tool_denial
 from ..core.cycle_check import iter_use_children
 from ..core.decision import condition_mode, condition_tool
+from ..core.document_text import Document
 from .config import CircuitryConfig
 
 
@@ -606,7 +607,7 @@ def check_allowlist(
     *,
     orch: dict[str, Any],
     config: CircuitryConfig,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     came_in: Path | None = None,
 ) -> list[str]:
     """Return per-violation error strings; empty list if all allowed.

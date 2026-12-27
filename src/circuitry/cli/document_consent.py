@@ -50,6 +50,7 @@ from ..core.cycle_check import (
     names_a_missing_file,
     uses,
 )
+from ..core.document_text import Document, DocumentText
 from ..core.prompt_files import document_folder, document_path, path_is_inside
 from .allowlist import document_capabilities
 from .config_trust import _read_raw_store
@@ -433,7 +434,7 @@ class RefChildRequirement:
 def ref_child_requirements(
     orch: dict[str, Any],
     *,
-    root_path: Path | None,
+    root_path: Document | None,
     runtime: dict[str, Any] | None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[RefChildRequirement]:
@@ -561,7 +562,7 @@ class Granted:
 def enforce_consent(
     *,
     orch: dict[str, Any],
-    orchestration_path: Path,
+    orchestration_path: Document,
     gate_whole_document: bool,
     runtime: dict[str, Any] | None,
     store_path: Path,
@@ -576,7 +577,8 @@ def enforce_consent(
     asset (``RunRequest.shared_library_metadata is not None``); False (a
     path-run or plain library-name document) skips straight to the library
     entries it uses, which are independently in scope regardless of the
-    parent's own trust.
+    parent's own trust. Never for a text that stands for a document: it is the
+    user's own.
 
     *file_cache*, when given, is this gate's own cache (#405): hashing the
     document and every ``ref:`` child here all come from the same bytes,
@@ -595,7 +597,7 @@ def enforce_consent(
     *gate_whole_document*, else no ceiling (unrestricted at top level — a
     path-run document's own effects are never gated, per #284).
     """
-    if gate_whole_document:
+    if gate_whole_document and not isinstance(orchestration_path, DocumentText):
         required = required_capabilities(
             orch,
             root_path=orchestration_path,

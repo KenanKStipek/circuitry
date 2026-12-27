@@ -30,7 +30,7 @@ pub mod state;
 /// one function (issue #478).
 pub use electricity_adapters::write_leftover_export;
 pub use electricity_vm::CancellationToken;
-pub use run::{RunRequest, RunResult, Signal};
+pub use run::{DocumentText, RunRequest, RunResult, Signal};
 
 /// `electricity_tools::service::join_pending_teardowns` -- re-exported
 /// so `electricity-cli`'s own exit path (the only caller) doesn't need
@@ -1441,20 +1441,24 @@ pub async fn run_orchestration_with_config(
         inputs: req.inputs.clone(),
         profile_inputs: indexmap::IndexMap::new(),
     };
-    let loaded =
-        match electricity_compiler::prepare_document(&req.orchestration_path, &check_options) {
-            Ok(loaded) => loaded,
-            Err(err) => fail!(err.to_string()),
-        };
+    let loaded = match &req.text {
+        None => electricity_compiler::prepare_document(&req.orchestration_path, &check_options),
+        Some(text) => electricity_compiler::prepare_text(&req.orchestration_path, text.clone()),
+    };
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(err) => fail!(err.to_string()),
+    };
     // A document inside the library cache directory is one somebody else
     // wrote, whatever names it (#337, #343): it is limited, and it needs
-    // consent for what it can do. Any other is the user's own.
+    // consent for what it can do. Any other is the user's own, and so is a text
+    // that stands for a document there.
     let runtime = cfg.runtime.as_ref();
     if let Err(err) = electricity_compiler::library_sources::Registry::from_runtime(runtime) {
         fail!(err);
     }
-    let in_library_cache =
-        electricity_compiler::library::is_cached(&req.orchestration_path, runtime);
+    let in_library_cache = req.text.is_none()
+        && electricity_compiler::library::is_cached(&req.orchestration_path, runtime);
     let loaded = if in_library_cache {
         let came_in = electricity_compiler::library::library_root(&req.orchestration_path, runtime);
         loaded.from_the_library_cache(cfg.trust_orchestration_runtime, came_in)
@@ -1580,12 +1584,7 @@ pub async fn run_orchestration_with_config(
                     .to_string()
             ),
             Some(recorded_hash) => {
-                let current_hash = electricity_compiler::document_content_digest(
-                    &loaded.path,
-                    &loaded.document,
-                    &loaded.confinement_root,
-                )
-                .ok();
+                let current_hash = loaded.content_digest();
                 let matches = current_hash.as_ref().is_none_or(|current| {
                     if *current == recorded_hash {
                         return true;
@@ -1593,12 +1592,9 @@ pub async fn run_orchestration_with_config(
                     // `core/resume.py::_legacy_document_sha256` fallback
                     // (pre-#407 algorithm): a state file an older
                     // release wrote still resumes without --force.
-                    electricity_compiler::legacy_document_sha256(
-                        &loaded.path,
-                        &loaded.document,
-                        &loaded.confinement_root,
-                    )
-                    .is_ok_and(|legacy| legacy == recorded_hash)
+                    loaded
+                        .legacy_sha256()
+                        .is_some_and(|legacy| legacy == recorded_hash)
                 });
                 if !matches {
                     fail_no_resume_state!(format!(
@@ -1628,7 +1624,7 @@ pub async fn run_orchestration_with_config(
     // text, rather than only later by the capability refusal below.
     let allow_errors = electricity_compiler::use_children::allowlist_denials(
         &loaded.document,
-        Some(&req.orchestration_path),
+        Some(loaded.entry()),
         loaded.came_in.as_deref(),
         cfg.runtime.as_ref(),
         cfg.enabled_adapters.as_deref(),
@@ -1656,7 +1652,7 @@ pub async fn run_orchestration_with_config(
         }
     };
     let limits = match electricity_compiler::library::enforce_consent(
-        &req.orchestration_path,
+        loaded.entry(),
         &loaded.document,
         consent_runtime.as_ref(),
         &allowed,
@@ -2057,12 +2053,7 @@ pub async fn run_orchestration_with_config(
     // succeeding): a document that fails `post_state_checks` below still
     // gets a real digest here, not `null`. `None` only on an `OSError`-
     // equivalent (the file vanished between the earlier load and now).
-    let document_hash = electricity_compiler::document_content_digest(
-        &loaded.path,
-        &loaded.document,
-        &loaded.confinement_root,
-    )
-    .ok();
+    let document_hash = loaded.content_digest();
 
     let earlier_run_id = store
         .child(&runtime_node, &Value::from("last_run"))
@@ -2093,6 +2084,13 @@ pub async fn run_orchestration_with_config(
         Value::Str("orchestration_path".to_string()),
         Value::Str(out::python_path_str(&req.orchestration_path)),
     );
+    if let Some(text) = &req.text {
+        store.set_leaf(
+            &last_run_node,
+            Value::from("text_path"),
+            Value::Str(out::python_path_str(&text.read_from)),
+        );
+    }
     store.set_leaf(
         &last_run_node,
         Value::Str("document_hash".to_string()),
@@ -2335,7 +2333,7 @@ pub async fn run_orchestration_with_config(
     // the top-level one just above.
     if let Some(refusal) = electricity_compiler::use_children::first_refused_child(
         &loaded.document,
-        Some(&req.orchestration_path),
+        Some(loaded.entry()),
         loaded.came_in.as_deref(),
         effective.runtime.as_ref(),
         complexity.decomposition.enabled,
@@ -2469,7 +2467,7 @@ pub async fn run_orchestration_with_config(
     );
     let mut preflight_results = match preflight::library_refs(
         &loaded.document,
-        &loaded.path,
+        loaded.entry(),
         loaded.came_in.as_deref(),
         preflight_runtime.as_ref(),
     ) {

@@ -53,6 +53,7 @@ from typing import Any, Literal
 import chevron.tokenizer  # type: ignore[import-untyped]
 import yaml  # type: ignore[import-untyped]
 
+from .document_text import Document, document_bytes, place_of
 from .finding import Finding
 from .template_quote import as_template, outside_quotes, without_quotes
 from .templates import (
@@ -251,14 +252,14 @@ def all_effect_names(orch: Mapping[str, Any]) -> frozenset[str]:
 
 
 def document_content_digest(
-    resolved_path: Path,
+    resolved_path: Document,
     orch: Mapping[str, Any],
     *,
     confinement_root: Path | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> str:
-    """SHA-256 of *resolved_path*'s bytes, plus every prompt file it
-    references (#396): what a ``use`` node records of its child
+    """SHA-256 of the bytes of the document at *resolved_path* (or of the text
+    that stands for it), plus every prompt file it references (#396): what a ``use`` node records of its child
     (``UseRuntime._content_digest``), and the `document_hash` a run stamps
     at `runtime.last_run` (`cli.runtime_shim.run`, #407) for ``cof run
     --resume``'s own change check.
@@ -289,11 +290,11 @@ def document_content_digest(
     (same total bytes, same file set, different split) would leave the
     digest unchanged.
     """
-    from .prompt_files import default_project_root, document_folder, read_file_cached
+    from .prompt_files import default_project_root, document_folder
 
     hasher = hashlib.sha256()
-    hasher.update(read_file_cached(resolved_path, file_cache))
-    document_dir = document_folder(resolved_path)
+    hasher.update(document_bytes(resolved_path, file_cache))
+    document_dir = document_folder(place_of(resolved_path))
     root = confinement_root or default_project_root(document_dir)
     paths = referenced_prompt_file_paths(
         orch, document_dir=document_dir, confinement_root=root

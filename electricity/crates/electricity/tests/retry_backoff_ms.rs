@@ -81,6 +81,7 @@ async fn run_with_retries(name: &str, retries: &str) -> Duration {
     let req = RunRequest {
         config_path: Some(config_path),
         orchestration_path: doc_path,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,

@@ -52,6 +52,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
     RunRequest {
         config_path: Some(config_path),
         orchestration_path,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,

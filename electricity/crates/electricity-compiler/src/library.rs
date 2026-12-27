@@ -11,6 +11,7 @@
 use crate::CompileError;
 use crate::bundled;
 use crate::digest::{prompt_file_bytes, referenced_files, relative_label};
+use crate::document_text::Entry;
 use crate::library_sources::{Registry, wrong_source};
 use crate::project_root::default_project_root;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
@@ -416,7 +417,13 @@ pub fn needed_by(path: &Path, document: &Value, runtime: Option<&Value>) -> BTre
     let came_in = library_root(path, runtime);
     let mut required = required_capabilities(document);
     let mut reads = names_a_missing_file(document, Some(&folder_of(path)), Some(&came_in));
-    for child in iter_use_children(document, Some(path), Some(&came_in), runtime, true) {
+    for child in iter_use_children(
+        document,
+        Some(Entry::File(path)),
+        Some(&came_in),
+        runtime,
+        true,
+    ) {
         required.extend(required_capabilities(&child.document));
         reads |= child.outside;
         // (An `inline:` child's were looked for in the document it is in.)
@@ -461,14 +468,14 @@ fn gate(
 }
 
 /// `cli/document_consent.py::ref_child_requirements`: every library entry that
-/// the user's own *document* at *path* uses, each to be asked about on its own.
+/// the user's own *document*, where *entry* says, uses, each to be asked about on its own.
 /// What it uses in turn is part of it.
 pub fn entries_used(
-    path: &Path,
+    entry: Entry<'_>,
     document: &Value,
     runtime: Option<&Value>,
 ) -> Vec<(PathBuf, Value)> {
-    let children = iter_use_children(document, Some(path), None, runtime, false).into_iter();
+    let children = iter_use_children(document, Some(entry), None, runtime, false).into_iter();
     children
         .filter(|child| child.is_entry)
         .filter_map(|child| {
@@ -496,23 +503,23 @@ pub fn consent_runtime(document: &Value, runtime: Option<&Value>) -> Option<Valu
 }
 
 /// `cli/document_consent.py::enforce_consent`, called once before a run of
-/// the document at *path*: its [`Limits`] when it is a library's, `None` for
-/// the user's own, which may do anything. What the user's own document uses
+/// the document at *entry*: its [`Limits`] when it is a library's, `None` for
+/// the user's own, which may do anything. A text is always that. What the user's own document uses
 /// from a library is gated here too, each entry on its own. *runtime* is the
 /// config's own `runtime:` block, with the libraries that the user's own
 /// document names.
 pub fn enforce_consent(
-    path: &Path,
+    entry: Entry<'_>,
     document: &Value,
     runtime: Option<&Value>,
     allowed: &BTreeSet<String>,
 ) -> Result<Option<Limits>, String> {
     Registry::from_runtime(runtime)?;
-    if is_cached(path, runtime) {
+    if let Some(path) = entry.file().filter(|path| is_cached(path, runtime)) {
         return gate(path, document, runtime, allowed, true).map(Some);
     }
-    for (file, entry) in entries_used(path, document, runtime) {
-        gate(&file, &entry, runtime, allowed, false)?;
+    for (file, used) in entries_used(entry, document, runtime) {
+        gate(&file, &used, runtime, allowed, false)?;
     }
     Ok(None)
 }
