@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .prompt_compose import render_with_composition
+from .templates import TemplateError
 
 LARGE_PROMPT_BYTES = 1024 * 1024
 
@@ -57,9 +58,13 @@ def large_prompt_warning(
     seen: set[str] = set()
     for template in templates:
         for path, tag in _tags(template, declared, seen):
-            value = render_with_composition(
-                tag, ctx, declared=declared, known_effect_names=known_effect_names, escape=False
-            )
+            try:
+                value = render_with_composition(
+                    tag, ctx, declared=declared, known_effect_names=known_effect_names, escape=False
+                )
+            except TemplateError:
+                # Not a tag for the prompt itself, which rendered: `{{{> x}}}`.
+                continue
             named.append((path, _size(value)))
     warning = f"the prompt has {_megabytes(size)} of text, more than most models read"
     largest = max(named, key=lambda item: item[1], default=("", 0))

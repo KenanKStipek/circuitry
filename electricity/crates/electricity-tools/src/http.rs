@@ -2228,6 +2228,15 @@ impl ToolPlugin for HttpPlugin {
             // taken next (`finalize_streamed_save` above is the only
             // place that ever keeps one).
             if let Some(streamed) = &streamed {
+                if let Some(limit) = call.output_limit {
+                    if streamed.bytes > limit.max_bytes as u64 {
+                        // The size is only named when the response named it, as
+                        // for a body that is not saved.
+                        let declared = find_header(&response.headers, "content-length")
+                            .and_then(|bytes| bytes.parse().ok());
+                        return Err(limit.exceeded_by(&body_of(status), declared));
+                    }
+                }
                 if let Some(path) = streamed.guard.path() {
                     response.body = read_file_limited(path, &body_of(status), call.output_limit)
                         .unwrap_or(Ok(Vec::new()))?;

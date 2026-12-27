@@ -1467,16 +1467,14 @@ _LIVE_READ_CHUNK_BYTES = 65536
 
 
 def _read_raw_for_live_promptly(
-    buffer: Any,
+    raw: _RawPipe,
     stream_name: str,
     on_chunk: Callable[[str, bytes], None] | None,
-    chunks: bytearray,
-    done: threading.Event,
     max_bytes: int | None = None,
 ) -> None:
-    """Read *buffer* -- a pipe's own raw ``BufferedReader`` (``proc.stdout.
-    buffer``/``proc.stderr.buffer`` of a ``text=True`` ``Popen``) -- in
-    whatever chunks arrive, appending each raw chunk to *chunks* and
+    """Read *raw*'s own raw ``BufferedReader`` (``proc.stdout.
+    buffer``/``proc.stderr.buffer`` of a ``text=True`` ``Popen``) in
+    whatever chunks arrive, appending each raw chunk to its ``data`` and
     calling *on_chunk*, when given, with ``(stream_name, chunk)`` as it arrives (#741's
     live tail). No decoding happens here at all: ``run_tracked`` decodes
     the full accumulated bytes once, after every reader thread has reached
@@ -1487,7 +1485,13 @@ def _read_raw_for_live_promptly(
     subprocess_live.SubprocessLiveTracker`) decodes this same raw chunk a
     second time, on its own and lossily, independent of this one.
 
-    Reads *buffer*'s own raw file descriptor directly, with ``os.read``,
+    Takes the :class:`_RawPipe`, not the buffer in it: a thread left behind
+    by a timeout has to keep the pipe itself alive. Collected with
+    ``run_tracked``'s frame, it would close the descriptor under this
+    thread's ``os.read``, whose next call could then take the output of a
+    later step whose pipe has the same number (#1093).
+
+    Reads the buffer's own raw file descriptor directly, with ``os.read``,
     never ``BufferedReader.read1``: ``read1`` takes the buffer's internal
     lock for the duration of its own blocking read, and a daemon thread
     parked there when the interpreter starts shutting down aborts the
@@ -1501,7 +1505,7 @@ def _read_raw_for_live_promptly(
 
     Reads until EOF, the only bound being the process group being killed
     (a timeout or cancellation) or the pipe's write end actually closing
-    -- the same as a plain ``communicate()`` would wait for. *done* is
+    -- the same as a plain ``communicate()`` would wait for. ``raw.done`` is
     set in every case, including an ``OSError`` partway through, so a
     caller (:func:`_communicate_promptly`) waiting on it against the
     step's own deadline is never left waiting on a thread that has
@@ -1511,13 +1515,13 @@ def _read_raw_for_live_promptly(
     ``on_line`` isn't (see :func:`_read_lines_promptly`): a failing
     publish must not leave the child's pipe undrained.
 
-    Stops as soon as *chunks* holds more than *max_bytes* (#1093), with the
+    Stops as soon as ``raw.data`` holds more than *max_bytes* (#1093), with the
     pipe left open: a child that goes on printing waits on it until
     ``run_tracked`` has killed it, instead of failing on a closed one.
     """
     callback_failed = on_chunk is None
     over = False
-    fd = buffer.fileno()
+    fd = raw.buffer.fileno()
     try:
         while not over:
             try:
@@ -1526,8 +1530,8 @@ def _read_raw_for_live_promptly(
                 break
             if not chunk:
                 break
-            chunks += chunk
-            over = max_bytes is not None and len(chunks) > max_bytes
+            raw.data += chunk
+            over = max_bytes is not None and len(raw.data) > max_bytes
             if callback_failed:
                 continue
             try:
@@ -1541,10 +1545,10 @@ def _read_raw_for_live_promptly(
     finally:
         if not over:
             try:
-                buffer.close()
+                raw.buffer.close()
             except OSError:
                 pass
-        done.set()
+        raw.done.set()
 
 
 def _translate_newlines(data: bytes | bytearray, encoding: str, errors: str) -> str:
@@ -1852,16 +1856,18 @@ def _communicate_promptly(
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(proc.args, full_timeout)
             slice_timeout = min(poll_seconds, remaining)
-        if over_limit is not None:
-            exceeded = over_limit()
-            if exceeded is not None:
-                raise exceeded
         # The readers first, the process after them: a program's pipes close
         # when it ends, and an event wakes this thread at once, where
         # `communicate()` with no pipe of its own to watch only polls for the
         # process's exit.
         token = get_token()
         pending = next((event for event in reader_done_events if not event.is_set()), None)
+        # Asked after that, not before: a reader that goes over and stops in
+        # between is seen now, or is still pending and seen in the next slice.
+        if over_limit is not None:
+            exceeded = over_limit()
+            if exceeded is not None:
+                raise exceeded
         if pending is not None:
             # Keep repeat-killing *pgid* on the same cadence as the
             # process-wait phase below; the `while` above re-checks the
@@ -1892,8 +1898,8 @@ class _RawPipe:
     """One stream of a :func:`run_tracked` child that a thread of its own
     reads through :func:`_read_raw_for_live_promptly`."""
 
-    #: Kept as long as the pipe is read: a text-mode one that is collected
-    #: closes the buffer inside it.
+    #: Has to live as long as the pipe is read: a text-mode one that is
+    #: collected closes the buffer inside it.
     pipe: Any
     data: bytearray = field(default_factory=bytearray)
     done: threading.Event = field(default_factory=threading.Event)
@@ -2127,11 +2133,9 @@ def run_tracked(
                     threading.Thread(
                         target=_read_raw_for_live_promptly,
                         args=(
-                            raw.buffer,
+                            raw,
                             stream_name,
                             on_live_chunk,
-                            raw.data,
-                            raw.done,
                             None if limit is None else limit.max_bytes,
                         ),
                         daemon=True,

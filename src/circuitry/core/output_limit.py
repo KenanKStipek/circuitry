@@ -175,23 +175,42 @@ def read_limited_body(response: Any, what: str = "the response body") -> bytes:
     return body
 
 
-def read_requests_body(response: Any) -> Any:
-    """*response* (of the ``requests`` library, asked for with ``stream=True``)
-    with its body read, up to the step's limit: what it unpacks to, not what
-    came over the wire."""
+def limited_requests() -> dict[str, Any]:
+    """What a call of the ``requests`` library is given beside its own
+    arguments to hold each body to the step's limit. A hook reads them, since
+    ``requests`` reads a redirect's body whole before it follows it, and runs
+    the hooks before that."""
+    if step_output_limit() is None:
+        return {}
+    return {"stream": True, "hooks": {"response": _read_requests_body}}
+
+
+def _read_requests_body(response: Any, **_: Any) -> None:
+    """Read *response*'s body, up to the step's limit: what it unpacks to, not
+    what came over the wire."""
+    from requests.exceptions import ChunkedEncodingError, ContentDecodingError
+
     limit = step_output_limit()
     if limit is None:
-        return response
+        return
     declared = getattr(response.raw, "length_remaining", None)
-    if isinstance(declared, int) and declared > limit.max_bytes:
-        raise OutputLimitExceeded(f"the response body has {declared} bytes,", limit)
     kept = bytearray()
-    for chunk in response.iter_content(_READ_CHUNK_BYTES):
-        kept += chunk
-        if len(kept) > limit.max_bytes:
-            raise OutputLimitExceeded("the response body has", limit)
+    try:
+        if isinstance(declared, int) and declared > limit.max_bytes:
+            raise OutputLimitExceeded(f"the response body has {declared} bytes,", limit)
+        for chunk in response.iter_content(_READ_CHUNK_BYTES):
+            kept += chunk
+            if len(kept) > limit.max_bytes:
+                raise OutputLimitExceeded("the response body has", limit)
+    except OutputLimitExceeded:
+        # Nothing else closes a connection whose body is not read to its end.
+        response.close()
+        raise
+    except (ChunkedEncodingError, ContentDecodingError):
+        # As ``requests`` does itself, a redirect with a broken body is followed.
+        if not response.is_redirect:
+            raise
     response._content = bytes(kept)
-    return response
 
 
 def held_to_limit(text: str, what: str) -> str:

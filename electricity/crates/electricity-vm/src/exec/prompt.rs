@@ -1804,8 +1804,7 @@ pub(crate) async fn execute_prompt(
         &render_root,
         run_ctx,
     );
-    // Every tag rendered once already, for the prompt itself.
-    if let Ok(Some(warning)) = too_large {
+    if let Some(warning) = too_large {
         push_warning(store, &meta_node, name, warning, None);
     }
 

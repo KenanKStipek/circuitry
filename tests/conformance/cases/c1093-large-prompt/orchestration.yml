@@ -36,4 +36,4 @@ effects:
       - role: system
         content: "Read {{input.file}}."
       - role: user
-        content: "{{> ten_times}}{{> ten_times}}"
+        content: "{{> ten_times}}{{> ten_times}}{{{> no_prompt}}}"

@@ -45,6 +45,16 @@ effects:
     retries: {max_attempts: 3, backoff_ms: 1}
     params: {url: "{{input.base}}/error", method: GET, max_output_mb: 0.0001}
   - type: tool
+    name: error_not_saved
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/error-saved", method: GET, max_output_mb: 0.0001, save_to: out.bin}
+  - type: tool
+    name: chunked_error_not_saved
+    provider: http
+    on_error: continue
+    params: {url: "{{input.base}}/error-chunked", method: GET, max_output_mb: 0.0001, save_to: out.bin}
+  - type: tool
     name: packed
     provider: http
     on_error: continue

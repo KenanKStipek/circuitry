@@ -58,9 +58,9 @@ pub(crate) fn large_prompt_warning<R: ParamsCtx>(
     messages: &[(Role, String)],
     root: &R,
     run_ctx: &RunContext<'_>,
-) -> Result<Option<String>, String> {
+) -> Option<String> {
     if prompt_sent.len() <= LARGE_PROMPT_BYTES {
-        return Ok(None);
+        return None;
     }
     let file = |source: &DispatchFile, text: &str| {
         let named = format!("the file that {} names", source.path_from);
@@ -86,14 +86,17 @@ pub(crate) fn large_prompt_warning<R: ParamsCtx>(
         tags(template, run_ctx.declared_prompts, &mut seen, &mut found);
     }
     for (path, tag) in found {
-        let value = render_with_composition(
+        // Not every one is a tag for the prompt itself, which rendered: `{{{> x}}}`.
+        let Ok(value) = render_with_composition(
             &tag,
             root,
             run_ctx.declared_prompts,
             run_ctx.effect_names,
             "template",
             false,
-        )?;
+        ) else {
+            continue;
+        };
         named.push((path.to_string(), value.len()));
     }
     let mut warning = format!(
@@ -108,7 +111,7 @@ pub(crate) fn large_prompt_warning<R: ParamsCtx>(
             megabytes(*size)
         ));
     }
-    Ok(Some(warning))
+    Some(warning)
 }
 
 fn megabytes(size: usize) -> String {

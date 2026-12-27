@@ -50,6 +50,11 @@ effects:
     provider: fs
     on_error: continue
     params: {mode: read, path: 105.txt, max_output_mb: 0.0001}
+  - type: tool
+    name: no_number
+    provider: cel
+    on_error: continue
+    params: {expr: "1 + 1"}
   - type: use
     name: child
     inline: "{{{input.plan}}}"

@@ -1651,7 +1651,15 @@ pub async fn execute_tool<R: ParamsCtx>(
                                     biased;
                                     result = async {
                                         if is_cel {
-                                            evaluate_cel_tool(&dispatch_value, ctx)
+                                            // Its value isn't held to the limit, but a
+                                            // setting that is no number fails it too.
+                                            electricity_tools::output_limit::resolve_output_limit(
+                                                &dispatch_value,
+                                                &normalized_provider,
+                                                &effective_runtime_config,
+                                                tool.limited,
+                                            )
+                                            .and_then(|_| evaluate_cel_tool(&dispatch_value, ctx))
                                         } else {
                                             run_tool(
                                                 &resolved,
