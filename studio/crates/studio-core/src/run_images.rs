@@ -81,10 +81,8 @@ fn collect_names<'v>(value: &'v Value, names: &mut Vec<&'v str>) {
         Value::String(text) => {
             let name = text.trim();
             let ending = Path::new(name).extension().and_then(|end| end.to_str());
-            let is_picture = ending.is_some_and(|end| {
-                let same = |known: &&str| end.eq_ignore_ascii_case(known);
-                ENDINGS.iter().any(|known| same(known))
-            });
+            let ending = ending.map(str::to_ascii_lowercase).unwrap_or_default();
+            let is_picture = ENDINGS.contains(&ending.as_str());
             let is_name = is_picture && name.len() < 1024 && !name.contains(['\n', '\0']);
             if is_name && names.len() < MOST && !names.contains(&name) {
                 names.push(name);
