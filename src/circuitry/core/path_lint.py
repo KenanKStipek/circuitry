@@ -49,6 +49,8 @@ from .state_ns import (
     declared_input_names,
 )
 from .template_quote import without_quotes
+from .tool import param_reference
+from .use import reference_path
 
 __all__ = ["CHILD_KEYS", "StatePaths"]
 
@@ -259,11 +261,13 @@ class StatePaths:
 
     def _state_gap(self, names: list[str], read: _Read) -> tuple[str, str | None] | None:
         """The sentence for ``state.`` in a template, and what to write instead."""
+        if "state" in self._bound:
+            return None
         why = f"'{read.path}' has no value in a template — only expressions have 'state'."
         if names[0] in NAMESPACES:
             path = ".".join(names)
             return f"{why} Write '{path}'.", path
-        if "state" in self._bound or read.in_items:
+        if read.in_items:
             return None
         message = (
             f"{why} Write 'input.{names[0]}' for a caller's value or "
@@ -475,32 +479,64 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
     """Every path in the texts of *effect* that are rendered, and in its
     ``{from: <path>}``, without those of the effects in it."""
     kind = _kind(effect)
-    texts = [
-        (at, text)
-        for at, text in _iter_template_strings(dict(effect))
-        if kind == "use" or not at.startswith("inputs")
-    ]
+    given = effect.get("inputs") if kind == "use" else None
+    # Any other value of an input goes to the child as it is.
+    inputs = {
+        key: value
+        for key, value in (given.items() if isinstance(given, Mapping) else ())
+        if isinstance(value, str) or reference_path(value) is not None
+    }
+    texts = _iter_template_strings({**effect, "inputs": inputs})
     expect = effect.get("expect")
     if isinstance(expect, Mapping):
         texts += _nested_strings(expect.get("template"), prefix="expect.template")
     texts += _nested_strings(effect.get("label"), prefix="label")
     texts += _nested_strings(effect.get("timeout_ms"), prefix="timeout_ms")
-    for key in ("template", "messages"):  # `{file: {from: <path>}}`
+    for key in ("template", "messages"):  # `{file: {from: <path>}, within: {from: <path>}}`
         nested = _nested_strings(effect.get(key), prefix=key)
-        texts += [(at, text) for at, text in nested if at.endswith(".file.from")]
+        # The compiler refuses a `within` from anything but an input.
+        texts += [
+            (at, text)
+            for at, text in nested
+            if at.endswith(".file.from")
+            or (at.endswith(".within.from") and text.startswith("input."))
+        ]
     if kind == "tool" and str(effect.get("provider") or "").strip().lower() == "cel":
         # The expression, which is never rendered.
         texts = [(at, text) for at, text in texts if at != "params.expr"]
     if kind == "report":
         texts += _nested_strings(effect.get("message"), prefix="message")
         texts += _nested_strings(effect.get("data"), prefix="data")
+    fields = ("template", "messages", "timeout_ms", "while", "if", "data")
+    references = [
+        *_references(inputs, "inputs"),
+        *_references(effect.get("params"), "params"),
+        *_references({key: effect.get(key) for key in fields}, ""),
+    ]
     for at, text in texts:
-        if at.endswith(".from") and _PATH.fullmatch(text):
-            # The compiler refuses `state.` there.
-            if not text.startswith("state."):
-                yield _Read(text, at, 0, len(text), can_fix=True)
-        else:
+        reference = next((place for place in references if at.startswith(f"{place}.")), None)
+        if reference is None:
             yield from _reads_in(text, at, scalars)
+        # The compiler refuses `state.` there. A `default` is never rendered.
+        elif (
+            at == f"{reference}.from" and _PATH.fullmatch(text) and not text.startswith("state.")
+        ):
+            yield _Read(text, at, 0, len(text), can_fix=True)
+
+
+def _references(container: Any, at: str) -> Iterator[str]:
+    """The place of every ``{from: <path>}`` in *container*, the one at *at*.
+    It isn't one itself: a parameter can be called ``from`` (#1109)."""
+    children: Iterable[tuple[str, Any]] = ()
+    if isinstance(container, Mapping):
+        children = ((f"{at}.{key}" if at else str(key), child) for key, child in container.items())
+    elif isinstance(container, list):
+        children = ((f"{at}[{index}]", child) for index, child in enumerate(container))
+    for place, child in children:
+        if param_reference(child) is not None:
+            yield place
+        else:
+            yield from _references(child, place)
 
 
 def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:

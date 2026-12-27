@@ -259,6 +259,18 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /tmp}}\n",
         "unknown-state-path", "effects[0].template.file.from", "input.topc", "input.topic",
     ),
+    "an input that isn't declared, in the folder of a prompt's file": (
+        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topic}, within: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].template.within.from", "input.topc", "input.topic",
+    ),
+    "an input that isn't declared, beside a file in a parameter called from": (
+        INPUT + "effects:\n  - {type: tool, name: a, provider: diff_patch, params: {from: input.txt, from_path: true, to: '{{input.topc}}'}}\n",
+        "unknown-state-path", "effects[0].params.to", "'{{input.topc}}'", "input.topic",
+    ),
+    "an input that isn't declared, beside an object for a child": (
+        INPUT + "effects:\n  - {type: use, name: a, inline: 'effects: []', inputs: {mail: {from: input.txt, to: '{{input.txt}}'}, topic: {from: input.topc}}}\n",
+        "unknown-state-path", "effects[0].inputs.topic.from", "input.topc", "input.topic",
+    ),
     "an input that isn't declared, in a prompt": (
         INPUT + "prompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
         "unknown-state-path", "prompts.intro", "'On {{input.topc}}'", "input.topic",
@@ -287,6 +299,14 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "state in a template, and no namespace": (
         "effects:\n  - {type: yield, name: a, template: '{{state.topic}}'}\n",
         "unknown-state-path", "effects[0].template", "'{{state.topic}}'", None,
+    ),
+    "a step that isn't there, beside an item called state": (
+        "effects:\n  - {type: loop, each: {in: input.rows, as: state}, body: [{type: yield, name: a, template: '{{state.input.x}} {{prime.nope}}'}]}\n",
+        "unknown-state-path", "effects[0].body[0].template", "'{{state.input.x}} {{prime.nope}}'", None,
+    ),
+    "a step that isn't there, beside a default that is not rendered": (
+        "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: prime.nope, default: '{{prime.no}}'}}}\n",
+        "unknown-state-path", "effects[0].params.input.from", "prime.nope", None,
     ),
     "near miss of a type": (
         "effects:\n  - {type: promt, name: a, template: x}\n",

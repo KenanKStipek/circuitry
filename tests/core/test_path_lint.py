@@ -322,6 +322,18 @@ def test_no_path_that_has_a_value_is_named(seed: int) -> None:
         ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
         "{type: yield, name: a, template: '{{state.x}}'}]}]"),
         "effects: [{type: prompt, name: a, inputs: {state: {x: 1}}, template: '{{state.x}}'}]",
+        ("effects: [{type: loop, name: l, each: {in: input.items, as: state}, body: ["
+        "{type: yield, name: a, template: '{{state.input.x}}'}]}]"),
+        # A parameter can be called `from`, and so can a key in one.
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: d, provider: diff_patch, "
+        "params: {from: input.txt, from_path: true, to: output.txt, to_path: true}}]"),
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: a, provider: json, "
+        "params: {mode: stringify, input: {mail: {from: input.txt, to: x}}}}]"),
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: use, name: u, path: ./child.yml, "
+        "inputs: {from: input.txt, mail: {from: input.txt, to: x}, plan: {body: '{{input.txt}}'}}}]"),
+        # Nor is the `default` of a reference rendered.
+        ("interface: {inputs: {text: {type: string}}}\neffects: [{type: tool, name: a, provider: json, "
+        "params: {mode: stringify, input: {from: input.text, default: '{{input.txt}}'}}}]"),
         # The run has its own `meta` before its first step.
         "effects: [{type: yield, name: a, template: '{{prime.meta.model}} {{prime.meta.created_at}}'}]",
         # What the run before wrote is still there.

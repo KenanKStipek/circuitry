@@ -7170,6 +7170,60 @@
     ]
   },
   {
+    "name": "an input that isn't declared, in the folder of a prompt's file",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: prompt, name: a, template: {file: {from: input.topic}, within: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].template.within.from",
+        "span": "2:81@135-2:91@145",
+        "fix": [
+          "2:81@135-2:91@145",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, beside a file in a parameter called from",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: tool, name: a, provider: diff_patch, params: {from: input.txt, from_path: true, to: '{{input.topc}}'}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].params.to",
+        "span": "2:95@149-2:111@165",
+        "fix": [
+          "2:98@152-2:108@162",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an input that isn't declared, beside an object for a child",
+    "entry": "doc.yml",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: use, name: a, inline: 'effects: []', inputs: {mail: {from: input.txt, to: '{{input.txt}}'}, topic: {from: input.topc}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].inputs.topic.from",
+        "span": "2:117@171-2:127@181",
+        "fix": [
+          "2:117@171-2:127@181",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
     "name": "an input that isn't declared, in a prompt",
     "entry": "doc.yml",
     "text": "interface: {inputs: {topic: {type: string}}}\nprompts: {intro: 'On {{input.topc}}'}\neffects:\n  - {type: yield, name: a, template: '{{> intro}}'}\n",
@@ -7287,6 +7341,36 @@
         "message": "effects[0]: 'state.topic' has no value in a template — only expressions have 'state'. Write 'input.topic' for a caller's value or 'prime.topic.value' for a step's.",
         "document_path": "effects[0].template",
         "span": "1:37@46-1:54@63",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, beside an item called state",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: loop, each: {in: input.rows, as: state}, body: [{type: yield, name: a, template: '{{state.input.x}} {{prime.nope}}'}]}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0].body[0]: 'prime.nope' has no value — no step has this name.",
+        "document_path": "effects[0].body[0].template",
+        "span": "1:92@101-1:126@135",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a step that isn't there, beside a default that is not rendered",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: prime.nope, default: '{{prime.no}}'}}}\n",
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'prime.nope' has no value — no step has this name.",
+        "document_path": "effects[0].params.input.from",
+        "span": "1:82@91-1:92@101",
         "fix": null
       }
     ]

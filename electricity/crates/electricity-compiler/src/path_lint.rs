@@ -6,6 +6,7 @@
 //! can have written is looked for only where a text is rendered ([`reads`]),
 //! never in the words around a tag.
 
+use crate::compile::params::{param_reference, reference_path_only};
 use crate::compose::{
     all_effect_names, flow_or_strategy, inline_as_written, is_tree_flow, partial_references,
     tree_container_label,
@@ -372,6 +373,9 @@ impl StatePaths {
 
     /// `core/path_lint.py::StatePaths._state_gap`: for `state.` in a template.
     fn state_gap(&self, names: &[&str], read: &Read) -> Option<Gap> {
+        if self.bound.contains("state") {
+            return None;
+        }
         let why = format!(
             "'{}' has no value in a template — only expressions have 'state'.",
             read.path
@@ -381,7 +385,7 @@ impl StatePaths {
             let path = names.join(".");
             return Some((format!("{why} Write '{path}'."), Some(path)));
         }
-        if self.bound.contains("state") || read.in_items {
+        if read.in_items {
             return None;
         }
         let message = format!(
@@ -680,8 +684,18 @@ fn scalar_inputs(document: &Value, declared: &BTreeSet<String>) -> BTreeSet<Stri
 /// rendered, and in its `{from: <path>}`, without those of the effects in it.
 fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
     let kind = kind_of(effect);
+    let given = get(effect, "inputs").filter(|_| kind == "use");
+    // Any other value of an input goes to the child as it is.
+    let inputs: Dict = given
+        .and_then(Value::as_dict)
+        .into_iter()
+        .flatten()
+        .filter(|(_, value)| value.as_str().is_some() || reference_path_only(value).is_some())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let inputs = Value::Dict(inputs);
     let mut texts = iter_template_strings(effect);
-    texts.retain(|(at, _)| kind == "use" || !at.starts_with("inputs"));
+    texts.retain(|(at, _)| !at.starts_with("inputs"));
     let mut add = |value: Option<&Value>, at: &str| {
         texts.extend(value.map_or_else(Vec::new, |value| nested_strings(value, at)));
     };
@@ -690,31 +704,46 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
         expect.and_then(|expect| get(expect, "template")),
         "expect.template",
     );
+    add(Some(&inputs), "inputs");
     add(get(effect, "label"), "label");
     add(get(effect, "timeout_ms"), "timeout_ms");
     if kind == "report" {
         add(get(effect, "message"), "message");
         add(get(effect, "data"), "data");
     }
-    // `{file: {from: <path>}}`
+    // `{file: {from: <path>}, within: {from: <path>}}`
     for key in ["template", "messages"] {
         let nested = get(effect, key).map_or_else(Vec::new, |value| nested_strings(value, key));
-        texts.extend(
-            nested
-                .into_iter()
-                .filter(|(at, _)| at.ends_with(".file.from")),
-        );
+        // The compiler refuses a `within` from anything but an input.
+        texts.extend(nested.into_iter().filter(|(at, text)| {
+            at.ends_with(".file.from")
+                || (at.ends_with(".within.from") && text.starts_with("input."))
+        }));
     }
     let provider = get(effect, "provider").and_then(Value::as_str);
     if kind == "tool" && provider.is_some_and(|name| py_strip(name).to_lowercase() == "cel") {
         // The expression, which is never rendered.
         texts.retain(|(at, _)| at != "params.expr");
     }
+    let mut references = Vec::new();
+    add_references(&inputs, "inputs", &mut references);
+    if let Some(params) = get(effect, "params") {
+        add_references(params, "params", &mut references);
+    }
+    for key in ["template", "messages", "timeout_ms", "while", "if", "data"] {
+        match get(effect, key) {
+            Some(value) if param_reference(value).is_some() => references.push(key.to_string()),
+            Some(value) => add_references(value, key, &mut references),
+            None => {}
+        }
+    }
     let mut found = Vec::new();
     for (at, text) in texts {
-        if at.ends_with(".from") && PATH.is_match(&text) {
-            if text.starts_with("state.") {
-                continue; // The compiler refuses it there.
+        let within = |place: &String| at.strip_prefix(place.as_str())?.strip_prefix('.');
+        if let Some(key) = references.iter().find_map(within) {
+            // The compiler refuses `state.` there. A `default` is never rendered.
+            if key != "from" || !PATH.is_match(&text) || text.starts_with("state.") {
+                continue;
             }
             found.push(Read {
                 range: 0..text.len(),
@@ -728,6 +757,31 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
         }
     }
     found
+}
+
+/// `core/path_lint.py::_references`: adds the place of every `{from: <path>}`
+/// in *container*, the one at *at*. It isn't one itself: a parameter can be
+/// called `from` (#1109).
+fn add_references(container: &Value, at: &str, found: &mut Vec<String>) {
+    let children: Vec<(String, &Value)> = match container {
+        Value::Dict(dict) => dict
+            .iter()
+            .map(|(key, child)| (format!("{at}.{}", key.py_str()), child))
+            .collect(),
+        Value::List(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, child)| (format!("{at}[{index}]"), child))
+            .collect(),
+        _ => return,
+    };
+    for (place, child) in children {
+        if param_reference(child).is_some() {
+            found.push(place);
+        } else {
+            add_references(child, &place, found);
+        }
+    }
 }
 
 /// `core/path_lint.py::_reads_in`.
