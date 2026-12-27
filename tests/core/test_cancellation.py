@@ -386,7 +386,7 @@ def test_a_step_that_a_second_signal_kills_gets_no_further() -> None:
     assert started.wait(10)
     token.kill_cleanup_processes_too(then_exit=True)
     assert not went_on.wait(0.5)
-    token._lock.release()  # in place of `os._exit`, for this process goes on
+    token.reset()  # in place of `os._exit`: this process goes on
     thread.join(10)
     assert went_on.is_set()
 
