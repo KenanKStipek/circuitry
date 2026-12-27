@@ -1224,7 +1224,8 @@ mod tests {
         link(Path::new("../whole-way/a"), own.join("by-whole-way"));
         link(&dir.join("way/a"), own.join("whole"));
         link(&dir.join("way/by-way"), own.join("whole-then-by-way"));
-        for path in ["whole", "whole/b"] {
+        link(&own, own.join("self"));
+        for path in ["whole", "whole/b", "self/a", "self/whole/b"] {
             assert!(leads_into(&own.join(path), &own), "{path}");
         }
         for path in [
@@ -1234,6 +1235,7 @@ mod tests {
             "by-way",
             "by-whole-way",
             "whole-then-by-way",
+            "self/../way/a",
         ] {
             assert!(real_path(&own.join(path)).unwrap().starts_with(&own));
             assert!(!leads_into(&own.join(path), &own), "{path}");

@@ -129,9 +129,14 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
 
     let mut resolved = PathBuf::from("/");
     let mut links = 0;
-    let mut by_whole_path = false;
+    // Whether the path goes along a link in one of the folders that has a whole
+    // path, and how many parts come after that.
+    let (mut by_whole_path, mut after_it) = (false, 0);
 
     while let Some(part) = queue.pop_front() {
+        if queue.len() < after_it {
+            by_whole_path = false;
+        }
         if part == ".." {
             if !only_in.is_empty() && !is_around(&resolved, only_in) {
                 resolved.push(part);
@@ -173,7 +178,7 @@ pub fn follow(path: &Path, only_in: &[&Path]) -> Result<PathBuf, NotFollowed> {
             }
         };
         if is_in_one {
-            by_whole_path = target.is_absolute();
+            (by_whole_path, after_it) = (target.is_absolute(), queue.len());
         }
         if target.is_absolute() {
             resolved = PathBuf::from("/");

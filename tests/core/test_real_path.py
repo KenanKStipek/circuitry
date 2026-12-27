@@ -108,10 +108,11 @@ def test_a_path_through_a_link_outside_does_not_lead_into_its_own(folder: Path) 
     (folder / "by-whole-way").symlink_to("../whole-way/a")
     (folder / "whole").symlink_to(outside / "way" / "a")
     (folder / "whole-then-by-way").symlink_to(outside / "way" / "by-way")
-    for path in ("whole", "whole/b"):
+    (folder / "self").symlink_to(folder)
+    for path in ("whole", "whole/b", "self/a", "self/whole/b"):
         assert leads_into(folder / path, folder), path
     ways = ("../way/a", "../whole-way/a", str(outside / "way" / "a"), "../way")
-    for path in (*ways, "by-way", "by-whole-way", "whole-then-by-way"):
+    for path in (*ways, "by-way", "by-whole-way", "whole-then-by-way", "self/../way/a"):
         assert real_path(folder / path).is_relative_to(folder), path
         assert not leads_into(folder / path, folder), path
 
