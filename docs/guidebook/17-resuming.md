@@ -74,7 +74,7 @@ Why does everything after it run, even if some of it was done? Because the later
 
 **An `if` asks its question again.** If it comes to the same branch, that branch goes on from its first unfinished step.
 
-**A step without a name leaves no record.** So nobody can say whether it was done. It runs again, and with it everything that comes after. This also goes for a loop or an `if` without a name. (A `report` runs again as well, but it doesn't change anything for the others. That is why you see "It is a bug." once more.)
+**An `if` or a loop without a name is kept, too.** Its record is in the group around it, under `meta.unnamed`. An `if` that was stopped goes on in its branch. But a loop without a name begins with its first pass, since each pass writes over the one before. (A `report` without a name always runs again. That is why you see "It is a bug." once more. It doesn't change anything for the others.)
 
 **The step that was stopped starts from its beginning.** Circuitry can't know how far a program had come. If it was about to open an issue or to send a message, look first whether it did.
 
@@ -220,7 +220,7 @@ cof run triage.yml --state stopped.json --resume file \
   --profile laptop
 ```
 
-`--resume` also takes the number itself, without a file. But then you have to give every input again with `-e`, also those that have a default. For our agent the file is easier.
+`--resume` also takes the whole number itself, without a file. The inputs come from the saved run.
 
 The other backends are `jsonl-file`, which adds a line to a text file, and `postgres` and `mongodb` for a team. [Their page](../postgres-persistence.md) has the settings.
 
@@ -233,7 +233,7 @@ Like every state, these contain everything: the issues, the code, the answers. D
 The document is [`examples/17-resuming.yml`](examples/17-resuming.yml). It differs in three places:
 
 - `record_children: true`, so that `--resume` can go on inside `agent/bug.yml`.
-- The `if` that looks for duplicates has a name now, `known`. Without one, everything after it would run again. With a name, it is a part of the path: the summary reads `prime.known.duplicates.value.same`.
+- The `if` that looks for duplicates has a name now, `known`. It shows up by that name in the state. The name is a part of the path, too: the summary reads `prime.known.duplicates.value.same`.
 - `resume: restart` is on `repair`, and on `bench` in [`agent/bug.yml`](examples/agent/bug.yml).
 
 `issue.sh` stays as it is. If you have stopped a run of it, this goes on:
@@ -247,7 +247,7 @@ The totals of a run that went on are those of the second part. Add the first one
 
 ## What goes wrong
 
-**Everything runs again.** Most of the time, a step without a name is the reason, near the top. Look at the `if` and `loop` steps, which are easily forgotten. In a called document, `record_children` may be missing.
+**Everything runs again.** In a called document, `record_children` may be missing. Or a loop that was stopped has no name, or `flow: tree`. And in a state from 0.3 or earlier, an `if` or a loop without a name counts as not done.
 
 **An error was skipped, and now the rest runs again.** A step with `on_error: skip` that failed isn't done. It is tried once more, and everything after it in the same chain runs too, even what was fine. In a group that has come to its end this doesn't matter: the group is done, and it is kept as a whole. That is one more reason to put a step that may fail into a group, as `related` in `context`.
 
@@ -261,6 +261,6 @@ The totals of a run that went on are those of the second part. Add the first one
 
 - `cof run <document> --resume last` goes on where the last run stopped. It needs the `--out` of that run.
 - What is done is kept. The first step that isn't done runs, and everything after it.
-- Give every `if` and `loop` a name, and set `record_children: true` if a document calls others.
+- Give a long loop a name, and set `record_children: true` if a document calls others.
 - `resume: restart` is for a group whose `finally` removes what its steps need.
 - `runtime.persistence` keeps the state of every run in a database.

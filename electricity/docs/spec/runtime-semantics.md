@@ -1968,15 +1968,12 @@ Three state sources (`cli/app.py:490` `_resolve_resume_state`):
 stashed `-e` args are **not** replayed on top, since the loaded state already
 carries its own resolved `input.*`); `--resume <run-id>` (looked up via the
 orchestration's own configured `runtime.persistence` backend — raises if
-none is configured). **Two safety checks**, both raising `typer.BadParameter`
-unless `--force`: (1) the loaded state's `runtime.last_run.document_hash`
+none is configured). All three take the inputs from the loaded state's own `input.*`; an `-e`
+replaces the one it names. **One safety check** raises `typer.BadParameter`
+unless `--force`: the loaded state's `runtime.last_run.document_hash`
 must equal the **current** document's hash — a state with no such field at
 all (pre-dates the field, or wasn't written by `cof run`) always raises
-without `--force`; (2) for a **bare run-id** resume only (neither `--state`
-nor `last`, since those two already carry their own resolved inputs), **every**
-key the loaded state's `input` namespace has must be re-passed via `-e` —
-a single unrelated `-e` is not enough (closes a prior gap where any `-e` at
-all satisfied the check).
+without `--force`.
 
 Engine-level skip behavior (`core/resume.py`, `effect_completed_ok()`,
 §6.1/§2.2): an effect is resumable (skipped, node reused as-is) exactly when
@@ -1992,7 +1989,7 @@ after an `on_error`-absorbed failure the chain already moved past). A named
 contiguous-from-0 prefix (not by eyeballing whether `iter_<N>` merely *looks*
 finished — a pass that died partway through writing its own node must not
 be mistaken for complete) — chain flow only (every `while`, or an `each` not
-running `flow: tree`); a tree-flow `each` loop and an unnamed loop always
+running `flow: tree`); an unfinished tree-flow `each` loop and an unfinished unnamed loop
 rerun whole. The loop writes that record on success, on failure, and on an
 interrupt (#574): `core/loop.py`'s outer handler is `except BaseException`,
 so Ctrl-C/SIGTERM/SIGHUP or a cancelled run gets the failure path's own
@@ -2017,12 +2014,43 @@ unfinished **named `if`** (`core/conditional.py`, `resume`) reads its saved
 `meta.branch` before anything else, evaluates its condition again (a model
 condition asks again), and, when the condition selects that branch again,
 runs the branch by the same positional rule; the other branch runs from its
-start. An unnamed `if` reruns whole. A `reflector` follows the same
+start. An unnamed `if` does the same from its record (below). A `reflector` follows the same
 `effect_completed_ok()` rule as any other effect (issue #585): one that
 finished without error is skipped whole, keeping its saved value and its own
 `meta.iterations` record; one that didn't finish reruns whole, planning call
 and generated plan included. electricity run
 accepts --state/--resume/--force too (issue #727), with the same rules.
+
+**An unnamed `if` or loop** has no node, so the enclosing group's node keeps
+its record (#1116, `core/resume.py` `start_unnamed_record`,
+`electricity-vm/src/exec/unnamed.rs`):
+
+```
+<node>.meta.unnamed.<key> = {type: "if" | "loop", steps: [<names, sorted>],
+                             branch: "then" | "else" | null   (an `if`)
+                             passes: <finished passes>        (a loop),
+                             completed_at, error}
+```
+
+- `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
+  named `if`; `iter_<N>.0` in a named loop, in the *loop's* `meta`, since a
+  pass has none; `<own key>.then.0`, `<own key>.body.0` in an unnamed one.
+- It is written when the effect starts, with `completed_at` null, and has the
+  meaning of a node's `meta`: `effect_completed_ok()` is asked of it. `branch`
+  is written after the `decision` event, whose values are the state that the
+  condition read. A failed condition is in `error`.
+- `--resume` uses it only if `type` and `steps` fit the effect that stands
+  there now.
+- An unfinished unnamed `if` goes on inside the branch it had taken, if its
+  condition selects it again. An unfinished unnamed loop starts from its first
+  pass.
+- In a `flow: tree` group, a branch writes its record to the group's node
+  directly, not to its isolated state. A finished unnamed branch gives the
+  nodes of its steps to the merge; an unfinished one starts without them, and
+  the records under its key are dropped.
+- Nothing is recorded in a `finally:`, or in the passes of an unnamed
+  `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
+  pass that starts anew the keys under its own `iter_<N>.`.
 
 An unfinished **`use`** (`core/use.py` `UseRuntime.execute`,
 `_SavedChildRun`) reruns its child from the start in a fresh state, unless

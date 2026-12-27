@@ -162,8 +162,10 @@ def _run(
         if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
     }
     result = subprocess.run(
-        [*command, "doc.yml", "--config", "config.json", "--out", out]
-        + ["--events", f"{out}.events", *args],
+        [
+            *command, "doc.yml", "--config", "config.json",
+            "--out", out, "--events", f"{out}.events", *args,
+        ],
         cwd=case,
         env={**environment, "HOME": str(case / "home")},
         capture_output=True,

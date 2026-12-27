@@ -3454,19 +3454,48 @@ runs from its start, condition first.
 A **tree**-flow `each` loop finishes its passes out of order, and an
 **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path) — neither is sound to resume pass-by-pass, so both
-rerun their whole loop.
+rerun their whole loop when it didn't finish. A finished one is skipped whole,
+named or not.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
 or `mode: decision` condition asks the model again). If the condition selects the branch the
 saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
-branch, that branch runs from its start. An **unnamed** `if` has no node
-to record its branch, so its branch always runs from its start. A
-`reflector` whose node already finished without error is skipped whole
+branch, that branch runs from its start. This is the same for an **unnamed** `if`, whose record is in the group around
+it (below). A `reflector` whose node already finished without error is skipped whole
 too, keeping its saved value and the record of its generated plan; one
 that didn't finish reruns from its start, planning call and generated
 plan included.
+
+<a id="unnamed-records"></a>
+**An `if` or a loop without a name** has no node of its own. The group around
+it keeps its record instead, in `meta.unnamed`, under the place of the effect:
+
+```json
+"prime": {
+  "meta": {
+    "unnamed": {
+      "1": {
+        "type": "if", "steps": ["ask", "fix"], "branch": "then",
+        "completed_at": "2026-12-27T09:18:53.120000+00:00", "error": null
+      }
+    }
+  }
+}
+```
+
+`"1"` is the second effect of the group (they are counted from 0). In a named
+`if` the key begins with the branch (`then.0`), in a named loop with the pass
+(`iter_2.0`), and in another unnamed one with that one's own key (`1.then.0`,
+`1.body.2`). A loop's record has `passes`, the number of passes that finished,
+in the place of `branch`. `steps` are the names of the steps in it. A resumed
+run uses a record only if the type and these names are still the same: with
+`--force`, another effect may stand at that place. The effects of a `finally:`
+leave no record, because they always run. A state from a version before these
+records has none, and what comes after an unnamed `if` or loop runs again, as
+it did in that version.
+
 Inside a resumed pass or branch, the first effect that didn't finish
 resumes the same way it would at the top level: a nested loop at its own
 first unfinished pass, a nested `if` inside its branch, a `dynamic` at its
@@ -3669,13 +3698,8 @@ changed — with that old algorithm's own blind spot: it concatenated
 referenced prompt files' bytes with no path label or length between
 them, so moving bytes from the end of one `{file: ...}` prompt source to
 the start of the next left it unchanged, and still does for a state
-carrying it. It also refuses to resume with *silently inherited* inputs:
-`--state <file>` names its own inputs explicitly and `--resume last` loads
-a state that already carries its own resolved `input.*`, but `--resume
-<run-id>` has no such
-stash, so every one of the original run's `input.*` keys must be named
-again with `-e` (changed or not) — otherwise it refuses, naming which
-inputs are missing. The persistence lookup for `--resume <run-id>` is also
+carrying it. The inputs come from the saved state, whichever form names it; an `-e` changes
+the one that it names, with the warning described above. The persistence lookup for `--resume <run-id>` is also
 scoped to the orchestration path you named, so a run-id from a different
 document — or another project's persistence log reached by accident — is
 never resumed.
