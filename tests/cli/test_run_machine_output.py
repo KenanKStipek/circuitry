@@ -112,6 +112,54 @@ def test_last_takes_another_way_to_print(tmp_path: Path) -> None:
     assert json.loads(_cof(tmp_path, "--last", "--json").stdout)["state_out"] == "run.json"
 
 
+REAL = (
+    "effects:\n"
+    "  - {name: work, type: tool, provider: shell, params: {command: echo, args: [hi]}}\n"
+    "  - {name: check, type: tool, provider: shell, params: {command: cat, args: [ready]}}\n"
+)
+
+
+def _work(tmp_path: Path, name: str) -> object:
+    state = json.loads((tmp_path / name).read_text(encoding="utf-8"))
+    return state["prime"]["work"]["value"]
+
+
+@pytest.mark.parametrize("profile", [False, True], ids=["out", "profile"])
+def test_a_dry_run_beside_last_leaves_the_last_run_alone(tmp_path: Path, profile: bool) -> None:
+    (tmp_path / "real.yml").write_text(REAL, encoding="utf-8")
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "p.yml").write_text("out: r.json\n", encoding="utf-8")
+    out = ["--profile", "p"] if profile else ["--out", "r.json"]
+    files = ["--live-state", "live.json", "--events", "events.jsonl"]
+    # The second step fails, so there is something to resume.
+    assert _cof(tmp_path, "real.yml", *out, *files).returncode == 1
+    stash = tmp_path / "home" / ".config" / "circuitry" / "last-run.json"
+    names = ["r.json", "live.json", "events.jsonl"]
+    before = {path: path.read_bytes() for path in [stash, *(tmp_path / name for name in names)]}
+
+    look = _cof(tmp_path, "--last", "--dry-run")
+    kept = _cof(tmp_path, "--last", "--dry-run", "--out", "dry.json")
+
+    assert json.loads(look.stdout)["runtime"]["last_run"]["dry_run"] is True
+    assert json.loads(kept.stdout)["state_out"] == "dry.json"
+    assert _work(tmp_path, "dry.json") is None
+    assert {path: path.read_bytes() for path in before} == before
+
+    if not profile:
+        (tmp_path / "ready").write_text("yes", encoding="utf-8")
+        assert _cof(tmp_path, "real.yml", "--resume", "last").returncode == 0
+        assert _work(tmp_path, "r.json") == "hi\n"
+
+
+def test_a_dry_run_that_was_typed_out_is_repeated_as_one(tmp_path: Path) -> None:
+    (tmp_path / "real.yml").write_text(REAL, encoding="utf-8")
+    _cof(tmp_path, "real.yml", "--dry-run", "--out", "r.json")
+    for again in (["--last"], ["--last", "--dry-run"]):
+        (tmp_path / "r.json").unlink()
+        assert _cof(tmp_path, *again).returncode == 0
+        assert _work(tmp_path, "r.json") is None
+
+
 @pytest.mark.parametrize(
     "option", [["--model", "m"], ["--no-routing"], ["--profile-from-state", "s.json"]]
 )

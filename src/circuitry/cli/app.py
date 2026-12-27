@@ -1261,7 +1261,9 @@ def run_cmd(
             "that say how the run is shown and saved count beside it, for this run and the "
             "next --last: --out, --pretty, --print, --json, --quiet, --verbose, --tail, "
             "--live-state, --events, --explain-routing, --decompose-out, --label, "
-            "--dry-run, --skip-preflight. So does --allow-capabilities, for this run only. "
+            "--skip-preflight. So do --allow-capabilities and --dry-run, for this run only. "
+            "A dry run beside it is a look: it writes only to a file that you name beside "
+            "it, and the next --last is the real run again. "
             "Any other option is an error, and so is an orchestration."
         ),
     ),
@@ -1391,18 +1393,22 @@ def run_cmd(
     stashed_service_profile: str | None = None
     stashed: dict[str, Any] = {}
     changed_beside_last: set[str] = set()
+    looks_at_last = False
     if last:
         given = _given_on_the_command_line(ctx)
         _refuse_beside_last(given)
         changed_beside_last = {*given} - {"last", "allow_capabilities"}
         stashed = _load_last_run()
+        # A dry run of a real run must not write over what that one saved:
+        # `--resume last` would take its empty steps for finished ones.
+        looks_at_last = "dry_run" in given and stashed.get("dry_run") is not True
 
         def replayed(name: str, own: Any, default: Any = None) -> Any:
             """This command line's own value, else the last run's."""
             return own if name in given else stashed.get(name, default)
 
         def replayed_path(name: str, own: Path | None) -> Path | None:
-            value = replayed(name, own)
+            value = own if looks_at_last else replayed(name, own)
             return Path(value) if value else None
 
         # `--tail` and `--json`/`--print` exclude each other: the one asked for
@@ -1752,7 +1758,7 @@ def run_cmd(
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
     # (precedence cli > profile > default — see cli.effective_settings).
-    resolved_out = result.out_path
+    resolved_out = out if looks_at_last else result.out_path
 
     # Write --out for both success and failure (failure state still contains runtime metadata).
     if resolved_out:
@@ -1764,8 +1770,9 @@ def run_cmd(
     # Env-var values for credential-shaped keys are redacted before disk write
     # — see RUN_EPILOG and circuitry.cli.redaction.
     # A `--last` with an option of its own is another run to repeat, and its
-    # `--out` is where `--resume last` finds the state.
-    if not last or changed_beside_last:
+    # `--out` is where `--resume last` finds the state. A dry run beside `--last`
+    # replaces nothing.
+    if not last or (changed_beside_last and "dry_run" not in changed_beside_last):
         _save_last_run({
             **stashed,
             "orchestration": str(orch_path),

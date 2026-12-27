@@ -3334,7 +3334,9 @@ refusing `--last`. Beside `--last`, the options that say how the run is
 shown and saved count (`--out`, `--live-state`, `--events`, `--label`,
 `--tail` and the like), and the stash keeps them for the next `--last` or
 `--resume last`; any other option, or a document, is an error that names
-it. The stash also records the absolute working directory
+it. `cof run --last --dry-run` is a look at the last run: it writes only to a
+file that you name beside it, and the next `--last` is the real run again.
+The stash also records the absolute working directory
 the run itself used; a bare `--last` replayed from a *different* directory
 resolves the stashed `orchestration`/`--config`/`--state` paths against
 that directory (not the replaying invocation's own cwd) when they're
