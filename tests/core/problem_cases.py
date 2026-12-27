@@ -256,7 +256,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "unknown-state-path", "effects[0].timeout_ms.from", "input.topc", "input.topic",
     ),
     "an input that isn't declared, in a prompt's file": (
-        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /tmp}}\n",
+        INPUT + "effects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /srv/prompts}}\n",
         "unknown-state-path", "effects[0].template.file.from", "input.topc", "input.topic",
     ),
     "an input that isn't declared, in the folder of a prompt's file": (

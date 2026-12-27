@@ -7154,7 +7154,7 @@
   {
     "name": "an input that isn't declared, in a prompt's file",
     "entry": "doc.yml",
-    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /tmp}}\n",
+    "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: prompt, name: a, template: {file: {from: input.topc}, within: /srv/prompts}}\n",
     "problems": [
       {
         "code": "unknown-state-path",
