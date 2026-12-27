@@ -3540,6 +3540,7 @@ mod tests {
                 finish_reason: None,
                 warnings: Vec::new(),
                 cost_usd: None,
+                citations: None,
             })
         }
 
@@ -3733,6 +3734,7 @@ mod tests {
                 finish_reason: None,
                 warnings: Vec::new(),
                 cost_usd: None,
+                citations: None,
             })
         }
 
@@ -3977,6 +3979,7 @@ mod tests {
                 finish_reason: None,
                 warnings: Vec::new(),
                 cost_usd: None,
+                citations: None,
             })
         }
 

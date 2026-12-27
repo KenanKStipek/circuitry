@@ -24,7 +24,14 @@ tempfile = "3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The user's `Path` in the registry.
+# Each system's own trash, by what the window's own crates have along anyway.
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.22"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The user's `Path` in the registry.
 winreg = "0.56"

@@ -110,6 +110,7 @@ impl FakeAdapter {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         })
     }
 }
@@ -221,6 +222,7 @@ fn planner_reply(yaml: &str, chunk_names: &[&str]) -> Result<GenerateResult, Ada
         finish_reason: None,
         warnings: Vec::new(),
         cost_usd: None,
+        citations: None,
     })
 }
 
@@ -690,6 +692,7 @@ async fn a_planner_failure_reports_the_raw_payload_for_a_schema_rejection() {
             finish_reason: None,
             warnings: Vec::new(),
             cost_usd: None,
+            citations: None,
         }),
         FakeAdapter::text("route up / run as is fallback"),
     ];

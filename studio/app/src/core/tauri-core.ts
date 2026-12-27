@@ -37,6 +37,12 @@ export const tauriCore: Core = {
   async pageReady() {
     await commands.pageReady();
   },
+  lookAtThemes: () => commands.lookAtThemes(),
+  drawTheme: (draft) => commands.drawTheme(draft),
+  createTheme: (draft) => commands.createTheme(draft),
+  saveTheme: (draft, seen) => commands.saveTheme(draft, seen),
+  renameTheme: (name, to) => commands.renameTheme(name, to),
+  deleteTheme: (name) => commands.deleteTheme(name),
   engines: () => commands.engines(),
   chooseElectricity: () => commands.chooseElectricity(),
   lookForElectricity: () => commands.lookForElectricity(),

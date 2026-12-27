@@ -1,10 +1,10 @@
 import { Text } from "@codemirror/state";
 import { changeBetween, placeOf } from "../write/places";
 import type { Position } from "./bindings";
-import type { Core, ElectricityReport, Inspection, Platform, Settings, Theme } from "./core";
-import recordedThemes from "./recorded-themes.json";
+import type { Core, ElectricityReport, Inspection, Platform, Settings } from "./core";
 import { standInFolder } from "./stand-in-folder";
 import { standInRuns } from "./stand-in-runs";
+import { standInThemes } from "./stand-in-themes";
 
 /** What a first start has (`Settings::default` in `studio-core`). */
 export const firstSettings: Settings = {
@@ -88,7 +88,7 @@ const electricityReports: Record<string, ElectricityReport> = {
 
 /**
  * Stands in for the app in a plain browser (`pnpm dev`) and in tests: recorded themes, settings
- * kept by the browser, and a folder that is always the same. `?platform=windows` in the address
+ * kept by the browser, and folders for documents and for themes that are only in memory. `?platform=windows` in the address
  * shows another system's keys, and `?theme=nord` starts with another theme. Runs are recorded too
  * (`stand-in-runs.ts`). `?electricity=new` is a first start, `?electricity=older` one with somebody
  * else's older electricity.
@@ -98,7 +98,7 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
   const folder = standInFolder(recordedDocuments);
   return {
     ...folder,
-    themes: async () => recordedThemes as Theme[],
+    ...standInThemes(),
     async settings() {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
       const theme = address.get("theme");

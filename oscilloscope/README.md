@@ -315,7 +315,8 @@ accent_primary = "#ffb454"
 `osi --theme ink` (or `OSI_THEME=ink`) uses it, `T` goes through your
 own themes after the built-in ones, and `osi themes` lists every theme
 with whether it is light or dark and where it is from (`--json` for
-scripts).
+scripts). [Circuitry Studio](../studio/README.md) uses the same files, and
+can make and change them.
 
 Eleven main roles make a theme. The others follow one of them, so a file
 rarely needs more:

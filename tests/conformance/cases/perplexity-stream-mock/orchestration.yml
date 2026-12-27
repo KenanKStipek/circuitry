@@ -1,0 +1,11 @@
+name: perplexity-stream-mock
+adapter: perplexity
+model: sonar-pro
+effects:
+  - type: prompt
+    name: ask
+    template: "when is high tide?"
+    retries: {max_attempts: 2, backoff_ms: 1}
+  - type: prompt
+    name: again
+    template: "and tomorrow?"

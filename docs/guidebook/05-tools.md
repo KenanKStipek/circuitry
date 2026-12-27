@@ -245,6 +245,8 @@ The value then says where the file is, how large, and what it is, and the state 
 
 With `engine: exa` a document asks for a certain one. If none is set up, you get DuckDuckGo's short answers, which know what a thing is but don't search the web, and have nothing to say to most questions. **`web_fetch`** reads the main text of a page that you have found.
 
+Some models look things up by themselves. A prompt with `provider: perplexity` can search the web while it answers, and its sources are in `meta.citations`, each with a `title` and a `url`. The model decides whether it searches. If it didn't, the list is empty.
+
 ## Computing a value
 
 You met **`cel`** in chapter 4, where it answered yes or no. It can answer with anything, so it is also the tool for picking from a list. These are the numbers of all open issues:

@@ -6,23 +6,23 @@ import { useStudio } from "../studio";
 /** Asks what becomes of changes that aren't saved, before they are left. */
 export function LeaveDialog() {
   const studio = useStudio();
-  const files = () => studio.leaving()?.files ?? [];
+  const names = () => [...(studio.leaving()?.files ?? []), studio.leaving()?.theme ?? []].flat();
   return (
     <Dialog open={studio.leaving() !== null} onClose={() => studio.stay()} title="Save Your Changes?" class="leave">
       <Show
-        when={files().length > 1}
+        when={names().length > 1}
         fallback={
           <p>
-            <b>{files()[0]}</b> has changes that aren’t saved.
+            <b>{names()[0]}</b> has changes that aren’t saved.
           </p>
         }
       >
-        <p>These files have changes that aren’t saved:</p>
+        <p>These have changes that aren’t saved:</p>
         <ul>
-          <For each={files()}>
-            {(path) => (
+          <For each={names()}>
+            {(name) => (
               <li>
-                <b>{path}</b>
+                <b>{name}</b>
               </li>
             )}
           </For>

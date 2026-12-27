@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1064 (perplexity on the Agent API: errors)",
+  "description": "A 429 is retried after its Retry-After; its error.type becomes the attempt's error_code. A 400 that quotes the key back fails at once, with the key masked. A 200 whose status is failed fails like the HTTP error its code stands for.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "PERPLEXITY_API_KEY": "circuitry-test-fake-perplexity-key"
+  }
+}

@@ -6,7 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	themes: (options?: InvokeOptions) => __TAURI_INVOKE<Theme[]>("themes", undefined, options),
+	themes: (options?: InvokeOptions) => __TAURI_INVOKE<Themes_Serialize>("themes", undefined, options),
 	settings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("settings", undefined, options),
 	saveSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_settings", { settings }, options),
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
@@ -47,6 +47,16 @@ export const commands = {
 	leave: (options?: InvokeOptions) => __TAURI_INVOKE<void>("leave", undefined, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
+	/** The themes, if one of the person's own files changed since the page got them. */
+	lookAtThemes: (options?: InvokeOptions) => __TAURI_INVOKE<Themes_Serialize | null>("look_at_themes", undefined, options),
+	/** How a theme of the person's own looks while they change it. Nothing is written. */
+	drawTheme: (draft: DraftTheme, options?: InvokeOptions) => __TAURI_INVOKE<DrawnTheme_Serialize>("draw_theme", { draft }, options),
+	createTheme: (draft: DraftTheme, options?: InvokeOptions) => __TAURI_INVOKE<Themes_Serialize>("create_theme", { draft }, options),
+	/** Writes a theme if its file still is what the page has seen; without `seen`, if there is none. */
+	saveTheme: (draft: DraftTheme, seen: Version | null, options?: InvokeOptions) => __TAURI_INVOKE<SavedTheme_Serialize>("save_theme", { draft, seen }, options),
+	renameTheme: (name: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<Themes_Serialize>("rename_theme", { name, to }, options),
+	/** Moves a theme's file to the system's trash. */
+	deleteTheme: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Themes_Serialize>("delete_theme", { name }, options),
 	/** Which engines there are. It takes a moment: each one is asked for its version. */
 	engines: (options?: InvokeOptions) => __TAURI_INVOKE<Engines_Serialize>("engines", undefined, options),
 	/**
@@ -260,7 +270,7 @@ export type Changes_Serialize<T> = {
 	put: Put_Serialize<T>[],
 };
 
-/**  A role is what a colour is for, never which colour it is. */
+/**  The roles that the page uses. A role is what a colour is for, never which colour it is. */
 export type Colors = {
 	background: string,
 	bg_inset: string,
@@ -337,6 +347,31 @@ export type Decision_Serialize = {
 	/**  The question or the expression, as the document has it. */
 	question: string | null,
 	times: Answer_Serialize[],
+};
+
+/**  A theme of the person's own while it's being changed. */
+export type DraftTheme = {
+	name: string,
+	base: string,
+	/**  The colours that it gives itself, by role. */
+	colors: { [key in string]: string },
+};
+
+/**  How a draft looks. */
+export type DrawnTheme = DrawnTheme_Serialize | DrawnTheme_Deserialize;
+
+/**  How a draft looks. */
+export type DrawnTheme_Deserialize = {
+	dark: boolean,
+	colors: Colors,
+	roles: RoleColor_Deserialize[],
+};
+
+/**  How a draft looks. */
+export type DrawnTheme_Serialize = {
+	dark: boolean,
+	colors: Colors,
+	roles: RoleColor_Serialize[],
 };
 
 /**  `each: {in: input.languages, as: language}` */
@@ -722,6 +757,30 @@ export type Outline_Serialize = {
 	read_to: Position | null,
 };
 
+export type OwnTheme = OwnTheme_Serialize | OwnTheme_Deserialize;
+
+export type OwnTheme_Deserialize = {
+	/**  The theme it starts from. */
+	base: string,
+	/**  Every role there is, also those that only osi uses. */
+	roles: RoleColor_Deserialize[],
+	/**  Whether there are comments in the file. They are lost when it is saved here. */
+	has_comments: boolean,
+	/**  Which content the file had. */
+	version: Version,
+};
+
+export type OwnTheme_Serialize = {
+	/**  The theme it starts from. */
+	base: string,
+	/**  Every role there is, also those that only osi uses. */
+	roles: RoleColor_Serialize[],
+	/**  Whether there are comments in the file. They are lost when it is saved here. */
+	has_comments: boolean,
+	/**  Which content the file had. */
+	version: Version,
+};
+
 export type PassWord = "pass" | "plan";
 
 /**  How far a loop or a reflector is. */
@@ -916,6 +975,32 @@ export type Read_Serialize = {
 	step: string | null,
 	document_path: string,
 	span: Span,
+};
+
+export type RoleColor = RoleColor_Serialize | RoleColor_Deserialize;
+
+export type RoleColor_Deserialize = {
+	role: string,
+	color: string,
+	/**  Whether the theme's own file gives it this colour. */
+	own: boolean,
+	/**
+	 *  The role that it takes its colour from while it has none of its own. Without one it's as in
+	 *  the base.
+	 */
+	follows?: string | null,
+};
+
+export type RoleColor_Serialize = {
+	role: string,
+	color: string,
+	/**  Whether the theme's own file gives it this colour. */
+	own: boolean,
+	/**
+	 *  The role that it takes its colour from while it has none of its own. Without one it's as in
+	 *  the base.
+	 */
+	follows: string | null,
 };
 
 /**  What is different from the last time. What isn't there is as it was. */
@@ -1184,6 +1269,20 @@ export type RunView_Serialize = {
 	written: WrittenPlan_Serialize[],
 	story: StoryLine_Serialize[],
 	timeline: Bar_Serialize[],
+};
+
+export type SavedTheme = SavedTheme_Serialize | SavedTheme_Deserialize;
+
+export type SavedTheme_Deserialize = {
+	/**  Nothing was written if the file isn't the one that the page has seen. */
+	saved: boolean,
+	themes: Themes_Deserialize,
+};
+
+export type SavedTheme_Serialize = {
+	/**  Nothing was written if the file isn't the one that the page has seen. */
+	saved: boolean,
+	themes: Themes_Serialize,
 };
 
 /**  What the person chose in the page. */
@@ -1477,14 +1576,82 @@ export type Text = {
 };
 
 /**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
-export type Theme = {
+export type Theme = Theme_Serialize | Theme_Deserialize;
+
+/**  A file that isn't a theme, in osi's words. */
+export type ThemeProblem = ThemeProblem_Serialize | ThemeProblem_Deserialize;
+
+/**  A file that isn't a theme, in osi's words. */
+export type ThemeProblem_Deserialize = {
+	/**  The name that the theme would have. */
+	name?: string | null,
+	/**  The file and the line: `~/.config/circuitry/themes/ink.toml:5`. */
+	place: string,
+	sentence: string,
+	/**  Whether there are comments in the file, as in [`OwnTheme`]. */
+	has_comments: boolean,
+	version?: Version | null,
+};
+
+/**  A file that isn't a theme, in osi's words. */
+export type ThemeProblem_Serialize = {
+	/**  The name that the theme would have. */
+	name: string | null,
+	/**  The file and the line: `~/.config/circuitry/themes/ink.toml:5`. */
+	place: string,
+	sentence: string,
+	/**  Whether there are comments in the file, as in [`OwnTheme`]. */
+	has_comments: boolean,
+	version: Version | null,
+};
+
+/**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
+export type Theme_Deserialize = {
 	/**  What settings and osi's `--theme` call it, like `catppuccin-mocha`. */
 	name: string,
-	/**  The same for people: `Catppuccin Mocha`. */
+	/**  The same for people: `Catppuccin Mocha`. One of the person's own is called as they called it. */
 	title: string,
-	/**  Whether it belongs to the system's dark appearance: its background is darker than its text. */
+	/**  Whether it belongs to the system's dark appearance. */
 	dark: boolean,
 	colors: Colors,
+	/**  What is in its file, if it's one of the person's own. */
+	own?: OwnTheme_Deserialize | null,
+};
+
+/**  One theme, as the page gets it: its colours are `#rrggbb`, under osi's names for the roles. */
+export type Theme_Serialize = {
+	/**  What settings and osi's `--theme` call it, like `catppuccin-mocha`. */
+	name: string,
+	/**  The same for people: `Catppuccin Mocha`. One of the person's own is called as they called it. */
+	title: string,
+	/**  Whether it belongs to the system's dark appearance. */
+	dark: boolean,
+	colors: Colors,
+	/**  What is in its file, if it's one of the person's own. */
+	own: OwnTheme_Serialize | null,
+};
+
+/**  Every theme there is. */
+export type Themes = Themes_Serialize | Themes_Deserialize;
+
+/**  Every theme there is. */
+export type Themes_Deserialize = {
+	/**  In the order in which osi has them: its own ones, and then the person's. */
+	themes: Theme_Deserialize[],
+	/**  The files in the person's folder that aren't a theme, because of a mistake in them. */
+	problems: ThemeProblem_Deserialize[],
+	/**  The folder of the person's own themes, with `~` for the home folder. */
+	folder: string,
+};
+
+/**  Every theme there is. */
+export type Themes_Serialize = {
+	/**  In the order in which osi has them: its own ones, and then the person's. */
+	themes: Theme_Serialize[],
+	/**  The files in the person's folder that aren't a theme, because of a mistake in them. */
+	problems: ThemeProblem_Serialize[],
+	/**  The folder of the person's own themes, with `~` for the home folder. */
+	folder: string,
 };
 
 /**  osi's Totals line. */

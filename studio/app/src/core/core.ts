@@ -2,6 +2,8 @@ import type {
   AppInfo as BoundAppInfo,
   Changes_Serialize,
   Condition_Serialize,
+  DraftTheme,
+  DrawnTheme_Serialize,
   ElectricityReport_Serialize,
   Engines_Serialize,
   Example,
@@ -22,10 +24,12 @@ import type {
   RunNews_Serialize,
   RunOptions_Serialize,
   RunView_Serialize,
+  SavedTheme_Serialize,
   Settings_Serialize,
   Step_Serialize,
   StepDetail_Serialize,
-  Theme,
+  Theme_Serialize,
+  Themes_Serialize,
   ValueDetail_Serialize,
   Values_Serialize,
   Version,
@@ -35,6 +39,7 @@ import type {
 export type {
   Branch,
   Colors,
+  DraftTheme,
   Example,
   FileKind,
   FileText,
@@ -48,12 +53,15 @@ export type {
   RunInput,
   RunStatus,
   StepStatus,
-  Theme,
   Version,
 } from "./bindings";
 export type AppInfo = BoundAppInfo;
 export type MenuCommand = MenuCommand_Deserialize;
 export type Settings = Settings_Serialize;
+export type Theme = Theme_Serialize;
+export type Themes = Themes_Serialize;
+export type DrawnTheme = DrawnTheme_Serialize;
+export type SavedTheme = SavedTheme_Serialize;
 export type Inspection = Inspection_Serialize;
 export type Outline = Outline_Serialize;
 export type Step = Step_Serialize;
@@ -79,7 +87,8 @@ export type Vocabulary = Record<string, Key_Serialize[]>;
 
 /** Everything the page asks of the app around it. It never reads a file or starts a process itself. */
 export interface Core {
-  themes(): Promise<Theme[]>;
+  /** osi's themes and the person's own, whose files osi reads too. */
+  themes(): Promise<Themes>;
   settings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
   appInfo(): Promise<AppInfo>;
@@ -113,6 +122,17 @@ export interface Core {
   leave(): Promise<void>;
   /** The page is drawn and can be used. */
   pageReady(): Promise<void>;
+  /** The themes, if a file of them changed since the page got them, and null otherwise. */
+  lookAtThemes(): Promise<Themes | null>;
+  /** How a theme of the person's own looks while it's being changed. */
+  drawTheme(draft: DraftTheme): Promise<DrawnTheme>;
+  /** Makes a new theme. It fails with a sentence about its name. */
+  createTheme(draft: DraftTheme): Promise<Themes>;
+  /** Writes only over what was `seen`, or, with null, where no file is. */
+  saveTheme(draft: DraftTheme, seen: Version | null): Promise<SavedTheme>;
+  renameTheme(name: string, to: string): Promise<Themes>;
+  /** Moves the theme's file to the system's trash. */
+  deleteTheme(name: string): Promise<Themes>;
   /** Which engines there are. It takes a moment. */
   engines(): Promise<Engines>;
   /** Asks for the electricity to use, with the system's dialog. Answers with null for "never mind". */
