@@ -8066,6 +8066,27 @@
     ]
   },
   {
+    "name": "a misspelled input in what a document is given and what is asked about it",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: use, name: u, path: b.yml, inputs: {x: '{{input.topc}}'}, expect: {mode: model, template: '{{input.topc}}?'}}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "warning",
+        "message": "effects[0]: 'input.topc' is none of the inputs that this document declares, so it is empty unless a caller gives it anyway. Did you mean 'input.topic'?",
+        "document_path": "effects[0].inputs.x",
+        "span": "2:50@104-2:66@120",
+        "fix": [
+          "2:53@107-2:63@117",
+          "input.topic"
+        ]
+      }
+    ]
+  },
+  {
     "name": "a path from the folder that the run starts in",
     "entry": "flows/a.yml",
     "files": {

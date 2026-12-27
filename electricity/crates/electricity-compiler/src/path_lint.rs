@@ -695,7 +695,11 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
         .collect();
     let inputs = Value::Dict(inputs);
     let mut texts = iter_template_strings(effect);
-    texts.retain(|(at, _)| !at.starts_with("inputs"));
+    // In their place, for a name is reported where it comes first.
+    let is_input = |(at, _): &(String, String)| at.starts_with("inputs");
+    let place = texts.iter().position(is_input).unwrap_or(texts.len());
+    texts.retain(|text| !is_input(text));
+    texts.splice(place..place, nested_strings(&inputs, "inputs"));
     let mut add = |value: Option<&Value>, at: &str| {
         texts.extend(value.map_or_else(Vec::new, |value| nested_strings(value, at)));
     };
@@ -704,7 +708,6 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
         expect.and_then(|expect| get(expect, "template")),
         "expect.template",
     );
-    add(Some(&inputs), "inputs");
     add(get(effect, "label"), "label");
     add(get(effect, "timeout_ms"), "timeout_ms");
     if kind == "report" {

@@ -449,6 +449,12 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
         "b.yml": using("sub/c.yml"), "sub/c.yml": using("d.yml"), "sub/d.yml": TYPO},
         "a.yml",
     ),
+    "a misspelled input in what a document is given and what is asked about it": (
+        {"a.yml": INPUT + using("b.yml", ", inputs: {x: '{{input.topc}}'}, "
+        "expect: {mode: model, template: '{{input.topc}}?'}"),
+        "b.yml": "effects:\n" + STEP},
+        "a.yml",
+    ),
     "a path from the folder that the run starts in": (
         {"flows/a.yml": using("flows/b.yml"), "flows/b.yml": using("flows/gone.yml")}, "flows/a.yml",
     ),
