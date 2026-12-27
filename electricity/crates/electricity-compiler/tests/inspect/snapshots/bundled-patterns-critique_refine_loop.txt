@@ -54,5 +54,3 @@ yield final 98:11-98:16 [effects[2]] 97:5-99:64
     field template 99:5-99:13 = 99:15-99:64
     reads prime.review.last.refine_step.value.refined 99:18-99:61 in effects[2].template -> effects[1].body[2]
 input topic string required 37:5-37:10
-unsupported Field "ref" [effects[1].body[1].ref] 75:9-75:12 Use effect 'critique_step' at 'prime.effects[1].body[1]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.
-unsupported Field "ref" [effects[1].body[2].ref] 85:9-85:12 Use effect 'refine_step' at 'prime.effects[1].body[2]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

@@ -22,6 +22,7 @@ use electricity_vm::adapter::{
 };
 use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 
 /// Issue #495: the run-default adapter placeholder
 /// for a Circuitry-known name (`electricity_vm::adapter_names::
@@ -248,10 +249,36 @@ pub fn known_adapter_names(
     known
 }
 
+/// The first part of `cli/runtime_shim.py::preflight`: a failure for each
+/// `ref:` into a repository that was never fetched, before any effect runs, with
+/// the command that fetches it. *came_in* is the folder that a library's
+/// document came in.
+pub fn library_refs(
+    document: &Value,
+    path: &Path,
+    came_in: Option<&Path>,
+    config_runtime: Option<&Value>,
+) -> Result<Vec<PreflightResult>, String> {
+    let refs = electricity_compiler::use_children::unfetched_refs(
+        document,
+        Some(path),
+        came_in,
+        config_runtime,
+    )?;
+    let failure = |(name, message)| {
+        let result = PreflightCheckResult {
+            ok: false,
+            missing: Vec::new(),
+            message: Some(message),
+        };
+        (format!("library_ref:{name}"), result)
+    };
+    Ok(refs.into_iter().map(failure).collect())
+}
+
 /// `cli/runtime_shim.py::preflight`, narrowed to what this milestone
-/// needs (issue #495's "Out of scope"): no `library_ref:`/
-/// `runtime_plugin:` preflight (`use: ref:` is always rejected at
-/// compile time, DESIGN §14; a config with runtime plugins is already
+/// needs (issue #495's "Out of scope"): its library refs are
+/// [`library_refs`], there is no `runtime_plugin:` preflight (a config with runtime plugins is already
 /// refused before this point), and `skip_adapter_check` is always
 /// `false` (electricity has no `RunRequest.adapter`-equivalent
 /// injected-adapter path). Callers run [`unbuildable_known_adapter`]

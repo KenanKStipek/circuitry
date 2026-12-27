@@ -53,10 +53,6 @@
 //!
 //! # Known divergences
 //!
-//! - `UseDefinition.ref` has no IR counterpart: electricity rejects
-//!   `ref:` at compile time (no library-name/remote-library
-//!   resolution), so a compiled `use` is always `path`/`orchestration`/
-//!   `inline` (`effects::UseSource`).
 //! - `PromptDefinition.prompt_type: "image"` has no [`effects::PromptType`]
 //!   variant: Circuitry's own compiler refuses it outright
 //!   (`core/compiler.py`), so no compiled `Program` can carry it.

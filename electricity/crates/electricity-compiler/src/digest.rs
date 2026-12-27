@@ -90,8 +90,7 @@ pub(crate) fn referenced_files(document: &Value) -> impl Iterator<Item = (&str, 
 /// where a run would refuse it as a prompt file: missing, not a regular
 /// file, unreadable or too large.
 pub(crate) fn prompt_file_bytes(path: &Path) -> Option<Vec<u8>> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_PROMPT_FILE_BYTES {
+    if crate::bundled::file_size(path).ok()?? > MAX_PROMPT_FILE_BYTES {
         return None;
     }
     crate::file_cache::read_cached(path).ok()

@@ -734,27 +734,20 @@ async fn cancellation_during_the_planner_leaves_no_record() {
 }
 
 #[tokio::test]
-async fn a_generated_use_ref_gives_lane_is_own_compile_error_text() {
-    // Issue #506's own "Rust-only tests" list, and the "Settled
-    // questions" section's own "use: ref: in a generated plan" entry:
-    // a documented divergence (Python resolves the curation library;
-    // electricity never does -- a compile-time rejection). The
-    // generated child's own compile error reaches
-    // `generated_exec_failed:` like any other `Inline orchestration
-    // validation failed:` text -- never a `VmError::Refused`.
-    // Nothing of the plan runs before that, whether the `ref:` is a step
-    // of the plan or one inside its `inline:` child (#1020).
+async fn a_plan_with_a_ref_that_leads_nowhere_is_refused_before_its_first_step() {
+    // Whether the `ref:` is a step of the plan or one inside its `inline:`
+    // child (#1020).
     let child = "- {type: use, name: child, ref: something}";
     let in_inline = format!(
         "- {{type: use, name: outer, inline: 'effects: [{}]'}}",
         &child[2..]
     );
     for step in [child, &in_inline] {
-        assert_a_plan_with_a_use_ref_is_refused(step).await;
+        assert_a_plan_with_a_missing_ref_is_refused(step).await;
     }
 }
 
-async fn assert_a_plan_with_a_use_ref_is_refused(step: &str) {
+async fn assert_a_plan_with_a_missing_ref_is_refused(step: &str) {
     let plan_reply = format!(
         "done: false\neffects:\n  - {{type: yield, name: first, template: hello}}\n  {step}\n"
     );
@@ -783,7 +776,10 @@ async fn assert_a_plan_with_a_use_ref_is_refused(step: &str) {
         "got {text:?}"
     );
     assert!(
-        text.contains("library refs ('ref:') are not supported by electricity"),
+        text.contains(
+            "Use effect 'child': ref 'something' did not resolve in any configured library \
+             source (curation). Run `cof list` to see available entries."
+        ),
         "got {text:?}"
     );
 

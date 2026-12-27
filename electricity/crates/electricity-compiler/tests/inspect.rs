@@ -256,26 +256,7 @@ fn the_problems_are_what_a_check_of_the_file_says() {
             let problems = found.problems.iter().filter(|p| p.severity == severity);
             problems.map(|p| p.message.clone()).collect()
         };
-        let mut errors = said(Severity::Error);
-        // A check is refused for the first `ref:` it meets; that is no
-        // mistake in the document.
-        let refused = |item: &&_| -> bool {
-            let item: &&electricity_compiler::inspect::Unsupported = item;
-            item.kind == UnsupportedKind::Field && item.name == "ref"
-        };
-        if errors.is_empty() {
-            errors.extend(
-                found
-                    .unsupported
-                    .iter()
-                    .find(refused)
-                    .map(|r| r.message.clone()),
-            );
-            if !errors.is_empty() {
-                assert_eq!(errors, report.errors, "{name}");
-                continue;
-            }
-        }
+        let errors = said(Severity::Error);
         assert_eq!(errors, report.errors, "{name}");
         assert_eq!(said(Severity::Warning), report.warnings, "{name}");
     }

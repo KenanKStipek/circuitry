@@ -1,4 +1,4 @@
-//! Proves the seam `use_children::iter_use_path_children` exposes
+//! Proves the seam `use_children::iter_use_file_children` exposes
 //! (issue #448, item U4): walking a document's own
 //! literal `use: {path:}` children, compiling each one, and checking it
 //! against `electricity_bytecode::first_unsupported` and
@@ -105,10 +105,10 @@ fn a_loaded_childs_own_unsupported_tool_is_found_before_any_run_reaches_it() {
     // The walk over the parent's own literal path children finds
     // `child.yaml`, and compiling + checking *it* finds the `shell`
     // tool the parent's own compiled `Program` never contained at all.
-    let children = use_children::iter_use_path_children(&document, Some(&entry), None, None);
+    let children = use_children::iter_use_file_children(&document, Some(&entry), None, None);
     assert_eq!(children.len(), 1);
-    let (label, child_document) = &children[0];
-    assert!(label.ends_with("child.yaml"));
+    let child_document = &children[0].document;
+    assert!(children[0].label.ends_with("child.yaml"));
 
     let child_origin = DocumentOrigin::File {
         document_dir: dir.clone(),
@@ -156,9 +156,9 @@ fn a_loaded_childs_own_disallowed_tool_is_found_by_the_allowlist_walk() {
     // to deny yet.
     assert!(electricity_config::check_allowlist(&document, &config).is_empty());
 
-    let children = use_children::iter_use_path_children(&document, Some(&entry), None, None);
+    let children = use_children::iter_use_file_children(&document, Some(&entry), None, None);
     assert_eq!(children.len(), 1);
-    let (_, child_document) = &children[0];
+    let child_document = &children[0].document;
 
     // `cli/allowlist.py::check_allowlist`'s own per-child call shape:
     // `skip_templated: true, include_document_adapter: false`.

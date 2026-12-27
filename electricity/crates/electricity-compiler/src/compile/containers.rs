@@ -354,7 +354,6 @@ fn compile_effect(
                 effect_path,
                 loop_names,
                 &ctx.origin,
-                ctx.refuse_refs,
             )
         }
         "yield" => {

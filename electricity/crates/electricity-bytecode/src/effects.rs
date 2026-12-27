@@ -245,14 +245,12 @@ pub struct ToolOp {
     pub confine_to: Option<String>,
 }
 
-/// `UseDefinition.path`/`.orchestration`/`.inline` — exactly one present
-/// (checked at compile time). `UseDefinition.ref` has no variant here:
-/// electricity rejects `ref:` at compile time (DESIGN.md §4), since
-/// there is no library-name/remote-library lookup to resolve it against
-/// — a documented divergence, tracked (not type-carried) in
-/// `tests/definition_fields.rs`'s field mapping.
+/// `UseDefinition.ref`/`.path`/`.orchestration`/`.inline` — exactly one
+/// present (checked at compile time).
 #[derive(Debug, Clone, Serialize)]
 pub enum UseSource {
+    /// A name in a library, looked up when the effect runs.
+    Ref(String),
     Path(String),
     Orchestration(String),
     Inline(TemplateText),
@@ -289,8 +287,7 @@ pub enum ResumeMode {
 pub struct UseOp {
     /// `UseDefinition.parent_trusted`: whether the document carrying this
     /// effect is trusted (run by path: `DocumentOrigin::File`). A child named
-    /// by `path:` gets this trust; electricity has no library, so no child is
-    /// ever limited by being resolved through one.
+    /// by `path:` gets this trust; one from a library is always limited.
     pub parent_trusted: bool,
     /// `UseDefinition.resume` (#590/#727): `continue` or `restart`.
     pub resume_mode: ResumeMode,

@@ -1,0 +1,63 @@
+# Pattern: parallel → judge
+# Generates N candidate outputs in parallel, then uses the `judge` utility to pick the best.
+#
+# Demonstrates:
+#   - loop(each, flow: tree, collect:) — fan out N variants concurrently
+#   - use: with ref to `utilities/judge` for selection, reading the `choice`
+#     output its interface declares, with no `outputs:` of its own
+#   - {from: …, as: json}: the collected candidates reach judge as JSON text
+#     (its `candidates` input is a string); a `{{…}}` template would
+#     HTML-escape every `"` in that JSON to `&quot;`
+#
+# State paths:
+#   styles.value                       — array of stylistic angles
+#   variants.iter_<N>.candidate.value  — each candidate variant
+#   variants.collected.value           — array of all candidates
+#   pick.value.choice                  — judge output {index, candidate, reason}
+#
+# Run:
+#   cof run patterns/parallel_then_judge -e topic="why we still need REST in 2026"
+
+name: parallel_then_judge
+description: Writes an opening for an opinion piece on a topic from several angles side by side, then has a judge pick the most engaging one.
+
+interface:
+  inputs:
+    topic:
+      type: string
+      required: true
+      description: The topic to generate candidate openings for.
+
+effects:
+  - type: prompt
+    name: styles
+    prompt_type: json
+    schema:
+      type: array
+      items: { type: string }
+    template: |
+      Output a JSON array of three different stylistic angles for an opinion piece on "{{input.topic}}".
+      Examples: "skeptical insider", "enthusiastic newcomer", "weary practitioner".
+      Output only the JSON array.
+
+  - type: loop
+    name: variants
+    flow: tree
+    collect: candidate
+    each:
+      in: prime.styles.value
+      as: angle
+    body:
+      - type: prompt
+        name: candidate
+        template: |
+          Write a 3–4 sentence opening from this angle: {{angle}}.
+          Topic: {{input.topic}}.
+          Plain prose. No headings. No quotes around the output.
+
+  - type: use
+    name: pick
+    ref: utilities/judge
+    inputs:
+      candidates: {from: prime.variants.collected.value, as: json}
+      objective: "Most engaging opening that earns a reader's continued attention without overpromising."

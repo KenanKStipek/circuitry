@@ -33,6 +33,8 @@
 //! [`Frame::with_pass`].
 
 use electricity_bytecode::{EffectPath, LoopId};
+use electricity_value::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -188,6 +190,42 @@ pub struct Frame {
     /// [`Frame::pass_indices`] (a `use` child's own root depth and a
     /// reflector's own reset both move independently of path nesting).
     display_depth: u32,
+    /// The library entries that this document has used so far.
+    library_pins: LibraryPins,
+}
+
+/// `core/library_ref.py::record_pin`'s list: every library entry that a run has
+/// used, each once. A child document adds to the list of the one that uses it,
+/// if that had one when the child started; its own is lost otherwise, as it is
+/// in `cof`, whose child has a copy of its parent's settings.
+#[derive(Clone, Default)]
+pub(crate) struct LibraryPins(Rc<RefCell<Option<SharedPins>>>);
+
+type SharedPins = Rc<RefCell<Vec<Value>>>;
+
+impl LibraryPins {
+    fn of_a_child(&self) -> Self {
+        LibraryPins(Rc::new(RefCell::new(self.0.borrow().clone())))
+    }
+
+    /// Adds *pin* ([`electricity_compiler::library_sources::Entry::as_pin`]).
+    pub(crate) fn record(&self, pin: Value) {
+        let mut own = self.0.borrow_mut();
+        let mut pins = own.get_or_insert_default().borrow_mut();
+        let what = |pin: &Value| {
+            let pin = pin.as_dict();
+            ["ref", "source", "path"].map(|key| pin?.get(&Value::from(key)).cloned())
+        };
+        if !pins.iter().any(|known| what(known) == what(&pin)) {
+            pins.push(pin);
+        }
+    }
+
+    pub(crate) fn list(&self) -> Vec<Value> {
+        let own = self.0.borrow();
+        own.as_ref()
+            .map_or(Vec::new(), |pins| pins.borrow().clone())
+    }
 }
 
 impl Frame {
@@ -208,7 +246,13 @@ impl Frame {
             generating_effect_path: Rc::new(String::new()),
             allow_tools_available: true,
             bare_effect_chain: Rc::new(Vec::new()),
+            library_pins: LibraryPins::default(),
         }
+    }
+
+    /// The library entries that this document has used so far.
+    pub(crate) fn library_pins(&self) -> &LibraryPins {
+        &self.library_pins
     }
 
     /// `core/prompt.py`'s own `self.depth` for the runtime about to
@@ -236,6 +280,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -268,6 +313,7 @@ impl Frame {
             generating_effect_path: Rc::new(generating_effect_path),
             allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -430,6 +476,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -464,6 +511,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.of_a_child(),
         }
     }
 
@@ -488,6 +536,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -513,6 +562,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -579,6 +629,7 @@ impl Frame {
             generating_effect_path: Rc::clone(&self.generating_effect_path),
             allow_tools_available: self.allow_tools_available,
             bare_effect_chain: Rc::new(new_chain),
+            library_pins: self.library_pins.clone(),
         }
     }
 

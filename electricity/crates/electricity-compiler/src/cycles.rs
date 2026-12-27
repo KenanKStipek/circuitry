@@ -1,7 +1,6 @@
 //! Ports `core/cycle_check.py`'s `detect_cycles` -- a static
-//! `use` cycle walk over `path:`/`orchestration:` references (`ref:` is
-//! rejected at compile time, DESIGN.md §4, so there is no library
-//! lookup and no `ref:` edge to walk; `inline:` uses are skipped, the
+//! `use` cycle walk over `path:`/`orchestration:`/`ref:` references
+//! (`inline:` uses are skipped, the
 //! same way Python's own `collect_use_refs` skips them: an inline
 //! document's content only exists after its Mustache tags render, which
 //! a static walk cannot see).
@@ -26,16 +25,17 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
+use crate::library_sources::Registry;
 use crate::prompt_files::document_path;
-use crate::use_children::{collect_use_paths, follow_use, load_child, start_folder};
+use crate::use_children::{collect_use_refs, follow_use, load_child, start_folder};
 use electricity_value::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
 /// Three-color DFS cycle search, ported from
 /// `core/cycle_check.py::detect_cycles`'s own `visit` closure.
-#[derive(Default)]
 struct Search<'a> {
+    registry: Registry<'a>,
     /// A config's own `runtime:` block.
     runtime: Option<&'a Value>,
     color: HashMap<String, u8>,
@@ -65,8 +65,9 @@ impl Search<'_> {
 
         self.color.insert(identity.to_string(), 1);
         self.parent_chain.push(identity.to_string());
-        let cycle = collect_use_paths(document).iter().find_map(|value| {
-            let found = follow_use(value, folder, came_in, self.runtime)?;
+        let cycle = collect_use_refs(document).iter().find_map(|named| {
+            let registry = Some(&self.registry);
+            let found = follow_use(named, folder, came_in, registry, self.runtime)?;
             let identity = found.file.path.to_string_lossy().to_string();
             let child = self
                 .cache
@@ -98,7 +99,8 @@ impl Search<'_> {
 /// against that form's parent directory, as it does in a run.
 ///
 /// *came_in* is the folder that a library's document came in: it finds its
-/// own files there first. *runtime* is a config's own `runtime:` block.
+/// own files there first. *runtime* is a config's own `runtime:` block, whose
+/// sources say what a `ref:` leads to; a mistake in them is an error, too.
 pub fn detect_cycles(
     document: &Value,
     entry_path: Option<&Path>,
@@ -111,8 +113,11 @@ pub fn detect_cycles(
     };
     let folder = start_folder(entry_path);
     let mut search = Search {
+        registry: Registry::from_runtime(runtime).map_err(CompileError)?,
         runtime,
-        ..Search::default()
+        color: HashMap::new(),
+        parent_chain: Vec::new(),
+        cache: HashMap::new(),
     };
     if let Some(cycle) = search.visit(document, &root_identity, folder.as_deref(), came_in) {
         return Err(CompileError(format!("Cycle: {}", cycle.join(" → "))));

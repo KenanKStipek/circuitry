@@ -61,4 +61,3 @@ if answer 50:11-50:17 [effects[1]] 49:5-89:44
                       field template 86:17-86:25 = 86:27-89:44
                       reads input.query 89:31-89:42 in effects[1].else[0].else[0].else[0].template -> -
 input query string required 29:5-29:10
-unsupported Field "ref" [effects[0].ref] 37:5-37:8 Use effect 'triage' at 'prime.effects[0]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

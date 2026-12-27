@@ -1616,6 +1616,9 @@ pub async fn run_orchestration_with_config(
     // wrote, whatever names it (#337, #343): it is limited, and it needs
     // consent for what it can do. Any other is the user's own.
     let runtime = cfg.runtime.as_ref();
+    if let Err(err) = electricity_compiler::library_sources::Registry::from_runtime(runtime) {
+        fail!(err);
+    }
     let in_library_cache =
         electricity_compiler::library::is_cached(&req.orchestration_path, runtime);
     let loaded = if in_library_cache {
@@ -1801,14 +1804,35 @@ pub async fn run_orchestration_with_config(
     // Capability consent (issue #337, ported for #728): for a document inside
     // the library cache directory, which is what a library-name run would
     // reach, and for any such file that the user's own document names by its
-    // path. A `cof run-library` asset and a library name have no electricity
-    // equivalent: every run and every child here is named by path.
+    // path. An entry of a library that its `ref:` names is gated the same. A
+    // `cof run-library` asset and a run by a library name have no electricity
+    // equivalent: every run here is named by path.
     let allowed: std::collections::BTreeSet<String> =
         req.allow_capabilities.iter().cloned().collect();
+    // The user's own document may name libraries of its own, and the run finds
+    // what it uses there (`cli/runtime_shim.py::run`, `consent_runtime`).
+    let own_library = loaded
+        .document
+        .as_dict()
+        .filter(|_| !in_library_cache)
+        .and_then(|document| document.get(&Value::from("runtime"))?.as_dict())
+        .and_then(|runtime| {
+            Some((
+                Value::from("library"),
+                runtime.get(&Value::from("library"))?.clone(),
+            ))
+        });
+    let consent_runtime = match own_library {
+        None => cfg.runtime.clone(),
+        Some(library) => electricity_config::merge_runtime(
+            cfg.runtime.as_ref(),
+            Some(&Value::Dict([library].into())),
+        ),
+    };
     let limits = match electricity_compiler::library::enforce_consent(
         &req.orchestration_path,
         &loaded.document,
-        cfg.runtime.as_ref(),
+        consent_runtime.as_ref(),
         &allowed,
     ) {
         Ok(limits) => limits,
@@ -2473,7 +2497,7 @@ pub async fn run_orchestration_with_config(
         &loaded.document,
         Some(&req.orchestration_path),
         loaded.came_in.as_deref(),
-        cfg.runtime.as_ref(),
+        effective.runtime.as_ref(),
         complexity.decomposition.enabled,
         &supported,
     ) {
@@ -2581,8 +2605,18 @@ pub async fn run_orchestration_with_config(
         effective.runtime.as_ref(),
         &adapters,
     );
-    let preflight_results =
-        preflight::run_preflight(&loaded.document, preflight_runtime.as_ref(), &adapters).await;
+    let mut preflight_results = match preflight::library_refs(
+        &loaded.document,
+        &loaded.path,
+        loaded.came_in.as_deref(),
+        preflight_runtime.as_ref(),
+    ) {
+        Ok(results) => results,
+        Err(err) => fail!(err),
+    };
+    preflight_results.extend(
+        preflight::run_preflight(&loaded.document, preflight_runtime.as_ref(), &adapters).await,
+    );
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();

@@ -1,55 +1,34 @@
-//! Every literal
-//! `use:` child statically reachable from a document (issue #448, item U4) -- ported from
-//! `core/cycle_check.py::iter_use_children`. Two walks, both built on
-//! [`collect_use_paths`]/[`collect_use_inline`]:
+//! Every `use:` child statically reachable from a document (issue #448, item
+//! U4) -- ported from `core/cycle_check.py`. Every walk starts in the
+//! document's own folder, links followed, as a run does, and finds what each
+//! `use` leads to with [`follow_use`]: a file, or an entry of a library
+//! ([`crate::library_sources`]). A child is read the way the run reads it, and
+//! an unreadable or unparseable one counts as an empty document (`{}`), never a
+//! hard error.
 //!
-//! - [`iter_use_path_children`]: path/`orchestration:` children only
-//!   (no `inline:`), the one both the up-front refusal walk and this
-//!   module's own tests use when only a *file* child can matter --
-//!   the refusal walk compiles each child the same way the parent was
-//!   compiled, and an `inline:` child's final content doesn't exist
-//!   until its own Mustache tags render, so there is nothing for it to
-//!   check statically either way.
+//! - [`iter_use_file_children`]: the children that are files, not `inline:`
+//!   ones -- what the up-front refusal walk ([`first_refused_child`])
+//!   compiles. An `inline:` child's final content doesn't exist until its own
+//!   Mustache tags render, so there is nothing for it to check statically.
 //! - [`iter_use_children`]: the full walk, `inline:` children
-//!   included, for the allowlist check (`cli/allowlist.py::
-//!   check_allowlist`'s own `iter_use_children` port) -- an inline
-//!   child's provider/adapter *names* are already present in its
-//!   unrendered text (only a Mustache *value* like `{{input.tool}}`
-//!   isn't yet; [`electricity_config::orchestration_denials`]'s own
-//!   `skip_templated` leaves exactly that case unjudged here, same as
-//!   Circuitry).
+//!   included, for the allowlist check ([`allowlist_denials`]) and for what
+//!   consent covers ([`crate::library`]) -- an inline child's
+//!   provider/adapter *names* are already present in its unrendered text (only
+//!   a Mustache *value* like `{{input.tool}}` isn't yet;
+//!   [`electricity_config::orchestration_denials`]'s own `skip_templated`
+//!   leaves exactly that case unjudged here, same as Circuitry).
 //!
-//! [`first_refused_child`] and [`allowlist_denials`] are the two
-//! composed checks `electricity` (lib)'s own run wiring calls; wiring
-//! either into a real run's own per-`use`-child runtime check (as
-//! opposed to this up-front, literal-children-only prediction) is a
-//! separate job (`electricity/docs/spec/vm-lanes.md`'s own
-//! `exec/use_.rs` row).
-//!
-//! A non-blank `ref:` on the same effect takes priority over `path:`/
-//! `orchestration:`, exactly as `core/cycle_check.py::
-//! collect_use_refs`'s own `elif` chain does -- but, unlike Circuitry,
-//! contributes no child at all: a compiled document never carries
-//! `ref:` (DESIGN.md §4 rejects it at compile time), and this walk
-//! runs over *raw*, uncompiled documents, so resolving one here would
-//! mean porting the library registry lookup that `core/cycle_check.py::
-//! follow_use` does for `ref:` -- out of scope for a
-//! static prediction the real per-child runtime check still has the
-//! final word over.
-//!
-//! [`crate::cycles::detect_cycles`] walks the same children with the
-//! helpers here. Every walk starts in the document's own folder, links
-//! followed, as a run does, and finds what each `use` leads to with
-//! [`follow_use`]; a child is read the way the run reads it, and
-//! an unreadable or unparseable one counts as an empty document (`{}`),
-//! never a hard error.
+//! [`crate::cycles::detect_cycles`] walks the same children with the helpers
+//! here.
 
+use crate::bundled;
 use crate::library;
+use crate::library_sources::Registry;
+use crate::project_root::child_confinement_root;
 use crate::prompt_files::{document_path, leads_into};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
@@ -133,22 +112,28 @@ fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Every literal `path:`/`orchestration:` value named by a `use`
-/// effect anywhere in *document* -- `core/cycle_check.py::
-/// collect_use_refs`'s own `elif` chain: a non-blank `ref:` takes
-/// priority over `path:`/`orchestration:` on the same effect and, since
-/// this walk never resolves one (this module's own doc comment),
-/// contributes no child at all rather than falling through to `path:`.
-pub(crate) fn collect_use_paths(document: &Value) -> Vec<String> {
+/// What a `use` effect names a document by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `ref:`, a name in a library.
+    Ref,
+    /// `path:`, or an `orchestration:`, which is a file or else a name.
+    Path,
+}
+
+/// `core/cycle_check.py::collect_use_refs`: what every `use` effect anywhere
+/// in *document* names, but for an `inline:` one. A non-blank `ref:` goes
+/// before a `path:`/`orchestration:` on the same effect.
+pub(crate) fn collect_use_refs(document: &Value) -> Vec<(Kind, String)> {
     use_effect_dicts(document)
         .into_iter()
         .filter_map(|effect| {
-            if trimmed_str_field(effect, "ref").is_some() {
-                return None;
-            }
-            trimmed_str_field(effect, "path")
-                .or_else(|| trimmed_str_field(effect, "orchestration"))
-                .map(str::to_string)
+            let text = |field| trimmed_str_field(effect, field);
+            let (kind, value) = match text("ref") {
+                Some(name) => (Kind::Ref, name),
+                None => (Kind::Path, text("path").or_else(|| text("orchestration"))?),
+            };
+            Some((kind, value.to_string()))
         })
         .collect()
 }
@@ -183,6 +168,13 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    fn at(named: &Path) -> Self {
+        Found {
+            path: document_path(named),
+            named: std::path::absolute(named).unwrap_or_else(|_| named.to_path_buf()),
+        }
+    }
+
     /// What tells documents apart: the same file under another suffix can say
     /// something else.
     fn format(&self) -> String {
@@ -196,36 +188,31 @@ fn format_of(named: &Path) -> String {
     suffix.to_string_lossy().to_lowercase()
 }
 
-/// Resolves a `path:`/`orchestration:` value: absolute path, then the
-/// working directory, then the parent document's own directory --
-/// `core/use.py::resolve_filesystem_use_path`, without the library lookup
-/// that `core/cycle_check.py::follow_use` falls back to (DESIGN.md §4:
-/// electricity never resolves a library reference). A library's document
-/// (*came_in*: the folder it came in) finds what it brought along ahead of
-/// all that, whatever the working directory happens to hold.
-pub(crate) fn resolve_reference(
+/// `core/use.py::resolve_filesystem_use_path`: the file that a
+/// `path:`/`orchestration:` value names -- by an absolute path, from the
+/// working directory, then from the parent document's own directory. A
+/// library's document (*came_in*: the folder it came in) finds what it brought
+/// along ahead of all that, whatever the working directory happens to hold.
+/// The name it has here, not where a link leads.
+pub fn find_file(
     value: &str,
     parent_dir: Option<&Path>,
     came_in: Option<&Path>,
-) -> Option<Found> {
-    let named = own_file(value, parent_dir, came_in).or_else(|| {
+) -> Option<PathBuf> {
+    own_file(value, parent_dir, came_in).or_else(|| {
         let candidate = python_path(value);
         let relative = parent_dir.map(|dir| dir.join(&candidate));
         std::iter::once(candidate)
             .chain(relative)
-            .find(|candidate| candidate.is_file())
-    })?;
-    Some(Found {
-        path: document_path(&named),
-        named: std::path::absolute(&named).unwrap_or(named),
+            .find(|candidate| bundled::is_file(candidate))
     })
 }
 
 /// The file *value* names in the folder that a library's document came in
 /// (*came_in*), seen from the document's own *dir*.
-pub fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
+fn own_file(value: &str, dir: Option<&Path>, came_in: Option<&Path>) -> Option<PathBuf> {
     let own = dir?.join(python_path(value));
-    let is_own = own.is_file() && leads_into(&own, came_in?);
+    let is_own = bundled::is_file(&own) && leads_into(&own, came_in?);
     is_own.then_some(own)
 }
 
@@ -242,33 +229,55 @@ pub(crate) struct Followed {
     /// The folder that document came in when it is a library's
     /// ([`library::library_root`]); `None` for the user's own.
     pub(crate) came_in: Option<PathBuf>,
-    /// Whether it is a library's document that the user's own one names,
+    /// Whether it is a library entry, a document with a consent of its own,
     /// rather than a file that the document naming it brings along.
     pub(crate) is_entry: bool,
-    /// Whether a library's document gets at one of the user's files by it.
+    /// Whether a library's document gets at one of the user's files here: by a
+    /// path out of the folder it came in, or an entry that is a link out of its
+    /// library.
     pub(crate) outside: bool,
 }
 
-/// `core/cycle_check.py::follow_use`: [`resolve_reference`], and what kind of
-/// document is there. *came_in* is that of the document naming it, *runtime*
-/// a config's own `runtime:` block.
+/// `core/cycle_check.py::follow_use`: where a `use` effect's *value* leads,
+/// `None` if nowhere, and what kind of document is there. A file goes before a
+/// library entry of that name, for a *kind* that can be either; a repository
+/// that was never fetched leads nowhere here. *came_in* is that of the document
+/// naming it, *registry* what a config's own `runtime:` block, *runtime*,
+/// names. Without a *registry*, only the files that a library's document brings
+/// along by their path.
 pub(crate) fn follow_use(
-    value: &str,
+    (kind, value): &(Kind, String),
     folder: Option<&Path>,
     came_in: Option<&Path>,
+    registry: Option<&Registry<'_>>,
     runtime: Option<&Value>,
 ) -> Option<Followed> {
-    let file = resolve_reference(value, folder, came_in)?;
-    let outside = came_in.is_some_and(|root| !leads_into(&file.named, root));
-    let is_entry = came_in.is_none() && library::is_cached(&file.path, runtime);
-    let came_in = match is_entry {
-        true => Some(library::library_root(&file.path, runtime)),
-        false => came_in.map(Path::to_path_buf),
+    let on_disk = match kind {
+        Kind::Ref => None,
+        Kind::Path => find_file(value, folder, came_in),
+    };
+    if let Some(named) = &on_disk {
+        if came_in.is_some() || registry.is_none() || !library::is_cached(named, runtime) {
+            return Some(Followed {
+                file: Found::at(named),
+                came_in: came_in.map(Path::to_path_buf),
+                is_entry: false,
+                outside: came_in.is_some_and(|root| !leads_into(named, root)),
+            });
+        }
+    }
+    let (named, outside) = match on_disk {
+        Some(named) => (named, false),
+        None => {
+            let entry = registry?.resolve(value).ok()??;
+            let outside = entry.is_outside(came_in);
+            (entry.path, outside)
+        }
     };
     Some(Followed {
-        file,
-        came_in,
-        is_entry,
+        file: Found::at(&named),
+        came_in: Some(library::library_root(&named, runtime)),
+        is_entry: true,
         outside,
     })
 }
@@ -280,14 +289,6 @@ pub(crate) fn start_folder(entry_path: Option<&Path>) -> Option<PathBuf> {
     document_path(entry).parent().map(Path::to_path_buf)
 }
 
-/// Universal-newline text read, `None` for any IO/UTF-8 failure --
-/// both "unreadable" to [`load_child`].
-fn read_text_universal_newlines(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    Some(text.replace("\r\n", "\n").replace('\r', "\n"))
-}
-
 /// Parses *path* the way the run does ([`crate::load_document`]), treating
 /// any read/parse failure or a non-mapping root as an empty document. One the
 /// run rejects is read as plain YAML, last value wins, so that a `use` cycle
@@ -297,7 +298,7 @@ pub(crate) fn load_child(path: &Path) -> Value {
     if let Ok(document) = crate::load_document(path) {
         return document;
     }
-    let Some(text) = read_text_universal_newlines(path) else {
+    let Ok(text) = crate::load::read_universal_newlines(path) else {
         return empty();
     };
     match electricity_yaml::load_yaml_last_key_wins(&text) {
@@ -320,37 +321,33 @@ pub struct Child {
     /// The folder it came in when it is a library's; `None` for the user's
     /// own.
     pub came_in: Option<PathBuf>,
-    /// Whether it is a library's document that the user's own one names.
+    /// See [`Followed`].
     pub is_entry: bool,
     /// See [`Followed`].
     pub outside: bool,
 }
 
-/// `(label, child document)` for every literal `path:`/`orchestration:`
-/// `use` child statically reachable from *document* -- the root
-/// excluded, each document visited once ([`Seen`]) -- ported from
-/// `core/cycle_check.py::iter_use_children`'s own path/orchestration
-/// half.
+/// Every `use` child statically reachable from *document* that is a file or a
+/// library entry -- the root excluded, each document visited once ([`Seen`]).
 ///
 /// *entry_path* is the root document's own path as given (`None` for a
 /// document with no path of its own). *came_in* is the folder that
 /// the root came in, for a library's document, and *runtime* a config's own
-/// `runtime:` block, whose sources can keep a library cache of their own.
-pub fn iter_use_path_children(
+/// `runtime:` block, whose sources say what a `ref:` leads to; with a mistake
+/// in them, it leads nowhere.
+pub fn iter_use_file_children(
     document: &Value,
     entry_path: Option<&Path>,
     came_in: Option<&Path>,
     runtime: Option<&Value>,
-) -> Vec<(String, Value)> {
+) -> Vec<Child> {
     let walk = Walk {
+        registry: &Registry::from_runtime(runtime).ok(),
         runtime,
         inline: false,
         into_entries: true,
     };
-    let children = walk.children(document, entry_path, came_in).into_iter();
-    children
-        .map(|child| (child.label, child.document))
-        .collect()
+    walk.children(document, entry_path, came_in)
 }
 
 /// What a walk has visited. The same file or text can lead to others from
@@ -373,10 +370,11 @@ enum Seen {
 
 /// One walk of the `use` graph.
 struct Walk<'a> {
+    registry: &'a Option<Registry<'a>>,
     runtime: Option<&'a Value>,
     /// Whether an `inline:` child counts, and what it names.
     inline: bool,
-    /// Whether to go on into what a library's document uses.
+    /// Whether to go on into what a library entry uses.
     into_entries: bool,
 }
 
@@ -408,8 +406,9 @@ impl Walk<'_> {
         seen: &mut HashSet<Seen>,
         out: &mut Vec<Child>,
     ) {
-        for value in collect_use_paths(document) {
-            let Some(found) = follow_use(&value, folder, came_in, self.runtime) else {
+        for named in collect_use_refs(document) {
+            let registry = self.registry.as_ref();
+            let Some(found) = follow_use(&named, folder, came_in, registry, self.runtime) else {
                 continue;
             };
             let is_new = seen.insert(Seen::File {
@@ -478,54 +477,26 @@ fn parse_inline(text: &str) -> Option<Value> {
     }
 }
 
-/// `core/cycle_check.py::uses`, without a registry: `(value, file)` for each
-/// file that the library document *document* in *folder* names by its path,
-/// itself or in an `inline:` child's unrendered text. *came_in* is the folder
-/// it came in.
-pub(crate) fn own_files(
+/// `core/cycle_check.py::uses`: `(value, where it leads)` for every document
+/// that *document* in *folder* names, itself or in an `inline:` child's
+/// unrendered text, and that is there. Without a *registry*, only files are.
+pub(crate) fn uses(
     document: &Value,
     folder: Option<&Path>,
     came_in: &Path,
-) -> Vec<(String, Found)> {
+    registry: Option<&Registry<'_>>,
+    runtime: Option<&Value>,
+) -> Vec<(String, Followed)> {
     let mut out = Vec::new();
-    for value in collect_use_paths(document) {
-        if let Some(file) = resolve_reference(&value, folder, Some(came_in)) {
-            out.push((value, file));
+    for named in collect_use_refs(document) {
+        if let Some(found) = follow_use(&named, folder, Some(came_in), registry, runtime) {
+            out.push((named.1, found));
         }
     }
     for child in inline_children(document) {
-        out.extend(own_files(&child, folder, came_in));
+        out.extend(uses(&child, folder, came_in, registry, runtime));
     }
     out
-}
-
-/// Every file that the library document *document* (at *path*) uses by its
-/// path -- one it names ([`own_files`]), or that another such file does. Each
-/// once, the root left out. What `cli/document_consent.py::approval_for` walks,
-/// but for library entries.
-pub(crate) fn iter_own_files(document: &Value, path: &Path, came_in: &Path) -> Vec<(Found, Value)> {
-    let root = document_path(path);
-    let mut seen = HashSet::from([root.clone()]);
-    let mut out = Vec::new();
-    visit_own_files(document, root.parent(), came_in, &mut seen, &mut out);
-    out
-}
-
-fn visit_own_files(
-    document: &Value,
-    folder: Option<&Path>,
-    came_in: &Path,
-    seen: &mut HashSet<PathBuf>,
-    out: &mut Vec<(Found, Value)>,
-) {
-    for (_, file) in own_files(document, folder, came_in) {
-        if !seen.insert(file.path.clone()) {
-            continue;
-        }
-        let child = load_child(&file.named);
-        out.push((file.clone(), child.clone()));
-        visit_own_files(&child, file.path.parent(), came_in, seen, out);
-    }
 }
 
 /// `core/cycle_check.py::inline_children`: the document in every `inline:`
@@ -533,33 +504,6 @@ fn visit_own_files(
 fn inline_children(document: &Value) -> impl Iterator<Item = Value> {
     let texts = collect_use_inline(document).into_iter();
     texts.filter_map(|(_, text)| parse_inline(&text))
-}
-
-/// The first library entry that *document*, or an `inline:` child of it, names
-/// and that electricity doesn't look up, as it is written: a `ref:`, or an
-/// `orchestration:` that is no file here. *folder* and *came_in* are where its
-/// own paths lead from.
-pub(crate) fn names_a_library_entry(
-    document: &Value,
-    folder: Option<&Path>,
-    came_in: Option<&Path>,
-) -> Option<String> {
-    let entry = |effect: &Dict| {
-        if let Some(value) = trimmed_str_field(effect, "ref") {
-            return Some(format!("ref: {value}"));
-        }
-        let value = trimmed_str_field(effect, "orchestration")
-            .filter(|_| trimmed_str_field(effect, "path").is_none())?;
-        let is_file = resolve_reference(value, folder, came_in).is_some();
-        (!is_file).then(|| format!("orchestration: {value}"))
-    };
-    use_effect_dicts(document)
-        .into_iter()
-        .find_map(entry)
-        .or_else(|| {
-            inline_children(document)
-                .find_map(|child| names_a_library_entry(&child, folder, came_in))
-        })
 }
 
 /// `core/cycle_check.py::names_a_missing_file`: whether a library's document
@@ -588,11 +532,66 @@ pub(crate) fn names_a_missing_file(
             trimmed_str_field(effect, "orchestration").filter(|value| is_surely_a_path(value))
         });
         value.is_some_and(|value| {
-            !value.contains("{{") && resolve_reference(value, folder, came_in).is_none()
+            !value.contains("{{") && find_file(value, folder, came_in).is_none()
         })
     };
     use_effect_dicts(document).into_iter().any(is_missing)
         || inline_children(document).any(|child| names_a_missing_file(&child, folder, came_in))
+}
+
+/// `core/library_ref.py::check_use_refs`: `(ref, message)` for each `ref:`
+/// statically reachable from *document* that a repository would have to be
+/// fetched for first, with the command for it. One that leads nowhere for
+/// another reason is the run's to report. *entry_path*, *came_in* and *runtime*
+/// as in [`iter_use_file_children`].
+pub fn unfetched_refs(
+    document: &Value,
+    entry_path: Option<&Path>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut search = Unfetched {
+        registry: Registry::from_runtime(runtime)?,
+        runtime,
+        asked: HashSet::new(),
+        visited: HashSet::new(),
+        found: Vec::new(),
+    };
+    search.visit(document, start_folder(entry_path).as_deref(), came_in);
+    Ok(search.found)
+}
+
+struct Unfetched<'a> {
+    registry: Registry<'a>,
+    runtime: Option<&'a Value>,
+    asked: HashSet<String>,
+    visited: HashSet<PathBuf>,
+    found: Vec<(String, String)>,
+}
+
+impl Unfetched<'_> {
+    fn visit(&mut self, document: &Value, folder: Option<&Path>, came_in: Option<&Path>) {
+        for named in collect_use_refs(document) {
+            let (kind, value) = &named;
+            if *kind == Kind::Ref {
+                if !self.asked.insert(value.clone()) {
+                    continue;
+                }
+                if let Err(message) = self.registry.resolve(value) {
+                    self.found.push((value.clone(), message));
+                    continue;
+                }
+            }
+            let registry = Some(&self.registry);
+            let Some(next) = follow_use(&named, folder, came_in, registry, self.runtime) else {
+                continue;
+            };
+            if self.visited.insert(next.file.path.clone()) {
+                let child = load_child(&next.file.named);
+                self.visit(&child, next.file.path.parent(), next.came_in.as_deref());
+            }
+        }
+    }
 }
 
 /// A `use` effect that names a document ([`uses_that_must_resolve`]).
@@ -677,8 +676,8 @@ fn walk_uses_that_must_resolve(effects: Option<&Value>, out: &mut Vec<NamedUse>)
 /// *enclosing* document's own directory, never a directory of the inline
 /// child's own.
 ///
-/// *entry_path*, *came_in* and *runtime* as in [`iter_use_path_children`].
-/// *into_entries* false: not what a library's document uses in turn.
+/// *entry_path*, *came_in* and *runtime* as in [`iter_use_file_children`].
+/// *into_entries* false: not what a library entry uses in turn.
 pub fn iter_use_children(
     document: &Value,
     entry_path: Option<&Path>,
@@ -687,6 +686,7 @@ pub fn iter_use_children(
     into_entries: bool,
 ) -> Vec<Child> {
     let walk = Walk {
+        registry: &Registry::from_runtime(runtime).ok(),
         runtime,
         inline: true,
         into_entries,
@@ -695,14 +695,12 @@ pub fn iter_use_children(
 }
 
 /// The up-front refusal walk's own composed check (issue #448,
-/// item U4(a)): the first literal path
-/// child, in walk order, whose own freshly-compiled `Program` is
+/// item U4(a)): the first child that is a file or a library entry, in walk
+/// order, whose own freshly-compiled `Program` is
 /// itself unsupported against *supported* -- `None` if every child
-/// compiles and passes, or if *document* has no literal path children
-/// at all. A child's own directory is reconstructed from its resolved
-/// label for [`crate::DocumentOrigin::File`] (the same shape
-/// [`crate::compile::compile_document`] needs); a child that fails to
-/// *compile* at all (a structural error, never a capability refusal)
+/// compiles and passes, or if there is none
+/// at all. A child is compiled with the project that a run gives it; one that
+/// fails to *compile* at all (a structural error, never a capability refusal)
 /// is skipped here, not surfaced as a refusal -- the real
 /// per-child runtime check, which actually loads and runs the child,
 /// is still the one that reports a real compile failure when a run
@@ -715,25 +713,22 @@ pub fn first_refused_child(
     decomposition_enabled: bool,
     supported: &electricity_bytecode::Supported<'_>,
 ) -> Option<String> {
-    for (label, child) in iter_use_path_children(document, entry_path, came_in, runtime) {
-        let child_dir = Path::new(&label)
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_default();
+    let children = iter_use_file_children(document, entry_path, came_in, runtime);
+    children.into_iter().find_map(|child| {
+        let document_dir = child.path?.parent()?.to_path_buf();
+        let around = child.came_in.filter(|_| !child.is_entry);
         let origin = crate::DocumentOrigin::File {
-            document_dir: child_dir.clone(),
-            confinement_root: child_dir,
+            confinement_root: child_confinement_root(&document_dir, runtime, around.as_deref()),
+            document_dir,
         };
-        let Ok(program) = crate::compile::compile_document(&child, &origin) else {
-            continue;
-        };
-        if let Some(refusal) =
-            electricity_bytecode::first_unsupported(&program, decomposition_enabled, supported)
-        {
-            return Some(electricity_bytecode::format_refused_child(&label, &refusal));
-        }
-    }
-    None
+        let program = crate::compile::compile_document(&child.document, &origin).ok()?;
+        let refusal =
+            electricity_bytecode::first_unsupported(&program, decomposition_enabled, supported)?;
+        Some(electricity_bytecode::format_refused_child(
+            &child.label,
+            &refusal,
+        ))
+    })
 }
 
 /// The allowlist check's own composed walk (issue #448,
@@ -786,7 +781,7 @@ pub fn allowlist_denials(
 #[cfg(test)]
 mod tests {
     use super::{
-        allowlist_denials, first_refused_child, iter_use_children, iter_use_path_children,
+        allowlist_denials, first_refused_child, iter_use_children, iter_use_file_children,
     };
     use electricity_bytecode::Supported;
     use electricity_value::{Dict, Value};
@@ -859,7 +854,7 @@ mod tests {
     #[test]
     fn no_use_effects_finds_nothing() {
         let document = doc_with_effects(vec![]);
-        assert_eq!(iter_use_path_children(&document, None, None, None), vec![]);
+        assert_eq!(iter_use_file_children(&document, None, None, None), vec![]);
     }
 
     #[test]
@@ -869,12 +864,11 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry), None, None);
+        let children = iter_use_file_children(&document, Some(&entry), None, None);
         assert_eq!(children.len(), 1);
-        let (label, child) = &children[0];
-        assert!(label.ends_with("a.yaml"));
+        assert!(children[0].label.ends_with("a.yaml"));
         assert_eq!(
-            child,
+            &children[0].document,
             &Value::Dict({
                 let mut d = Dict::new();
                 d.insert(Value::Str("effects".to_string()), Value::List(vec![]));
@@ -896,10 +890,10 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry), None, None);
+        let children = iter_use_file_children(&document, Some(&entry), None, None);
         assert_eq!(children.len(), 2);
-        assert!(children[0].0.ends_with("a.yaml"));
-        assert!(children[1].0.ends_with("b.yaml"));
+        assert!(children[0].label.ends_with("a.yaml"));
+        assert!(children[1].label.ends_with("b.yaml"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -915,7 +909,7 @@ mod tests {
             Value::Str("effects: []".to_string()),
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
-        assert_eq!(iter_use_path_children(&document, None, None, None), vec![]);
+        assert_eq!(iter_use_file_children(&document, None, None, None), vec![]);
     }
 
     #[test]
@@ -934,32 +928,29 @@ mod tests {
         let entry = dir.join("root.yaml");
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
 
-        let children = iter_use_path_children(&document, Some(&entry), None, None);
+        let children = iter_use_file_children(&document, Some(&entry), None, None);
         assert_eq!(children.len(), 2, "a.yaml and b.yaml, each exactly once");
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// `core/cycle_check.py::collect_use_refs`: a non-blank `ref:` goes before
+    /// a `path:` on the same effect, whether it leads anywhere or not.
     #[test]
-    fn a_non_blank_ref_contributes_no_child_even_with_a_path_also_set() {
-        // `core/cycle_check.py::collect_use_refs`'s own `elif` chain: a
-        // non-blank `ref:` takes priority over `path:` on the same
-        // effect -- and, since this walk never resolves a `ref:` at all
-        // (this module's own doc comment), the effect contributes no
-        // child, not the `path:` child Python's own `elif` would also
-        // never reach.
+    fn a_ref_goes_before_a_path_on_the_same_effect() {
         let dir = tmp_dir("ref-priority");
         fs::write(dir.join("a.yaml"), "effects: []\n").unwrap();
         let entry = dir.join("root.yaml");
-        let document =
-            doc_with_effects(vec![use_effect_with_ref("sub", "library:thing", "a.yaml")]);
-
+        let labels = |name| {
+            let document = doc_with_effects(vec![use_effect_with_ref("sub", name, "a.yaml")]);
+            let children = iter_use_children(&document, Some(&entry), None, None, true);
+            let labels = children.into_iter().map(|child| child.label);
+            labels.collect::<Vec<_>>()
+        };
+        assert_eq!(labels("library:thing"), Vec::<String>::new());
+        let critique = crate::bundled::root().join("utilities/critique.yml");
         assert_eq!(
-            iter_use_path_children(&document, Some(&entry), None, None),
-            vec![]
-        );
-        assert_eq!(
-            iter_use_children(&document, Some(&entry), None, None, true),
-            vec![]
+            labels("utilities/critique"),
+            [critique.display().to_string()]
         );
         let _ = fs::remove_dir_all(&dir);
     }

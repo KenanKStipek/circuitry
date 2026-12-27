@@ -24,6 +24,9 @@ const CONFIG_FILENAMES: [&str; 2] = ["circuitry.config.json", "config.json"];
 /// a component that doesn't exist. *document_dir* itself is never
 /// required to exist.
 pub fn default_project_root(document_dir: &Path) -> PathBuf {
+    if crate::bundled::owns(document_dir) {
+        return document_dir.to_path_buf(); // No folder of the user's is around it.
+    }
     let mut current = document_dir;
     loop {
         for name in CONFIG_FILENAMES {

@@ -51,4 +51,3 @@ unsupported Field "runtime.persistence" [runtime.persistence] 6:3-6:14 electrici
 unsupported Tool "web_search" [effects[0].provider] 10:15-10:29 electricity <version> is a preview and can't run this orchestration: prime.search is a tool effect with provider "web_search"; use `cof run` instead
 unsupported Tool "web_fetch" [effects[1].body[0].provider] 16:44-16:53 electricity <version> is a preview and can't run this orchestration: prime.every.<pass of loop #0>.page is a tool effect with provider "web_fetch"; use `cof run` instead
 unsupported Tool "web_fetch" [effects[1].body[1].provider] 17:44-17:53 electricity <version> is a preview and can't run this orchestration: prime.every.<pass of loop #0>.same is a tool effect with provider "web_fetch"; use `cof run` instead
-unsupported Field "ref" [effects[2].ref] 21:5-21:8 Use effect 'child' at 'prime.effects[2]': library refs ('ref:') are not supported by electricity; use 'path:' for a filesystem child instead.

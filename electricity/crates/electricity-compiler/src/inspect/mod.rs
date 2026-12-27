@@ -345,12 +345,6 @@ fn unsupported(
         let message = format_config_refusal("runtime.persistence");
         field("runtime.persistence", message, own.as_ref());
     }
-    for step in &tree.steps {
-        if let Some(message) = step.ref_refusal() {
-            let at = step.at.get("ref");
-            field("ref", message, at.as_ref());
-        }
-    }
 
     let adapter = root.get("adapter").map(|at| at.value);
     let prompts = tree

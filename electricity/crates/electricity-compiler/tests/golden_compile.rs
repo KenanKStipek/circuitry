@@ -118,7 +118,6 @@ fn is_group_or_cycle_error(run_error: &str) -> bool {
 /// Cases this generic loop skips, each compared by its own dedicated
 /// test below for a documented reason.
 const SPECIAL_CASED: &[&str] = &[
-    "use_ref_rejected_as_electricity_divergence",
     "cel_expr_does_not_parse",
     "loop_while_cel_parse_error_has_its_own_label",
 ];
@@ -200,39 +199,6 @@ fn compile_corpus_matches_circuitry() {
             }
         }
     }
-}
-
-/// Documented divergence (DESIGN.md §4): a document naming `ref:` alone
-/// compiles fine against Circuitry's own `compile_orchestration` (it
-/// resolves at run time, outside this crate's scope) but this crate
-/// rejects it outright -- electricity implements no library-name/
-/// remote-library resolution.
-#[test]
-fn use_ref_is_rejected_even_though_circuitry_compiles_it() {
-    let case = load_cases()
-        .into_iter()
-        .find(|c| c.name == "use_ref_rejected_as_electricity_divergence")
-        .expect("case present in golden/compile.json");
-    assert!(
-        case.definition.is_some(),
-        "fixture expectation: Circuitry's own compile_orchestration accepts ref:"
-    );
-
-    let temp = support::corpus::materialize(&case.name, &case.files);
-    let entry = temp.entry_path(&case.entry);
-    let document = parse_document(&entry);
-    let root = temp.root.clone();
-    let origin = DocumentOrigin::File {
-        document_dir: root.clone(),
-        confinement_root: root,
-    };
-
-    let err = compile_document(&document, &origin).unwrap_err();
-    assert!(
-        err.0.contains("library refs") && err.0.contains("not supported"),
-        "unexpected error: {}",
-        err.0
-    );
 }
 
 /// Circuitry's own `validate_cel_syntax` embeds the underlying parser's

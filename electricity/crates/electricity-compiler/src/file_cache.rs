@@ -94,6 +94,10 @@ impl Drop for Guard {
 /// already read there, else a fresh read, recorded for next time when a
 /// cache is active.
 pub fn read_cached(path: &Path) -> io::Result<Vec<u8>> {
+    if crate::bundled::owns(path) {
+        let data = crate::bundled::read(path).ok_or(io::ErrorKind::NotFound)?;
+        return Ok(data.to_vec());
+    }
     CACHE.with(|cell| {
         let mut slot = cell.borrow_mut();
         match slot.as_mut() {

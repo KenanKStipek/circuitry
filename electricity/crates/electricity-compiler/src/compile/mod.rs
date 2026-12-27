@@ -49,10 +49,6 @@ pub(crate) struct Ctx {
     /// Where the effect being compiled is, `prime.effects[0].then[1]`; after
     /// an error, the one it is in.
     pub(crate) at: Option<String>,
-    /// Whether a `use: ref:`, which electricity can't run, is an error, as
-    /// it is for a run and a check. [`crate::inspect`] tells it apart from a
-    /// mistake in the document.
-    pub(crate) refuse_refs: bool,
 }
 
 impl Ctx {
@@ -62,7 +58,6 @@ impl Ctx {
             depth: 0,
             origin,
             at: None,
-            refuse_refs: true,
         }
     }
 
@@ -100,14 +95,13 @@ pub fn compile_document(
     compile_with(&mut Ctx::new(origin.clone()), document)
 }
 
-/// [`compile_document`] for an editor: a `use: ref:` is no error, and an
-/// error comes with the path of the effect it is in, if it is in one.
+/// [`compile_document`] for an editor: an error comes with the path of the
+/// effect it is in, if it is in one.
 pub(crate) fn compile_for_inspect(
     document: &Value,
     origin: &DocumentOrigin,
 ) -> Result<Program, (CompileError, Option<String>)> {
     let mut ctx = Ctx::new(origin.clone());
-    ctx.refuse_refs = false;
     compile_with(&mut ctx, document).map_err(|err| (err, ctx.at))
 }
 

@@ -970,14 +970,6 @@ fn normalize_one_output(spec: &Value, context: &str, key: &str) -> Result<String
     }
 }
 
-/// What electricity says to a `use: ref:`.
-pub(crate) fn ref_refusal(name: &str, effect_path: &str) -> String {
-    format!(
-        "Use effect '{name}' at '{effect_path}': library refs ('ref:') are not \
-         supported by electricity; use 'path:' for a filesystem child instead."
-    )
-}
-
 pub(crate) fn compile_use(
     effect: &Dict,
     path: &EffectPath,
@@ -985,7 +977,6 @@ pub(crate) fn compile_use(
     effect_path: &str,
     loop_names: &BTreeSet<String>,
     origin: &DocumentOrigin,
-    refuse_refs: bool,
 ) -> Result<Op, CompileError> {
     let resume_mode = check_resume_mode(effect, "Use", effect_path)?;
     let field_str = |key: &str| -> Option<String> {
@@ -1030,16 +1021,6 @@ pub(crate) fn compile_use(
         )));
     }
 
-    // Documented divergence (DESIGN.md §4): electricity has no library-
-    // name/remote-library resolution, so a document naming `ref:` alone
-    // -- otherwise a perfectly ordinary field to Circuitry's own
-    // compiler, which only resolves it at run time -- is rejected here
-    // with electricity's own message instead of silently compiling into
-    // an `Op` nothing can ever dispatch.
-    if ref_field.is_some() && refuse_refs {
-        return Err(CompileError(ref_refusal(name, effect_path)));
-    }
-
     let inputs_dict = match effect.get(&Value::Str("inputs".to_string())) {
         Some(Value::Dict(d)) => Some(d.clone()),
         _ => None,
@@ -1070,12 +1051,14 @@ pub(crate) fn compile_use(
     let expect = compile_expect(effect, "use", effect_path, loop_names)?;
     let allow_tools = compile_allow_tools(effect, "Use", effect_path)?;
 
-    let source = if let Some(path_value) = path_field.or(ref_field) {
+    let source = if let Some(ref_value) = ref_field {
+        UseSource::Ref(ref_value)
+    } else if let Some(path_value) = path_field {
         UseSource::Path(path_value)
     } else if let Some(orch_value) = orchestration_field {
         UseSource::Orchestration(orch_value)
     } else {
-        let inline_value = inline_field.expect("exactly one of path/orchestration/inline set");
+        let inline_value = inline_field.expect("exactly one of ref/path/orchestration/inline set");
         UseSource::Inline(electricity_bytecode::TemplateText::new(
             inline_value,
             true,

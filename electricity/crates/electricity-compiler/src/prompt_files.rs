@@ -28,7 +28,7 @@
 //!   OS-specific suffix is compared by location only (DESIGN.md §1,
 //!   §12).
 
-use crate::{CompileError, DocumentOrigin};
+use crate::{CompileError, DocumentOrigin, bundled};
 use electricity_bytecode::DispatchFile;
 use electricity_config::strerror;
 use electricity_value::Value;
@@ -223,26 +223,22 @@ fn resolve_prompt_file(
     let (path_str, resolved) =
         resolve_prompt_file_path(file_value, field, document_dir, Some(confinement_root))?;
 
-    if !resolved.exists() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} does not exist.",
-            repr_str(&path_str)
-        )));
-    }
-    if !resolved.is_file() {
-        return Err(CompileError(format!(
-            "{field}: 'file' {} is not a regular file.",
-            repr_str(&path_str)
-        )));
-    }
-
-    let metadata = std::fs::metadata(&resolved).map_err(|err| {
-        CompileError(format!(
-            "{field}: 'file' {} could not be read: {err}",
-            repr_str(&path_str)
-        ))
-    })?;
-    let size = metadata.len();
+    let size = match bundled::file_size(&resolved) {
+        Ok(Some(size)) => size,
+        Ok(None) => {
+            return Err(CompileError(format!(
+                "{field}: 'file' {} is not a regular file.",
+                repr_str(&path_str)
+            )));
+        }
+        // (As `Path.exists`: any reason not to find it is as good as another.)
+        Err(_) => {
+            return Err(CompileError(format!(
+                "{field}: 'file' {} does not exist.",
+                repr_str(&path_str)
+            )));
+        }
+    };
     if size > MAX_PROMPT_FILE_BYTES {
         return Err(CompileError(format!(
             "{field}: 'file' {} is {size} bytes, over the {MAX_PROMPT_FILE_BYTES}-byte \
@@ -673,21 +669,34 @@ const MAX_LINKS: usize = 40;
 /// followed, whether there is anything or not -- `fs::canonicalize` needs all of
 /// it to exist. To check where a file is, and then to open that.
 pub fn real_path(path: &Path) -> Result<PathBuf, NotFollowed> {
-    follow(path, None)
+    real_path_in(path, &[] as &[&Path])
 }
 
 /// `core/prompt_files.py::leads_into`: whether *path*, followed to its end, is
 /// in the folder *root*, which is already resolved, and doesn't get there
 /// through another one.
 pub fn leads_into(path: &Path, root: &Path) -> bool {
-    follow(path, Some(root)).is_ok_and(|real| path_is_inside(&real, root))
+    real_path_in(path, &[root]).is_ok_and(|real| path_is_inside(&real, root))
 }
 
-/// [`real_path`]. *only_in*: the folder that a path somebody else wrote may
-/// lead into. It stops at a `..` out of any other, unless that is above it:
-/// `../there/../lib/x.yml` is a file only where `there` is a folder, so what is
-/// found by it would tell.
-fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
+/// `core/prompt_files.py::in_its_folder`: *entry* with the folder it is in
+/// followed, but not itself: how the user wrote that folder in their settings
+/// is no concern of the library's.
+pub(crate) fn in_its_folder(entry: &Path) -> PathBuf {
+    match (entry.parent(), entry.file_name()) {
+        (Some(folder), Some(name)) => followed(folder).join(name),
+        _ => followed(entry),
+    }
+}
+
+/// [`real_path`]. *only_in*: the folders that a path somebody else wrote may
+/// lead into; none for any. It stops at a `..` out of any other, unless that is
+/// above one of them: `../there/../lib/x.yml` is a file only where `there` is a
+/// folder, so what is found by it would tell.
+pub(crate) fn real_path_in(
+    path: &Path,
+    only_in: &[impl AsRef<Path>],
+) -> Result<PathBuf, NotFollowed> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -709,7 +718,8 @@ fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
 
     while let Some(part) = queue.pop_front() {
         if part == ".." {
-            if only_in.is_some_and(|root| !is_around(&resolved, root)) {
+            let is_allowed = |root: &_| is_around(&resolved, AsRef::<Path>::as_ref(root));
+            if !only_in.is_empty() && !only_in.iter().any(is_allowed) {
                 resolved.push(part);
                 resolved.extend(queue);
                 return Err(NotFollowed {
@@ -721,6 +731,10 @@ fn follow(path: &Path, only_in: Option<&Path>) -> Result<PathBuf, NotFollowed> {
             continue;
         }
         let here = resolved.join(&part);
+        if bundled::owns(&here) {
+            resolved = here; // This program has no links in it.
+            continue;
+        }
         let found = std::fs::symlink_metadata(&here);
         if !found.is_ok_and(|meta| meta.file_type().is_symlink()) {
             resolved = here; // It is no link, or isn't there.
@@ -760,6 +774,9 @@ pub fn followed(path: &Path) -> PathBuf {
 /// `core/prompt_files.py::document_path`: where the document at *path* is,
 /// links followed, or as far as that goes.
 pub fn document_path(path: &Path) -> PathBuf {
+    if bundled::owns(path) {
+        return followed(path);
+    }
     electricity_config::located(path).unwrap_or_else(|_| followed(path))
 }
 

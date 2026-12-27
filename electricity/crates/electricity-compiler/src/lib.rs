@@ -30,6 +30,9 @@
 //! | [`prompt_files`] | `core/prompt_files.py` |
 //! | [`overrides`] (#518) | `core/compiler.py::apply_effect_overrides`/`_overlay_effect`/`_disable_subtree` |
 //! | [`digest`] | `core/prompt_compose.py::document_content_digest` |
+//! | [`bundled`] (#1045) | `cli/registry.py`, with Circuitry's own library inside the binary |
+//! | [`library_sources`] (#1045) | `cli/library_sources.py`, `cli/github_source.py`, `core/library_ref.py` |
+//! | [`library`] | `cli/document_consent.py` |
 //! | [`lint`] (#428) | `core/lint.py::lint_orchestration` |
 //!
 //! # Known divergences
@@ -39,11 +42,6 @@
 //!   has no Rust-side port.
 //! - The `jsonschema` crate's `oneOf` failures don't append Circuitry's
 //!   own "best match" suffix.
-//! - **Library-cache confinement**: electricity runs documents by path
-//!   and always uses the nearest-config-file rule, never a library
-//!   source's cache-root override.
-//! - `ref:` is rejected at compile time: there is no library-name/
-//!   remote-library resolution (DESIGN.md §4).
 //! - [`schema_instance`]'s conversion of a `Date`/`DateTime`/`Bytes`/
 //!   `NaN`/`Infinity` value fails every `"type"` keyword exactly the way
 //!   Python's own `isinstance` verdict would (including `"object"` --
@@ -150,6 +148,7 @@
 //!   be converted"/"is not a boolean" text where `cof run` would
 //!   accept it.
 
+pub mod bundled;
 pub mod compile;
 pub mod compose;
 pub mod cycles;
@@ -160,6 +159,7 @@ mod finding;
 pub mod groups;
 pub mod inspect;
 pub mod library;
+pub mod library_sources;
 pub mod lint;
 pub mod load;
 pub mod overrides;
