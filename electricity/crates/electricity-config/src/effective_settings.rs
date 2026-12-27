@@ -114,6 +114,11 @@ impl HostSetting {
         keys.map(key_label).collect::<Vec<_>>().join(".")
     }
 
+    /// The last part of its path.
+    pub fn name(&self) -> Value {
+        self.keys.last().cloned().unwrap_or(Value::None)
+    }
+
     /// `runtime.adapters.claude_code.binary`, as
     /// [`crate::config_trust::host_sensitive_reason`] takes it.
     pub fn path(&self) -> String {

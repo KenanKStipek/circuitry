@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
+use electricity_compiler::bundled::is_bundled;
 use electricity_compiler::library::{approval_for, library_root, limits_of, needed_by};
 use electricity_compiler::use_children::iter_use_children;
 use electricity_config::dotenv::dotenv_values;
@@ -16,13 +17,18 @@ use serde_json::json;
 
 use crate::engine::write_private;
 use crate::run_reader::Computer;
+use crate::settings::short_path;
 
-/// One that nobody has said yes to yet, as it is now.
+/// One that needs more than a model, as it is now.
 #[derive(Debug)]
 pub struct LibraryDocument {
     /// What the document that uses it calls it: `utilities/summarize`.
     name: String,
+    /// Where it is, or that it comes with Circuitry: a document can call its own libraries anything.
+    place: String,
     needs: BTreeSet<String>,
+    /// Somebody has said yes to it.
+    is_allowed: bool,
     /// What a yes is recorded under. A run looks for the last one.
     digests: Vec<String>,
     /// It and what it uses, each with the name of its file; none for itself.
@@ -70,11 +76,11 @@ fn is_only_theirs(file: &Path) -> bool {
 }
 
 impl LibraryDocument {
-    /// The *document* at *path*, if a run would be refused because of it. *is_root*: it is the one
-    /// that is run, and not used by another one.
-    pub fn asked_about(
+    /// The *document* at *path*, if it needs anything. *is_root*: it is the one that is run, and not
+    /// used by another one.
+    pub fn of(
         name: &str,
-        path: &Path,
+        (path, home): (&Path, &Path),
         document: &Value,
         runtime: Option<&Value>,
         is_root: bool,
@@ -90,9 +96,7 @@ impl LibraryDocument {
         }
         let digest = &digests[digests.len() - 1];
         let (files, nothing) = (approval.files, BTreeSet::new());
-        if limits_of(name, path, digest, files, &needs, runtime, &nothing).is_ok() {
-            return Ok(None);
-        }
+        let limits = limits_of(name, path, digest, files, &needs, runtime, &nothing);
         let came_in = library_root(path, runtime);
         let used = iter_use_children(document, Some(path), Some(&came_in), runtime, true);
         let used = used.into_iter().map(|child| {
@@ -101,6 +105,11 @@ impl LibraryDocument {
         });
         Ok(Some(LibraryDocument {
             name: name.to_string(),
+            place: match is_bundled(path) {
+                true => "comes with Circuitry".to_string(),
+                false => short_path(path, home),
+            },
+            is_allowed: limits.is_ok(),
             documents: [(String::new(), document.clone())]
                 .into_iter()
                 .chain(used)
@@ -112,6 +121,14 @@ impl LibraryDocument {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn place(&self) -> &str {
+        &self.place
+    }
+
+    pub fn is_allowed(&self) -> bool {
+        self.is_allowed
     }
 
     pub fn needs(&self) -> &BTreeSet<String> {
@@ -210,6 +227,8 @@ mod tests {
         let store = trust_store_path(home.path());
         let document = |needs: &[&str]| LibraryDocument {
             name: "a".to_string(),
+            place: "~/a.yml".to_string(),
+            is_allowed: false,
             needs: needs.iter().map(|need| need.to_string()).collect(),
             digests: vec!["one".to_string(), "two".to_string()],
             documents: Vec::new(),

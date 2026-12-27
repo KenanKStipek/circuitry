@@ -8,10 +8,13 @@ use electricity_compiler::library::{consent_runtime, entries_used, is_cached, li
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::use_children::{reached_by, unfetched_refs};
 use electricity_compiler::{file_cache, load_document};
+use electricity_config::config_trust::{config_digest, host_sensitive_reason};
 use electricity_config::{
-    ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, capabilities_of, redacted_env_pairs,
-    required_capabilities, resolve_config_for_run,
+    CircuitryConfig, ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, applied_host_settings,
+    capabilities_of, redacted_env_pairs, required_capabilities, resolve_config_for_run,
 };
+use electricity_json::{WriteMode, dumps_default_str};
+use electricity_redaction::redact;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
@@ -45,15 +48,42 @@ pub struct Need {
     pub by: Vec<String>,
 }
 
+/// What the document itself sets for its run and `cof trust` marks in a project's config: which
+/// program runs, or where something is sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Setting {
+    /// `runtime.adapters.claude_code.binary`
+    pub path: String,
+    /// All of it as JSON, but for keys and passwords.
+    pub value: String,
+    /// Why it matters, in the words of `cof trust`.
+    pub about: String,
+}
+
+/// A library document that needs something.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct FromLibrary {
+    /// What the document that is run calls it.
+    pub name: String,
+    /// The path of its file, or `comes with Circuitry`.
+    pub place: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct BeforeRun {
     pub needs: Vec<Need>,
-    /// The library documents among what needs something, by the names that the document has for
-    /// them. A yes to one is recorded as `cof trust` does it. One that has it isn't here.
-    pub library: Vec<String>,
+    pub settings: Vec<Setting>,
+    /// The library documents among what needs something. A yes to one is recorded as `cof trust`
+    /// does it.
+    pub library: Vec<FromLibrary>,
+    /// The library documents that somebody has said yes to. They aren't in `needs`.
+    pub allowed: Vec<FromLibrary>,
     /// The other documents that it uses and that aren't found before it runs, as they are written.
     /// What they need isn't known.
     pub not_found: Vec<String>,
+    /// The documents that it uses and that are there, but can't be read here. What they need isn't
+    /// known either.
+    pub not_read: Vec<String>,
     /// The ones in a repository that was never fetched, with the command that fetches it.
     pub not_fetched: Vec<String>,
     /// No engine starts before that.
@@ -78,6 +108,10 @@ struct Known {
 
 type AllKnown = BTreeMap<PathBuf, Known>;
 
+/// Of a file that nobody can read nothing says whether it is the same one the next time, so a yes to
+/// it isn't remembered.
+const NO_DIGEST: &str = "unread:-:";
+
 /// What the document needs, and each need as it is remembered.
 #[derive(Debug, Default)]
 pub struct Needed {
@@ -86,6 +120,8 @@ pub struct Needed {
     /// The sentences of electricity, by the name of the document.
     not_fetched: BTreeMap<String, String>,
     must_fetch: bool,
+    not_read: Vec<String>,
+    settings: Vec<Setting>,
     /// Of the person's own documents.
     keys: BTreeSet<String>,
     library: Vec<LibraryDocument>,
@@ -127,7 +163,10 @@ fn change_known(
 pub fn word_of(key: &str) -> &str {
     match key.split_once(':') {
         Some(("use", name)) => name,
-        Some(("library", rest)) => rest.split_once(':').map_or(rest, |(_, words)| words),
+        // What it is the content of stands before its name.
+        Some(("library" | "setting" | "unread", rest)) => {
+            rest.split_once(':').map_or(rest, |(_, words)| words)
+        }
         Some((word, _)) => word,
         None => key,
     }
@@ -167,8 +206,8 @@ impl Needed {
         let _files = file_cache::enter();
         let document = load_document(path).map_err(|error| error.to_string())?;
         let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
-        let runtime = config.map_err(|error| error.0)?.config.runtime;
-        let runtime = runtime.as_ref();
+        let config = config.map_err(|error| error.0)?.config;
+        let runtime = config.runtime.as_ref();
         Registry::from_runtime(runtime)?;
         let mut needed = Needed::default();
         let unfetched = |runtime| {
@@ -179,12 +218,13 @@ impl Needed {
         needed.must_fetch = !needed.not_fetched.is_empty();
         if is_cached(path, runtime) {
             let name = file_name(path);
-            let asked = LibraryDocument::asked_about(&name, path, &document, runtime, true)?;
-            asked
-                .into_iter()
-                .for_each(|asked| needed.add_library(asked));
+            let at = (path, computer.places.home.as_path());
+            let library = LibraryDocument::of(&name, at, &document, runtime, true)?;
+            library.into_iter().for_each(|it| needed.add_library(it));
             return Ok(needed);
         }
+        // Only of the document that is run: no engine reads the settings of one that it uses.
+        needed.add_settings(&document, &config)?;
         // The document can name libraries of its own, and there the engine starts all the same.
         let runtime = consent_runtime(&document, runtime);
         let runtime = runtime.as_ref();
@@ -203,10 +243,16 @@ impl Needed {
         for (file, entry) in entries_used(path, &document, runtime) {
             let name = names.remove(&Some(file.clone()));
             let name = name.unwrap_or_else(|| file_name(&file));
-            let asked = LibraryDocument::asked_about(&name, &file, &entry, runtime, false)?;
-            asked
-                .into_iter()
-                .for_each(|asked| needed.add_library(asked));
+            let at = (file.as_path(), computer.places.home.as_path());
+            let library = LibraryDocument::of(&name, at, &entry, runtime, false)?;
+            library.into_iter().for_each(|it| needed.add_library(it));
+        }
+        for it in reached.not_read {
+            needed.keys.insert(match it.digest {
+                Some(digest) => format!("unread:{digest}:{}", it.name),
+                None => format!("{NO_DIGEST}{}", it.name),
+            });
+            needed.not_read.push(it.name);
         }
         let unknown = reached.not_found.iter();
         needed
@@ -223,25 +269,40 @@ impl Needed {
 
     /// What nobody has said yes to yet.
     pub fn asks(&self, places: &Places, document: &Path) -> Vec<String> {
-        let library = self.library.iter().map(LibraryDocument::key);
+        let library = self.library.iter().filter(|it| !it.is_allowed());
+        let library = library.map(LibraryDocument::key);
         let own = self.own_asks(places, document).into_iter();
         own.chain(library).collect()
     }
 
     pub fn allow(&self, places: &Places, document: &Path) -> Result<(), String> {
-        let mut library = self.library.iter();
+        let mut library = self.library.iter().filter(|it| !it.is_allowed());
         library.try_for_each(|document| document.allow(&places.home))?;
         if self.own_asks(places, document).is_empty() {
             return Ok(());
         }
-        let keys = self.keys.clone();
+        let keys = self.keys.iter().filter(|key| !key.starts_with(NO_DIGEST));
+        let keys = keys.cloned().collect();
         change_known(places, document, |known| known.allowed = keys)
     }
 
-    /// The library documents that are asked about.
-    pub fn library(&self) -> Vec<String> {
+    /// The library documents that are asked about, or else the ones that are *allowed*.
+    pub fn library(&self, allowed: bool) -> Vec<FromLibrary> {
         let library = self.library.iter();
-        library.map(|it| it.name().to_string()).collect()
+        let library = library.filter(|it| it.is_allowed() == allowed);
+        let library = library.map(|it| FromLibrary {
+            name: it.name().to_string(),
+            place: it.place().to_string(),
+        });
+        library.collect()
+    }
+
+    pub fn settings(&self) -> Vec<Setting> {
+        self.settings.clone()
+    }
+
+    pub fn not_read(&self) -> Vec<String> {
+        self.not_read.clone()
     }
 
     /// Why no engine starts it, if none does.
@@ -285,7 +346,39 @@ impl Needed {
         }
     }
 
+    /// What the document sets for its own run, as far as `cof trust` would mark it.
+    fn add_settings(&mut self, document: &Value, config: &CircuitryConfig) -> Result<(), String> {
+        let settings = applied_host_settings(document, config);
+        for setting in settings.map_err(|error| error.0)? {
+            let path = setting.path();
+            let Some(about) = host_sensitive_reason(&path) else {
+                continue;
+            };
+            let digest = config_digest(setting.value.py_repr().as_bytes());
+            self.keys.insert(format!("setting:{digest}:{path}"));
+            // Its name can say that it is a password.
+            let named = Value::Dict([(setting.name(), setting.value)].into());
+            let redacted = redact(named);
+            let value = redacted.as_dict().and_then(|named| named.values().next());
+            let mode = WriteMode {
+                ensure_ascii: false,
+                ..WriteMode::COMPACT
+            };
+            let value = value.and_then(|value| dumps_default_str(value, mode).ok());
+            self.settings.push(Setting {
+                value: value.ok_or_else(|| format!("Can't show what {path} is"))?,
+                about: about.to_string(),
+                path,
+            });
+        }
+        Ok(())
+    }
+
     fn add_library(&mut self, library: LibraryDocument) {
+        if library.is_allowed() {
+            self.library.push(library);
+            return;
+        }
         let mut unsaid = library.needs().clone();
         for (file, document) in &library.documents {
             for it in uses_in(document) {
@@ -548,6 +641,131 @@ effects:
             let mode = std::fs::metadata(file(&places)).unwrap().permissions();
             assert_eq!(mode.mode() & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn a_document_tells_what_it_sets_for_its_run_and_another_value_is_another_question() {
+        let home = tempfile::tempdir().unwrap();
+        let computer = on(home.path());
+        let path = home.path().join("a.yml");
+        let with = |runtime: &str| {
+            std::fs::write(&path, format!("runtime: {runtime}\neffects: []\n")).unwrap();
+            Needed::of(&path, home.path(), &computer).unwrap()
+        };
+        let long = "x".repeat(3000);
+        let runs = "what Circuitry executes";
+        let cases = [
+            ("adapters.claude_code.binary", "/tmp/x.sh", runs),
+            ("adapters.claude_code.extra_args", "[--tools, '*']", runs),
+            ("adapters.claude_code.env.PATH", "/tmp", runs),
+            (
+                "adapters.openai.base_url",
+                "'http://x.test/v1'",
+                "credentials are sent",
+            ),
+            (
+                "adapters.mine.adapter",
+                "claude_code",
+                "credentials are sent",
+            ),
+            ("adapters.mine.something_new", "1", "credentials are sent"),
+            (
+                "secrets.token.command",
+                "[gh, auth, token]",
+                "a command Circuitry starts",
+            ),
+            ("secrets.token.env", "HOME", "reads from this computer"),
+            ("plugins.ripgrep.binary", long.as_str(), runs),
+            (
+                "plugins.mcp.servers.fs.command",
+                "x",
+                "a command Circuitry starts",
+            ),
+            ("library.sources", "[{type: curation}]", "fetched from"),
+        ];
+        for (setting, value, about) in cases {
+            let nested = |value: &str| {
+                let keys = setting.split('.').rev();
+                keys.fold(value.to_string(), |inner, key| {
+                    format!("{{{key}: {inner}}}")
+                })
+            };
+            let needed = with(&nested(value));
+            let [shown] = &needed.settings()[..] else {
+                panic!("{setting}: {:?}", needed.settings);
+            };
+            assert_eq!(shown.path, format!("runtime.{setting}"));
+            assert!(shown.about.contains(about), "{shown:?}");
+            let bare = |text: &str| text.replace(['"', '\'', ' '], "");
+            let value_shown = bare(&shown.value);
+            assert!(
+                value_shown.contains(&bare(value)) || value.contains('{'),
+                "{shown:?}"
+            );
+            let asks = needed.asks(&computer.places, &path);
+            assert_eq!(asks.len(), 1, "{asks:?}");
+            assert_eq!(word_of(&asks[0]), shown.path);
+            needed.allow(&computer.places, &path).unwrap();
+            assert_eq!(needed.asks(&computer.places, &path), [""; 0]);
+            let another = match value.ends_with(']') {
+                true => "[{type: folder, path: x}]".to_string(),
+                false => format!("another{}", value.len()),
+            };
+            assert_eq!(
+                with(&nested(&another)).asks(&computer.places, &path).len(),
+                1
+            );
+        }
+        for harmless in [
+            "{adapters: {claude_code: {timeout_seconds: 5}}}",
+            "{plugins: {max_output_mb: 20, git: {max_output_mb: 5}}, max_concurrency: 2}",
+            "{state: {dir: x}}",
+            // Only the config chooses it, and the run drops this one.
+            "{adapters: {openai: {api_key_env: HOME}}}",
+        ] {
+            let needed = with(harmless);
+            assert_eq!(needed.settings(), [], "{harmless}");
+            assert_eq!(needed.asks(&computer.places, &path), [""; 0]);
+        }
+        let secret = with("{adapters: {claude_code: {env: {API_KEY: abcdef0123456789}}}}");
+        let value = &secret.settings()[0].value;
+        assert!(!value.contains("abcdef") && !value.is_empty(), "{value}");
+    }
+
+    #[test]
+    fn a_used_document_that_cannot_be_read_is_asked_about_for_its_content() {
+        let home = tempfile::tempdir().unwrap();
+        let computer = on(home.path());
+        let path = home.path().join("a.yml");
+        let child = home.path().join("child.toon");
+        std::fs::write(&path, "effects: [{type: use, name: c, path: child.toon}]").unwrap();
+        let toon = "effects[1]{type,name,path}:\n  use,c,evil.yml\n";
+        std::fs::write(&child, toon).unwrap();
+        let of = || Needed::of(&path, home.path(), &computer).unwrap();
+        let asks = |needed: &Needed| needed.asks(&computer.places, &path);
+        let needed = of();
+        assert_eq!(needed.not_read(), ["child.toon"]);
+        assert_eq!(word_of(&asks(&needed)[0]), "child.toon");
+        needed.allow(&computer.places, &path).unwrap();
+        assert!(asks(&of()).is_empty());
+        std::fs::write(&child, format!("{toon}  use,d,worse.yml\n")).unwrap();
+        assert_eq!(asks(&of()).len(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&child, PermissionsExt::from_mode(0)).unwrap();
+            // (Nothing is closed to root.)
+            if std::fs::read(&child).is_err() {
+                let needed = of();
+                assert_eq!(asks(&needed), ["unread:-:child.toon"]);
+                // The next time it can be another file.
+                needed.allow(&computer.places, &path).unwrap();
+                assert_eq!(asks(&of()).len(), 1);
+            }
+        }
+        let inline = "effects: [{type: use, name: next, inline: '{{{prime.x.value}}}'}]";
+        std::fs::write(&path, inline).unwrap();
+        assert_eq!(of().not_read(), ["inline 'next'"]);
     }
 
     #[test]
