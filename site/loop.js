@@ -1,4 +1,4 @@
-/* The loop of the mark, at work: something disturbs the signal, and the loop steers it back.
+/* The loop of the mark, at work once: something disturbs the signal, and the loop steers it back. Then it rests.
    Without this script, or for people who ask for less motion, the drawing in the page stays as it is: calm. */
 (() => {
   const loop = document.querySelector("svg.loop"), less = matchMedia("(prefers-reduced-motion: reduce)");
@@ -12,22 +12,26 @@
     const n = Math.sin(u * 21 + t * 5) * 15 + Math.sin(u * 37 - t * 7) * 10 + Math.sin(u * 9 + t * 3) * 9;
     return `${i ? "L" : "M"}${x.toFixed(2)} ${(y + (260 - y) * noise * 0.8 + n * ends * noise).toFixed(2)}`;
   }).join(" ");
-  const TURN = 2.4, TURNS = 4, REST = 3; // four times round, then calm, then it starts over
-  const level = (turn) => [1, 0.62, 0.32, 0.12, 0][Math.min(4, turn)];
+  const TURN = 1.6, TURNS = 3; // three times round, in less than five seconds
+  const level = (turn) => [1, 0.5, 0.18, 0][Math.min(3, turn)];
+  const rest = () => { wave.setAttribute("d", calm); wave.setAttribute("stroke-width", 20); token.setAttribute("opacity", 0); };
+  let began = 0;
+  /** One picture of it. Says whether another one follows. */
   const draw = (now) => {
-    if (less.matches) { wave.setAttribute("d", calm); wave.setAttribute("stroke-width", 20); token.setAttribute("opacity", 0); return; }
-    const t = now / 1000, at = t % (TURN * TURNS + REST), turn = at / TURN, k = Math.floor(turn), part = turn - k, resting = turn >= TURNS;
+    began ||= now;
+    const t = now / 1000, at = (now - began) / 1000, turn = at / TURN, k = Math.floor(turn), part = turn - k;
+    if (less.matches || turn >= TURNS) { rest(); return false; }
     const steered = Math.min(1, Math.max(0, (part - 0.72) / 0.28)); // the signal settles where the loop steers
-    const noise = (resting ? 0 : level(k) + (level(k + 1) - level(k)) * steered) * Math.min(1, at / 0.5);
+    const noise = (level(k) + (level(k + 1) - level(k)) * steered) * Math.min(1, at / 0.4);
     wave.setAttribute("d", shape(noise, t));
     wave.setAttribute("stroke-width", (20 - 12 * Math.min(1, noise * 1.6)).toFixed(2));
-    const angle = ((resting ? 0 : part) * 2 - 0.5) * Math.PI;
+    const angle = (part * 2 - 0.5) * Math.PI;
     token.setAttribute("cx", (256 + 84 * Math.cos(angle)).toFixed(2));
     token.setAttribute("cy", (256 + 84 * Math.sin(angle)).toFixed(2));
-    token.setAttribute("opacity", resting ? 0 : 1);
+    token.setAttribute("opacity", 1);
+    return true;
   };
-  // only while it can be seen
-  let seen = false;
-  const go = (now) => { if (!seen) return; draw(now); requestAnimationFrame(go); };
-  new IntersectionObserver(([e]) => { const was = seen; seen = e.isIntersecting; if (seen && !was) requestAnimationFrame(go); }).observe(loop);
+  const go = (now) => { if (draw(now)) requestAnimationFrame(go); };
+  // when it is seen first
+  new IntersectionObserver(([e], observer) => { if (e.isIntersecting) { observer.disconnect(); requestAnimationFrame(go); } }).observe(loop);
 })();
