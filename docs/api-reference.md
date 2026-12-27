@@ -147,6 +147,24 @@ Public adapter factory:
 
 Use adapter factories for direct adapter wiring only when bypassing orchestration runtime.
 
+## REST trigger
+
+`circuitry.service.RestTriggerService` answers one request, `POST /v1/triggers/run`,
+for an HTTP server that you write; [Stability](stability.md) doesn't cover it. The
+request is a JSON object: `orchestration_path`, and optionally `state`, `dry_run`,
+`validate_only`, `verbose` and `out_path`.
+
+- **`out_path`** writes the state there, as `cof run --out` does: after a failed
+  run too, over a file that is already there, and with the folders it needs. It
+  has to be below the service's `orchestration_root`, or the request is refused
+  with a 400. A state that can't be written is a 500 with `ok: false`.
+- **The answer** has `ok`, `status`, `run_id` (the run's, or `null` when it ended
+  before it had one), `error` after a failure, and `runtime` with the request's and
+  the run's own record. `outputs` has the values of the document's
+  `interface.outputs` by their names, when it declares some and the run ended well.
+  Nothing else of the state is in it: the caller isn't the document's owner, and
+  what a document wants to give out, its interface says.
+
 ## Architecture-to-Code Map
 
 - CLI command surface: `src/circuitry/cli/app.py`

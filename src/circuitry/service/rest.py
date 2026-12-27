@@ -11,9 +11,11 @@ from typing import Any
 from uuid import uuid4
 
 from ..cli.config import CircuitryConfig, load_user_env, resolve_config
-from ..cli.runtime_shim import RunRequest, run
+from ..cli.runtime_shim import RunRequest, RunResult, run
 from ..core.prompt_files import NotFollowed, real_path
+from ..core.saved_state import dumps_saved_state
 from ..core.state_ns import migrate_legacy_state
+from ..core.use import _resolve_dot_path
 
 #: A caller-supplied `x-request-id`'s own accepted shape — generous enough
 #: for a UUID, a ULID, or a short human-chosen tracking id, bounded so it
@@ -145,13 +147,19 @@ class RestTriggerService:
             }
         )
 
-        if result.ok:
+        last_run = runtime.get("last_run")
+        run_id = last_run.get("run_id") if isinstance(last_run, dict) else None
+        write_error = self._write_state(result)
+
+        if result.ok and write_error is None:
             return self._response(
                 status_code=200,
                 request_id=request_id,
                 body={
                     "ok": True,
                     "status": "succeeded",
+                    "run_id": run_id,
+                    **_interface_outputs(result),
                     "runtime": {
                         "trigger": trigger,
                         "last_run": runtime.get("last_run"),
@@ -165,13 +173,32 @@ class RestTriggerService:
             body={
                 "ok": False,
                 "status": "failed",
-                "error": result.error,
+                "run_id": run_id,
+                "error": result.error or write_error,
                 "runtime": {
                     "trigger": trigger,
                     "last_run": runtime.get("last_run"),
                 },
             },
         )
+
+    def _write_state(self, result: RunResult) -> str | None:
+        """Write the state to the request's ``out_path`` as ``cof run --out``
+        does, after a failed run too; what went wrong, or ``None``."""
+        if result.out_path is None:
+            return None
+        # Asked again: a step of the run can have put a link there since.
+        if not self._path_confined(str(result.out_path)):
+            return (
+                "The state was not written: 'out_path' no longer resolves inside the "
+                "service's orchestration root."
+            )
+        try:
+            result.out_path.parent.mkdir(parents=True, exist_ok=True)
+            result.out_path.write_text(dumps_saved_state(result.state) + "\n", encoding="utf-8")
+        except OSError as e:
+            return f"The state could not be written to 'out_path': {e.strerror or e}"
+        return None
 
     def _validate_auth(self, headers: Mapping[str, str]) -> str | None:
         if not self._auth_token:
@@ -229,6 +256,8 @@ class RestTriggerService:
                     "Field 'out_path' must resolve inside the service's "
                     f"orchestration root ({self._orchestration_root})."
                 )
+            if out_path and self._resolve_under_root(out_path).is_dir():
+                return f"Field 'out_path' is a folder, not a file: {out_path}"
 
         return None
 
@@ -258,6 +287,8 @@ class RestTriggerService:
         # wrapped under the `input` namespace before the run sees them.
         initial_state = migrate_legacy_state(deepcopy(payload.get("state", {})))
         runtime = initial_state.setdefault("runtime", {})
+        # The answer's `run_id` is this run's, never one that the caller sent.
+        runtime.pop("last_run", None)
         runtime["trigger"] = {
             "interface": "rest",
             "request_id": request_id,
@@ -293,6 +324,20 @@ class RestTriggerService:
         if header_request_id and _REQUEST_ID_RE.fullmatch(header_request_id):
             return header_request_id
         return str(uuid4())
+
+
+def _interface_outputs(result: RunResult) -> dict[str, Any]:
+    """``outputs``, by the names the document's ``interface.outputs`` declares,
+    or nothing when it declares none: a caller isn't the document's owner, so
+    the rest of the state stays out of the answer."""
+    if not result.declared_outputs:
+        return {}
+    outputs = {
+        name: _resolve_dot_path(result.state, path)
+        for name, path in result.declared_outputs.items()
+    }
+    # As JSON has them, like the state that `--json` prints.
+    return {"outputs": json.loads(dumps_saved_state(outputs))}
 
 
 def _header_value(headers: Mapping[str, str], name: str) -> str | None:

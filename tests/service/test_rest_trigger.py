@@ -9,7 +9,9 @@ import pytest
 from link_support import forbid_reading
 
 from circuitry.cli import config as config_module
+from circuitry.cli.config import CircuitryConfig
 from circuitry.service import RestTriggerService
+from circuitry.service.rest import RestResponse
 
 
 def _write_orchestration(path: Path) -> None:
@@ -396,3 +398,136 @@ def test_rest_trigger_accepts_a_well_formed_request_id(tmp_path: Path) -> None:
     )
 
     assert response.body["request_id"] == "a-fine_ID-123"
+
+
+def _write_shell_document(path: Path, *, interface: str = "", command: str = "echo") -> None:
+    path.write_text(
+        f"""{interface}
+effects:
+  - type: tool
+    name: greet
+    provider: shell
+    params:
+      command: {command}
+      args: ["hello"]
+""",
+        encoding="utf-8",
+    )
+
+
+def _trigger(root: Path, **payload: object) -> RestResponse:
+    svc = RestTriggerService(
+        allow_unauthenticated=True, orchestration_root=root, config=CircuitryConfig()
+    )
+    return svc.handle_http_request(
+        method="POST", path="/v1/triggers/run", headers={}, body=json.dumps(payload)
+    )
+
+
+_INTERFACE = """interface:
+  outputs:
+    greeting: prime.greet.value
+    missing: prime.nothing.value"""
+
+
+def test_rest_trigger_answers_with_the_interface_outputs_and_the_run_id(tmp_path: Path) -> None:
+    """The declared outputs and nothing else of the state (#1112)."""
+    _write_shell_document(tmp_path / "doc.yml", interface=_INTERFACE)
+
+    response = _trigger(
+        tmp_path,
+        orchestration_path="doc.yml",
+        out_path="runs/one.json",
+        state={"runtime": {"last_run": {"run_id": "the caller's"}}},
+    )
+
+    assert response.status_code == 200, response.body
+    assert response.body["outputs"] == {"greeting": "hello\n", "missing": None}
+    assert set(response.body) == {"request_id", "ok", "status", "run_id", "outputs", "runtime"}
+    saved = json.loads((tmp_path / "runs" / "one.json").read_text(encoding="utf-8"))
+    assert saved["prime"]["greet"]["value"] == "hello\n"
+    assert saved["_run_id"] == response.body["run_id"] != "the caller's"
+
+
+def test_rest_trigger_has_no_outputs_without_an_interface(tmp_path: Path) -> None:
+    _write_shell_document(tmp_path / "doc.yml")
+
+    response = _trigger(tmp_path, orchestration_path="doc.yml")
+
+    assert response.status_code == 200, response.body
+    assert "outputs" not in response.body
+    assert response.body["run_id"]
+    assert [entry.name for entry in tmp_path.iterdir()] == ["doc.yml"]
+
+
+def test_rest_trigger_writes_the_state_of_a_failed_run_too(tmp_path: Path) -> None:
+    _write_shell_document(tmp_path / "doc.yml", interface=_INTERFACE, command="'false'")
+
+    response = _trigger(tmp_path, orchestration_path="doc.yml", out_path="out.json")
+
+    assert response.status_code == 500
+    assert "outputs" not in response.body
+    saved = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert saved["_run_id"] == response.body["run_id"]
+
+
+def test_rest_trigger_never_answers_with_a_run_id_of_the_caller(tmp_path: Path) -> None:
+    """The run ends before it has an id of its own: a required input is missing."""
+    _write_shell_document(
+        tmp_path / "doc.yml",
+        interface="interface:\n  inputs:\n    who: {type: string, required: true}",
+    )
+
+    response = _trigger(
+        tmp_path,
+        orchestration_path="doc.yml",
+        state={"runtime": {"last_run": {"run_id": "the caller's"}}},
+    )
+
+    assert response.status_code == 500
+    assert response.body["run_id"] is None
+    assert "run_id" not in response.body["runtime"]["last_run"]
+
+
+def test_rest_trigger_refuses_a_folder_as_out_path(tmp_path: Path) -> None:
+    _write_shell_document(tmp_path / "doc.yml")
+
+    response = _trigger(tmp_path, orchestration_path="doc.yml", out_path=".")
+
+    assert response.status_code == 400
+    assert "is a folder" in response.body["error"]
+
+
+def test_rest_trigger_says_when_the_state_could_not_be_written(tmp_path: Path) -> None:
+    _write_shell_document(tmp_path / "doc.yml")
+
+    response = _trigger(tmp_path, orchestration_path="doc.yml", out_path="doc.yml/out.json")
+
+    assert response.status_code == 500
+    assert response.body["ok"] is False
+    assert "could not be written" in response.body["error"]
+
+
+def test_rest_trigger_never_follows_a_link_that_the_run_put_at_out_path(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside.json"
+    (root / "doc.yml").write_text(
+        f"""
+effects:
+  - type: tool
+    name: link
+    provider: shell
+    params:
+      command: ln
+      allowed_commands: [ln]
+      args: ["-s", {json.dumps(str(outside))}, {json.dumps(str(root / "out.json"))}]
+""",
+        encoding="utf-8",
+    )
+
+    response = _trigger(root, orchestration_path="doc.yml", out_path="out.json")
+
+    assert response.status_code == 500
+    assert "orchestration root" in response.body["error"]
+    assert not outside.exists()

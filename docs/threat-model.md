@@ -494,7 +494,9 @@ unset env var. Every request's `orchestration_path`/`out_path` is resolved
 (relative paths against `orchestration_root`, absolute paths as given) and
 must land inside `orchestration_root` — the service's working directory at
 construction, or an explicit path — or the request is refused with a 400
-before anything runs. `config=`, when the embedder omits it, is no longer a
+before anything runs. `out_path` is checked once more before the state is written,
+because a step of the run can have put a link there. The answer has the outputs of
+the document's interface and nothing else of the state. `config=`, when the embedder omits it, is no longer a
 bare, allowlist-open `CircuitryConfig()`: the service resolves the host
 config the same way `cof run` would for a document under
 `orchestration_root` (global config, then a project config discovered there
