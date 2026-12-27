@@ -21,6 +21,8 @@
     "allow-check-document",
     "allow-inspect",
     "allow-set-menu",
+    "allow-set-unsaved",
+    "allow-leave",
     "allow-page-ready",
     "core:event:allow-listen",
     "core:event:allow-unlisten",

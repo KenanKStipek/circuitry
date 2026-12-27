@@ -71,11 +71,12 @@ describe("the screens", () => {
     const { press } = await open({ core: { chooseFolder } });
     fireEvent.click(screen.getByRole("button", { name: "Open a Folder to Begin…" }));
     await settle();
-    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+    expect(heading()).toBe("issue.yml");
+    expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
     chooseFolder.mockResolvedValue(null);
     await press("o", { ctrlKey: true });
     expect(chooseFolder).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("~/code/parse-duration")).toBeTruthy();
+    expect(screen.getByText("~/code/parse-duration/issue.yml")).toBeTruthy();
   });
 
   it("open the folder of the last time at the start", async () => {
@@ -236,17 +237,18 @@ describe("the commands", () => {
     const { press } = await open();
     await press("?", { shiftKey: true });
     const help = within(screen.getByRole("dialog", { name: "Help" }));
-    for (const { name } of COMMANDS) expect(help.getAllByText(name).length, name).toBeGreaterThan(0);
+    for (const { name } of COMMANDS.filter(({ keys }) => keys)) expect(help.getAllByText(name).length, name).toBeGreaterThan(0);
     expect(help.getByText("Circuitry Studio 1.2.3")).toBeTruthy();
   });
 
   it("have a name in Title Case, an id and keys of their own", () => {
-    const small = /^(a|the|to|of|and|from|here|in)$/;
+    const small = /^(a|the|to|of|and|from|here|in|is)$/;
     for (const { name } of COMMANDS)
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    expect(new Set(COMMANDS.map(({ keys }) => keys)).size).toBe(COMMANDS.length);
+    const keys = COMMANDS.flatMap(({ keys }) => keys ?? []);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("wait for the release of the mouse button when they are marked so", () => {

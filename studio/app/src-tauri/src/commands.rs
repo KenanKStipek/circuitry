@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
@@ -25,6 +26,8 @@ pub struct Studio {
     pub file: SettingsFile,
     /// The folder that is open.
     project: Mutex<Option<Project>>,
+    /// The page has changes that aren't saved, and is asked before the app ends.
+    unsaved: AtomicBool,
     /// Started with `--smoke`: leave as soon as the page is ready.
     smoke: bool,
 }
@@ -36,8 +39,13 @@ impl Studio {
             file: SettingsFile::in_home(&home),
             home,
             project: Mutex::new(None),
+            unsaved: AtomicBool::new(false),
             smoke,
         })
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        self.unsaved.load(Ordering::Relaxed)
     }
 
     fn project(&self) -> MutexGuard<'_, Option<Project>> {
@@ -237,6 +245,19 @@ pub fn inspect(text: String) -> Inspection {
 #[tauri::command]
 pub fn set_menu(app: AppHandle, commands: Vec<MenuCommand>) -> Result<(), String> {
     menu::set(&app, &commands).map_err(|error| format!("Can't make the menu: {error}"))
+}
+
+/// Whether something isn't saved. While that is so, the page is asked before the window closes.
+#[tauri::command]
+pub fn set_unsaved(studio: State<'_, Studio>, unsaved: bool) {
+    studio.unsaved.store(unsaved, Ordering::Relaxed);
+}
+
+/// Ends the app. The page calls it once it has been asked, and the person has answered.
+#[tauri::command]
+pub fn leave(app: AppHandle, studio: State<'_, Studio>) {
+    studio.unsaved.store(false, Ordering::Relaxed);
+    app.exit(0);
 }
 
 /// The page is drawn and can be used.

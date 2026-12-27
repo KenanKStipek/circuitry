@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "check_document",
     "inspect",
     "set_menu",
+    "set_unsaved",
+    "leave",
     "page_ready",
 ];
 

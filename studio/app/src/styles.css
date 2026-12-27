@@ -53,6 +53,8 @@
 
 @import "./kit/kit.css";
 @import "./drawing/drawing.css";
+@import "./write/write.css";
+@import "./write/editor.css";
 
 @layer base {
   html,

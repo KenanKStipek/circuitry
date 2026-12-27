@@ -1,0 +1,128 @@
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
+import { yaml } from "@codemirror/lang-yaml";
+import {
+  bracketMatching,
+  codeFolding,
+  foldGutter,
+  foldKeymap,
+  foldService,
+  indentUnit,
+  type LanguageSupport,
+} from "@codemirror/language";
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { EditorState, type Extension } from "@codemirror/state";
+import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
+import type { FileKind, Inspection, Vocabulary } from "../core/core";
+import type { StepId } from "../drawing/overlay";
+import { completions } from "./completion";
+import { foundField, foundIn, foundInText } from "./found";
+import { painting } from "./paint";
+
+export type EditorParts = {
+  vocabulary: () => Vocabulary;
+  inspection: () => Inspection | null;
+  /** The person wants to see a step that the text names. */
+  onGoTo: (id: StepId) => void;
+};
+
+/** A step can be folded to its first line, which then says its name. */
+const foldSteps = [
+  foldService.of((state, lineStart, lineEnd) => {
+    const step = foundIn(state).steps.find(({ from }) => from >= lineStart && from <= lineEnd);
+    return step && step.to > lineEnd ? { from: lineEnd, to: step.to } : null;
+  }),
+  codeFolding({
+    preparePlaceholder: (state, range) => /^\s*name:\s*(\S.*)$/m.exec(state.sliceDoc(range.from, range.to))?.[1] ?? "",
+    placeholderDOM(_view, onClick, name: string) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "folded-step";
+      button.textContent = name ? `${name} …` : "…";
+      button.setAttribute("aria-label", name ? `Unfold ${name}` : "Unfold");
+      button.addEventListener("click", onClick);
+      return button;
+    },
+  }),
+  foldGutter({
+    markerDOM(open) {
+      const mark = document.createElement("span");
+      mark.className = open ? "fold-mark" : "fold-mark folded";
+      mark.textContent = open ? "▾" : "▸";
+      mark.title = open ? "Fold" : "Unfold";
+      return mark;
+    },
+    // What can be folded changes when the core has read the text.
+    foldingChanged: (update) => update.startState.field(foundField).steps !== update.state.field(foundField).steps,
+  }),
+];
+
+/** The step whose result is read at a place. */
+export const readAt = (state: EditorState, place: number): StepId | undefined =>
+  foundIn(state).reads.find(({ from, to }) => from <= place && place <= to)?.step;
+
+const goToReads = (onGoTo: (id: StepId) => void) =>
+  EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
+      const place = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      const step = place === null ? undefined : readAt(view.state, place);
+      if (step === undefined) return false;
+      event.preventDefault();
+      onGoTo(step);
+      return true;
+    },
+  });
+
+// The screen's commands have these keys (commands.ts), or have no use for them.
+const NOT_HERE = ["Mod-f", "Mod-d", "Mod-Alt-g", "F3"];
+export const nonce = () => document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce ?? "";
+let language: LanguageSupport | undefined;
+
+function common(): Extension {
+  return [
+    EditorView.cspNonce.of(nonce()),
+    // A lone carriage return in a file stays what it is; one that is pasted comes from Windows.
+    EditorState.lineSeparator.of("\n"),
+    EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, "\n")),
+    history(),
+    drawSelection(),
+    lineNumbers(),
+    indentUnit.of("  "),
+    EditorState.tabSize.of(2),
+    search({ top: true }),
+    highlightSelectionMatches(),
+    keymap.of([
+      // First, for Enter and Tab take a completion when there are some.
+      ...completionKeymap,
+      { key: "Tab", run: acceptCompletion },
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...searchKeymap.filter(({ key }) => !NOT_HERE.includes(key ?? "")),
+      ...historyKeymap,
+      ...foldKeymap,
+      { key: "Tab", run: indentMore, shift: indentLess },
+    ]),
+  ];
+}
+
+/** The editor of a file: of a document with all that is known of it, of any other text only its templates. */
+export function editorFor(path: string, kind: FileKind, text: string, parts: EditorParts): EditorState {
+  const isYaml = /\.(ya?ml|json)$/i.test(path);
+  language ??= yaml();
+  const extensions = [
+    common(),
+    EditorView.contentAttributes.of({ "aria-label": path, spellcheck: kind === "prompt" ? "true" : "false" }),
+    painting(isYaml),
+    isYaml ? [language, bracketMatching(), closeBrackets()] : EditorView.lineWrapping,
+    kind === "document"
+      ? [
+          foundInText,
+          foldSteps,
+          goToReads(parts.onGoTo),
+          autocompletion({ override: [completions(parts.vocabulary, parts.inspection)], icons: false, defaultKeymap: false }),
+        ]
+      : [],
+  ];
+  return EditorState.create({ doc: text, extensions });
+}

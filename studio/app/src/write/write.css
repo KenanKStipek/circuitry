@@ -1,0 +1,243 @@
+/* The Write screen, but for what is in the editor itself: editor.css. */
+@layer components {
+  .tree {
+    outline: none;
+    user-select: none;
+  }
+  .tree-row {
+    display: grid;
+    grid-template-columns: 20px 1fr auto;
+    align-items: baseline;
+    gap: 4px;
+    height: 27px;
+    padding: 0 8px 0 calc(6px + var(--level, 0) * 14px);
+    border-radius: 4px;
+    font-size: 15px;
+    line-height: 27px;
+    white-space: nowrap;
+  }
+  .tree-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tree-aside {
+    color: var(--c-fg-muted);
+    font: 450 13.5px/27px var(--mono);
+  }
+  .tree-sign {
+    color: var(--c-fg-muted);
+    font-family: var(--mono);
+    text-align: center;
+  }
+  .tree-sign.steers {
+    color: var(--c-accent-secondary);
+  }
+  .tree-arrow::before {
+    content: "▸";
+  }
+  [aria-expanded="true"] > .tree-row > .tree-arrow {
+    color: var(--c-accent-primary);
+  }
+  [aria-expanded="true"] > .tree-row > .tree-arrow::before {
+    content: "▾";
+  }
+  .tree-branch,
+  .tree-row {
+    outline: none;
+  }
+  .tree-row:hover {
+    background: color-mix(in oklab, var(--c-selection-bg) 35%, var(--c-background));
+  }
+  .tree-row[aria-selected="true"],
+  [aria-selected="true"] > .tree-row {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  :is([aria-selected="true"] > .tree-row, .tree-row[aria-selected="true"]) :is(.tree-aside, .tree-sign:not(.steers)) {
+    color: inherit;
+  }
+  .tree-row:focus-visible,
+  .tree-branch:focus-visible > .tree-row {
+    outline: 2px solid var(--c-border-focused);
+    outline-offset: -2px;
+  }
+  .tree-more {
+    padding: 4px 8px;
+    font-size: 14.5px;
+  }
+
+  .step-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+  }
+  .step-columns section {
+    min-width: 0;
+  }
+  .read,
+  .reader {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    margin-bottom: 6px;
+    font: 450 14px/22px var(--mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: text;
+  }
+  .read {
+    padding: 0 6px;
+    border-radius: 4px;
+    background: color-mix(in oklab, var(--c-accent-primary) 20%, var(--c-background));
+    color: var(--c-accent-primary);
+  }
+  .leads:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .file-tabs {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    overflow-x: auto;
+    margin: -3px 0 8px;
+    border-bottom: 1.5px solid var(--c-bg-surface);
+    scrollbar-width: none;
+  }
+  .file-tab {
+    display: flex;
+    flex: none;
+    align-items: center;
+    border-bottom: 2px solid transparent;
+    color: var(--c-fg-muted);
+    font: 450 14px/1 var(--sans);
+  }
+  .file-tab.shown {
+    border-color: var(--c-accent-primary);
+    color: var(--c-text);
+  }
+  .file-tab-name {
+    padding: 7px 4px 8px 9px;
+  }
+  .file-tab-close {
+    padding: 4px 7px;
+    border-radius: 4px;
+    color: var(--c-dim);
+  }
+  .file-tab button:hover {
+    color: var(--c-text);
+  }
+
+  .disk-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 7px 12px;
+    border-left: 3px solid var(--c-warning);
+    border-radius: 0 6px 6px 0;
+    background: color-mix(in oklab, var(--c-warning) 9%, var(--c-background));
+    font-size: 14.5px;
+  }
+  .disk-bar p {
+    flex: 1 1 200px;
+  }
+  .text-editor {
+    flex: 1;
+    min-height: 0;
+    margin: 0 -14px;
+  }
+  .text-editor.empty {
+    display: none;
+  }
+  .text-empty {
+    margin: auto;
+  }
+
+  .top .document {
+    color: var(--c-text);
+  }
+  .top .problems {
+    color: var(--c-error);
+    font: inherit;
+    font-weight: 600;
+  }
+  .top .problems.warnings {
+    color: var(--c-warning);
+  }
+
+  .new-document {
+    width: 640px;
+  }
+  .new-document label.sub,
+  .new-document legend {
+    display: block;
+    margin: 4px 0 8px;
+  }
+  .new-document fieldset {
+    margin-top: 14px;
+  }
+  .form-error {
+    margin-top: 6px;
+    color: var(--c-error);
+    font-size: 14.5px;
+  }
+  .examples {
+    max-height: 340px;
+    overflow-y: auto;
+  }
+  .example {
+    display: grid;
+    grid-template-columns: 22px 1fr auto;
+    align-items: baseline;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 15px;
+  }
+  .example input {
+    accent-color: var(--c-accent-primary);
+  }
+  .example b {
+    font-weight: 550;
+  }
+  .example small {
+    grid-column: 2 / -1;
+    color: var(--c-fg-muted);
+    font-size: 13.5px;
+  }
+  .example:has(:checked) {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  .example:has(:checked) :is(small, .tree-aside) {
+    color: inherit;
+  }
+  .leave {
+    width: 460px;
+  }
+  .leave ul {
+    margin-top: 6px;
+  }
+  .difference {
+    top: 60px;
+    bottom: 60px;
+    display: flex;
+    flex-direction: column;
+    width: min(1300px, 92vw);
+  }
+  .difference-names {
+    display: grid;
+    flex: none;
+    grid-template-columns: 1fr 1fr;
+  }
+  .difference-texts {
+    flex: 1;
+    overflow: auto;
+    border: 1.5px solid var(--c-bg-surface);
+    border-radius: 6px;
+  }
+}

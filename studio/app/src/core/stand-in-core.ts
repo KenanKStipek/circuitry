@@ -53,6 +53,9 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     inspect,
     checkDocument: (_path, text) => inspect(text),
     setMenu: async () => {},
+    setUnsaved: async () => {},
+    onLeave: async () => {},
+    leave: async () => {},
     async pageReady() {
       document.documentElement.dataset.ready = "true";
     },

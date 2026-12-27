@@ -41,12 +41,17 @@ export const commands = {
 	inspect: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<Inspection_Serialize>("inspect", { text }, options),
 	/** The page's commands become the native menu. */
 	setMenu: (commands: MenuCommand_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_menu", { commands }, options),
+	/** Whether something isn't saved. While that is so, the page is asked before the window closes. */
+	setUnsaved: (unsaved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_unsaved", { unsaved }, options),
+	/** Ends the app. The page calls it once it has been asked, and the person has answered. */
+	leave: (options?: InvokeOptions) => __TAURI_INVOKE<void>("leave", undefined, options),
 	/** The page is drawn and can be used. */
 	pageReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("page_ready", undefined, options),
 };
 
 /** Events */
 export const events = {
+	leaveAsked: makeEvent<LeaveAsked, LeaveAsked>("leave-asked"),
 	menuChosen: makeEvent<MenuChosen, MenuChosen>("menu-chosen"),
 };
 
@@ -311,6 +316,12 @@ export type Key_Serialize = {
 	/**  Whether its value is a list. */
 	list: boolean,
 };
+
+/**
+ *  The window should close, or the app quit, while the page has changes that aren't saved. The page
+ *  asks the person, and calls `leave`.
+ */
+export type LeaveAsked = null;
 
 export type Limit = {
 	/**  The key, `max_iterations`. */

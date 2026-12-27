@@ -29,9 +29,11 @@ fn page_interface() -> Builder<tauri::Wry> {
             commands::check_document,
             commands::inspect,
             commands::set_menu,
+            commands::set_unsaved,
+            commands::leave,
             commands::page_ready,
         ])
-        .events(collect_events![menu::MenuChosen])
+        .events(collect_events![menu::MenuChosen, window::LeaveAsked])
 }
 
 /// Windows gives a program with a window no console, not even the one it was started from. Output
@@ -80,6 +82,13 @@ fn main() {
     }
     app.invoke_handler(interface.invoke_handler())
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window::asks_the_page(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
         .setup(move |app| {
             interface.mount_events(app)?;
             app.manage(commands::Studio::new(smoke)?);

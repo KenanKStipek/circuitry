@@ -25,6 +25,15 @@ export const tauriCore: Core = {
     await events.menuChosen.listen((event) => onChosen(event.payload.id));
     await commands.setMenu(menu);
   },
+  async setUnsaved(unsaved) {
+    await commands.setUnsaved(unsaved);
+  },
+  async onLeave(asked) {
+    await events.leaveAsked.listen(() => asked());
+  },
+  async leave() {
+    await commands.leave();
+  },
   async pageReady() {
     await commands.pageReady();
   },

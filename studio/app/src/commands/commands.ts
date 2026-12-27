@@ -35,7 +35,72 @@ export const COMMANDS: Command[] = [
     keys: "mod+o",
     menu: "file",
     keyLine: "tabs",
-    run: (studio) => void studio.openFolder(),
+    run: (studio) => studio.openFolder(),
+  },
+  {
+    id: "file.new",
+    name: "New Document…",
+    keys: "mod+n",
+    menu: "file",
+    when: (studio) => studio.folder() !== null,
+    run: (studio) => {
+      studio.show("write");
+      studio.setNewDocumentOpen(true);
+    },
+  },
+  {
+    id: "file.save",
+    name: "Save",
+    keys: "mod+s",
+    screen: "write",
+    menu: "file",
+    keyLine: "always",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => void studio.writing.saveShown(),
+  },
+  {
+    id: "file.close",
+    name: "Close the File",
+    screen: "write",
+    menu: "file",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => studio.closeFile(studio.writing.active()!),
+  },
+  {
+    id: "text.find",
+    name: "Find and Replace",
+    keys: "mod+f",
+    screen: "write",
+    keyLine: "always",
+    menu: "view",
+    when: (studio) => studio.writing.active() !== null,
+    run: (studio) => studio.writing.find(),
+  },
+  {
+    id: "text.problem",
+    name: "Next Problem",
+    keys: "f8",
+    screen: "write",
+    keyLine: "always",
+    when: ({ writing }) => writing.counts().errors + writing.counts().warnings > 0,
+    run: (studio) => studio.writing.nextProblem(),
+  },
+  {
+    id: "text.fix",
+    name: "Fix the Problem",
+    keys: "mod+.",
+    screen: "write",
+    keyLine: "always",
+    when: (studio) => studio.writing.canFix(),
+    run: (studio) => studio.writing.fix(),
+  },
+  {
+    id: "text.goto",
+    name: "Go to the Step That Is Read",
+    keys: "f12",
+    screen: "write",
+    when: (studio) => studio.writing.canGoTo(),
+    run: (studio) => studio.writing.goToRead(),
   },
   ...TABS.map((tab, index): Command => ({
     id: `screen.${tab}`,
@@ -112,7 +177,15 @@ export function isAvailable(command: Command, studio: Studio): boolean {
 
 /** Whether the command can be started now. While a dialog is open, only the command that opened it can. */
 export function canRun(command: Command, studio: Studio): boolean {
-  const opener = studio.paletteOpen() ? "palette.open" : studio.helpOpen() ? "help.open" : null;
+  const opener = studio.paletteOpen()
+    ? "palette.open"
+    : studio.helpOpen()
+      ? "help.open"
+      : studio.newDocumentOpen()
+        ? "file.new"
+        : studio.leaving() || studio.differenceOpen()
+          ? "none"
+          : null;
   return command.run !== undefined && isAvailable(command, studio) && (opener === null || command.id === opener);
 }
 

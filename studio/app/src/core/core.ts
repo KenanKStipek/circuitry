@@ -23,6 +23,7 @@ export type {
   Example,
   FileKind,
   FileText,
+  Folder_Serialize as Folder,
   Limit,
   MenuPlace,
   OpenFile,
@@ -72,6 +73,12 @@ export interface Core {
   inspect(text: string): Promise<Inspection>;
   /** Makes the native menu, and hears which of its commands is chosen. */
   setMenu(commands: MenuCommand[], onChosen: (id: string) => void): Promise<void>;
+  /** Whether something isn't saved. While that is so, closing the window or quitting asks the page first. */
+  setUnsaved(unsaved: boolean): Promise<void>;
+  /** The window should close, or the app quit, while something isn't saved. */
+  onLeave(asked: () => void): Promise<void>;
+  /** Goes on with what `onLeave` told of, without asking again. */
+  leave(): Promise<void>;
   /** The page is drawn and can be used. */
   pageReady(): Promise<void>;
 }

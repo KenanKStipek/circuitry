@@ -11,7 +11,7 @@ declare global {
 }
 globalThis.__UI_SDK_STRICT__ = true;
 
-// What jsdom lacks that UI SDK's popups use. Assigned, not
+// What jsdom lacks that UI SDK's popups and the editor use. Assigned, not
 // `??=`: jsdom has some of these without the parts that matter.
 HTMLElement.prototype.showPopover = function () {};
 HTMLElement.prototype.hidePopover = function () {};
@@ -19,6 +19,7 @@ Element.prototype.getAnimations = () => [];
 Element.prototype.scrollIntoView = function () {};
 Element.prototype.checkVisibility = () => true;
 Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 document.elementFromPoint = () => null;
 document.elementsFromPoint = () => [];
 globalThis.ResizeObserver ??= class {
