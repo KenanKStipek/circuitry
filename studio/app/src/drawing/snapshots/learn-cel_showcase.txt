@@ -1,0 +1,117 @@
+930x3148
+question effects[0] at 10,14 296x66 "!(input.role == 'admin')" "not_admin · if"
+step effects[0].else[0] at 378,16 150x62 "say" "yield"
+step effects[0].then[0] at 83,136 150x62 "say" "yield"
+question effects[1] at 10,254 330x66 "has(input.bo…t.bonus > 0" "bonus_declared · if"
+step effects[1].else[0] at 412,256 150x62 "say" "yield"
+step effects[1].then[0] at 100,376 150x62 "say" "yield"
+question effects[2] at 10,494 319x66 "input.scores.all(s, s >= 0)" "every_score_passes · if"
+step effects[2].else[0] at 401,496 150x62 "say" "yield"
+step effects[2].then[0] at 94.5,616 150x62 "say" "yield"
+question effects[3] at 10,734 330x66 "input.scores.…ts(s, s > 90)" "any_high_score · if"
+step effects[3].else[0] at 412,736 150x62 "say" "yield"
+step effects[3].then[0] at 100,856 150x62 "say" "yield"
+question effects[4] at 10,974 330x66 "input.scores.…ne(s, s == 0)" "exactly_one_zero · if"
+step effects[4].else[0] at 412,976 150x62 "say" "yield"
+step effects[4].then[0] at 100,1096 150x62 "say" "yield"
+question effects[5] at 10,1214 330x66 "size(input.s…nput.scores)" "most_scores_pass · if"
+step effects[5].else[0] at 412,1216 150x62 "say" "yield"
+step effects[5].then[0] at 100,1336 150x62 "say" "yield"
+question effects[6] at 10,1454 330x66 "size(input.s…nput.scores)" "doubling_keeps_the_coun…"
+step effects[6].else[0] at 412,1456 150x62 "say" "yield"
+step effects[6].then[0] at 100,1576 150x62 "say" "yield"
+question effects[7] at 10,1694 330x66 "(input.tier =…input.scores)" "tiered_quota · if"
+step effects[7].else[0] at 412,1696 150x62 "say" "yield"
+step effects[7].then[0] at 100,1816 150x62 "say" "yield"
+question effects[8] at 10,1934 330x66 "input.role in…in', 'owner']" "privileged_role · if"
+step effects[8].else[0] at 412,1936 150x62 "say" "yield"
+step effects[8].then[0] at 100,2056 150x62 "say" "yield"
+question effects[9] at 10,2174 275x66 "1 == true" "spec_equality · if"
+step effects[9].else[0] at 357,2176 150x62 "say" "yield"
+step effects[9].then[0] at 72.5,2296 150x62 "say" "yield"
+question effects[10] at 10,2414 330x66 "size(input.rol…s('^[a-z]+$')" "role_shape · if"
+step effects[10].else[0] at 412,2416 150x62 "say" "yield"
+step effects[10].then[0] at 100,2536 150x62 "say" "yield"
+question effects[11] at 10,2654 259x66 "input.role != ''" "strict_gate · if"
+step effects[11].else[0] at 341,2656 150x62 "say" "yield"
+step effects[11].then[0] at 64.5,2776 150x62 "say" "yield"
+frame effects[12] at 10,2894 910x244 "filter_scores" "each score in input.scores"
+question effects[12].body[0] in effects[12] at 38,2926 236x66 "score >= 50" "if"
+step effects[12].body[0].else[0] in effects[12] at 346,2928 150x62 "verdict" "yield"
+step effects[12].body[0].then[0] in effects[12] at 81,3048 150x62 "verdict" "yield"
+wire effects[0] yes effects[0].then[0]: 158,80 158,133
+wire effects[0] no effects[0].else[0]: 306,47 375,47
+wire effects[1] yes effects[1].then[0]: 175,320 175,373
+wire effects[1] no effects[1].else[0]: 340,287 409,287
+wire effects[0].then[0] next effects[1]: 158,198 158,251
+wire effects[0].else[0] next effects[1]: 528,47 548,47 548,226 158,226 158,251
+wire effects[2] yes effects[2].then[0]: 169.5,560 169.5,613
+wire effects[2] no effects[2].else[0]: 329,527 398,527
+wire effects[1].then[0] next effects[2]: 175,438 175,491
+wire effects[1].else[0] next effects[2]: 562,287 582,287 582,466 175,466 175,491
+wire effects[3] yes effects[3].then[0]: 175,800 175,853
+wire effects[3] no effects[3].else[0]: 340,767 409,767
+wire effects[2].then[0] next effects[3]: 169.5,678 169.5,731
+wire effects[2].else[0] next effects[3]: 551,527 571,527 571,706 169.5,706 169.5,731
+wire effects[4] yes effects[4].then[0]: 175,1040 175,1093
+wire effects[4] no effects[4].else[0]: 340,1007 409,1007
+wire effects[3].then[0] next effects[4]: 175,918 175,971
+wire effects[3].else[0] next effects[4]: 562,767 582,767 582,946 175,946 175,971
+wire effects[5] yes effects[5].then[0]: 175,1280 175,1333
+wire effects[5] no effects[5].else[0]: 340,1247 409,1247
+wire effects[4].then[0] next effects[5]: 175,1158 175,1211
+wire effects[4].else[0] next effects[5]: 562,1007 582,1007 582,1186 175,1186 175,1211
+wire effects[6] yes effects[6].then[0]: 175,1520 175,1573
+wire effects[6] no effects[6].else[0]: 340,1487 409,1487
+wire effects[5].then[0] next effects[6]: 175,1398 175,1451
+wire effects[5].else[0] next effects[6]: 562,1247 582,1247 582,1426 175,1426 175,1451
+wire effects[7] yes effects[7].then[0]: 175,1760 175,1813
+wire effects[7] no effects[7].else[0]: 340,1727 409,1727
+wire effects[6].then[0] next effects[7]: 175,1638 175,1691
+wire effects[6].else[0] next effects[7]: 562,1487 582,1487 582,1666 175,1666 175,1691
+wire effects[8] yes effects[8].then[0]: 175,2000 175,2053
+wire effects[8] no effects[8].else[0]: 340,1967 409,1967
+wire effects[7].then[0] next effects[8]: 175,1878 175,1931
+wire effects[7].else[0] next effects[8]: 562,1727 582,1727 582,1906 175,1906 175,1931
+wire effects[9] yes effects[9].then[0]: 147.5,2240 147.5,2293
+wire effects[9] no effects[9].else[0]: 285,2207 354,2207
+wire effects[8].then[0] next effects[9]: 175,2118 175,2171
+wire effects[8].else[0] next effects[9]: 562,1967 582,1967 582,2146 175,2146 175,2171
+wire effects[10] yes effects[10].then[0]: 175,2480 175,2533
+wire effects[10] no effects[10].else[0]: 340,2447 409,2447
+wire effects[9].then[0] next effects[10]: 147.5,2358 147.5,2411
+wire effects[9].else[0] next effects[10]: 507,2207 527,2207 527,2386 147.5,2386 147.5,2411
+wire effects[11] yes effects[11].then[0]: 139.5,2720 139.5,2773
+wire effects[11] no effects[11].else[0]: 269,2687 338,2687
+wire effects[10].then[0] next effects[11]: 175,2598 175,2651
+wire effects[10].else[0] next effects[11]: 562,2447 582,2447 582,2626 175,2626 175,2651
+wire effects[12].body[0] yes effects[12].body[0].then[0]: 156,2992 156,3045
+wire effects[12].body[0] no effects[12].body[0].else[0]: 274,2959 343,2959
+wire effects[11].then[0] next effects[12]: 139.5,2838 139.5,2866 385.5,2866 385.5,2891
+wire effects[11].else[0] next effects[12]: 491,2687 511,2687 511,2866 385.5,2866 385.5,2891
+label yes of effects[0] at 180,103
+label no of effects[0] at 326,38
+label yes of effects[1] at 197,343
+label no of effects[1] at 360,278
+label yes of effects[2] at 192,583
+label no of effects[2] at 349,518
+label yes of effects[3] at 197,823
+label no of effects[3] at 360,758
+label yes of effects[4] at 197,1063
+label no of effects[4] at 360,998
+label yes of effects[5] at 197,1303
+label no of effects[5] at 360,1238
+label yes of effects[6] at 197,1543
+label no of effects[6] at 360,1478
+label yes of effects[7] at 197,1783
+label no of effects[7] at 360,1718
+label yes of effects[8] at 197,2023
+label no of effects[8] at 360,1958
+label yes of effects[9] at 170,2263
+label no of effects[9] at 305,2198
+label yes of effects[10] at 197,2503
+label no of effects[10] at 360,2438
+label yes of effects[11] at 162,2743
+label no of effects[11] at 289,2678
+label yes of effects[12].body[0] at 178,3015
+label no of effects[12].body[0] at 294,2950

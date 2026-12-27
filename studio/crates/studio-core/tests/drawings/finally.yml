@@ -1,0 +1,17 @@
+name: finally
+effects:
+  - {type: tool, name: server, provider: service, params: {command: [python3, -m, http.server]}}
+  - type: dynamic
+    name: pages
+    effects:
+      - {type: tool, name: open, provider: http, params: {url: "http://127.0.0.1:8000"}}
+      - {type: prompt, name: read, template: "Read {{prime.pages.open.value}}"}
+    finally:
+      - {type: tool, name: close, provider: http, params: {url: "http://127.0.0.1:8000/close"}}
+      - {type: report, name: closed, message: "Closed"}
+finally:
+  - type: if
+    if: {mode: cel, expr: "has(state.prime.server.value)"}
+    then:
+      - {type: tool, name: stop, provider: service, params: {pid: "{{prime.server.value.pid}}"}}
+  - {type: report, name: stopped, message: "Stopped"}

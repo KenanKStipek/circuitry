@@ -15,7 +15,7 @@ pnpm tauri build --no-bundle   # the app, in ../target/release
 pnpm dev                       # only the page, in a browser
 ```
 
-In a browser a stand-in answers for the app, with recorded themes. `?platform=windows` in the address shows another system's keys, and `?theme=nord` another theme.
+In a browser a stand-in answers for the app, with recorded themes. `?platform=windows` in the address shows another system's keys, and `?theme=nord` another theme. `?drawing=learn/loop` shows the drawing of a recorded document: any of the bundled ones, or of those in `../crates/studio-core/tests/drawings`. `?drawing=issue&run=review` has a run on it (`plan` and `ended` are later moments of the same run).
 
 |                          |                                                                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -27,7 +27,8 @@ In a browser a stand-in answers for the app, with recorded themes. `?platform=wi
 
 - **`src/commands/commands.ts`** is the one table of what a person can do. The keyboard, the command palette, the native menu, the key line and the help sheet are made from it.
 - **`src/themes/theme-vars.ts`** puts a theme's colors on the page as `--c-<role>`, under osi's names for the roles. `styles.css` uses only these, and mixes of two of them. A test fails for any other color.
-- **`src/core/core.ts`** is everything the page asks of the app. `tauri-core.ts` answers with the app's commands, `stand-in-core.ts` stands in for them. `bindings.ts` and `recorded-themes.json` are written by the Rust tests: `UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`.
+- **`src/core/core.ts`** is everything the page asks of the app. `tauri-core.ts` answers with the app's commands, `stand-in-core.ts` stands in for them. `bindings.ts`, `recorded-themes.json` and `recorded-documents.json` are written by the Rust tests: `UPDATE_BINDINGS=1 UPDATE_RECORDED=1 cargo test --workspace`. After a change to a bundled document, or to what `inspect` says of one, write them again.
+- **`src/drawing/`** is the drawing of a document. `layout.ts` says where everything is: a pure function of the outline, a width and, for a run, the steps that a model wrote. `Drawing.tsx` shows it, and takes a run as an `Overlay` (`overlay.ts`). `snapshots/` has the layout of every recorded document as text; `pnpm exec vitest run src/drawing -u` writes them again after a change that is meant. The widths of letters in `src/test/font-widths.json` are the typeface's own; `tests/font-widths.spec.ts` says how to renew them.
 - **`src/kit/`** has the parts that any page needs: buttons, dialogs, tabs, messages, and acting on mouse down. A control marked `data-press="off"` waits until the mouse button comes up.
 - **`tests/pictures/`** has what the screens look like on Linux. When a change of the look is meant, take the new pictures from the failed CI run (`studio-pictures`).
 

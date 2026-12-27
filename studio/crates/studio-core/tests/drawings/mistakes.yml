@@ -1,0 +1,25 @@
+# While somebody is typing.
+name: mistakes
+effects:
+  - type: promt
+    name: hello
+  - name: nothing
+  - type: if
+  - type: if
+    if: {mode: model, template: ""}
+    then: []
+    else:
+      - {type: yield, name: only_else, template: x}
+  - type: loop
+    name: empty
+    while: {mode: cel, expr: ""}
+    body:
+  - type: loop
+    name: two_ends
+    each: {in: [1, 2, 3]}
+    while: {mode: cel, expr: "true"}
+    body:
+      - type: reflector
+  - type: dynamic
+  - {type: dynamic, name: nobody, flow: tree, effects: []}
+  - type: use

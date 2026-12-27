@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use specta::Type;
+use studio_core::document::{self, Inspection};
 use studio_core::settings::{Settings, SettingsFile, short_path};
 use studio_core::themes::{self, Theme};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -103,6 +104,12 @@ pub async fn choose_folder(
     };
     studio.file.save_folder(chosen.path())?;
     Ok(Some(short_path(chosen.path(), &studio.home)))
+}
+
+/// What is in a document's text: its steps, inputs and problems. It runs nothing and reads no file.
+#[tauri::command(async)]
+pub fn inspect(text: String) -> Inspection {
+    document::inspect(&text)
 }
 
 /// The page's commands become the native menu.
