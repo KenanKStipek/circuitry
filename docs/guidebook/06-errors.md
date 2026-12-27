@@ -219,7 +219,7 @@ Invalid
    required by effects ['polish']
 ```
 
-If every prompt that needs the missing provider has `on_error: skip`, this is a warning, and the run begins. After all, you have said that it can do without. A missing program is always an error, even for `related`: without `gh` on your computer, take the step out.
+If every step that needs what is missing has `on_error: skip`, this is a warning, and the run begins. After all, you have said that it can do without. So the agent runs without `gh` on your computer, too: `related` fails, its `meta.error` says why, and the rest goes on.
 
 ## The agent so far
 

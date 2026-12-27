@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 from types import FrameType
@@ -298,6 +300,138 @@ def test_second_signal_inside_a_deferred_region_still_exits_at_once(
             # exception -- caught by the outer `pytest.raises` above.
 
     assert exit_codes == [130]
+
+
+def _call_inside_another_handler(
+    outer: signal.Signals, inner: signal.Signals, step: int = 0
+) -> bool:
+    """Runs *outer*'s handler, and *inner*'s in the middle of it: before its
+    first line, or that many steps (lines and bytecodes) later. What two
+    signals come to that are close enough. False if it hasn't got so many."""
+    outer_handler = signal.getsignal(outer)
+    inner_handler = signal.getsignal(inner)
+    previous_trace = sys.gettrace()
+    in_outer = False
+    steps_left = step
+
+    def _trace(frame, event, arg):
+        nonlocal in_outer, steps_left
+        in_outer = in_outer or frame.f_code is outer_handler.__code__
+        if not in_outer or not frame.f_code.co_filename.endswith(
+            ("interrupts.py", "cancellation.py")
+        ):
+            return None
+        frame.f_trace_opcodes = True
+        if event in ("call", "line", "opcode"):
+            if steps_left == 0:
+                steps_left = -1
+                sys.settrace(previous_trace)
+                inner_handler(inner, frame)
+                return None
+            steps_left -= 1
+        return _trace
+
+    sys.settrace(_trace)
+    try:
+        outer_handler(outer, None)
+    finally:
+        sys.settrace(previous_trace)
+    return steps_left < 0
+
+
+def test_a_signal_that_interrupts_the_first_ones_handler_is_the_second(
+    monkeypatch,
+) -> None:
+    """#1083: it counted as the first, and what it raised ended the handler
+    that it had interrupted. The run went on as after one signal."""
+    exit_codes: list[int] = []
+
+    def _fake_exit(code: int) -> None:
+        exit_codes.append(code)
+        raise _FakeExit
+
+    monkeypatch.setattr(os, "_exit", _fake_exit)
+    with sigterm_as_interrupt(), pytest.raises(_FakeExit):
+        _call_inside_another_handler(signal.SIGINT, signal.SIGTERM)
+    assert exit_codes == [143]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_two_signals_that_interrupt_the_start_of_a_process_both_wait_for_it(
+    monkeypatch,
+) -> None:
+    """#1083: with the second one's handler anywhere inside the first one's,
+    the first one's went on as a third signal, and ended this process while
+    the main thread was still starting the other."""
+    exits: list[tuple[int, bool]] = []
+    pid: int | None = None
+
+    def _is_alive() -> bool:
+        if pid is None:
+            return True  # still being started
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def _fake_exit(code: int) -> None:
+        exits.append((code, _is_alive()))
+        raise _FakeExit
+
+    monkeypatch.setattr(os, "_exit", _fake_exit)
+    wrong: dict[int, list[tuple[int, bool]]] = {}
+    step, was_inside = 0, True
+    while was_inside:
+        exits.clear()
+        pid = None
+        proc = tracked = None
+        try:
+            with sigterm_as_interrupt():
+                token = get_token()
+                # As `run_tracked` does it.
+                with deferred_signal_region(), token.starting():
+                    was_inside = _call_inside_another_handler(
+                        signal.SIGINT, signal.SIGTERM, step
+                    )
+                    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+                    pid = proc.pid
+                    tracked = token.track(proc)
+                    tracked.__enter__()
+        except (_FakeExit, KeyboardInterrupt):
+            pass
+        finally:
+            if proc is not None:
+                proc.kill()
+                proc.wait()
+        if was_inside and exits != [(143, False)]:
+            wrong[step] = exits.copy()
+        step += 1
+    assert step > 10
+    assert not wrong, "by the step of the first one's handler: (exit code, still alive)"
+
+
+def test_a_third_signal_does_not_wait_for_the_start_of_a_process(monkeypatch) -> None:
+    """One that hangs could never be stopped otherwise."""
+    exit_codes: list[int] = []
+
+    def _fake_exit(code: int) -> None:
+        exit_codes.append(code)
+        raise _FakeExit
+
+    monkeypatch.setattr(os, "_exit", _fake_exit)
+    with sigterm_as_interrupt(), pytest.raises(_FakeExit):
+        with deferred_signal_region(), get_token().starting():
+            assert _call_inside_another_handler(signal.SIGINT, signal.SIGTERM)
+            assert exit_codes == []
+            signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+    assert exit_codes[0] == 130
+
+
+@requires_sighup
+def test_a_sighup_that_interrupts_the_first_ones_handler_changes_nothing() -> None:
+    with sigterm_as_interrupt(), pytest.raises(SigTermInterrupt):
+        _call_inside_another_handler(signal.SIGTERM, signal.SIGHUP)
 
 
 def test_second_signal_reaches_os_exit_without_calling_request_again(

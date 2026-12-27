@@ -249,6 +249,19 @@ pub fn known_adapter_names(
     known
 }
 
+/// The tools that *results* failed on and that do build: they are there, and
+/// only not ready.
+pub fn known_tool_names(results: &[PreflightResult], runtime: Option<&Value>) -> Vec<String> {
+    let runtime = runtime.cloned().unwrap_or(Value::None);
+    results
+        .iter()
+        .filter(|(_, result)| !result.ok)
+        .filter_map(|(label, _)| label.strip_prefix("tool:"))
+        .filter(|name| electricity_tools::build_plugin(name, &runtime).is_ok())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The first part of `cli/runtime_shim.py::preflight`: a failure for each
 /// `ref:` into a repository that was never fetched, before any effect runs, with
 /// the command that fetches it. *came_in* is the folder that a library's

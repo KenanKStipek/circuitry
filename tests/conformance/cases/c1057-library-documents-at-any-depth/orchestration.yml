@@ -1,0 +1,35 @@
+name: c1057-library-documents-at-any-depth
+adapter: scripted
+model: test
+effects:
+  - {type: use, name: outer, path: outer.yml}
+  - type: loop
+    name: each_one
+    each: {in: "input.items", as: item}
+    body:
+      - {type: use, name: kid, path: uses_in_a_loop.yml}
+  - type: if
+    name: choice
+    if: {mode: cel, expr: "true"}
+    then:
+      - {type: use, name: kid, path: uses_in_a_branch.yml}
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "propose steps"}
+  - type: prompt
+    name: big
+    template: >-
+      Analyze and critique the following in great depth, cross-reference
+      every claim, and deduce the underlying causes, evaluate alternatives
+      and justify your conclusion with explicit reasoning. Analyze and
+      critique the following in great depth, cross-reference every claim,
+      and deduce the underlying causes, evaluate alternatives and justify
+      your conclusion with explicit reasoning. Analyze and critique the
+      following in great depth, cross-reference every claim, and deduce
+      the underlying causes.
+  - {type: use, name: again, ref: nested}
+interface:
+  inputs:
+    items: {type: array, default: [1, 2]}

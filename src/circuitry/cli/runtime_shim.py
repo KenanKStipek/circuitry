@@ -48,6 +48,9 @@ from ..core.finding import Finding
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
 from ..core.label import render_document_label
+from ..core.library_ref import PINS_KEY as LIBRARY_PINS_KEY
+from ..core.library_ref import STATE_KEY as LIBRARY_REFS_KEY
+from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
@@ -75,8 +78,10 @@ from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
+    ToolUsage,
     check_allowlist,
     collect_adapter_usages,
+    collect_tool_usages,
     dependent_usages,
     hard_effect_names,
     is_hard_adapter_dependency,
@@ -797,8 +802,7 @@ def run(req: RunRequest) -> RunResult:
                 raise AllowlistError(
                     "Allowlist enforcement failed: " + "; ".join(profile_denials)
                 )
-        # One shared dict for the whole run: `use` effects append their library
-        # pins to it as they resolve, at any nesting depth.
+        # One shared dict for the whole run.
         runtime_config = effective.runtime if effective.runtime is not None else {}
         # Every internal value this function and its callees install below
         # lives on this same shared dict under an `_`-prefixed name, read
@@ -906,6 +910,11 @@ def run(req: RunRequest) -> RunResult:
                 }
                 raise RuntimeError(f"Failed to load persisted state: {e}") from e
 
+        saved_runtime = state.get("runtime") if req.resume else None
+        runtime_config[LIBRARY_PINS_KEY] = LibraryPins(
+            saved_runtime.get(LIBRARY_REFS_KEY) if isinstance(saved_runtime, dict) else None
+        )
+
         # Top-level `interface.inputs`: the same required/type contract
         # `use:` children get, enforced here once so every surface that
         # reaches `run()` (cof run, the SDK, REST, MCP, the scheduler)
@@ -1010,6 +1019,7 @@ def run(req: RunRequest) -> RunResult:
                 _CONCURRENCY_LIMITER_KEY,
                 APPROVED_FILES_KEY,
                 UNCHOSEN_MODEL_KEY,
+                LIBRARY_PINS_KEY,
                 CONFIG_DEFAULT_MODEL_KEY,
             )
             and (not _hides_settings or k in ORCHESTRATION_RUNTIME_KEYS)
@@ -1472,7 +1482,7 @@ def run(req: RunRequest) -> RunResult:
         )
         runtime.execute(store=store)
 
-        _record_library_pins(state, runtime_config)
+        _record_library_pins(state, runtime_config, warnings)
         state["runtime"]["last_run"]["completed_at"] = _now_iso()
         state["runtime"]["last_run"]["totals"] = totals_accumulator.totals(
             wall_time_s=time.monotonic() - _run_t0
@@ -1562,7 +1572,7 @@ def run(req: RunRequest) -> RunResult:
         try:
             # Pins resolved before the failure still describe what this run
             # reached for — keep them for the post-mortem.
-            _record_library_pins(state, runtime_config)
+            _record_library_pins(state, runtime_config, warnings)
             if run_id is None:
                 run_id = str(uuid4())
             # Written before on_run_failure runs (not after, as success's
@@ -1787,20 +1797,16 @@ def _compose_progress_observers(
 
 
 def _record_library_pins(
-    state: dict[str, Any], runtime_config: dict[str, Any] | None
+    state: dict[str, Any], runtime_config: dict[str, Any] | None, warnings: list[str]
 ) -> None:
-    """Copy the run's `use ref:` pins into `runtime.library_refs`.
-
-    Each pin carries source, ref, resolved path, and — for SHA-pinned remote
-    sources — the commit and cache directory it was served from, which is what
-    a later offline re-run reproduces.
-    """
-    from ..core.library_ref import STATE_KEY, collect_pins
-
-    pins = collect_pins(runtime_config)
-    if not pins:
+    """Put the library entries that the run has used into `runtime.library_refs`,
+    and what there is to say about them into *warnings*."""
+    pins = (runtime_config or {}).get(LIBRARY_PINS_KEY)
+    if not isinstance(pins, LibraryPins):  # It failed before it had a list.
         return
-    state.setdefault("runtime", {})[STATE_KEY] = pins
+    warnings.extend(pins.take_warnings())
+    if entries := pins.entries():
+        state.setdefault("runtime", {})[LIBRARY_REFS_KEY] = entries
 
 
 def _relative_to_root(path: str, root_dir: Path) -> str:
@@ -2552,6 +2558,38 @@ def format_preflight_errors(
     return errors
 
 
+def _classify_missing_tool(
+    tool_name: str,
+    result: CheckResult,
+    usages: list[ToolUsage],
+    runtime: dict[str, Any] | None,
+) -> tuple[bool, CheckResult]:
+    """Whether the run can do without a tool that isn't ready, and *result*
+    with the steps that decide it. A tool that does not even build (no such
+    name, wrong settings) is a mistake, and never optional."""
+    try:
+        tool = build_plugin(plugin_name=tool_name, runtime=runtime or {})
+    except (RuntimeError, ValueError):
+        return False, result
+    if isinstance(tool, WebSearchPlugin):
+        # One result for each engine: only the steps that ask that one.
+        usages = [u for u in usages if tool.check(u.params, overlaid=u.overlaid) == result]
+    names = {
+        may_fail: [u.effect_name or "<unnamed>" for u in usages if u.may_fail is may_fail]
+        for may_fail in (True, False)
+    }
+    if not names[True]:
+        return False, result
+    message = f"tool '{tool_name}' unavailable; "
+    if names[False]:
+        message += f"required by effects {names[False]}"
+    else:
+        message += f"effects {names[True]} will fail and the run goes on"
+    if result.message:
+        message += f" ({result.message})"
+    return not names[False], CheckResult(ok=False, missing=result.missing, message=message)
+
+
 def classify_preflight_results(
     orchestration_path: Path,
     results: list[tuple[str, CheckResult]],
@@ -2565,11 +2603,13 @@ def classify_preflight_results(
     A failing ``adapter:<name>`` result is soft — downgraded to a warning —
     when every effect referencing that adapter tolerates failure
     (``on_error: skip``/``continue``): the run degrades gracefully without
-    it, so it shouldn't hard-fail the whole orchestration. Everything else
-    (already-ok results, tool/runtime_plugin/library_ref results, an unknown
-    adapter name, and adapters with at least one non-tolerant usage) stays
-    hard: an adapter that doesn't exist is a configuration mistake, not a
-    missing credential the run can degrade past. An alias
+    it, so it shouldn't hard-fail the whole orchestration. A failing
+    ``tool:<name>`` result is soft in the same way (#1081), and there the
+    ``on_error`` of a group around the effect counts too. Everything else
+    (already-ok results, runtime_plugin/library_ref results, an unknown
+    adapter or tool name, and those with at least one non-tolerant usage)
+    stays hard: an adapter that doesn't exist is a configuration mistake, not
+    a missing credential the run can degrade past. An alias
     (``runtime.adapters.<alias>.adapter``) in *runtime* is known when it builds.
 
     *file_cache*, when given, is the calling cycle's own cache (#405): the
@@ -2593,9 +2633,17 @@ def classify_preflight_results(
         if not result.ok and label.startswith("adapter:")
     }
     dependent = dependent_usages(usages, unavailable)
+    tool_usages = collect_tool_usages(orch)
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
+        if not result.ok and label.startswith("tool:"):
+            tool_name = label.split(":", 1)[1]
+            may_fail, said = _classify_missing_tool(
+                tool_name, result, tool_usages.get(tool_name, []), runtime
+            )
+            (soft if may_fail else hard).append((label, said))
+            continue
         if result.ok or not label.startswith("adapter:"):
             hard.append((label, result))
             continue

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1057",
+  "description": "`runtime.library_refs` has every library document that ran, once, in the order of their first use: the first of them in the child of a child, then in a loop's body, in a branch, in a reflector's plan, in the parts of a decomposed prompt, and one of them again in the document itself. The run's own document uses none before the first nested one.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

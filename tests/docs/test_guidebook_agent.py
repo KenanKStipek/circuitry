@@ -233,6 +233,16 @@ def test_the_agent_reads_the_code_and_the_tests(repo: Path) -> None:
     assert "Other issues with this error" not in asked
 
 
+def test_the_agent_runs_without_gh_on_the_computer(repo: Path) -> None:
+    """Chapter 6: `related` may fail, so the run begins without its program."""
+    config = CircuitryConfig(runtime={"plugins": {"gh": {"binary": "/no-gh-here"}}})
+    prime = _run(EXAMPLES / "06-errors.yml", repo, config=config)["prime"]
+    related = prime["context"]["related"]
+    assert related["value"] is None
+    assert "no-gh-here" in related["meta"]["error"]
+    assert "2 failed, 2 passed" in prime["bench"]["tests"]["value"]
+
+
 def test_the_agent_leaves_no_copy_behind(repo: Path) -> None:
     _run(EXAMPLES / "06-errors.yml", repo)
     assert not (repo.parent / "agent-bench").exists()
@@ -591,7 +601,7 @@ def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
     replies.write_text("prime.a: [{text: hello}]\n", "utf-8")
     text = (GUIDEBOOK / "13-complexity.md").read_text("utf-8")
     (said,) = re.findall(
-        r"`meta\.model_reason` says `(\w+)` or `(\w+)`, and not `explicit`", text
+        r"uses that model whatever the band is, and `meta\.model_reason` is `(\w+)`", text
     )
 
     reasons = []
@@ -606,7 +616,7 @@ def test_a_model_named_with_its_provider_beats_the_band(tmp_path: Path) -> None:
         meta = result.state["prime"]["a"]["meta"]
         assert meta["model"] == "mine"
         reasons.append(meta["model_reason"])
-    assert tuple(reasons) == said
+    assert reasons == [said, said]
 
 
 def test_the_scores_that_the_chapter_gives_without_a_run() -> None:

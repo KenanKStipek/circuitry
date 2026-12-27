@@ -198,41 +198,88 @@ pub struct Frame {
     /// [`Frame::pass_indices`] (a `use` child's own root depth and a
     /// reflector's own reset both move independently of path nesting).
     display_depth: u32,
-    /// The library entries that this document has used so far.
+    /// The library entries that the run has used so far.
     library_pins: LibraryPins,
 }
 
-/// `core/library_ref.py::record_pin`'s list: every library entry that a run has
-/// used, each once. A child document adds to the list of the one that uses it,
-/// if that had one when the child started; its own is lost otherwise, as it is
-/// in `cof`, whose child has a copy of its parent's settings.
+/// `core/library_ref.py::LibraryPins`: every library entry that a run has used,
+/// each once, in the order of their first use. All frames of a run share it.
 #[derive(Clone, Default)]
-pub(crate) struct LibraryPins(Rc<RefCell<Option<SharedPins>>>);
+pub(crate) struct LibraryPins(Rc<RefCell<Pins>>);
 
-type SharedPins = Rc<RefCell<Vec<Value>>>;
+#[derive(Default)]
+struct Pins {
+    entries: Vec<Value>,
+    /// The commit that the run which is being resumed used last, by ref and source.
+    saved_commits: HashMap<[String; 2], String>,
+    warnings: Vec<String>,
+}
+
+fn pin_field<'a>(pin: &'a Value, key: &str) -> Option<&'a Value> {
+    pin.as_dict()?.get(&Value::from(key))
+}
+
+fn pin_text(pin: &Value, key: &str) -> Option<String> {
+    match pin_field(pin, key)? {
+        Value::Str(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Which entry it is, and its commit, if it has one.
+fn commit_of(pin: &Value) -> Option<([String; 2], String)> {
+    let entry = [pin_text(pin, "ref")?, pin_text(pin, "source")?];
+    Some((entry, pin_text(pin, "sha")?))
+}
 
 impl LibraryPins {
-    fn of_a_child(&self) -> Self {
-        LibraryPins(Rc::new(RefCell::new(self.0.borrow().clone())))
+    /// With what the run that is being resumed had on its list (*saved*).
+    pub(crate) fn going_on_from(saved: Option<&Value>) -> Self {
+        let entries: Vec<Value> = match saved {
+            Some(Value::List(saved)) => saved
+                .iter()
+                .filter(|pin| pin.as_dict().is_some())
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        LibraryPins(Rc::new(RefCell::new(Pins {
+            saved_commits: entries.iter().filter_map(commit_of).collect(),
+            entries,
+            warnings: Vec::new(),
+        })))
     }
 
     /// Adds *pin* ([`electricity_compiler::library_sources::Entry::as_pin`]).
     pub(crate) fn record(&self, pin: Value) {
-        let mut own = self.0.borrow_mut();
-        let mut pins = own.get_or_insert_default().borrow_mut();
-        let what = |pin: &Value| {
-            let pin = pin.as_dict();
-            ["ref", "source", "path"].map(|key| pin?.get(&Value::from(key)).cloned())
-        };
-        if !pins.iter().any(|known| what(known) == what(&pin)) {
-            pins.push(pin);
+        let mut pins = self.0.borrow_mut();
+        if let Some((entry, now)) = commit_of(&pin) {
+            // Taken out, so that it is said once for each ref.
+            let before = pins.saved_commits.remove(&entry);
+            if let Some(before) = before.filter(|before| *before != now) {
+                let short = |commit: &str| commit.chars().take(7).collect::<String>();
+                let [reference, _] = entry;
+                pins.warnings.push(format!(
+                    "use {}: it is at commit {} now; the run that is being resumed used {}.",
+                    Value::Str(reference).py_repr(),
+                    short(&now),
+                    short(&before)
+                ));
+            }
+        }
+        let what =
+            |pin: &Value| ["ref", "source", "path", "sha"].map(|key| pin_field(pin, key).cloned());
+        if !pins.entries.iter().any(|known| what(known) == what(&pin)) {
+            pins.entries.push(pin);
         }
     }
 
     pub(crate) fn list(&self) -> Vec<Value> {
-        let own = self.0.borrow();
-        own.as_ref()
-            .map_or(Vec::new(), |pins| pins.borrow().clone())
+        self.0.borrow().entries.clone()
+    }
+
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        self.0.borrow().warnings.clone()
     }
 }
 
@@ -260,9 +307,15 @@ impl Frame {
         }
     }
 
-    /// The library entries that this document has used so far.
+    /// The library entries that the run has used so far.
     pub(crate) fn library_pins(&self) -> &LibraryPins {
         &self.library_pins
+    }
+
+    /// This frame, for a run that begins with *library_pins* on its list.
+    pub(crate) fn with_library_pins(mut self, library_pins: LibraryPins) -> Frame {
+        self.library_pins = library_pins;
+        self
     }
 
     /// `core/prompt.py`'s own `self.depth` for the runtime about to
@@ -529,7 +582,7 @@ impl Frame {
             bare_effect_chain: Rc::clone(&self.bare_effect_chain),
             scope_names: Rc::clone(&self.scope_names),
             in_body: self.in_body,
-            library_pins: self.library_pins.of_a_child(),
+            library_pins: self.library_pins.clone(),
         }
     }
 
@@ -718,36 +771,53 @@ mod tests {
         )
     }
 
+    fn pin(name: &str, commit: Option<&str>, at: &str) -> Value {
+        let folder = commit.unwrap_or("folder");
+        let keys = [
+            ("ref", Value::from(name)),
+            ("source", Value::from("s")),
+            ("path", Value::Str(format!("{folder}/{name}"))),
+            ("sha", commit.map_or(Value::None, Value::from)),
+            ("resolved_at", Value::from(at)),
+        ];
+        Value::Dict(keys.map(|(key, value)| (Value::from(key), value)).into())
+    }
+
     #[test]
-    fn a_library_entry_is_on_the_runs_list_once_and_a_childs_as_in_cof() {
-        let pin = |name: &str, at: &str| {
-            let keys = [
-                ("ref", name),
-                ("source", "s"),
-                ("path", name),
-                ("resolved_at", at),
-            ];
-            Value::Dict(
-                keys.map(|(key, text)| (Value::from(key), Value::from(text)))
-                    .into(),
-            )
-        };
-        let refs = |pins: &LibraryPins| -> Vec<String> {
-            let name = |pin: &Value| pin.as_dict().unwrap()[&Value::from("ref")].py_str();
-            pins.list().iter().map(name).collect()
-        };
-        let run = LibraryPins::default();
-        // The run has used none yet: what this child uses stays its own.
-        let early = run.of_a_child();
-        early.record(pin("early", "1"));
-        assert_eq!(refs(&run), [""; 0]);
-        run.record(pin("a", "1"));
-        run.record(pin("a", "2"));
-        let late = run.of_a_child();
-        late.record(pin("late", "3"));
-        late.record(pin("a", "4"));
-        assert_eq!(refs(&run), ["a", "late"]);
-        assert_eq!(refs(&early), ["early"]);
+    fn a_library_entry_is_on_the_runs_list_once_however_deep_it_was_used() {
+        let run = Frame::root();
+        // The run itself has used none yet.
+        let child = run.nested(&path(&["prime", "kid"]));
+        let deeper = child.nested(&path(&["prime", "kid"]));
+        deeper.library_pins().record(pin("deep", None, "1"));
+        run.library_pins().record(pin("a", None, "2"));
+        child.library_pins().record(pin("a", None, "3"));
+        child.library_pins().record(pin("deep", None, "4"));
+        let expected = [pin("deep", None, "1"), pin("a", None, "2")];
+        assert_eq!(run.library_pins().list(), expected);
+        assert_eq!(run.library_pins().warnings(), [""; 0]);
+    }
+
+    #[test]
+    fn a_resumed_run_says_once_that_an_entry_is_at_another_commit() {
+        let same = pin("same", Some("1111111111"), "1");
+        let moved = pin("moved", Some("1111111111"), "1");
+        let folder = pin("folder", None, "1");
+        let saved = Value::List(vec![same.clone(), moved.clone(), folder.clone()]);
+        let pins = LibraryPins::going_on_from(Some(&saved));
+        let moved_now = pin("moved", Some("2222222222"), "2");
+        for used in [
+            &pin("same", Some("1111111111"), "2"),
+            &moved_now,
+            &moved_now,
+            &pin("folder", None, "2"),
+        ] {
+            pins.record(used.clone());
+        }
+        assert_eq!(pins.list(), [same, moved, folder, moved_now]);
+        let warned = "use 'moved': it is at commit 2222222 now; \
+                      the run that is being resumed used 1111111.";
+        assert_eq!(pins.warnings(), [warned]);
     }
 
     #[test]

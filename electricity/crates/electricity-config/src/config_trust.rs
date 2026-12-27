@@ -198,14 +198,10 @@ pub fn starts_a_program(reason: &str) -> bool {
     words.iter().any(|words| reason.contains(words))
 }
 
-/// Python's `shlex.quote`, narrowed to what a filesystem path ever
-/// needs: empty, or containing anything outside
-/// `[A-Za-z0-9_@%+=:,./-]`, is single-quoted (with any embedded `'`
-/// escaped `'"'"'`); otherwise returned verbatim. `pub(crate)`: also
-/// used by [`crate::capabilities::refusal_message`], the same
-/// `shlex.quote(label)` call `cli/document_consent.py::refusal_message`
-/// makes.
-pub(crate) fn shell_quote(s: &str) -> String {
+/// Python's `shlex.quote`, for a path or a name: empty, or containing
+/// anything outside `[A-Za-z0-9_@%+=:,./-]`, is single-quoted (with any
+/// embedded `'` escaped `'"'"'`); otherwise returned verbatim.
+pub fn shell_quote(s: &str) -> String {
     let safe = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c));

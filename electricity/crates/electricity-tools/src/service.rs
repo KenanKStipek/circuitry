@@ -121,6 +121,7 @@ mod system;
 mod imp {
     use super::ServicePlugin;
     use super::system::{self, boot_time, group_exists, process_start_time};
+    use crate::run_processes::{self, Listed};
     use crate::subprocess_tool::{as_bool_param, is_truthy};
     use crate::{ErrorCause, PyExc, ToolCall, ToolError, ToolResult};
     use electricity_json::{WriteMode, dumps, loads};
@@ -1258,6 +1259,9 @@ mod imp {
         dir: PathBuf,
         key: String,
         grace: Duration,
+        /// There until the service has its record. A second signal kills it
+        /// until then, since no later `stop` would find it (#1083).
+        unrecorded: Option<Listed>,
     }
 
     impl Drop for TeardownOnCancel {
@@ -1289,8 +1293,15 @@ mod imp {
             let key = self.key.clone();
             let pgid = self.pgid;
             let grace = self.grace;
+            let unrecorded = self.unrecorded.take();
             register_pending_teardown(tokio::spawn(async move {
-                cancel_teardown(dir, key, pgid, grace).await;
+                match unrecorded {
+                    Some(listed) => {
+                        terminate_group(pgid, grace).await;
+                        drop(listed);
+                    }
+                    None => cancel_teardown(dir, key, pgid, grace).await,
+                }
             }));
         }
     }
@@ -1735,22 +1746,25 @@ mod imp {
             command.stdout(log_file);
             command.stderr(log_file_err);
             platform::prepare(&mut command, true);
-            let child = command.spawn().map_err(|e| {
-                let (_, detail) = crate::process::describe_spawn_error(&e, &argv[0], None);
+            let cannot_start = |detail: String| {
                 runtime_error(format!(
                     "service {}: cannot start {}: {detail}",
                     repr_str(name),
                     repr_str(&argv[0])
                 ))
+            };
+            let (child, listed) = run_processes::start(true, || {
+                let mut child = command.spawn().map_err(|e| {
+                    cannot_start(crate::process::describe_spawn_error(&e, &argv[0], None).1)
+                })?;
+                let pid = child.id();
+                if let Err(e) = system::started(pid) {
+                    let _ = child.kill();
+                    return Err(cannot_start(e.to_string()));
+                }
+                Ok((child, Some(pid)))
             })?;
             let pid = child.id();
-            system::started(pid).map_err(|e| {
-                runtime_error(format!(
-                    "service {}: cannot start {}: {e}",
-                    repr_str(name),
-                    repr_str(&argv[0])
-                ))
-            })?;
             let child = ChildGuard::new(child);
             guard = Some(TeardownOnCancel {
                 armed: true,
@@ -1758,6 +1772,7 @@ mod imp {
                 dir: state_dir.clone(),
                 key: key.to_string(),
                 grace,
+                unrecorded: Some(listed),
             });
 
             // Read the start time, which only exists while the child
@@ -1804,6 +1819,9 @@ mod imp {
             .await;
             match outcome {
                 Ok(rec) => {
+                    if let Some(g) = guard.as_mut() {
+                        drop(g.unrecorded.take());
+                    }
                     started = true;
                     record = rec;
                     started_child = Some(child);
@@ -2896,6 +2914,46 @@ mod imp {
                 !record_path.exists(),
                 "the record should be dropped once torn down"
             );
+        }
+
+        /// Cancelled after its process started and before there is a record,
+        /// which no later `stop` could find it without.
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_start_cancelled_before_its_record_leaves_no_process() {
+            let dir = tempdir();
+            let token = CancellationToken::new();
+            let plugin = plugin(dir.path());
+            let the_call = call(&token);
+            let mut start = Box::pin(plugin.execute(
+                params(vec![
+                    ("action", Value::from("start")),
+                    ("name", Value::from("early")),
+                    (
+                        "command",
+                        Value::List(vec![Value::from("sleep"), Value::from("8481")]),
+                    ),
+                ]),
+                &the_call,
+            ));
+            // The log is opened right before the process starts, with nothing
+            // to wait for in between, so one step of the future does both.
+            let log = dir.path().join("early.log");
+            while !log.exists() {
+                tokio::select! {
+                    biased;
+                    _ = &mut start => panic!("it waits for its start time first"),
+                    () = tokio::task::yield_now() => {}
+                }
+            }
+            drop(start);
+            join_pending_teardowns().await;
+            assert!(!dir.path().join("early.json").exists());
+            let found = std::process::Command::new("pgrep")
+                .args(["-f", "^sleep 8481$"])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&found.stdout), "");
         }
 
         /// Two `start`s, then two `stop`s, run in parallel on one

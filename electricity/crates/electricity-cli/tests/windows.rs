@@ -143,6 +143,45 @@ fn a_second_request_ends_the_run_at_once() {
     assert!(!home.0.join("out.json").exists());
 }
 
+/// The pids of what the process *pid* has started itself and still runs.
+fn children_of(pid: u32) -> String {
+    let look = format!("(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}').ProcessId");
+    let mut shell = Command::new("powershell");
+    let found = shell.args(["-NoProfile", "-Command", &look]).output();
+    let found = found.unwrap();
+    assert!(found.status.success(), "{found:?}");
+    String::from_utf8_lossy(&found.stdout).trim().to_string()
+}
+
+/// The second one can find the run starting the cleanup's process, which isn't
+/// in a job of its own yet, and would stay (#1083).
+#[test]
+fn a_second_request_right_after_the_first_leaves_nothing_running() {
+    for gap in 0..=10 {
+        let home = Home::new(&format!("close-{gap}"));
+        let doc = format!(
+            "effects:\n{}finally:\n{}",
+            shell_step("slow", &with_child("first"), ""),
+            shell_step("cleanup", &with_child("second"), "")
+        );
+        let mut run = home.run(&doc);
+        home.pid_in("first");
+        let pid = run.0.id();
+        stop::request(pid).unwrap();
+        let second_at = Instant::now() + Duration::from_millis(gap);
+        while Instant::now() < second_at {
+            std::hint::spin_loop();
+        }
+        // (Again until it ends: two can become one before the run sees them.)
+        wait_until("the run ended", || {
+            let _ = stop::request(pid);
+            run.0.try_wait().unwrap().is_some()
+        });
+        assert_eq!(run.exit_code(), Some(130));
+        assert_eq!(children_of(pid), "", "{gap} ms");
+    }
+}
+
 #[test]
 fn a_step_over_its_time_is_ended_with_what_it_started() {
     let home = Home::new("timeout");

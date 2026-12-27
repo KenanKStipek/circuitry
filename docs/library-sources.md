@@ -231,12 +231,14 @@ which is what lets one orchestration compose others across sources:
 Two things follow from resolving through sources rather than the curation
 library alone:
 
-- **Resolutions are pinned.** Each resolved ref is recorded in the run state at
-  `runtime.library_refs` as `{ref, source, path, sha, cache_path, resolved_at}`.
-  For a `github` source that pin is the commit the cache was fetched at, so a
-  later run reproduces the identical tree offline — nothing but
-  `cof library refresh` ever touches the network. Local sources pin the resolved
-  path with a `null` sha.
+- **What a run used is on its record.** The run state has each library document
+  that ran, however deep, once at `runtime.library_refs` as
+  `{ref, source, path, sha, cache_path, resolved_at}`. For a `github` source, `sha`
+  is the commit that the cache was at. A local source has none, so its `sha` is
+  `null`. The record doesn't choose the commit of a later run: a `ref` resolves to
+  what the cache has, and only `cof library refresh` changes that. A resumed run
+  [warns](./orchestration-reference.md#use) about a `ref` that is at another commit
+  since.
 - **An unfetched source fails early.** A `ref:` into a source whose cache is
   empty fails at validate / preflight time — before any effect runs — naming the
   exact `cof library refresh <source>` command, including for refs reached

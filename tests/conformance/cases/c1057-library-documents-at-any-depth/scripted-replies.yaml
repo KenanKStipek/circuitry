@@ -1,0 +1,9 @@
+prime.plan_it.inner.propose_steps:
+  - text: |
+      done: false
+      effects:
+        - {type: use, name: planned, ref: in_a_plan}
+prime.big.plan:
+  - text: '{"say": "One part and a merge.", "chunks": [{"name": "part", "job": "use the shelf"}, {"name": "merge", "job": "put it together"}], "yaml": "effects:\n  - {type: use, name: part, ref: in_a_part}\n  - {type: prompt, name: merge, template: \"Combine the parts.\"}\n"}'
+prime.big.merge:
+  - text: "All of it."

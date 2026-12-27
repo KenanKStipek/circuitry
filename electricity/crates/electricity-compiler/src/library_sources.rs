@@ -10,8 +10,9 @@ use crate::finding::Code;
 use crate::library;
 use crate::prompt_files::{document_path, in_its_folder, leads_into, path_is_inside, real_path_in};
 use electricity_config::FetchedTree;
+use electricity_config::config_trust::shell_quote;
 use electricity_platform::run_place;
-use electricity_value::pycompat::py_strip;
+use electricity_value::pycompat::{is_py_printable, py_strip};
 use electricity_value::{Dict, Value};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -250,10 +251,9 @@ impl Source {
             return None;
         };
         Some(format!(
-            "Library source {} ({repo}@{branch}) has not been fetched yet — run `cof library \
-             refresh {}`.",
+            "Library source {} ({repo}@{branch}) has not been fetched yet — run `{}`.",
             Value::from(self.name.as_str()).py_repr(),
-            self.name
+            refresh_command(&self.name)
         ))
     }
 
@@ -494,11 +494,34 @@ impl<'a> Registry<'a> {
     }
 }
 
+/// `cli/library_sources.py::refresh_command`: the command that fetches source
+/// *name*, to copy into a shell. The name can be anybody's text: a document
+/// brings sources of its own. One with a character that would not show as
+/// itself (a line break, a terminal's escape sequence) is written in `$'...'`,
+/// on one line.
+fn refresh_command(name: &str) -> String {
+    if name.chars().all(is_py_printable) {
+        return format!("cof library refresh {}", shell_quote(name));
+    }
+    let mut quoted = String::new();
+    for c in name.chars() {
+        match c {
+            '\\' | '\'' => quoted.extend(['\\', c]),
+            c if is_py_printable(c) => quoted.push(c),
+            c => {
+                let bytes = c.to_string().into_bytes();
+                quoted.extend(bytes.iter().map(|byte| format!("\\{byte:03o}")));
+            }
+        }
+    }
+    format!("cof library refresh $'{quoted}'")
+}
+
 /// `core/library_ref.py::_refresh_message`.
 fn refresh_message(reference: &str, unfetched: &[(&str, String)]) -> String {
     let commands = unfetched
         .iter()
-        .map(|(name, _)| format!("`cof library refresh {name}`"));
+        .map(|(name, _)| format!("`{}`", refresh_command(name)));
     let notices = unfetched.iter().map(|(_, notice)| notice.as_str());
     format!(
         "use ref {} cannot be resolved: {} Run {} before this orchestration runs.",

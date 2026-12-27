@@ -699,18 +699,25 @@ class ServicePlugin:
                     # stretch still lands inside the `except` below,
                     # which kills the process instead of ever saving a
                     # record for it.
+                    #
+                    # Until then a second signal kills it (#1083), also in
+                    # the grace that a cancelled start gives it. (The first
+                    # one never does by itself: that grace is for it.)
                     region = deferred_signal_region()
                     region.__enter__()
                     try:
-                        proc = subprocess.Popen(
-                            argv,
-                            cwd=cwd,
-                            env=env,
-                            stdin=subprocess.DEVNULL,
-                            stdout=log_fh,
-                            stderr=subprocess.STDOUT,
-                            start_new_session=True,
-                        )
+                        with get_token().starting():
+                            proc = subprocess.Popen(
+                                argv,
+                                cwd=cwd,
+                                env=env,
+                                stdin=subprocess.DEVNULL,
+                                stdout=log_fh,
+                                stderr=subprocess.STDOUT,
+                                start_new_session=True,
+                            )
+                            tracked = get_token().track(proc, spared=True)
+                            tracked.__enter__()
                     except OSError as exc:
                         region.__exit__(*sys.exc_info())
                         raise RuntimeError(f"service {name!r}: cannot start {argv[0]!r}: {exc}") from exc
@@ -744,8 +751,10 @@ class ServicePlugin:
                     try:
                         self._terminate_group(proc.pid, grace_seconds=grace)
                     finally:
+                        tracked.__exit__(None, None, None)
                         region.__exit__(*sys.exc_info())
                     raise
+                tracked.__exit__(None, None, None)
 
         try:
             outcome = self._wait_ready(

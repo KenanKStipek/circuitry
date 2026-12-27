@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -132,6 +133,10 @@ class _SignalCount:
 
     def __init__(self) -> None:
         self._count = 0
+        self._stood_in_for: list[FrameType] = []
+
+    def is_none(self) -> bool:
+        return self._count == 0
 
     def note(self) -> bool:
         """Record one more countable signal; return whether this is the
@@ -140,13 +145,46 @@ class _SignalCount:
         self._count += 1
         return first
 
+    def stand_in_for(self, handlers: list[FrameType]) -> None:
+        """Record that the handlers running in these frames, interrupted
+        before they had counted themselves, have nothing left to do."""
+        self._stood_in_for.extend(handlers)
+
+    def has_stand_in(self, handler: FrameType) -> bool:
+        return any(handler is known for known in self._stood_in_for)
+
+
+def _handlers_at(frame: FrameType | None) -> list[FrameType]:
+    """The frames of other signals' handlers that are running at *frame*,
+    which this one's has interrupted."""
+    handlers = []
+    while frame is not None:
+        if frame.f_code is _HANDLER_CODE:
+            handlers.append(frame)
+        frame = frame.f_back
+    return handlers
+
 
 def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
     def _handler(signum: int, frame: FrameType | None) -> None:
+        # Two signals can come so close that the second one's handler runs
+        # before the first line of the first one's. That one hasn't counted
+        # itself then, and what this one raises would end it before it does:
+        # the run would go on as after a single signal (#1083).
+        interrupted = _handlers_at(frame) if signal_count.is_none() else []
         del frame
+        if interrupted and signum == getattr(signal, "SIGHUP", None):
+            return
+        signal_count.stand_in_for(interrupted)
         # Counted before touching the token at all: this decides
         # first-vs-second before either branch below does anything else.
-        first = signal_count.note()
+        first = signal_count.note() and not interrupted
+        if signal_count.has_stand_in(sys._getframe()):
+            # The one that interrupted this one was the second signal, and is
+            # done: the end of the start that both have interrupted ends the
+            # process. Going on here would be a third signal, which doesn't
+            # wait for that, and leaves what is being started running (#1083).
+            return
         if not first:
             if signum == getattr(signal, "SIGHUP", None):
                 # Every further SIGHUP is a no-op once cancellation has
@@ -156,16 +194,17 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
                 # one's cleanup.
                 return
             # A second SIGINT/SIGTERM kills every tracked process at once
-            # (#796: `kill_cleanup_processes_too` also takes down one a
-            # `finally:` step is still running -- the first signal's own
-            # best-effort cleanup gets no further say) and ends the run
-            # the same way, same exit code, no traceback (#356).
-            # `kill_cleanup_processes_too`, never `request()` again here:
-            # that call's own docstring is why -- it touches `self._event`,
-            # a `Condition`-backed lock a first signal's own handler
-            # raising mid-release of could leave stuck (#404/#555).
-            get_token().kill_cleanup_processes_too(then_exit=True)
-            os._exit(_EXIT_CODES.get(signum, 128 + signum))
+            # (#796: also one a `finally:` step is still running -- the
+            # first signal's own best-effort cleanup gets no further say)
+            # and ends the run the same way, same exit code, no traceback
+            # (#356). It only returns when this handler has interrupted the
+            # start of a process: then the end of that start does it (#1083).
+            # Never `request()` again here: that call's own docstring is
+            # why -- it touches `self._event`, a `Condition`-backed lock a
+            # first signal's own handler raising mid-release of could leave
+            # stuck (#404/#555).
+            get_token().end_process(_EXIT_CODES.get(signum, 128 + signum))
+            return
         # Idempotent, and still the only thing that sets the token's flag
         # and kills tracked processes on a platform with no `_SignalWatcher`
         # at all (Windows -- `signal.set_wakeup_fd` there requires a
@@ -197,6 +236,10 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         raise exc
 
     return _handler
+
+
+#: The code that every handler made here has.
+_HANDLER_CODE = _make_handler(KeyboardInterrupt, _SignalCount()).__code__
 
 
 def _watched_signals() -> frozenset[int]:

@@ -1,0 +1,13 @@
+name: c1082-attempts-failed-prompt-tokens
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: v
+    prompt_type: boolean
+    on_error: skip
+    provider_fallbacks: ["scripted:other"]
+    template: "Reply with the single word maybe."
+    retries:
+      max_attempts: 2
+      backoff_ms: 1
