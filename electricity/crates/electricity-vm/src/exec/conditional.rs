@@ -142,6 +142,7 @@ pub(crate) fn execute_conditional<'a>(
                     BranchResume::of(&resume, saved_branch, None),
                     question_only,
                     None,
+                    None,
                 )
                 .await;
                 if result == Err(VmError::Stopped) {
@@ -175,7 +176,7 @@ pub(crate) fn execute_conditional<'a>(
                 let mut saved_branch = None;
                 let mut saved_next = None;
                 let mut record = None;
-                if let Some(place) = &place {
+                if let Some(place) = place.as_ref().filter(|place| place.keeps_record()) {
                     if resume.is_saved() {
                         if let Some(saved) = unnamed::saved_record(store, place, op) {
                             saved_branch = branch_of(store, &saved);
@@ -203,7 +204,8 @@ pub(crate) fn execute_conditional<'a>(
                     token,
                     BranchResume::of(&resume, saved_branch, saved_next),
                     question_only,
-                    place.as_ref().zip(record.as_ref()),
+                    place.as_ref(),
+                    record.as_ref(),
                 )
                 .await;
                 if let (Some(record), false) = (&record, result == Err(VmError::Stopped)) {
@@ -369,8 +371,9 @@ async fn decide_and_run<'a>(
     // actually selects, below, once the condition is (re-)evaluated.
     branch_resume: BranchResume,
     question_only: bool,
-    // An unnamed `if`'s own record, and where it is (#1116).
-    recorded: Option<(&'a RecordPlace, &'a NodeRef)>,
+    // Where an unnamed `if` is, and its record there, if it keeps one (#1116).
+    place: Option<&'a RecordPlace>,
+    record: Option<&'a NodeRef>,
 ) -> Result<(), VmError> {
     // Set only by a *successful* evaluation by a model below --
     // its own `answer`/`adapter`/`model`/`tokens_*` write happens after
@@ -417,7 +420,7 @@ async fn decide_and_run<'a>(
                 }
                 Err(e) => {
                     let text = e.to_string();
-                    if let Some((_, record)) = recorded {
+                    if let Some(record) = record {
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -553,7 +556,7 @@ async fn decide_and_run<'a>(
                 }
                 Err(failure) => {
                     let text = failure.message;
-                    if let Some((_, record)) = recorded {
+                    if let Some(record) = record {
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -661,7 +664,7 @@ async fn decide_and_run<'a>(
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
-    if let Some((_, record)) = recorded {
+    if let Some(record) = record {
         store.set_leaf(record, key("branch"), Value::Str(branch_label.to_string()));
     }
     if let (Some((node, _)), false) = (named, continues) {
@@ -673,7 +676,7 @@ async fn decide_and_run<'a>(
         }
     }
     let runs_before = |index: usize| {
-        if let Some((_, record)) = recorded {
+        if let Some(record) = record {
             store.set_leaf(record, key("next"), Value::from(index as i64));
         }
     };
@@ -692,13 +695,13 @@ async fn decide_and_run<'a>(
         }
         return Err(VmError::Stopped);
     }
-    let records = match (named, recorded) {
+    let records = match (named, place) {
         (Some((node, _)), _) => {
             let prefix = format!("{branch_label}.");
             let noted = super::noted::start(store, node, branch_ops, &[], &prefix, continues);
             Some(RecordRegion::of_part(node, branch_label, noted))
         }
-        (None, Some((place, _))) => Some(place.region(branch_label)),
+        (None, Some(place)) => Some(place.region(branch_label)),
         (None, None) => None,
     };
     let branch = if result {

@@ -23,7 +23,8 @@ pub(crate) struct RecordRegion {
     node: NodeRef,
     prefix: Option<String>,
     noted: Noted,
-    before: Option<NodeRef>,
+    before: Vec<NodeRef>,
+    shared_since: Option<i64>,
 }
 
 /// Where one effect stands: an unnamed `if` or loop keeps its record there, and a named
@@ -34,8 +35,12 @@ pub(crate) struct RecordPlace {
     pub(crate) key: String,
     /// The names whose writers *node* tells about.
     pub(crate) noted: Noted,
-    /// In a branch of a tree, whose own nodes begin empty: those of the group.
-    pub(crate) before: Option<NodeRef>,
+    /// In a branch of a tree, whose own nodes begin empty: those around it, the nearest
+    /// first.
+    pub(crate) before: Vec<NodeRef>,
+    /// In a pass of a `flow: tree` loop without a name, which began with this number: all
+    /// steps in it have the loop's place, and nothing in it keeps a record.
+    pub(crate) shared_since: Option<i64>,
 }
 
 impl RecordRegion {
@@ -44,7 +49,8 @@ impl RecordRegion {
             node: node.clone(),
             prefix: None,
             noted,
-            before: None,
+            before: Vec::new(),
+            shared_since: None,
         }
     }
 
@@ -66,7 +72,7 @@ impl RecordRegion {
     /// The same for the branches of a tree.
     pub(crate) fn of_branches(self) -> Self {
         RecordRegion {
-            before: Some(self.node.clone()),
+            before: vec![self.node.clone()],
             ..self
         }
     }
@@ -90,9 +96,13 @@ impl RecordRegion {
     pub(crate) fn place(&self, index: usize) -> RecordPlace {
         RecordPlace {
             node: self.node.clone(),
-            key: self.key_of(index),
+            key: match (&self.prefix, self.shared_since) {
+                (Some(shared), Some(_)) => shared.clone(),
+                _ => self.key_of(index),
+            },
             noted: self.noted.clone(),
             before: self.before.clone(),
+            shared_since: self.shared_since,
         }
     }
 }
@@ -103,10 +113,31 @@ impl RecordPlace {
     pub(crate) fn region(&self, region: &str) -> RecordRegion {
         RecordRegion {
             node: self.node.clone(),
-            prefix: Some(format!("{}.{region}", self.key)),
+            prefix: Some(match self.shared_since {
+                Some(_) => self.key.clone(),
+                None => format!("{}.{region}", self.key),
+            }),
             noted: self.noted.clone(),
             before: self.before.clone(),
+            shared_since: self.shared_since,
         }
+    }
+
+    /// The passes of the `flow: tree` loop here, which begins with the number *since* on
+    /// what is in *nodes*.
+    pub(crate) fn passes(&self, since: i64, nodes: &NodeRef) -> RecordRegion {
+        let before = std::iter::once(nodes).chain(&self.before);
+        RecordRegion {
+            prefix: Some(self.key.clone()),
+            before: before.cloned().collect(),
+            shared_since: Some(self.shared_since.unwrap_or(since)),
+            ..self.region("body")
+        }
+    }
+
+    /// Whether the unnamed `if` or loop here keeps a record.
+    pub(crate) fn keeps_record(&self) -> bool {
+        self.shared_since.is_none()
     }
 }
 

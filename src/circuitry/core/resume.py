@@ -422,8 +422,9 @@ def _loop_n(node: Any, place: str) -> int:
 
 def next_number(store: Store, place: str) -> int:
     """That of the next step that begins in the list that *place* is in."""
-    begun = writes_of(store.record_node, place).values()
-    return 1 + max((entry["n"] for entry in begun), default=0)
+    writes, head = store.record_node["meta"]["writes"], _of_pass(place)
+    names = (head + name for name in store.noted)  # A loop has those of each pass there.
+    return 1 + max((writes[name]["n"] for name in names if name in writes), default=0)
 
 
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:

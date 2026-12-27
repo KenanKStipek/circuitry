@@ -203,6 +203,25 @@ pub(crate) fn own<'a>(writes: &'a Dict, place: &str, name: &str) -> Own<'a> {
         .map_or(Own::WrittenOver, Own::Before)
 }
 
+/// `core/resume.py::started_at`: the `n` that a run goes back to which starts from the
+/// step of *entry*. The passes of a `flow: tree` loop without a name start again
+/// together, so for a step in one it is where the loop began. (*loop_n*: the `n` of the
+/// record at a place, or 0.)
+pub(crate) fn started_at(entry: &Dict, loop_n: &dyn Fn(&str) -> i64) -> i64 {
+    let n = n(entry);
+    let began = by(entry).map_or(0, loop_n);
+    if 0 < began && began < n { began } else { n }
+}
+
+/// `core/resume.py::next_number`: that of the next step that begins in the list that
+/// *place* is in.
+pub(crate) fn next_number(writes: &Dict, noted: &BTreeSet<String>, place: &str) -> i64 {
+    let entries = noted
+        .iter()
+        .filter_map(|name| last_write(writes, place, name));
+    1 + entries.map(n).max().unwrap_or(0)
+}
+
 /// `core/resume.py::note_writer`, without what goes on: the effect *name* at *place*
 /// begins, and finds *there*. *noted* are the names of the group.
 pub(crate) fn note(
@@ -211,23 +230,24 @@ pub(crate) fn note(
     place: &str,
     name: &str,
     there: Option<Value>,
+    loop_n: &dyn Fn(&str) -> i64,
 ) {
+    let now = next_number(writes, noted, place);
     let of_others = noted.iter().filter(|other| *other != name);
     let mut begun: Vec<i64> = of_others
         .filter_map(|other| last_write(writes, place, other))
-        .map(n)
+        .map(|entry| started_at(entry, loop_n))
         .collect();
     let last = match writes.get_mut(&key_at(place, name)) {
         Some(Value::Dict(entry)) => Some(std::mem::take(entry)),
         _ => None,
     };
     let last_n = last.as_ref().map_or(0, n);
-    let now = 1 + begun.iter().copied().fold(last_n, i64::max);
-    begun.push(now);
-    if place == "finally" && last_n > 0 {
-        begun.push(last_n); // A run can still start from the step before it.
+    if let (Some(last), "finally") = (&last, place) {
+        begun.push(started_at(last, loop_n)); // A run can still start from the step before it.
     }
     let mut entry = Dict::from([(key("by"), key(place)), (key("n"), Value::from(now))]);
+    begun.push(started_at(&entry, loop_n));
     if last.is_some() || there.is_some() {
         let version = |by: Value, n: i64, to: i64| {
             Dict::from([

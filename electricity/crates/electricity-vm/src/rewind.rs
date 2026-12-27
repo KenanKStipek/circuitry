@@ -316,9 +316,14 @@ pub fn rewind(
         };
         let region = group_region(root);
         let left = Dict::new();
+        if let (Some(because), true) = (tree_because(region, &left), mode != Mode::Edit) {
+            return Err(walk.error(format!(
+                "A run can't start in {root_name}, because {because}. Run the document again."
+            )));
+        }
         let levels = in_group(&mut walk, region, &mut prime, &steps, root_name, load, left);
         match levels {
-            Ok(levels) if mode != Mode::Edit => cursor = levels,
+            Ok(levels) if mode != Mode::Edit => cursor = levels.unwrap_or_default(),
             Ok(_) => {}
             Err(sentence) if mode != Mode::Edit || sentence.contains(WRITTEN_OVER) => {
                 return Err(sentence);
@@ -446,6 +451,7 @@ fn repr(text: &str) -> String {
     key(text).py_repr()
 }
 
+/// The levels in a group, or None if it starts again as a whole.
 fn in_group(
     walk: &mut Walk<'_>,
     region: &Region,
@@ -454,7 +460,12 @@ fn in_group(
     path: &str,
     load: &ChildLoader,
     left: Dict,
-) -> Result<Vec<Level>, String> {
+) -> Result<Option<Vec<Level>>, String> {
+    if let (Some(because), true) = (tree_because(region, &left), walk.mode != Mode::Edit) {
+        is_there(walk, node, steps, path, &left)?;
+        starts_again(walk, path, &because)?;
+        return Ok(None);
+    }
     let finished = finished_ok(get_dict(node, "meta"));
     let effects = group_effects(region);
     let cleanup = cleanup_of(region);
@@ -489,6 +500,7 @@ fn in_group(
         tree_finished,
         cleanup,
     )
+    .map(Some)
 }
 
 /// The step among *effects*.
@@ -515,7 +527,8 @@ fn in_effects(
             None => (index + 1..effects.len()).collect(),
             Some(finished) => {
                 let is_kept = |i: &usize| {
-                    *i != index && (finished || finished_ok(saved(&effects[*i], &list, *i)))
+                    *i != index
+                        && (finished || has_ended(&effects[*i], saved(&effects[*i], &list, *i)))
                 };
                 let kept: Vec<usize> = (0..effects.len()).filter(is_kept).collect();
                 let others = (0..effects.len())
@@ -577,6 +590,18 @@ fn in_effects(
     Ok(vec![level(true)])
 }
 
+fn branch_of(place: &str) -> Option<u64> {
+    writes::place_order(place).first().copied()
+}
+
+/// The `n` of the record at *place*, or 0.
+fn loop_n(holder: &Dict, place: &str) -> i64 {
+    let record = get_dict(holder, "meta")
+        .and_then(|meta| get_dict(meta, "unnamed"))
+        .and_then(|records| get_dict(records, place));
+    record.map_or(0, writes::n)
+}
+
 /// `core/rewind.py::_drop_later`: takes back what was written after the step *name* at
 /// *place* had begun, and what is its *own*, if it runs again.
 fn drop_later(
@@ -593,39 +618,43 @@ fn drop_later(
     let noted = writes_in(list.holder)
         .map(|writes| writes::names_at(writes, place))
         .unwrap_or_default();
-    let begun = writes_in(list.holder).and_then(|writes| {
-        let own = own.iter().map(String::as_str).chain([name]);
-        let entries = own.filter_map(|own| writes::last_write(writes, place, own));
-        entries.map(writes::n).min()
-    });
-    let branch_of = |place: &str| writes::place_order(place).first().copied();
-    let kept = list.names.kept_branches.clone();
-    let is_later = |by: &str, n: i64| {
-        if let (Some(kept), true) = (&kept, branch_of(by) != branch_of(place)) {
-            return !branch_of(by).is_some_and(|by| kept.contains(&(by as usize)));
-        }
-        begun.is_some_and(|begun| n >= begun)
+    let entry_of = |holder: &Dict, name: &str| {
+        let entry = writes::last_write(writes_in(holder)?, place, name)?;
+        let began = writes::started_at(entry, &|place| loop_n(holder, place));
+        Some((began, branch_of(writes::by(entry)?)))
     };
-    let start = begun.filter(|_| kept.is_none());
+    let begun = entry_of(list.holder, name).map(|(began, _)| began);
+    let branch = branch_of(place);
+    let kept = list.names.kept_branches.clone();
+    // The branches of a tree don't wait for each other: what another one wrote goes, all of
+    // it, if that branch isn't kept.
+    let is_later = |by: &str, n: i64| {
+        (kept.is_some() && branch_of(by) != branch) || begun.is_some_and(|begun| n >= begun)
+    };
     let mut others: BTreeSet<&String> = list.names.later.iter().chain(own).collect();
     others.extend(&noted);
     let others: Vec<String> = others.into_iter().cloned().collect();
     for other in &others {
-        if !noted.contains(other) {
+        let Some((_, by)) = entry_of(list.holder, other) else {
             let left = std::mem::take(&mut list.names.left);
             as_left(list.nodes_mut(), other, &left);
             list.names.left = left;
-        } else if other != name || !own.is_empty() {
-            let taken = writes_in_mut(list.holder)
-                .map(|writes| writes::take_back(writes, place, other, &is_later, start));
-            if matches!(taken, Some(TakenBack::Gone)) {
-                return Err(walk.error(format!(
-                    "What {path}.{other} was when {path}.{name} began isn't in the state any \
-                     more. Start at a step after it, or run the document again."
-                )));
-            }
-            put_back(list.nodes_mut(), other, taken);
+            continue;
+        };
+        let is_kept = |kept: &Vec<usize>| by.is_some_and(|by| kept.contains(&(by as usize)));
+        if (other == name && own.is_empty()) || kept.as_ref().is_some_and(is_kept) {
+            continue;
         }
+        let start = begun.filter(|_| kept.is_none() || by == branch);
+        let taken = writes_in_mut(list.holder)
+            .map(|writes| writes::take_back(writes, place, other, &is_later, start));
+        if matches!(taken, Some(TakenBack::Gone)) {
+            return Err(walk.error(format!(
+                "What {path}.{other} was when {path}.{name} began isn't in the state any more. \
+                 Start at a step after it, or run the document again."
+            )));
+        }
+        put_back(list.nodes_mut(), other, taken);
     }
     Ok(())
 }
@@ -742,17 +771,22 @@ fn went_on_to(
         if effect.name.is_none() && saved.is_none() {
             continue; // A report, or the state of an older version.
         }
-        let ended = saved.is_some_and(|meta| {
-            let failed = is_truthy(get(meta, "error")) && effect.on_error == OnError::Fail;
-            is_truthy(get(meta, "completed_at")) && !failed
-        });
-        if !ended {
+        if !has_ended(effect, saved) {
             return Err(walk.error(format!(
                 "The run never got to {path}.{name}, because {step} didn't finish. Start there."
             )));
         }
     }
     Ok(())
+}
+
+/// `core/rewind.py::_has_ended`: whether the run went on after *effect*, of which *meta*
+/// is left: it finished, or its `on_error` passed over that it failed.
+fn has_ended(effect: &Op, meta: Option<&Dict>) -> bool {
+    meta.is_some_and(|meta| {
+        let failed = is_truthy(get(meta, "error")) && effect.on_error == OnError::Fail;
+        is_truthy(get(meta, "completed_at")) && !failed
+    })
 }
 
 /// The branch that the `if` with this `meta` or record took, as `then` or not.
@@ -870,23 +904,23 @@ fn inside(
             matches!(leaf.as_ref(), LeafKind::Use(op) if op.resume_mode == ResumeMode::Restart)
         }
     };
+    let left = left_before(list, record_key, steps[0]);
+    let node = dict_mut(list.nodes_mut(), steps[0]);
     if restarts && walk.mode != Mode::Edit {
+        is_there(walk, node, rest, &own, &left)?;
         starts_again(walk, &own, "it has 'resume: restart'")?;
         return Ok(None);
     }
-    let left = left_before(list, record_key, steps[0]);
-    let node = dict_mut(list.nodes_mut(), steps[0]);
-    let levels = match &effect.kind {
-        NodeKind::Control(region) => in_group(walk, region, node, rest, &own, load, left)?,
+    match &effect.kind {
+        NodeKind::Control(region) => in_group(walk, region, node, rest, &own, load, left),
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
-            LeafKind::Use(use_op) => in_use(walk, use_op, steps[0], node, rest, &own, load)?,
+            LeafKind::Use(use_op) => in_use(walk, use_op, steps[0], node, rest, &own, load),
             LeafKind::Reflector(reflector) => {
-                in_reflector(walk, reflector, node, rest, &own, load, &left)?
+                in_reflector(walk, reflector, node, rest, &own, load, &left).map(Some)
             }
-            _ => return Err(walk.error(format!("{own} is one step, with no steps in it."))),
+            _ => Err(walk.error(format!("{own} is one step, with no steps in it."))),
         },
-    };
-    Ok(Some(levels))
+    }
 }
 
 /// `core/rewind.py::_left_before`: the node of the group *name* at *place* as it was
@@ -897,6 +931,73 @@ fn left_before(list: &List<'_>, place: &str, name: &str) -> Dict {
         None => part(&list.names.left, name),
         Some(entry) => writes::node_before(entry).cloned().unwrap_or_default(),
     }
+}
+
+/// A branch of a tree begins with no nodes, and the tree with those that are there.
+const BEGAN_ON_LEFT: &str =
+    "its steps run at the same time, and began on what was left there before";
+
+/// `core/rewind.py::_tree_because`: why a run can't start in one branch of the group, or
+/// None.
+fn tree_because(region: &Region, left: &Dict) -> Option<String> {
+    if !is_tree(region) {
+        return None;
+    }
+    if !left.is_empty() {
+        return Some(BEGAN_ON_LEFT.to_string());
+    }
+    let mut seen = BTreeSet::new();
+    for effect in group_effects(region) {
+        let names = names(effect);
+        // The node is that of the last branch.
+        if let Some(name) = names.intersection(&seen).next() {
+            return Some(format!(
+                "its steps run at the same time, and more than one of its branches writes {}",
+                repr(name)
+            ));
+        }
+        seen.extend(names);
+    }
+    None
+}
+
+/// `core/rewind.py::_is_there`: an error if the run got to no such step since the group of
+/// *node* began on what was *left*.
+fn is_there(
+    walk: &Walk<'_>,
+    node: &Dict,
+    steps: &[&str],
+    own: &str,
+    left: &Dict,
+) -> Result<(), String> {
+    let nothing = Dict::new();
+    let (mut node, mut left, mut own) = (node, left, own.to_string());
+    for step in steps {
+        let mut there: Vec<String> = node
+            .iter()
+            .filter(|(name, inner)| inner.as_dict().is_some() && left.get(*name) != Some(*inner))
+            .filter_map(|(name, _)| name.as_str())
+            .filter(|name| !matches!(*name, "value" | "meta"))
+            .map(str::to_string)
+            .collect();
+        there.sort_unstable();
+        // A loop also has the last pass once more, and `collected`.
+        if there.iter().any(|name| pass_number(name).is_some()) {
+            there.retain(|name| pass_number(name).is_some());
+        }
+        let inner = get_dict(node, step).filter(|_| there.iter().any(|name| name == step));
+        let Some(inner) = inner else {
+            return Err(walk.error(format!(
+                "There is no step {} in {own}.{}",
+                repr(step),
+                there_are(&there, &own)
+            )));
+        };
+        node = inner;
+        left = get_dict(left, step).unwrap_or(&nothing);
+        own = format!("{own}.{step}");
+    }
+    Ok(())
 }
 
 fn starts_again(walk: &mut Walk<'_>, own: &str, because: &str) -> Result<(), String> {
@@ -967,6 +1068,18 @@ fn in_if(
         )));
     }
     let of_branch = branch_name(then);
+    if let (None, Some(record)) = (&effect.name, record(effect, list.holder, record_key)) {
+        // What there is of a later one is from before.
+        let got_to = reached(effects, record);
+        if !names_of_ops(got_to).contains(name) {
+            let prefix = format!("{record_key}.{of_branch}.");
+            let names = reached_names(got_to, list.nodes(), list.holder, &prefix);
+            return Err(walk.error(format!(
+                "The run never got to {own}.{name}.{}",
+                there_are(&names, own)
+            )));
+        }
+    }
     let mut own_names = Names::default();
     let list = match &effect.name {
         Some(own_name) => {
@@ -1032,10 +1145,22 @@ fn in_loop(
     };
     let loop_left = left_before(list, record_key, own_name);
     let node = dict_mut(list.nodes_mut(), own_name);
+    if tree && walk.mode != Mode::Edit && !loop_left.is_empty() {
+        is_there(walk, node, steps, own, &loop_left)?;
+        starts_again(walk, own, BEGAN_ON_LEFT)?;
+        return Ok(None);
+    }
+    let ok = numbers(meta(node, "completed_passes"));
+    let failed = numbers(meta(node, "failed_passes"));
+    // Without those that are still there from before the loop began.
     let mut passes: Vec<u32> = node
         .iter()
         .filter(|(_, value)| value.as_dict().is_some())
-        .filter_map(|(name, _)| pass_number(name.as_str()?))
+        .filter_map(|(name, value)| Some((pass_number(name.as_str()?)?, name, value)))
+        .filter(|(n, name, value)| {
+            ok.contains(n) || failed.contains(n) || loop_left.get(*name) != Some(*value)
+        })
+        .map(|(n, _, _)| n)
         .collect();
     passes.sort_unstable();
     let iter = |n: &u32| format!("iter_{n}");
@@ -1047,8 +1172,6 @@ fn in_loop(
             there_are(&there, own)
         )));
     };
-    let ok = numbers(meta(node, "completed_passes"));
-    let failed = numbers(meta(node, "failed_passes"));
     let has_ended =
         |i: &u32| ok.contains(i) || (effect.on_error == OnError::Continue && failed.contains(i));
     if let (false, Some(behind)) = (tree, (0..n).find(|i| !has_ended(i))) {
@@ -1075,7 +1198,12 @@ fn in_loop(
                 false => *i < n,
             })
             .collect();
-        for i in &passes {
+        // A run that ended in here has dropped the passes that were left from before.
+        let left_passes = loop_left
+            .keys()
+            .filter_map(|name| pass_number(name.as_str()?));
+        let of_both: BTreeSet<u32> = passes.iter().copied().chain(left_passes).collect();
+        for i in &of_both {
             if *i != n && !keep.contains(i) {
                 as_left(node, &iter(i), &loop_left);
                 forget_records(node, &iter(i));
@@ -1147,8 +1275,22 @@ fn in_unnamed_loop(
     load: &ChildLoader,
 ) -> Result<Option<Vec<Level>>, String> {
     let what = format!("the loop without a name in {own}");
+    let last = |holder: &Dict| {
+        let entry = writes::last_write(writes_in(holder)?, record_key, steps[0])?;
+        Some(writes::n(entry))
+    };
+    let (last, began) = (last(list.holder), loop_n(list.holder, record_key));
+    let from_before = last.is_some_and(|last| last < began);
     if tree {
+        is_there(walk, list.nodes(), steps, own, &Dict::new())?;
         starts_again(walk, &what, "its passes run at the same time")?;
+        if from_before {
+            return Err(walk.error(format!(
+                "The run didn't get to {own}.{} again when {what} ran the last time. Start at a \
+                 step that it got to then.",
+                steps[0]
+            )));
+        }
         return Ok(None);
     }
     let pass = record(effect, list.holder, record_key).and_then(|record| get(record, "pass"));
@@ -1178,6 +1320,13 @@ fn in_unnamed_loop(
         prefix: format!("{record_key}.body."),
     };
     let inner = in_effects(walk, region_ops(body), list, steps, own, load, None, &[])?;
+    if from_before && walk.mode != Mode::Edit {
+        return Err(walk.error(format!(
+            "The run didn't get to {own}.{} again in the last pass of {what}, pass {n}. Start at \
+             a step that it got to in that pass.",
+            steps[0]
+        )));
+    }
     let level = Level::Pass {
         pass: n,
         keep: None,
@@ -1193,7 +1342,7 @@ fn in_use(
     steps: &[&str],
     own: &str,
     load: &ChildLoader,
-) -> Result<Vec<Level>, String> {
+) -> Result<Option<Vec<Level>>, String> {
     let is_step = |name: &Value| !matches!(name.as_str(), Some("value" | "meta"));
     if !node.keys().any(is_step) {
         return Err(walk.error(format!(
@@ -1222,7 +1371,7 @@ fn in_use(
     let level = Level::Child {
         sha256: child.sha256,
     };
-    Ok([vec![level], inner].concat())
+    Ok(inner.map(|inner| [vec![level], inner].concat()))
 }
 
 fn has_redacted(value: &Value) -> bool {
@@ -1340,8 +1489,7 @@ fn in_reflector(
             if walk.mode != Mode::From {
                 return Err(only_a_step(walk, &path));
             }
-            as_left(node, INNER, left);
-            Vec::new()
+            None
         } else {
             let left = part(left, INNER);
             in_group(
@@ -1354,6 +1502,9 @@ fn in_reflector(
                 left,
             )?
         };
+        if inner.is_none() {
+            as_left(node, INNER, left);
+        }
         (begun.iteration as u32, true, begun.records, inner)
     } else if steps[0] == generated_key && steps.len() > 1 {
         let place = format!("{own}.{generated_key}");
@@ -1388,13 +1539,15 @@ fn in_reflector(
             if walk.mode != Mode::From {
                 return Err(only_a_step(walk, &path));
             }
-            as_left(generated, steps[1], &left_plans);
-            Vec::new()
+            None
         } else {
             let use_op = plan_use_op(reflector, plan, None);
             let plan_node = dict_mut(generated, steps[1]);
             in_use(walk, &use_op, steps[1], plan_node, &steps[2..], &path, load)?
         };
+        if inner.is_none() {
+            as_left(generated, steps[1], &left_plans);
+        }
         (k, false, at + 1, inner)
     } else {
         let inner = get_dict(node, INNER).map(|_| INNER.to_string());
@@ -1433,7 +1586,7 @@ fn in_reflector(
         iteration: k,
         planning,
     };
-    Ok([vec![level], inner].concat())
+    Ok([vec![level], inner.unwrap_or_default()].concat())
 }
 
 /// `core/rewind.py::_milliseconds`: how long a step took, rounded as Python does.
@@ -1660,21 +1813,19 @@ pub fn until_error(root: &Op, path: &str, start: &Start<'_>, load: &ChildLoader)
             "--until {path}: A step's path begins with '{root_name}.'"
         ));
     };
-    let (cursor, done): (&[Level], bool) = match start {
-        // What isn't reused has no node any more, or one that is open again.
-        Start::At { prime, cursor, .. } => (
-            cursor,
-            prime
-                .as_dict()
-                .and_then(|prime| meta_at(prime, path))
-                .is_some_and(|meta| is_truthy(get(meta, "completed_at"))),
-        ),
-        _ => (&[], false),
+    let (cursor, node): (&[Level], Option<&Dict>) = match start {
+        Start::At { prime, cursor, .. } => (cursor, prime.as_dict()),
+        _ => (&[], None),
     };
+    // What isn't reused has no node any more, or one that is open again.
+    let done = node
+        .and_then(|prime| meta_at(prime, path))
+        .is_some_and(|meta| is_truthy(get(meta, "completed_at")));
     let region = group_region(root);
     let effects = group_effects(region);
-    let mut problem =
-        until_in_effects(effects, &steps, root_name, cursor, cleanup_of(region), done);
+    let there = There { node, load, done };
+    let cleanup = cleanup_of(region);
+    let mut problem = until_in_effects(effects, &steps, root_name, cursor, cleanup, there);
     if let (Some(BEFORE), Start::At { from_path, .. }) = (problem.as_deref(), start) {
         problem = Some(format!(
             "The run starts at {from_path}, so this step is reused and doesn't run."
@@ -1823,13 +1974,32 @@ fn resume_keeps_inside(
     }
 }
 
+/// `core/rewind.py::_There`: what the state that the run starts with has where `--until` is
+/// looked for.
+#[derive(Clone, Copy)]
+struct There<'a> {
+    node: Option<&'a Dict>,
+    load: &'a ChildLoader,
+    /// The step itself finished.
+    done: bool,
+}
+
+impl There<'_> {
+    fn inside(self, name: &str) -> Self {
+        There {
+            node: self.node.and_then(|node| get_dict(node, name)),
+            ..self
+        }
+    }
+}
+
 fn until_in_effects(
     effects: &[Op],
     steps: &[&str],
     path: &str,
     cursor: &[Level],
     cleanup: &[Op],
-    done: bool,
+    there: There<'_>,
 ) -> Option<String> {
     let name = steps[0];
     let mut problem = None;
@@ -1837,7 +2007,7 @@ fn until_in_effects(
     for (index, effect) in effects.iter().enumerate() {
         if names(effect).contains(name) {
             found = true;
-            problem = until_at(effect, index, steps, path, cursor, done);
+            problem = until_at(effect, index, steps, path, cursor, there);
             problem.as_ref()?;
         }
     }
@@ -1850,14 +2020,14 @@ fn until_in_effects(
              it."
         ));
     }
-    let there: Vec<String> = names_of_ops(effects)
+    let listed: Vec<String> = names_of_ops(effects)
         .iter()
         .map(|name| format!("{path}.{name}"))
         .collect();
     Some(format!(
         "There is no step {} in {path}. There are: {}.",
         repr(name),
-        there.join(", ")
+        listed.join(", ")
     ))
 }
 
@@ -1867,7 +2037,7 @@ fn until_at(
     steps: &[&str],
     path: &str,
     cursor: &[Level],
-    done: bool,
+    there: There<'_>,
 ) -> Option<String> {
     let named = effect.name.is_some();
     let own = match named {
@@ -1903,7 +2073,10 @@ fn until_at(
     if is_the_step {
         return None;
     }
-    let rest = if named { &steps[1..] } else { steps };
+    let (rest, there) = match named {
+        true => (&steps[1..], there.inside(steps[0])),
+        false => (steps, there),
+    };
     match &effect.kind {
         NodeKind::Control(region @ Region::If { then_, else_, .. }) => {
             if let Some(Level::Branch { then }) = inside.first() {
@@ -1914,20 +2087,28 @@ fn until_at(
                         branch_name(*then)
                     ));
                 }
-                return until_in_effects(effects, rest, &own, &inside[1..], &[], done);
+                return until_in_effects(effects, rest, &own, &inside[1..], &[], there);
             }
             let both = [region_ops(then_), else_.as_deref().map_or(&[], region_ops)];
+            // Both branches can have a group of this name, and the path fits one of them.
+            let mut problem = None;
             for effects in both {
                 if names_of_ops(effects).contains(rest[0]) {
-                    return until_in_effects(effects, rest, &own, &[], &[], done);
+                    problem = until_in_effects(effects, rest, &own, &[], &[], there);
+                    problem.as_ref()?;
                 }
             }
-            until_in_effects(&both.concat(), rest, &own, &[], &[], done)
+            problem.or_else(|| until_in_effects(&both.concat(), rest, &own, &[], &[], there))
         }
         NodeKind::Control(Region::Loop { body, .. }) => {
             let body = region_ops(body);
             if !named {
-                return until_in_effects(body, rest, &own, &[], &[], false);
+                // It is written in each pass.
+                let there = There {
+                    done: false,
+                    ..there
+                };
+                return until_in_effects(body, rest, &own, &[], &[], there);
             }
             let Some(n) = pass_number(rest[0]).filter(|_| rest.len() > 1) else {
                 let first = names_of_ops(body).into_iter().next().unwrap_or_default();
@@ -1945,7 +2126,8 @@ fn until_at(
                 }
             }
             let here = format!("{own}.{}", rest[0]);
-            until_in_effects(body, &rest[1..], &here, inner, &[], done)
+            let there = there.inside(rest[0]);
+            until_in_effects(body, &rest[1..], &here, inner, &[], there)
         }
         NodeKind::Control(region) => until_in_effects(
             group_effects(region),
@@ -1953,10 +2135,22 @@ fn until_at(
             &own,
             inside,
             cleanup_of(region),
-            done,
+            there,
         ),
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
-            LeafKind::Use(_) | LeafKind::Reflector(_) => done.then(|| BEFORE.to_string()),
+            LeafKind::Use(use_op) => {
+                // Where the run doesn't start in it, what it will run isn't known yet.
+                let node = there.node.filter(|_| !inside.is_empty())?;
+                let child = (there.load)(use_op, steps[0], node).ok()?;
+                let region = group_region(&child.root);
+                let there = There {
+                    load: child.load.as_ref(),
+                    ..there
+                };
+                let effects = group_effects(region);
+                until_in_effects(effects, rest, &own, &inside[1..], cleanup_of(region), there)
+            }
+            LeafKind::Reflector(_) => there.done.then(|| BEFORE.to_string()),
             _ => Some(format!("{own} is one step, with no steps in it.")),
         },
     }

@@ -541,7 +541,8 @@ class LoopRuntime:
                     )
                     resume_from = resume_pass = placed.level["pass"]
                     completed_indices.extend(range((saved or {}).get("passes") or 0))
-                    self._pass_n = (saved or {}).get("n")
+                    began = (saved or {}).get("n")
+                    self._pass_n = began if type(began) is int and began > 0 else None
                 record = start_unnamed_record(
                     store.record_node,
                     self.record_key,

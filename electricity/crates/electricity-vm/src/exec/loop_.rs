@@ -25,7 +25,7 @@ use electricity_bytecode::{
     Condition, LoopFlow, LoopId, LoopSpec, OnError, Op, PathSegment, Region,
 };
 use electricity_tools::{ErrorCause, PyExc};
-use electricity_value::Value;
+use electricity_value::{IntValue, Value};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use indexmap::IndexMap;
@@ -52,6 +52,10 @@ struct RunState {
     /// Where an unnamed loop keeps its record, and that record (#1116).
     place: Option<RecordPlace>,
     record: Option<NodeRef>,
+    /// `--from` a step in a loop without a name: the `n` of the pass it is in.
+    pass_n: Option<i64>,
+    /// Where the steps in the passes of a `flow: tree` loop without a name are noted.
+    passes_place: Option<RecordRegion>,
     /// The names whose writers a named loop's node tells about.
     noted: super::noted::Noted,
     /// What the pass that a run starts in is told, if a step in it is named.
@@ -119,6 +123,15 @@ impl RunState {
         self.last_begun = Some(index);
         if let Some(record) = &self.record {
             store.set_leaf(record, key("pass"), Value::from(i64::from(index)));
+            let next = self
+                .place
+                .as_ref()
+                .and_then(|place| super::noted::next_number(store, place));
+            if let Some(next) = next {
+                // What stands before the step that the run starts from is reused.
+                let n = self.pass_n.take().unwrap_or(next);
+                store.set_leaf(record, key("n"), Value::from(n));
+            }
         }
     }
 
@@ -314,6 +327,7 @@ pub(crate) async fn execute_loop(
     let mut resume_from: u32 = 0;
     let mut resume_pass: Option<u32> = None;
     let mut resume_prev_writes: Option<IndexMap<Value, Slot>> = None;
+    let mut pass_n = None;
     if resume_eligible {
         let meta = meta.as_ref().expect("resume_eligible implies is_named");
         let node = node.as_ref().expect("resume_eligible implies is_named");
@@ -363,12 +377,13 @@ pub(crate) async fn execute_loop(
                     }
                 }
             } else if let Some(place) = &place {
-                let passes = super::unnamed::saved_record(store, place, op).and_then(|record| {
-                    match store.peek(&record, &key("passes")) {
-                        Some(Slot::Value(passes)) => small_int(Some(passes)),
-                        _ => None,
-                    }
-                });
+                let record = super::unnamed::saved_record(store, place, op);
+                let number = |name: &str| match store.peek(record.as_ref()?, &key(name)) {
+                    Some(Slot::Value(Value::Int(IntValue::Small(n)))) => Some(n),
+                    _ => None,
+                };
+                let passes = number("passes").and_then(|n| u32::try_from(n).ok());
+                pass_n = number("n").filter(|n| *n > 0);
                 kept_passes.extend(0..passes.unwrap_or(0));
             }
         }
@@ -413,11 +428,15 @@ pub(crate) async fn execute_loop(
             ("passes", Value::from(kept_passes.len() as i64)),
             ("pass", Value::None),
         ];
-        state.record = Some(super::unnamed::start_record(store, &place, op, &outcome)?);
-        if tree {
-            for name in super::dynamic::op_effect_names(op) {
-                super::noted::note(store, parent, &name, &place);
+        if place.keeps_record() {
+            let record = super::unnamed::start_record(store, &place, op, &outcome)?;
+            if let (true, Some(n)) = (tree, super::noted::next_number(store, &place)) {
+                store.set_leaf(&record, key("n"), Value::from(n));
+                state.passes_place = Some(place.passes(n, parent));
             }
+            state.record = Some(record);
+        } else if let (true, Some(since)) = (tree, place.shared_since) {
+            state.passes_place = Some(place.passes(since, parent));
         }
         state.place = Some(place);
     }
@@ -433,6 +452,7 @@ pub(crate) async fn execute_loop(
         state.failed_passes = std::mem::take(&mut kept_failed);
     }
     state.noted = noted;
+    state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
@@ -1862,7 +1882,7 @@ async fn run_each_tree<'a>(
         let mut pending: VecDeque<u32> = (0..total).filter(|idx| !kept.contains(idx)).collect();
         let mut in_flight = FuturesUnordered::new();
 
-        let noted = &state.noted;
+        let (noted, passes_place) = (&state.noted, &state.passes_place);
         let launch = |idx: u32| {
             let branch_root = &branches[idx as usize];
             let item = &capped[idx as usize];
@@ -1908,9 +1928,14 @@ async fn run_each_tree<'a>(
                     &frame.effect_path(&op.path),
                     meta,
                     loop_name,
-                    is_named.then(|| {
-                        RecordRegion::of_part(write_parent, &format!("iter_{idx}"), noted.clone())
-                    }),
+                    match is_named {
+                        true => Some(RecordRegion::of_part(
+                            write_parent,
+                            &format!("iter_{idx}"),
+                            noted.clone(),
+                        )),
+                        false => passes_place.clone(),
+                    },
                 )
                 .await;
                 observer.write();

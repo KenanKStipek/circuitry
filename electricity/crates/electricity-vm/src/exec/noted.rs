@@ -11,7 +11,7 @@ use crate::store::hydrate_slot;
 use crate::writes::{self, Own, TakenBack};
 use crate::{NodeRef, Slot, Store};
 use electricity_bytecode::{LeafKind, NodeKind, Op, ResumeMode};
-use electricity_value::{Dict, Value};
+use electricity_value::{Dict, IntValue, Value};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -31,6 +31,29 @@ fn with_writes<T>(store: &Store, node: &NodeRef, with: impl FnOnce(&mut Dict) ->
         Slot::Value(Value::Dict(writes)) => Some(with(writes)),
         _ => None,
     }
+}
+
+/// The `n` of the record that *node* has at a place, or 0.
+fn loop_n(store: &Store, node: &NodeRef) -> impl Fn(&str) -> i64 {
+    let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
+    let records = child(node, "meta").and_then(|meta| child(&meta, "unnamed"));
+    move |place| {
+        let record = records.as_ref().and_then(|records| child(records, place));
+        match record.and_then(|record| store.peek(&record, &key("n"))) {
+            Some(Slot::Value(Value::Int(IntValue::Small(n)))) => n,
+            _ => 0,
+        }
+    }
+}
+
+/// `core/resume.py::next_number`, or None if the group doesn't note its writers.
+pub(crate) fn next_number(store: &Store, place: &RecordPlace) -> Option<i64> {
+    if place.noted.is_empty() {
+        return None;
+    }
+    with_writes(store, &place.node, |writes| {
+        writes::next_number(writes, &place.noted, &place.key)
+    })
 }
 
 /// Sets it to an empty one, or removes it.
@@ -140,7 +163,7 @@ pub(crate) fn begin_step(
     let is_last = with_writes(store, &place.node, |writes| {
         writes::last_write(writes, &place.key, name).and_then(writes::by) == Some(&place.key)
     });
-    if is_last != Some(true) {
+    if is_last != Some(true) || place.shared_since.is_some() {
         note(store, parent, name, place);
         return Resume::No;
     }
@@ -150,18 +173,28 @@ pub(crate) fn begin_step(
     resume
 }
 
-/// `core/resume.py::note_writer`: the step *name* at *place* begins anew.
+/// `core/resume.py::note_writer`: the step *name* at *place* begins anew. In a pass of a
+/// `flow: tree` loop without a name, only the first one of its name is noted.
 pub(crate) fn note(store: &Store, parent: &NodeRef, name: &str, place: &RecordPlace) {
     if !place.noted.contains(name) {
         return;
     }
-    let before = place.before.as_ref();
+    let is_noted = |since: i64| {
+        with_writes(store, &place.node, |writes| {
+            let last = writes::last_write(writes, &place.key, name)?;
+            Some(writes::by(last)? == place.key && writes::n(last) >= since)
+        })
+    };
+    if place.shared_since.and_then(is_noted).flatten() == Some(true) {
+        return;
+    }
     let there = std::iter::once(parent)
-        .chain(before)
+        .chain(&place.before)
         .find_map(|nodes| store.child(nodes, &key(name)).ok().flatten())
         .map(|node| store.saved(&node));
+    let loop_n = loop_n(store, &place.node);
     with_writes(store, &place.node, |writes| {
-        writes::note(writes, &place.noted, &place.key, name, there);
+        writes::note(writes, &place.noted, &place.key, name, there, &loop_n);
     });
 }
 
