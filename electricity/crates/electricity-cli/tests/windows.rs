@@ -184,6 +184,19 @@ fn what_a_run_started_ends_with_the_run() {
     wait_until("the step's own child ended", || is_gone(pid));
 }
 
+/// Not a test: the service that `a_service_lasts_as_long_as_the_run` starts.
+/// This program can be one, and PowerShell takes up to a minute to start.
+#[test]
+#[ignore = "the service of a_service_lasts_as_long_as_the_run"]
+fn serve() {
+    let Ok(port) = fs::read_to_string("port") else {
+        return;
+    };
+    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    fs::write("pid", std::process::id().to_string()).unwrap();
+    listener.incoming().for_each(drop);
+}
+
 /// `shell: true` is `cmd.exe`, and a service is there for the steps after it
 /// until the run ends.
 #[test]
@@ -193,22 +206,21 @@ fn a_service_lasts_as_long_as_the_run() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
-    let script = format!(
-        "[IO.File]::WriteAllText((Join-Path $PWD 'pid'), [string]$PID); \
-         $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, {port}); $l.Start(); \
-         while ($true) {{ $l.AcceptTcpClient().Close() }}"
-    );
-    fs::write(home.0.join("serve.ps1"), script).unwrap();
+    fs::write(home.0.join("port"), port.to_string()).unwrap();
+    let this = std::env::current_exe().unwrap().display().to_string();
+    let this = this.replace('\'', "''");
+    // (It gives up before `exit_code` does, so that a failure says why.)
     let doc = format!(
         "effects:\n  - name: start\n    type: tool\n    provider: service\n    params:\n      \
          action: start\n      name: web\n      shell: true\n      command: 'echo \"up & away\" \
-         && powershell -NoProfile -ExecutionPolicy Bypass -File serve.ps1'\n      \
-         ready: {port}\n  - name: status\n    type: tool\n    provider: service\n    \
-         params: {{action: status, name: web}}\n"
+         && \"{this}\" serve --exact --ignored --nocapture'\n      \
+         ready: {port}\n      ready_timeout_ms: 30000\n  - name: status\n    type: tool\n    \
+         provider: service\n    params: {{action: status, name: web}}\n"
     );
     let mut run = home.run(&doc);
-    assert_eq!(run.exit_code(), Some(0));
+    let code = run.exit_code();
     let state = home.state();
+    assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["prime"]["start"]["value"]["ready"], true, "{state}");
     assert_eq!(
         state["prime"]["status"]["value"]["running"], true,

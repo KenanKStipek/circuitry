@@ -4012,7 +4012,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             let plan = format!("effects: [{{type: use, name: later, path: '{file}'}}]");
             let plan = electricity_yaml::load_yaml(&plan).unwrap();
             let told = check_plan_documents(&plan, &library, config).err();
-            told.map(|told| told.replace(&file, "<file>"))
+            // (One message has it as Python writes a string, `\` twice.)
+            let written = Value::Str(file.clone()).py_repr();
+            told.map(|told| told.replace(&written, "'<file>'").replace(&file, "<file>"))
         };
         let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
         let told = refusal(&here, &limited).unwrap();
