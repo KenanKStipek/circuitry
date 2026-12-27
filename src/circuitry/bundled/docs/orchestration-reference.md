@@ -2702,6 +2702,8 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say.
+
 ---
 
 ## Deprecated spellings
@@ -3328,7 +3330,11 @@ on the other, and `--last`/`--resume last` read the same stash either
 engine wrote (`~/.config/circuitry/last-run.json`), with the same checks
 and messages: no previous run, an unreadable stash, a different
 orchestration, no `--out`, a gone `--out` file, or a redacted `-e` value
-refusing `--last`. The stash also records the absolute working directory
+refusing `--last`. Beside `--last`, the options that say how the run is
+shown and saved count (`--out`, `--live-state`, `--events`, `--label`,
+`--tail` and the like), and the stash keeps them for the next `--last` or
+`--resume last`; any other option, or a document, is an error that names
+it. The stash also records the absolute working directory
 the run itself used; a bare `--last` replayed from a *different* directory
 resolves the stashed `orchestration`/`--config`/`--state` paths against
 that directory (not the replaying invocation's own cwd) when they're

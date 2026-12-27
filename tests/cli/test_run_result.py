@@ -266,17 +266,18 @@ def test_the_last_run_again_shows_its_result(tmp_path: Path) -> None:
     assert _result(_on_a_terminal(command)) == "\nprime.a.value\nfrom a\n\n"
 
 
-def test_piped_output_is_the_state_and_nothing_else(tmp_path: Path) -> None:
+def test_piped_output_is_for_a_program_and_nothing_else(tmp_path: Path) -> None:
     command = _command(tmp_path, _document(tmp_path, [says("a")]))
     piped = subprocess.run(**command, capture_output=True, text=True, timeout=30, check=True)
     assert json.loads(piped.stdout)["prime"]["a"]["value"] == "from a"
     command["args"] += ["--out", "out.json"]
     piped = subprocess.run(**command, capture_output=True, text=True, timeout=30, check=True)
-    assert piped.stdout == ""
+    assert json.loads(piped.stdout) == {
+        "ok": True, "error": None, "warnings": [], "state_out": "out.json",
+    }
     command["args"][-2:] = ["--tail"]
     piped = subprocess.run(**command, capture_output=True, text=True, timeout=30, check=True)
-    assert piped.stdout.endswith("\nfrom a\n")
-    assert "prime.a.value" not in piped.stdout
+    assert piped.stdout == "from a\n"
 
 
 def test_run_library_shows_the_result_too(

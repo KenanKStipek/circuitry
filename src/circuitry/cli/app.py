@@ -575,6 +575,71 @@ def _save_last_run(args: dict[str, Any]) -> None:
         pass  # Best-effort; don't fail the run
 
 
+#: What counts beside ``--last``: how the same run is shown and saved. Any other
+#: option would make it another run, so ``cof run`` refuses it there.
+_BESIDE_LAST = frozenset(
+    {
+        "allow_capabilities",
+        "decompose_out",
+        "dry_run",
+        "events",
+        "explain_routing",
+        "json_out",
+        "label",
+        "live_state",
+        "out",
+        "pretty",
+        "print_state",
+        "quiet",
+        "skip_preflight",
+        "tail",
+        "verbose",
+    }
+)
+
+
+def _given_on_the_command_line(ctx: typer.Context) -> dict[str, str]:
+    """The parameters of *ctx* that the command line has, by name, each as it is
+    written there: an option's flag, an argument's value."""
+    given: dict[str, str] = {}
+    for param in ctx.command.params:
+        source = ctx.get_parameter_source(param.name or "")
+        if param.name is None or source is None or source.name != "COMMANDLINE":
+            continue
+        value = ctx.params.get(param.name)
+        if param.param_type_name == "argument":
+            given[param.name] = str(value)
+            continue
+        flags = param.secondary_opts if value is False else param.opts
+        given[param.name] = next((flag for flag in flags if flag.startswith("--")), flags[0])
+    return given
+
+
+def _refuse_beside_last(given: dict[str, str]) -> None:
+    refused = [flag for name, flag in given.items() if name not in {*_BESIDE_LAST, "last"}]
+    if refused:
+        console.print(
+            "[red]Error:[/red] --last repeats the last run with its own document, inputs "
+            f"and settings, so it can't be combined with {escape(', '.join(refused))}. "
+            "Run the document itself with what you want to change.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
+
+
+def _print_json_result(
+    *, ok: bool, error: str | None, warnings: list[str], state_out: Path | None
+) -> None:
+    """``--json``'s object for a run whose state isn't printed."""
+    payload = {
+        "ok": ok,
+        "error": error,
+        "warnings": warnings,
+        "state_out": str(state_out) if state_out else None,
+    }
+    console.print_json(json.dumps(payload))
+
+
 def _load_last_run() -> dict[str, Any]:
     """Load the stashed last-run args.
 
@@ -1119,6 +1184,7 @@ replay redacted runs.
     epilog=RUN_EPILOG,
 )
 def run_cmd(
+    ctx: typer.Context,
     orchestration: str | None = typer.Argument(
         None,
         help="Path to orchestration file, or name of a bundled orchestration.",
@@ -1180,7 +1246,14 @@ def run_cmd(
     ),
     last: bool = typer.Option(
         False, "--last",
-        help="Re-run the most recent orchestration with the same arguments.",
+        help=(
+            "Re-run the most recent orchestration with the same arguments. The options "
+            "that say how the run is shown and saved count beside it, for this run and the "
+            "next --last: --out, --pretty, --print, --json, --quiet, --verbose, --tail, "
+            "--live-state, --events, --explain-routing, --decompose-out, --label, "
+            "--dry-run, --skip-preflight. So does --allow-capabilities, for this run only. "
+            "Any other option is an error, and so is an orchestration."
+        ),
     ),
     resume: str | None = typer.Option(
         None, "--resume",
@@ -1304,8 +1377,28 @@ def run_cmd(
     stashed_trust: bool | None = None
     stashed_remote_library_source: bool | None = None
     stashed_service_profile: str | None = None
+    stashed: dict[str, Any] = {}
+    changed_beside_last: set[str] = set()
     if last:
+        given = _given_on_the_command_line(ctx)
+        _refuse_beside_last(given)
+        changed_beside_last = {*given} - {"last", "allow_capabilities"}
         stashed = _load_last_run()
+
+        def replayed(name: str, own: Any, default: Any = None) -> Any:
+            """This command line's own value, else the last run's."""
+            return own if name in given else stashed.get(name, default)
+
+        def replayed_path(name: str, own: Path | None) -> Path | None:
+            value = replayed(name, own)
+            return Path(value) if value else None
+
+        # `--tail` and `--json`/`--print` exclude each other: the one asked for
+        # now replaces the last run's.
+        if "tail" in given:
+            stashed = {**stashed, "json_out": False, "print_state": False}
+        elif {"json_out", "print_state"} & given.keys():
+            stashed = {**stashed, "tail": False}
         orchestration = stashed["orchestration"]
         # The stash holds the resolved file even for a library name, so
         # whether the original run named a file (trust_document) or came
@@ -1328,26 +1421,26 @@ def run_cmd(
         orchestration, config, state, profile_from_state = _resolve_last_run_cwd(
             stashed, orchestration, config, state, profile_from_state
         )
-        out = Path(stashed["out"]) if stashed.get("out") else None
-        pretty = stashed.get("pretty", False)
-        print_state = stashed.get("print_state", False)
-        dry_run = stashed.get("dry_run", False)
-        json_out = stashed.get("json_out", False)
-        quiet = stashed.get("quiet", False)
-        verbose = stashed.get("verbose", False)
-        live_state = Path(stashed["live_state"]) if stashed.get("live_state") else None
-        events = Path(stashed["events"]) if stashed.get("events") else None
+        out = replayed_path("out", out)
+        pretty = replayed("pretty", pretty, False)
+        print_state = replayed("print_state", print_state, False)
+        dry_run = replayed("dry_run", dry_run, False)
+        json_out = replayed("json_out", json_out, False)
+        quiet = replayed("quiet", quiet, False)
+        verbose = replayed("verbose", verbose, False)
+        live_state = replayed_path("live_state", live_state)
+        events = replayed_path("events", events)
         env_vars = stashed.get("env_vars")
-        label = stashed.get("label")
-        tail = stashed.get("tail", False)
-        skip_preflight = stashed.get("skip_preflight", False)
+        label = replayed("label", label)
+        tail = replayed("tail", tail, False)
+        skip_preflight = replayed("skip_preflight", skip_preflight, False)
         # `--allow-capabilities` stays this invocation's own: it approves one
         # run, and what a library child does may have changed since the last.
         profile = stashed.get("profile")
         adapter = stashed.get("adapter")
         model = stashed.get("model")
-        explain_routing = stashed.get("explain_routing", False)
-        decompose_out = Path(stashed["decompose_out"]) if stashed.get("decompose_out") else None
+        explain_routing = replayed("explain_routing", explain_routing, False)
+        decompose_out = replayed_path("decompose_out", decompose_out)
         scoring = stashed.get("scoring")
         routing = stashed.get("routing")
         decompose = stashed.get("decompose")
@@ -1491,7 +1584,7 @@ def run_cmd(
             )
             raise typer.Exit(code=1)
 
-    if not (quiet or json_out):
+    def show_header() -> None:
         _print_header("Circuitry · Run")
         console.print(f"[bold]Config:[/bold] {escape(str(describe_config_sources(cfg.sources)))}")
         orch_label = orchestration if str(orch_path) == orchestration else f"{orchestration} ({orch_path})"
@@ -1524,6 +1617,12 @@ def run_cmd(
             if header_line:
                 console.print(header_line)
 
+    # Into a pipe, `--tail` prints the value and nothing else, so the header waits
+    # for a run that fails and has none.
+    header_waits = tail and not quiet and not sys.stdout.isatty()
+    if not (quiet or json_out or header_waits):
+        show_header()
+
     # Build initial state from --state file + -e overrides, or (--resume)
     # from the resolved resume source + -e overrides (the stashed env_vars,
     # for --resume last, when this invocation didn't pass its own).
@@ -1552,6 +1651,8 @@ def run_cmd(
                 try:
                     initial_state = _read_state_file(state)
                 except FileNotFoundError as exc:
+                    if header_waits:
+                        show_header()
                     _print_missing_state_file_error(exc, json_out=json_out)
                     raise typer.Exit(code=1) from exc
                 initial_state = apply_inline_overrides(initial_state, inline)
@@ -1645,8 +1746,11 @@ def run_cmd(
     # `--resume last` would have no record to find its --out through (#270).
     # Env-var values for credential-shaped keys are redacted before disk write
     # — see RUN_EPILOG and circuitry.cli.redaction.
-    if not last:
+    # A `--last` with an option of its own is another run to repeat, and its
+    # `--out` is where `--resume last` finds the state.
+    if not last or changed_beside_last:
         _save_last_run({
+            **stashed,
             "orchestration": str(orch_path),
             "cwd": _current_cwd_or_none(),
             "config": str(config) if config else None,
@@ -1690,14 +1794,15 @@ def run_cmd(
 
     if not result.ok:
         if json_out:
-            payload = {
-                "ok": False,
-                "error": result.error,
-                "warnings": result.warnings,
-                "state_out": str(resolved_out) if resolved_out else None,
-            }
-            console.print_json(json.dumps(payload))
+            _print_json_result(
+                ok=False,
+                error=result.error,
+                warnings=result.warnings,
+                state_out=resolved_out,
+            )
         else:
+            if header_waits:
+                show_header()
             console.print(
                 "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
             )
@@ -1744,6 +1849,8 @@ def run_cmd(
     # Print --print (or default print for --json with no --out)
     if not tail and (print_state or (not resolved_out and json_out)):
         console.print_json(dumps_saved_state(result.state, pretty=pretty))
+    elif json_out and not tail:
+        _print_json_result(ok=True, error=None, warnings=result.warnings, state_out=resolved_out)
 
 
 @app.command("fetch", help="Fetch a shared library orchestration.")
@@ -1964,7 +2071,7 @@ def run_library_cmd(
             console.print(f"[red]Shared library retrieval failed:[/red] {escape(str(e))}")
         raise typer.Exit(code=1) from e
 
-    if not (quiet or json_out):
+    def show_header() -> None:
         _print_header("Circuitry · Run Library")
         console.print(f"[bold]Asset:[/bold] {escape(str(asset.asset_id))}@{escape(str(asset.version))}")
         console.print(f"[bold]Source:[/bold] {escape(str(asset.source))}")
@@ -1991,6 +2098,11 @@ def run_library_cmd(
                 console.print(f"[bold]{label} (override):[/bold] {'on' if value else 'off'}")
         console.print(f"[bold]Dry run:[/bold] {dry_run}")
 
+    # As in `run_cmd`: `--tail` into a pipe prints the value and nothing else.
+    header_waits = tail and not quiet and not sys.stdout.isatty()
+    if not (quiet or json_out or header_waits):
+        show_header()
+
     # Build initial state from --state file + -e overrides
     initial_state: dict[str, Any] | None = None
     inline = _parse_env_vars(env_vars)
@@ -2000,6 +2112,8 @@ def run_library_cmd(
             try:
                 initial_state = _read_state_file(state)
             except FileNotFoundError as exc:
+                if header_waits:
+                    show_header()
                 _print_missing_state_file_error(exc, json_out=json_out)
                 raise typer.Exit(code=1) from exc
             initial_state = apply_inline_overrides(initial_state, inline)
@@ -2074,14 +2188,15 @@ def run_library_cmd(
 
     if not result.ok:
         if json_out:
-            payload = {
-                "ok": False,
-                "error": result.error,
-                "warnings": result.warnings,
-                "state_out": str(resolved_out) if resolved_out else None,
-            }
-            console.print_json(json.dumps(payload))
+            _print_json_result(
+                ok=False,
+                error=result.error,
+                warnings=result.warnings,
+                state_out=resolved_out,
+            )
         else:
+            if header_waits:
+                show_header()
             console.print(
                 "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
             )
@@ -2165,6 +2280,8 @@ def run_library_cmd(
 
     if not tail and (print_state or (not out and json_out)):
         console.print_json(dumps_saved_state(result.state, pretty=pretty))
+    elif json_out and not tail:
+        _print_json_result(ok=True, error=None, warnings=result.warnings, state_out=out)
 
 
 def _curation_category_names() -> str:

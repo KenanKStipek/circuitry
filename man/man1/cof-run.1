@@ -70,7 +70,12 @@ unless this is given.
 Print only the final effect's value as plain text. Ideal for piping.
 .TP
 .B --last
-Re-run the most recent orchestration with the same arguments.
+Re-run the most recent orchestration with the same arguments. The options that
+say how the run is shown and saved count beside it, for this run and the next
+--last: --out, --pretty, --print, --json, --quiet, --verbose, --tail,
+--live-state, --events, --explain-routing, --decompose-out, --label,
+--dry-run, --skip-preflight. So does --allow-capabilities, for this run only.
+Any other option is an error, and so is an orchestration.
 .TP
 .B --resume
 \fIRESUME\fR Resume an interrupted or failed run of the SAME orchestration

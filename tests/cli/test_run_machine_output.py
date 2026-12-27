@@ -1,0 +1,92 @@
+"""What `cof run` prints for a program that reads it: `--json`, `--tail` into a
+pipe, and the options beside `--last` (#1113)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+GOOD = "effects:\n  - {name: say, type: yield, template: done}\n"
+BAD = (
+    "effects:\n  - {name: parse, type: tool, provider: json, "
+    "params: {mode: parse, input: 'not json'}}\n"
+)
+
+
+def _cof(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    return subprocess.run(
+        [sys.executable, "-m", "circuitry.cli.app", "run", *args],
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(home)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("flags", [["--json"], []], ids=["json", "pipe"])
+def test_json_with_out_prints_one_object_for_a_success_and_a_failure(
+    tmp_path: Path, flags: list[str]
+) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "bad.yml").write_text(BAD, encoding="utf-8")
+
+    good = _cof(tmp_path, "good.yml", "--out", "run.json", *flags)
+    bad = _cof(tmp_path, "bad.yml", "--out", "run.json", *flags)
+
+    assert good.returncode == 0
+    assert json.loads(good.stdout) == {
+        "ok": True, "error": None, "warnings": [], "state_out": "run.json",
+    }
+    assert bad.returncode == 1
+    failure = json.loads(bad.stdout)
+    assert (failure["ok"], failure["state_out"]) == (False, "run.json")
+    assert list(failure) == list(json.loads(good.stdout))
+
+
+def test_json_without_out_still_prints_the_state(tmp_path: Path) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    assert json.loads(_cof(tmp_path, "good.yml", "--json").stdout)["prime"]["say"]["value"] == "done"
+    both = _cof(tmp_path, "good.yml", "--json", "--print", "--out", "run.json")
+    assert json.loads(both.stdout)["prime"]["say"]["value"] == "done"
+
+
+def test_tail_into_a_pipe_prints_the_value_and_nothing_else(tmp_path: Path) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    assert _cof(tmp_path, "good.yml", "--tail").stdout == "done\n"
+    assert _cof(tmp_path, "good.yml", "--tail", "--out", "run.json").stdout == "done\n"
+
+
+def test_tail_into_a_pipe_still_says_which_run_failed(tmp_path: Path) -> None:
+    (tmp_path / "bad.yml").write_text(BAD, encoding="utf-8")
+    result = _cof(tmp_path, "bad.yml", "--tail")
+    assert result.returncode == 1
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert "Circuitry · Run" in result.stdout
+    assert lines.index("Run failed") > lines.index("Orchestration: bad.yml")
+
+
+def test_last_takes_another_way_to_print(tmp_path: Path) -> None:
+    """The last run went into a pipe, so it was a `--json` one: `--tail` replaces it."""
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    _cof(tmp_path, "good.yml", "--out", "run.json")
+    assert _cof(tmp_path, "--last", "--tail").stdout == "done\n"
+    assert json.loads(_cof(tmp_path, "--last", "--json").stdout)["state_out"] == "run.json"
+
+
+@pytest.mark.parametrize(
+    "option", [["--model", "m"], ["--no-routing"], ["--profile-from-state", "s.json"]]
+)
+def test_last_names_the_option_that_it_does_not_take(tmp_path: Path, option: list[str]) -> None:
+    (tmp_path / "good.yml").write_text(GOOD, encoding="utf-8")
+    _cof(tmp_path, "good.yml")
+    result = _cof(tmp_path, "--last", *option)
+    assert result.returncode == 1
+    assert f"combined with {option[0]}. " in result.stdout
