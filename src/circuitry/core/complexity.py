@@ -519,8 +519,8 @@ def _template_text(definition: Any, warnings: list[str]) -> str:
 def _extract_references(template: str) -> tuple[list[str], list[str]]:
     """Distinct mustache references in a template, plus its section names.
 
-    Comments (``{{! ... }}``), partials (``{{> ... }}``) and closing tags are
-    not references. Section openers (``{{#x}}`` / ``{{^x}}``) are: the section
+    Comments (``{{! ... }}``), partials (``{{> ... }}``), closing tags and tags
+    that change the delimiters (``{{=<% %>=}}``) are not references. Section openers (``{{#x}}`` / ``{{^x}}``) are: the section
     name is state being read, and the block is conditional on it.
     """
     references: list[str] = []
@@ -532,7 +532,7 @@ def _extract_references(template: str) -> tuple[list[str], list[str]]:
         if sigil in ("!", ">", "/"):
             continue
         cleaned = name.strip()
-        if not cleaned or cleaned == ".":
+        if not cleaned or cleaned == "." or cleaned.startswith("="):
             continue
         if sigil in ("#", "^") and cleaned not in seen_sections:
             seen_sections.add(cleaned)
