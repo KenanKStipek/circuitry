@@ -25,8 +25,9 @@ effects:
     template: |
       Read this issue. Return ONLY a JSON object with two fields:
       "kind" is bug, feature or question.
-      "error" is the error message, without the name of the
-      exception. When the issue shows no error, it is "".
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
 
       Issue: {{input.issue}}
 
@@ -102,7 +103,7 @@ What the model did say is in the state, under the step's `meta.fallback_attempts
 This is a **bug** because: ...
 ```
 
-A good answer to the question it was asked. So the question has to change: ask for "ONLY a JSON object", name the fields, and leave out everything that invites an explanation. Keep the schema small, too. With three or four fields most models do well. With ten, the prompt is really several prompts.
+A good answer to the question it was asked. So the question has to change: ask for "ONLY a JSON object", name the fields, say what to write when there is nothing to say (the `""` in our `error`), and leave out everything that invites an explanation. Keep the schema small, too. With three or four fields most models do well. With ten, the prompt is really several prompts.
 
 Chapter 6 shows how to ask again when an answer has the wrong form, or how to ask another model.
 
@@ -141,7 +142,7 @@ For our issue, the model answers `No.` and `4`. The values are `false` and the n
 
 `Yes, because the message says so` is `true`. `Maybe` fails the step, and so does `about 42`: Circuitry doesn't guess which number was meant. There are also the types `object` and `array`. They do what `json` does, and tell a reader what to expect.
 
-A type is a promise about the form of an answer, not about its truth. We added "I have durations 0.4.1" to the issue and asked `has_version` again. The same small model still said `No.`, three times out of three. That is a perfect `false`, and it is wrong. If a decision hangs on an answer, try the prompt on a few issues where you know what is right.
+A type is a promise about the form of an answer, not about its truth. We added "I have durations 0.4.1" to the issue and asked `has_version` again. The same small model still said `No.`, three times out of three. That is a perfect `false`, and it is wrong. A larger model said yes. If a decision hangs on an answer, try the prompt on a few issues where you know what is right.
 
 ## Text that several prompts share
 

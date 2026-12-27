@@ -19,8 +19,9 @@ effects:
     template: |
       Read this issue. Return ONLY a JSON object with two fields:
       "kind" is bug, feature or question.
-      "error" is the error message, without the name of the
-      exception. When the issue shows no error, it is "".
+      "error" is the error message that the program printed, or ""
+      if there is none. Copy it without the name of the exception
+      and without a final period.
 
       Issue: {{input.issue}}
       {{#input.labels}}

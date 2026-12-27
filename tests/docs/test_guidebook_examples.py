@@ -36,7 +36,7 @@ GUIDEBOOK = Path("docs/guidebook")
 # The running example as it stands after a chapter: NN-name.yml.
 EXAMPLES = sorted((GUIDEBOOK / "examples").glob("*.yml"))
 # Chapters whose code fits a printed page.
-FITTING_CHAPTERS = ["01-first-run.md", "02-prompt.md", "03-dynamic.md", "04-state.md"]
+FITTING_CHAPTERS = ["01-first-run.md", "02-prompt.md", "03-dynamic.md", "04-state.md", "05-tools.md"]
 PAGE_WIDTH = 68
 CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 FENCE = re.compile(r"^```yaml[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)

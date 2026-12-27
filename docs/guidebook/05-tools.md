@@ -1,164 +1,290 @@
 # Tools
 
-A model produces text. Everything else a run does, a tool does: read a file, search the code, run the tests, open the pull request. **Tool plugins** reach outward from inside a document — a computation whose result is not a token stream.
+A model writes text. It can't open a file, run a test or look at a web page. At the end of this chapter your documents can, and the agent reads the code that the issue is about before it says what to do.
 
-## Tool effects
+## Something to work on
+
+From here on the agent needs a repository. This one is as small as they get. Make a folder `durations`, and put two files in it. The first is `durations.py`:
+
+```python
+"""Durations as people write them: 90s, 5m, 2h."""
+
+import re
+
+SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration(text):
+    """Return the number of seconds in a duration."""
+    match = re.fullmatch(r"(\d+)([smh])", text.strip())
+    if match is None:
+        raise ValueError("invalid duration")
+    number, unit = match.groups()
+    return int(number) * SECONDS[unit]
+```
+
+The second is `test_durations.py`. Two of its tests fail, for the reason that the issue gives:
+
+```python
+import pytest
+
+from durations import parse_duration
+
+
+def test_minutes():
+    assert parse_duration("90m") == 5400
+
+
+def test_hours_and_minutes():
+    assert parse_duration("1h30m") == 5400
+
+
+def test_minutes_and_seconds():
+    assert parse_duration("2m5s") == 125
+
+
+def test_nonsense():
+    with pytest.raises(ValueError):
+        parse_duration("soon")
+```
+
+Give it a history of two commits:
+
+```bash
+cd durations
+git init
+git add durations.py
+git commit -m "Parse durations"
+git add test_durations.py
+git commit -m "Test durations with two units"
+cd ..
+```
+
+Both files are also [in the book's examples](examples/durations/). If you'd rather use a repository of your own, take one with an open issue that quotes an error message.
+
+## A step that does something
+
+Where does the message "invalid duration" come from? A program knows, [ripgrep](https://github.com/BurntSushi/ripgrep), which searches files for a text. If you don't have its command `rg`, install it now.
+
+```yaml
+effects:
+  - type: tool
+    name: search
+    provider: ripgrep
+    params:
+      args: [--line-number, --fixed-strings, invalid duration, "."]
+      cwd: durations
+```
 
 ```
-Tool ::= { type: 'tool', name: NAME, provider: PLUGIN_NAME,
-           prompt?: TEMPLATE, model?: STRING,
-           params?: MAP,                                 — string values Mustache-rendered; a {from: PATH} leaf passes a native value; wins over prompt/model
-           params_json?: TEMPLATE,                       — rendered, parsed as JSON, deep-merged over params
-           group?: STRING,                               — names a runtime.concurrency_groups key; leaf only
-           timeout_ms?: INT | {from: PATH, default?: INT},
-           retries?: Retry, expect?: Expect,             — see chapters 6 and 18
-           on_error?: 'fail'|'skip'|'continue',
-           label?: TEMPLATE, description?: STRING }
+Run succeeded
+
+prime.search.value
+./durations.py:12:        raise ValueError("invalid duration")
 ```
 
-A tool effect is a plugin call. Reading a file, fetching a URL, querying SQL, sending a Slack message, running ffmpeg — each fits the same monadic shape as a prompt, writes to the same deterministic path, and participates in control flow indistinguishably from one. An `if` can branch on a tool's result; a loop can iterate it; a prompt can read it.
+A `tool` step has a name and a value like every other step. `provider` says which tool, and `params` is what that tool wants to know. Every tool has its own `params`. For the ones that run a program, they are `args`, the words you would type after the program's name, and `cwd`, the folder to run it in.
+
+No model took part in this, so it cost no tokens, and it gives the same answer every time.
+
+Some seventy tools come with Circuitry. The [catalog](catalog.md) at the end of the book lists them all, and `cof list --extensions` prints their names. Some need a program, a key, or a Python package that isn't installed yet. `cof check` tells you what is missing before a run, and `cof doctor` tells you for all of them at once.
+
+## Handing values to a tool
+
+The error message shouldn't stand in the document. It is in the state, where `facts` left it. Put a reference in the place of the text:
 
 ```yaml
 - type: tool
   name: search
   provider: ripgrep
   params:
-    args: [--line-number, --fixed-strings, "{{input.error}}", "."]
-    cwd: "{{input.repo}}"
-    allow_nonzero: true
+    args:
+      - --line-number
+      - --fixed-strings
+      - --
+      - {from: prime.facts.value.error}
+      - "."
+    cwd: {from: input.repo}
 ```
 
-`provider` names the plugin. `params` is the plugin's own vocabulary — every string value is a Mustache template — and for the two media plugins that predate `params`, `prompt` and `model` are top-level shorthand (`params` wins when both are given). The result lands at `prime.<name>.value` in whatever shape the plugin documents: a path, a parsed document, a list of records. A plugin that runs a program returns its standard output, and records `stdout`, `stderr` and `exit_code` in `meta`. A non-zero exit fails the step unless `allow_nonzero: true` is set — `rg` exits 1 when nothing matches, and `pytest` exits 1 when a test fails, and an agent wants to read both answers rather than stop on them. When the program prints JSON, add `parse: json` (`shell` and the plugins built on the shared subprocess base accept it) and `value` is the parsed document rather than the text, with the raw stdout still on `meta.stdout`; empty or invalid output fails the step but still records `meta.stdout`/`meta.stderr`/`meta.exit_code`, the same as a successful run of that tool always does, and a non-zero exit's output is parsed too under `allow_nonzero`. A run with many such steps saves each output twice; `runtime.state.parsed_stdout: drop` leaves `meta.stdout` null on a step whose output parsed and records its length and SHA-256 instead (`stdout_chars`, `stdout_sha256`), so keep the default, `full`, if a later step reads `meta.stdout`. [The reference](../orchestration-reference.md#recording-parsed-stdout-runtimestateparsed_stdout) has the details.
+`{from: <path>}` takes the value at that path and hands it over as it is. A list stays a list, and a number a number. And unlike a template, it doesn't put up with a gap. If there is nothing at the path, the step fails and says so:
 
-**While a subprocess-backed tool runs** — `shell`, every plugin built on the shared subprocess helper, and `ffmpeg` (not every plugin that runs a program: `gpg`, `pdf_render`, `diff_patch` and `comfyui` don't; nor `agent`, which has its own `meta.live`) — its node gains `meta.live`: the last 20 lines of each of stdout and stderr (at most 4 KiB), plus the running byte count on each, published at most once a second the same way `meta.waiting_for` already is. It is removed once the attempt ends, so a finished node is byte-identical to one without this feature; the final `meta.stdout`/`meta.stderr` are unaffected either way. See [the reference](../orchestration-reference.md#a-running-subprocess-tools-live-output) for the exact shape.
+```
+prime.search: Tool effect 'search' param 'params.cwd':
+'{from: input.repo}' did not resolve to a value.
+```
 
-One failure contract covers every plugin: a tool effect fails — `meta.error` set, `on_error` applies — exactly when the plugin raises or returns a result with `ok: false`, with no other way to signal it. `meta.exit_code` means a process exit code and nothing else; it is `null` for every plugin that doesn't wrap a binary, and a step that failed because its process exited non-zero still records the code. `http`/`web_fetch`/`webhook`/`linear` fail on a 4xx/5xx response by default (the status lands on `meta.status_code`, not `exit_code`) — pass `fail_on_error: false` on the effect to get the old always-succeeds behaviour back. `http` takes a credential from host config as a header value, `{secret: <name>}`, resolved at dispatch and kept out of every record, and its `redirects` param decides whether a redirect is followed and with which headers (see [Trust](12-trust.md#secrets-for-a-request-header-or-a-tools-environment)). With `save_to`, `http` writes a 2xx body to a file as raw bytes instead of decoding it — an image or an archive — and `value` is `{path, bytes, sha256, content_type, status}`; no record holds the body (see [below](#downloading-a-file-with-http)). `wikipedia`/`dns`/`port_check`/`validate_yaml` treat a negative result (page not found, NXDOMAIN, closed port, invalid document) as information, not a tool failure: they stay `ok: true` and report it on `value`/`raw` instead. Every tool effect also gets `meta.raw` — the plugin's own raw response, redacted and size-capped — reachable on an `ok: false` failure (the plugin still returned a result); a plugin that raises leaves `meta.raw` unset, since there's no result to read it from. A prompt effect never sets it.
+If a gap is fine, say what to use instead: `{from: input.repo, default: "."}`.
 
-A value rendered into `params` is always a string, even when the template splices in a whole list or dict from an earlier step — that renders as JSON text (`["a", "b"]`, not Python's `['a', 'b']`), the same as it would anywhere else a template renders; write `{{{…}}}`, not `{{…}}`, to get that JSON text literally — `params`, like any other field, HTML-escapes a plain `{{…}}` tag (`[&quot;a&quot;, &quot;b&quot;]`). When a tool needs a real array or object built at run time, write `params_json`: a template that renders to a JSON object, which is parsed and deep-merged over `params` (its keys win). A list or object from state renders into it as that same JSON text, now parsed into a real structure rather than staying a string:
+Templates work in `params` too, for when a value is only a piece of a text. But here is a trap. In a prompt, `{{...}}` puts the text in as it is. In `params`, it rewrites four characters as web pages need them, `<`, `>`, `&` and `"`. The line `if a < b and name == "x":` arrives as
+
+```
+if a &lt; b and name == &quot;x&quot;:
+```
+
+Three braces leave everything alone:
 
 ```yaml
 - type: tool
-  name: open_issue
-  provider: mcp
+  name: look
+  provider: fs
   params:
-    server: github
-    tool: create_issue
-    arguments: {owner: "{{input.owner}}", repo: "{{input.name}}", title: "Follow-up: {{prime.follow_up.value}}"}
-  params_json: '{"arguments": {"labels": {{{prime.labels.value}}}}}'
+    path: "{{{input.repo}}}/{{{input.file}}}"
 ```
 
-Here `arguments.labels` is the label list an `array` prompt chose, the list itself, next to the three strings from `params`. A template that does not render to a JSON object fails the tool; it never runs with other parameters than the ones you wrote.
+So in `params`: `{from: ...}` for a whole value, `{{{...}}}` for a piece of a text. If you keep to these two, you can forget about the rewriting. (There is one more way, `params_json`, for parameters whose names are only known when the step runs. It is in the reference.)
 
-`params_json` is one way to pass a native value through untouched; a `{from: <path>}` leaf anywhere inside `params` itself is the other, and it reads better when the value is already sitting at a known state path rather than built from a template:
+What about the lonely `--` in the example? The error message was written by a stranger, and copied by a model. If it began with `--`, `rg` would take it for an option. After `--`, most programs take nothing for an option any more. Think of this whenever a text that you didn't write goes to a program.
+
+## When a program says no
+
+Programs end with a number, the *exit code*. 0 means that all went well, and every other number fails the step. That is what you want, mostly. But some programs use the number to say something. `rg` ends with 1 when it found nothing, and `pytest` when a test failed. Neither is a breakdown. The answer is simply no.
+
+`allow_nonzero: true` lets the step succeed whatever the number is. The value is what the program printed, and the number is in `meta.exit_code`, where a later step can ask for it. Next to it are `meta.stdout` and `meta.stderr`, the two places where programs print.
+
+Many programs can print JSON. Then `parse: json` turns the output into a value with fields. This fetches an issue from GitHub:
 
 ```yaml
 - type: tool
-  name: get_equity_quotes
-  provider: mcp
+  name: issue
+  provider: gh
   params:
-    server: robinhood
-    tool: get_equity_quotes
-    arguments:
-      symbols: {from: prime.symbol_list.value}
+    args:
+      - issue
+      - view
+      - "{{{input.number}}}"
+      - --json
+      - title,body,labels
+    cwd: {from: input.repo}
+    parse: json
 ```
 
-`arguments.symbols` arrives as the native array `prime.symbol_list.value` holds, not its Mustache-rendered string form. It resolves against the same scope a `use` effect's by-reference `inputs` do (state namespaces, an enclosing loop's bindings) and fails `cof check` the same way on an unrooted path; add `default: <value>` alongside `from:` to fall back instead of failing when the path doesn't resolve, and `as: json` to receive the value as compact JSON text (for a string-only param such as a CLI argument). See [Params by reference](../orchestration-reference.md#params-by-reference).
+`{{prime.issue.value.title}}` is then the title, and nobody had to take a text apart.
 
-The division of labour is strict. Tools are for what a model *cannot* do — side effects and observations. Text work — summarising, extracting, classifying, writing, coding — is a prompt, and the pattern that joins them is **prompt-then-tool**: a `json` prompt produces the parameters, a tool executes them.
+## Files, programs, and the web
 
-```yaml
-- type: prompt
-  name: plan_search
-  prompt_type: json
-  schema:
-    type: object
-    properties:
-      pattern: {type: string}
-      glob: {type: string}
-    required: [pattern, glob]
-  template: "Choose a search for the code that raises the error in this issue. Return ONLY JSON with pattern (a literal string from the error) and glob (such as *.py). Issue: {{input.issue}}"
+These are the tools you will use most.
 
-- type: tool
-  name: search
-  provider: ripgrep
-  params:
-    args: [--line-number, --fixed-strings, --glob, "{{prime.plan_search.value.glob}}", "{{prime.plan_search.value.pattern}}", "."]
-    cwd: "{{input.repo}}"
-    allow_nonzero: true
-```
-
-### The built-in providers
-
-Seventy-odd ship in-tree; [the catalog](catalog.md) lists them all, with what each may do. A few deserve a word here.
-
-`cel` computes a value instead of fetching one: it evaluates a CEL expression against the same bindings an `if` at that position sees, and its result, converted to JSON, is the step's value. Filtering a list, a map lookup with a default, or the later of two timestamps is one step, with no script to parse and no `if` whose branches each set a literal:
+**`fs`** works with files. `mode` is `read` (which you get without a `mode`), `write`, `append`, `list`, `stat`, `exists` or `delete`. This one saves the summary, and makes the folder if there is none:
 
 ```yaml
 - type: tool
-  name: open_ids
-  provider: cel
+  name: save
+  provider: fs
   params:
-    expr: "state.prime.issues.value.filter(i, i.state == 'open').map(i, i.number)"
-    schema: {type: array, items: {type: integer}}
+    mode: write
+    path: notes/triage.md
+    content: {from: prime.summary.value}
 ```
 
-`cof check` parses the expression and checks every name it reads, like the CEL in an `if`; `schema` is optional and fails the step when the result doesn't match it, and `strict: true` fails it on a deciding unset read that would otherwise give `null` with a warning. Timestamps and durations come out as ISO 8601 strings. [The reference](../orchestration-reference.md#cel-a-value-computed-with-cel) has the details.
+A path like this one starts from the folder in which you run `cof`, not from the document's. The same goes for `cwd`.
 
-`web_search` searches with Brave, Tavily, Exa or your own SearXNG server, whichever you have set up (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`, `SEARXNG_URL`), and its value is a list of `{title, url, text, date}` with all four. With none of them it falls back to DuckDuckGo's Instant Answers, which have nothing to say to most questions. See [`docs/plugins/web_search.md`](../plugins/web_search.md).
+**`git`** and **`gh`** run the two programs of these names, with your own logins. You have seen `args`; that is all there is to them.
 
-`service` is the one tool whose work outlives its call: it starts a background process (a dev server, a local API), waits until it is ready, and later stops exactly the process group it started — see [Errors → `finally`](./06-errors.md#finally--cleanup-that-always-runs) for stopping it when the run ends. It runs any command it is given unless a host pins `runtime.plugins.service.allowed_commands` — its own ceiling, matched the same way as [`shell`'s own pin](12-trust.md#what-a-tool-may-run), never that pin itself — and an optional `namespace` param keys its record so two orchestrations can use the same service name without one's `stop` reaching the other's. [`docs/plugins/service.md`](../plugins/service.md) has the full shape. `cof list --extensions` prints the exact compiled-in set. Plugins that need optional PyPI packages or external binaries lazy-import; `cof doctor` reports each one's readiness, and `pip install circuitry-cof[<plugin>]` (`[playwright]`, `[github]`, `[embed]`, …) pulls what a plugin needs. `docs/plugins/` documents the media plugins' parameters in full.
+**`shell`** runs any program for which there is no tool, if you allow it by name:
 
-The plugins that wrap a command-line program (`git`, `gh`, `ripgrep`, `pytest`, `ffmpeg`, `imagemagick`, and the other subprocess tools) search `PATH` for it by default. Config can name the exact executable and add to its environment — both machine-specific, so both stay out of the document. Here the agent's `pytest` is the one in the project's own virtual environment, so the tests run against the project's dependencies:
-
-```json
-{
-  "runtime": {
-    "plugins": {
-      "pytest": {
-        "binary": "~/src/durations/.venv/bin/pytest",
-        "env": {"PYTHONHASHSEED": "0"}
-      }
-    }
-  }
-}
+```yaml
+- type: tool
+  name: build
+  provider: shell
+  params:
+    command: make
+    allowed_commands: [make]
+    args: [docs]
+    cwd: {from: input.repo}
 ```
 
-`binary` is an absolute path (`~` is expanded) and replaces the `PATH` search; `env` is merged over the inherited environment. A configured binary that does not exist fails the tool and preflight with a message that names the setting. Each tool node records the executable that actually ran in `meta.binary`. [Binary tool plugins](../plugins/binary-tools.md) lists the plugins that read these settings.
+Without `allowed_commands` it runs only `ls`, `cat`, `head`, `tail`, `wc`, `echo`, `pwd` and `date`. The name `shell` promises more than it does. It starts one program with its arguments, and nothing reads the line in between, so there are no pipes, no `*` and no `$HOME`. That is on purpose: text from a model can't smuggle in a second command. A text of several lines goes into `stdin`, not into `args`.
+
+**`http`** sends a request. An answer in JSON becomes a value with fields, everything else stays text. The status is in `meta.status_code`, and 400 and above fail the step, unless you say `fail_on_error: false`:
+
+```yaml
+- type: tool
+  name: issue
+  provider: http
+  params:
+    url: "https://api.github.com/repos/{{{input.project}}}/issues/7"
+    method: GET
+```
+
+For a request with a body, set `method: POST`, and put the body under `json`. If the service wants a key, don't write it into the document. Chapter 12 shows how to name a secret.
 
 ### Downloading a file with `http`
 
-`http` decodes a response body as text, which is wrong for an image or an archive. Name a file with `save_to` and a 2xx body is written to it as raw bytes:
+A picture or an archive isn't text. With `save_to`, `http` writes what it gets into a file:
 
 ```yaml
 - type: tool
-  name: logo
+  name: screenshot
   provider: http
   params:
-    url: "https://example.com/logo.png"
-    save_to: assets/logo.png
+    url: {from: input.screenshot_url}
+    save_to: downloads/screenshot.png
 ```
 
-`prime.logo.value` is then `{path, bytes, sha256, content_type, status}`, and the body itself is in the file and nowhere else: not in state, not in events, not in an error. The path is relative to the run's working directory, or to a `within:` directory, and must stay inside it once symlinks are resolved; an existing file is replaced only with `overwrite: true`, and `max_bytes` (100 MiB by default) stops a runaway download. Every path problem fails the effect before the request is sent, a failure leaves no partial file, and a non-2xx response writes nothing. [The reference](../orchestration-reference.md#saving-a-response-body-to-a-file-https-save_to) has every rule.
+The value then says where the file is, how large, and what it is, and the state doesn't hold the content. The path has to stay inside the folder where you run `cof`. An existing file is only replaced with `overwrite: true`, and a download that breaks off leaves nothing behind.
 
-### Delegating to a coding agent
+### Searching the web
 
-A `prompt` is one model call. Some work needs an agent: read the code, edit it, run the tests, read the failure, try again — for minutes, sometimes hours, in a working directory. The `agent` provider runs one such session of pi or Claude Code as a tool effect, through the CLI's own login:
+**`web_search`** takes a `query` and gives a list of results, each with a `title`, a `url`, a piece of `text` and a `date`. It uses the first of these that you have set up:
+
+| Engine | What to set |
+| --- | --- |
+| `brave` | `BRAVE_API_KEY` |
+| `tavily` | `TAVILY_API_KEY` |
+| `exa` | `EXA_API_KEY` |
+| `searxng` | `SEARXNG_URL`, the address of a server of your own |
 
 ```yaml
 - type: tool
-  name: fix_test
+  name: find
+  provider: web_search
+  params:
+    query: "python parse duration string {{{input.error}}}"
+    max_results: 5
+```
+
+With `engine: exa` a document asks for a certain one. If none is set up, you get DuckDuckGo's short answers, which know what a thing is but don't search the web, and have nothing to say to most questions. **`web_fetch`** reads the main text of a page that you have found.
+
+## Computing a value
+
+You met **`cel`** in chapter 4, where it answered yes or no. It can answer with anything, so it is also the tool for picking from a list. These are the numbers of all open issues:
+
+```yaml
+- type: tool
+  name: open_numbers
+  provider: cel
+  params:
+    expr: >-
+      state.prime.issues.value
+        .filter(i, i.state == 'OPEN')
+        .map(i, i.number)
+    schema:
+      type: array
+      items: {type: integer}
+```
+
+`filter` keeps the entries for which the question is a yes, `map` makes something new of each. The `schema` is a check of the result, and you can leave it out. Don't give a model work like this. It is slower, it costs money, and now and then it forgets an entry.
+
+## Handing over a whole task
+
+A prompt is one question and one answer. Some work isn't like that: read the code, change it, run the tests, look at what failed, try again. The **`agent`** tool gives such a task to a coding agent, Claude Code or pi, which you have installed and are logged in to:
+
+```yaml
+- type: tool
+  name: repair
   provider: agent
-  timeout_ms: 3600000
+  timeout_ms: 1800000
   params:
     engine: claude_code
-    cwd: "{{input.repo}}"
+    cwd: {from: input.repo}
     prompt: |
-      Make the failing test pass without changing the test itself.
+      Make the failing tests pass without changing a test.
 
-      {{prime.search.value}}
-    tools: [Read, Grep, Glob, Edit, Write, "Bash(pytest:*)"]
-    exclude_tools: [WebFetch, WebSearch]
-    result_file: .agent/result.json
+      The plan:
+      {{{prime.plan.value}}}
+    tools: [Read, Grep, Edit, Write, "Bash(pytest:*)"]
+    result_file: result.json
     result_schema:
       type: object
       properties:
@@ -167,30 +293,15 @@ A `prompt` is one model call. Some work needs an agent: read the code, edit it, 
       required: [summary, tests_pass]
 ```
 
-The prompt goes to the CLI in a file (pi) or on stdin (Claude Code), never on the command line, so it can be as long as the task needs. `result_file` is the session's contract: the agent is told to write that JSON file, the plugin validates it against `result_schema`, and `prime.fix_test.value` is the parsed object — here a real `tests_pass` boolean a later `if` can branch on. A missing or invalid file gets exactly one repair turn in the same session, quoting the errors; still invalid, the effect fails with them. Without `result_file`, `value` is the agent's final reply. `meta.raw` records the session id (a later effect's `session` param resumes it), the turns, tool calls, tokens and cost, and the path of a compact JSONL transcript; a `transcript` param writes that log at a path you choose (relative to `cwd`), appended to across the session's turns, instead of the temporary directory nothing otherwise removes. `meta.tokens_sent`/`meta.tokens_received`/`meta.cost_usd` hold the same session totals under the fields a `prompt` effect uses, so `runtime.last_run.totals` counts an agent effect's usage like any other. A turn that fails once the session has an id or an earlier turn has completed still ends the effect as an ordinary tool failure (`on_error` applies as usual) whose `meta.raw` keeps that session id and transcript path, so a later effect can resume or inspect it; a timeout also sets `meta.raw.timed_out`. The session runs in its own process group: `timeout_ms` (here an hour, for the whole session) or a cancelled run stops the CLI and everything the agent started.
+For Circuitry, half an hour of work is one step. `timeout_ms` is the longest it may take, here 30 minutes. With `result_file`, the agent has to write its result as JSON into that file, in the form of the `result_schema`, and that is the value of the step. If the file is missing or wrong, the agent is told so and gets one more chance. Without a `result_file`, the value is the last thing the agent said. What the session cost, and where its transcript is, stands in `meta`.
 
-**While the session runs,** the node gains `meta.live`: a summary (counts, times, ids, the model name and tool names only — never any of the text above) published at most once a second, the same way `meta.waiting_for` already is, so `--live-state` shows a multi-minute session's progress instead of a blank bar. It is removed once the attempt ends. The transcript file is also written as the session goes — one JSON line per turn, tool call and reply — not only after each turn finishes. See [`docs/plugins/agent.md`](../plugins/agent.md#live-progress-while-the-session-runs).
+**The agent is not locked in.** It works with your permissions, and `cwd` is only where it starts. `tools` is what holds it back: this one can read, edit and write files, and run `pytest`, and nothing else. For Claude Code a list like this is complete, and whatever isn't on it is denied. The names are the engine's own (pi writes `read` and `edit`). The [page about this tool](../plugins/agent.md) has the rest, and is worth reading before you let one work on something that matters.
 
-**A task built at run time.** When an earlier step writes one long task prompt per item, hand the session the file instead of the text, so the text never travels through state. `prompt` takes the same `file: {from: <state path>}` form as a `prompt` effect's `template` ([Prompt](02-prompt.md)), with a required `within:` directory:
+When should you use an agent, and when several steps? Steps you can watch, repeat one by one, and send to different models. An agent finds its own way, and you see the end of it. This book builds its agent from steps. In chapter 8, patching the code until the tests pass takes a loop of three.
 
-```yaml
-- type: tool
-  name: implement
-  provider: agent
-  params:
-    prompt:
-      file: {from: prime.prep.value.prompt_file}
-      within: {from: input.work_dir}
-    cwd: {from: input.work_dir}
-```
+## Other people's tools
 
-The file is read once, before the first attempt, and sent verbatim; a retry and the repair turn use the same text. `meta.template_files` records its path, SHA-256 and length, and `meta.params_rendered.prompt` keeps the `{file, within}` form, never the text. `params_json` cannot supply this form or replace it, though it can still set the other params. [`docs/plugins/agent.md`](../plugins/agent.md#a-prompt-from-a-file) has the errors and the trust rules.
-
-**The agent is not sandboxed.** It runs with your permissions: it can edit or delete any file you can, run any program, and reach the network. The engine's own tool lists are how you narrow it, and the two engines differ in detail. For pi, `tools` is an allowlist and `exclude_tools` a denylist (`--tools`/`--exclude-tools`). For Claude Code, `tools` (`--tools`, its entries also pre-approved with `--allowedTools`) is an allowlist: the session has only the built-in tools it names, and under the default `dontAsk` mode every other call is denied. `exclude_tools` (`--disallowedTools`) is a hard deny in every permission mode. The example lists what the session needs (file tools, and `Bash` limited to `pytest`) and leaves `permission_mode` out; `Write` is what lets it write `result_file` (`Edit` cannot create it: the file is deleted before the session starts). A Claude Code session also ignores its repository's own settings (hooks, the API key helper, project MCP servers) unless `trust_project_settings: true` is set, and gets the repository's root `CLAUDE.md` appended to its prompt. For the same reason `agent` carries the `shell`, `fs-write` and `network` capabilities, so a document that is not your own needs the same consent to run one as to run `shell`. Every param, the config block that picks the default engine and each CLI's binary, and the full result contract are in [`docs/plugins/agent.md`](../plugins/agent.md).
-
-### MCP servers as tool providers
-
-The `mcp` provider is the client-side complement to the MCP *server* in [Embedding](19-embedding.md#the-mcp-server-a-claude-session-as-the-model): it calls tools on external Model Context Protocol servers. Servers are declared in config — named, like adapters, and referenced from YAML by name only, so credentials never enter a document and are redacted before any state is written:
+*MCP* is a common way for services to offer tools to programs that work with models. If there is an MCP server for something, the **`mcp`** tool can use it. Name the server in your configuration:
 
 ```json
 {
@@ -198,8 +309,10 @@ The `mcp` provider is the client-side complement to the MCP *server* in [Embeddi
     "plugins": {
       "mcp": {
         "servers": {
-          "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "…"}},
-          "internal": {"url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer …"}}
+          "tracker": {
+            "command": "npx",
+            "args": ["-y", "our-tracker-mcp"]
+          }
         }
       }
     }
@@ -207,29 +320,145 @@ The `mcp` provider is the client-side complement to the MCP *server* in [Embeddi
 }
 ```
 
+A server with a `url` instead of a `command` is reached over the internet. In the document, only the name appears:
+
 ```yaml
 - type: tool
-  name: open_issue
+  name: ticket
   provider: mcp
   params:
-    server: github
-    tool: create_issue
+    server: tracker
+    tool: create_ticket
     arguments:
-      owner: "{{input.owner}}"
-      repo: "{{input.name}}"
-      title: "Follow-up: {{prime.follow_up.value}}"
+      title: {from: prime.drafts.title.value}
+      labels: {from: input.labels}
 ```
 
-Transport is inferred from the shape (`command` → stdio, `url` → HTTP). The value is the tool's structured content when the server sends it; otherwise, under the default `parse: auto`, its text is parsed as JSON when it is a JSON object or array, and kept as text when not. Structured content has to be an object, so servers wrap a tool's plain return value (a string, a number, a list) as `{"result": …}`; the value is what was wrapped. A call the server reports as failed fails the effect; with `fail_on_error: false` it doesn't, and `meta.raw.is_error` says so. `operation: list_tools` returns a server's whole catalogue, each tool with its `input_schema` — a way for an orchestration, or a reflector, to discover capabilities at run time.
+To find out what a server offers, use `operation: list_tools` instead of `tool`.
 
-## Anti-patterns
+## Databases
 
-**A tool for text work.** Summarising is a prompt. A tool that "analyses" is a prompt wearing a `provider:`.
+**`postgres`** and **`surrealdb`** send a query to a database and give you the rows:
 
-**Hard-coding tool parameters the model should choose.** Let a `json` prompt produce them; the tool reads `{{prime.<prompt>.value.<field>}}`.
+```yaml
+- type: tool
+  name: earlier
+  provider: postgres
+  params:
+    mode: query
+    sql: |
+      SELECT number, title FROM issues
+      WHERE error = %(error)s
+    params:
+      error: {from: prime.facts.value.error}
+```
 
-## See also
+Values go under the inner `params`, never into the text of the query. The address is in your configuration, the password in the environment.
 
-- [Plugin Extension Guide](../plugins.md).
-- [`docs/plugins/ffmpeg.md`](../plugins/ffmpeg.md) · [`docs/plugins/comfyui.md`](../plugins/comfyui.md) · [`docs/plugins/surrealdb.md`](../plugins/surrealdb.md) · [`docs/plugins/postgres.md`](../plugins/postgres.md) · [`docs/plugins/agent.md`](../plugins/agent.md) · [`docs/plugins/systemone.md`](../plugins/systemone.md) · [Binary tool plugins](../plugins/binary-tools.md) · [Runtime Plugin Catalog](../runtime-plugins.md).
-- [Trust](12-trust.md) — which tools a document may use, and what they may do.
+The names are used twice, which is confusing. There are also *runtime plugins* called `postgres` and `surrealdb`. Those are switched on in the configuration and write down what every run does, without any step. A tool works for the document, a runtime plugin watches it. Chapter 17 is about the second kind.
+
+## The agent so far
+
+The agent can now look before it speaks. After the drafts comes a tree of two tools, and then a prompt that reads what they found:
+
+```yaml
+- type: dynamic
+  name: context
+  flow: tree
+  effects:
+    - type: tool
+      name: search
+      provider: ripgrep
+      params:
+        args:
+          - --line-number
+          - --context=8
+          - --fixed-strings
+          - --
+          - {from: prime.facts.value.error}
+          - "."
+        cwd: {from: input.repo}
+        allow_nonzero: true
+
+    - type: tool
+      name: history
+      provider: git
+      params:
+        args: [log, --oneline, "-5"]
+        cwd: {from: input.repo}
+
+- type: prompt
+  name: plan
+  template: |
+    Plan the repair of a bug, for the engineer who will do it.
+    At most three steps, one line each. Name the function and
+    the line to change. Write no code.
+
+    Issue: {{input.issue}}
+
+    Where the error comes from:
+    {{prime.context.search.value}}
+
+    The last commits:
+    {{prime.context.history.value}}
+```
+
+`--context=8` adds the eight lines before and after each hit, so that the model sees the function and not only the line. The whole document, with the plan at the end of the summary, is [`examples/05-tools.yml`](examples/05-tools.yml).
+
+```bash
+cof run triage.yml -e repo=durations \
+  -e issue="parse_duration fails on 1h30m with ValueError: \
+invalid duration. 90m works."
+```
+
+Now it matters which model you ask. The small one has done well so far. Its plan begins like this:
+
+```
+1. Function: parse_duration, line 12: Change the error message
+to "invalid duration format" to distinguish from invalid units.
+```
+
+It has the right function, a real line, and the tone of somebody who knows. It would repair nothing. The same document with a larger model on the same laptop (`--model qwen4`):
+
+```
+1. Line 10: change the pattern so it matches one *or more*
+`\d+`+unit pairs anchored over the whole string (repeat the
+group, collect all matches), instead of exactly one pair.
+2. Lines 13–14: replace the single `match.groups()` unpack with
+a loop over every number/unit pair returned in step 1, summing
+`int(number) * SECONDS[unit]`.
+3. Run the tests added in `c8f46be` ("Test durations with two
+units") plus the existing `90m` case, to confirm the single-unit
+path is unchanged.
+```
+
+That is the repair. It took 33 seconds instead of 8. You don't have to choose one model for everything, though. Chapter 11 gives each step its own, and chapter 13 lets Circuitry choose.
+
+For now, feed the agent bugs only. An issue without an error message leaves `facts.error` empty, and `rg` finds an empty text in every line of every file. In chapter 7 the agent learns to look at the kind first.
+
+## What goes wrong
+
+**The search finds nothing, and nobody notices.** With an earlier wording of `facts`, a model copied "invalid duration." with the period that ends the sentence. That text is nowhere in the code. `allow_nonzero` let the step pass, as it should, and the plan was made without the code. That is why `facts` now says "without a final period". When a plan is strange, look at what its prompt was made of.
+
+**A tool for text work.** Summaries, titles and translations are for a prompt. A tool is for what a model can't do: look things up, change things, count.
+
+**An argument isn't what you wrote.** YAML reads `off` as a truth value, `1.10` as the number 1.1 and `-0` as 0. Put quotation marks around such arguments. `cof check` warns you:
+
+```yaml
+# ⚠ YAML reads off as false
+- type: tool
+  name: no_color
+  provider: git
+  params:
+    args: [config, color.ui, off]
+```
+
+**A document from somebody else asks for permission.** A document that you run by its path may use every tool. One from a library has to ask you first, and names what it wants to do. Chapter 12 explains it.
+
+## In short
+
+- A `tool` step does what a model can't. `provider` names the tool, `params` is what it needs.
+- `{from: <path>}` hands over a value, `{{{...}}}` a piece of a text.
+- A program that ends with something other than 0 fails the step, unless you say `allow_nonzero: true`.
+- `parse: json` gives you fields instead of text.
+- Whatever a model or a stranger wrote is a value for a program, never an option and never a command.

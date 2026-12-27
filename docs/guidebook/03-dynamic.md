@@ -209,7 +209,7 @@ Error: invalid duration
 Thank you for reporting this issue. We will look into it this
 week.
 
-Totals: 2.2s  ·  5 effects  ·  ↑240 ↓39 tok
+Totals: 2.2s  ·  5 effects  ·  ↑247 ↓39 tok
 ```
 
 Five steps: the group counts as one.
