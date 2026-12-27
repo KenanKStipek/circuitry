@@ -20,7 +20,7 @@ class _NoAdapter:
 
 def _prime(document: str, **inputs: Any) -> dict[str, Any]:
     store = Store({"input": inputs})
-    definition = compile_orchestration(yaml.safe_load(document))
+    definition = compile_orchestration(orch=yaml.safe_load(document))
     DynamicRuntime(definition, adapter=_NoAdapter(), model="m").execute(store=store)
     return store.state["prime"]
 
