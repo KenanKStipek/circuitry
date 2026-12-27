@@ -72,7 +72,8 @@ fn edited_documents() -> Vec<Recorded> {
     .into()
 }
 
-/// One line for each document.
+/// One line for each document. What electricity can't run is said with its version, which is no
+/// reason to record everything again with every release.
 fn assert_recorded(file: &str, documents: &[Recorded]) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../app/src/core")
@@ -81,7 +82,10 @@ fn assert_recorded(file: &str, documents: &[Recorded]) {
         .iter()
         .map(|document| serde_json::to_string(document).unwrap())
         .collect();
-    let now = format!("[\n{}\n]\n", documents.join(",\n"));
+    let now = format!("[\n{}\n]\n", documents.join(",\n")).replace(
+        concat!("electricity ", env!("CARGO_PKG_VERSION"), " is"),
+        "electricity 0.0.0 is",
+    );
     if std::env::var_os("UPDATE_RECORDED").is_some() {
         std::fs::write(&path, &now).unwrap();
     }
