@@ -48,6 +48,7 @@ _TEMPLATE_FIELDS = frozenset(
         "params_json",
         "prime_template",
         "prompt",
+        "split",
         "template",
     }
 )

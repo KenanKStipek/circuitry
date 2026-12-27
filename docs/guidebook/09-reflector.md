@@ -128,7 +128,9 @@ It is also the only way to tell the planner about the run. The prompt inside a r
 
 **What the plan can use.** It runs as a document of its own, and doesn't see your state either. What its steps need has to stand in the plan itself, and the planner can only write down what it has read in the goal. That is why the folder is in the example.
 
-**What its steps know of each other.** Little. A prompt in a plan that asks for `{{prime.uses_of_seconds.value}}` gets an empty text, because such places are filled in before the plan begins. So let a plan find things, and do the thinking about them in a step of your own, after the reflector. Here that is `answer`.
+**What its steps know of each other.** As much as yours do. A prompt in the plan that says `{{prime.uses_of_seconds.value}}` gets what that search has found. A path to a step of the plan is filled in when it is needed, and everything else before the plan begins. If your document has a step of the same name, the plan means its own, and a warning on the terminal says so.
+
+We still let the plan only find things, and do the thinking about them in a step of our own, after the reflector. That step is `answer`. It has the question word for word, and we wrote it, not the model.
 
 **Where the results are.** Under the reflector, with the number of the plan:
 
@@ -144,7 +146,7 @@ A plan is checked before its first step runs. It is refused if
 
 - it isn't YAML, or not a valid document, for the same reasons as one of yours,
 - it has more steps than `max_effects`, counted at its top level,
-- it uses a tool that it isn't allowed to use (more about that below),
+- it uses a tool that doesn't exist, or one that it isn't allowed to use (more about that below),
 - it calls another document that doesn't exist.
 
 This happens. We took the example out of the goal, asked only for "tool steps", and ran the document four times with each model. Not one of the eight plans ran. The small model called documents that it had made up, `analyze_code` and `extract_hours_logic`. The larger one wanted tools called `filesystem` and `file`, which don't exist, or `shell`, which it wasn't allowed. A planner doesn't know which tools there are. You have to tell it, with an example.
@@ -204,7 +206,7 @@ The figure shows a run of the larger model. We had asked "Since when does it kno
 
 The model knew very well where the answer is: in the history of the files. First it tried to get there with `bash`, then with `git`. The third plan stayed with what is allowed, and even searched the code for words such as "version" and "since". The answer was: "Nothing here says when hour support was added." That is the truth about what it was allowed to see.
 
-There is a difference between the first two. `git` was refused before anything ran. That there is no tool called `bash` only came out when its step was about to start, after the three searches before it had run.
+Both were refused before anything ran, also the three good searches beside `bash`. The reason that the planner gets for `bash` has a list of all the tools that there are. The one for `git` says what this plan may use.
 
 **Allowed isn't the same as good.** Without the example, the larger model did the same thing three times out of three. Two of its plans failed, because of their tools. The third had no tools in it at all. It had prompts, such as "Open the file durations.py in the folder durations. Write each function name." Every check passed. But a prompt can't open a file, and a model that is asked to will make up what is in it. The check knows the form of a plan, not its sense. If a planner comes back with the same kind of mistake, better words in the goal help more than another pass.
 

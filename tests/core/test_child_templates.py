@@ -184,11 +184,13 @@ def test_a_value_is_quoted_only_where_it_is_rendered_again() -> None:
             _step("a", "A"),
             {"type": "tool", "name": "t", "provider": "cel", "params": {"expr": "{{{prime.v.value}}}"}},
             {"type": "if", "name": "i", "if": {"mode": "cel", "expr": "{{{prime.v.value}}}"}},
+            {"type": "prompt", "name": "p", "template": "x", "split": {"merge": {"template": "{{{prime.v.value}}}"}}},
         ]
     }
     rendered, _ = _plan(plan, {"v": {"value": "{{x}}"}})
     assert rendered["effects"][1]["params"]["expr"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
     assert rendered["effects"][2]["if"]["expr"] == "{{x}}"
+    assert rendered["effects"][3]["split"]["merge"]["template"] == "{{=<% %>=}}{{<%={{ }}=%>x}}"
 
 
 def test_a_value_passes_two_children_as_text() -> None:

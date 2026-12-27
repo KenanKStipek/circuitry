@@ -33,7 +33,7 @@ const EFFECT_LISTS: [&str; 6] = ["effects", "steps", "body", "then", "else", "fi
 
 /// The fields of an effect that are rendered when it runs. In one that isn't
 /// listed a value is put in as it is.
-const TEMPLATE_FIELDS: [&str; 12] = [
+const TEMPLATE_FIELDS: [&str; 13] = [
     "assets",
     "criteria",
     "data",
@@ -45,6 +45,7 @@ const TEMPLATE_FIELDS: [&str; 12] = [
     "params_json",
     "prime_template",
     "prompt",
+    "split",
     "template",
 ];
 const CONDITION_FIELDS: [&str; 3] = ["if", "while", "expect"];

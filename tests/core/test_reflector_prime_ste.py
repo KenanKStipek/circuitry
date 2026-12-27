@@ -21,12 +21,16 @@ from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.primes import REFLECTOR_PRIME_V1
 from circuitry.core.store import Store
+from circuitry.core.templates import render_template
 
 # Imperative verbs the worked example actually opens sentences with. Not a
 # general STE verb list — just what this exemplar teaches the model to imitate.
 IMPERATIVE_OPENERS = {"ask", "propose", "list", "give", "summarize", "write"}
 
 PROCEDURAL_WORD_CEILING = 20
+
+#: The prime as the planner reads it.
+PRIME = render_template(REFLECTOR_PRIME_V1, {}, label="prime", escape=False)
 
 
 def _mock_adapter(response: str) -> MagicMock:
@@ -42,7 +46,8 @@ def _mock_adapter(response: str) -> MagicMock:
 
 
 def _sentences(template: str) -> list[str]:
-    return [s.strip() for s in template.split(".") if s.strip()]
+    text = re.sub(r"\{\{.*?\}\}", "", template)
+    return [s.strip() for s in text.split(".") if s.strip()]
 
 
 def _walk_templates(effects: list[dict[str, Any]]) -> list[str]:
@@ -76,7 +81,7 @@ def _extract_example_plan() -> dict[str, Any]:
     """Pull the worked EXAMPLE block out of REFLECTOR_PRIME_V1 verbatim."""
     match = re.search(
         r"EXAMPLE \(this is the exact style.*?\):\n(.*?)\nEND\. Output YAML only\.",
-        REFLECTOR_PRIME_V1,
+        PRIME,
         re.DOTALL,
     )
     assert match, "REFLECTOR_PRIME_V1 worked example not found"
@@ -154,6 +159,22 @@ def test_reflector_mock_run_yields_ste_templates() -> None:
     parsed_plan = planner["meta"]["iterations"][0]["parsed"]
     templates = _walk_templates(parsed_plan["effects"])
     _assert_ste_sentences(templates)
+
+
+def test_the_worked_example_reads_an_earlier_step_as_the_prime_says() -> None:
+    """The steps of a plan read each other in templates (#1096)."""
+    assert "{{prime.<name>.value}}" in PRIME
+    assert "{{prime.<dynamic>.<name>.value}}" in PRIME
+    plan = yaml.dump({**_extract_example_plan(), "done": False})
+    planner = {"type": "prompt", "name": "propose_steps", "template": "Plan."}
+    orch = {"effects": [{"type": "reflector", "name": "planner", "effects": [planner]}]}
+    adapter = _mock_adapter(plan)
+    store = Store(state={})
+    definition = compile_orchestration(orch=orch)
+    DynamicRuntime(definition, adapter=adapter, model="m").execute(store=store)
+    steps = store.state["prime"]["planner"]["generated"]["iter_0"]
+    sent = steps["summarize_next_actions"]["meta"]["prompt_sent"]
+    assert steps["draft_plan"]["define_milestones"]["value"].strip() in sent
 
 
 def test_prime_teaches_use_ref_not_the_deprecated_orchestration_key() -> None:
