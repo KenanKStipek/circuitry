@@ -1005,7 +1005,7 @@ mod tests {
         for run_id in ["r1", "r2", "r3"] {
             let run_dir = dir.path().join(run_id);
             std::fs::create_dir(&run_dir).unwrap();
-            let state = format!("{{\"_run_id\":\"{run_id}\"}}");
+            let state = format!(r#"{{"runtime":{{"last_run":{{"run_id":"{run_id}"}}}}}}"#);
             std::fs::write(run_dir.join("state.live.json"), state).unwrap();
         }
         let up = std::env::current_dir().unwrap().components().count() - 1;

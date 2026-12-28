@@ -141,8 +141,11 @@ Built-in template variables available inside loop bodies:
 
 Top-level template variables:
 
-- `{{_run_id}}` — UUID for the current run
+- `{{_run_id}}` — UUID for the run
 - `{{_timestamp}}` — UTC timestamp at run start (`YYYYMMDD_HHMMSS`)
+
+A run that goes on in an earlier one (`--resume`, `--from`, `--set`) keeps both
+from that run. Its own id is `runtime.last_run.run_id`.
 
 ---
 

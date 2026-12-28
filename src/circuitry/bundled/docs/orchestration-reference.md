@@ -2876,6 +2876,7 @@ Templates use Mustache syntax (`{{...}}`). Two kinds of references:
 | Nested effect inside dynamic | `{{prime.<dynamic_name>.<child_name>.value}}` | `{{prime.pipeline.outline.value}}` |
 | Loop iteration element | `{{<each.as>}}` or `{{item}}` | `{{topic}}` (when `as: topic`) |
 | Loop iteration index | `{{_loop_index}}` | Zero-based index, available in both `each` and `while` loop bodies |
+| The run itself | `{{_timestamp}}`, `{{_run_id}}` | [The time and the id of the run](#time-and-id-of-the-run) |
 
 **Rules:**
 - Never use `{{<name>.value}}` or `{{<name>}}` alone for effect outputs — always include the `prime.` prefix
@@ -2887,6 +2888,45 @@ Templates use Mustache syntax (`{{...}}`). Two kinds of references:
 - **In prompt text, `{{x}}` does not HTML-escape.** A `prompt` effect's `template` and each `messages` entry's `content`, a `yield` effect's `template`, a declared `prompts:` entry, a prompt file (`{file: <path>}`, see [Prompt composition](#prompt-composition)), the question a model is asked by an `if`/`while` model template or a model-mode `expect:` template, and a decision-mode condition's `question`, `state` and `criteria` all render `{{x}}` exactly like `{{{x}}}`/`{{&x}}` — prompts are not HTML, so escaping would only corrupt the quoted text, code, JSON and XML-style tags they commonly carry. `{{x}}` HTML-escapes in exactly these places — tool `params`/`prompt`, `params_json`, a `use` effect's `inputs`/`inline`, an asset's `ref` — and nowhere else (a `report`'s `message`/`data`, a reflector's `prime_template` and a `label` don't escape either); use `{{{x}}}`/`{{&x}}`, or `{from: …}` in tool params and `use` inputs, there.
 - **`{{> name}}` splices in a declared prompt or an effect's text** — see [Prompt composition](#prompt-composition) for the full rule. It works in exactly the fields the no-escape rule above lists apart from the `if`/`while`/`expect:` model templates and a decision-mode condition's fields, plus tool `params`/`prompt`/`params_json` and `use` `inputs`/`inline` (where it still HTML-escapes anything else in the same template). Anywhere else — an `if`/`while` model template, a decision-mode condition's `question`, `state` and `criteria`, an asset's `ref`, `expect.template` — a bare `{{> name}}` is still unconditionally an error, exactly as below.
 - **A `{{> name}}` naming anything else is an error.** `cof check` reports it, naming the field and the tag; at run time the render fails without reading any file, and one reaching a run anyway (a generated reflector/decompose plan, a `use: inline` child) fails the same way under the effect's `on_error`. (chevron, the renderer Circuitry uses, would otherwise read `name.mustache` from the working directory — not from the orchestration's own directory, and not from any declared input — which is why Circuitry never hands it a template containing one.)
+
+<a id="time-and-id-of-the-run"></a>
+### The Time and the Id of the Run (`_timestamp`, `_run_id`)
+
+Two names tell runs apart, for a file, a folder or a branch that each run makes anew:
+
+| Name | What it is |
+|------|------------|
+| `{{_timestamp}}` | when the run started, in UTC, as `YYYYMMDD_HHMMSS`: `20261228_174602` |
+| `{{_run_id}}` | a UUID: `99798500-b8fa-4d71-afc2-9999e340bd30`. Two runs can start in the same second, but never have the same id |
+
+```yaml
+- type: tool
+  name: save
+  provider: fs
+  params: {mode: write, path: "out/{{_timestamp}}.md", content: {from: prime.draft.value}}
+```
+
+They stay the same from the first step to the last. Only templates have them: in CEL and in
+`{from: ...}` they are an error. The document of a `use` doesn't see them, so give it one as an
+input: `inputs: {time: "{{_timestamp}}"}`.
+
+**A new run has new ones**, also if it begins with a saved state: with `--state` alone, or with
+the last state from `runtime.persistence`.
+
+**A run that goes on in an earlier one keeps those of that run.** That is a run with
+[`--resume`](#resuming-a-run-cof-run---resume), or with
+[`--from` or `--set`](#run-from-a-step). So a later step finds the file that a reused step has
+named by the time. If several runs go on one after the other, they all have those of the first.
+If the saved state doesn't have them, or has something there that isn't text, the run gets new ones.
+
+- **A step that runs again writes over the file of that name**, the one that the earlier run
+  wrote. The same goes for two runs that go on in the same state.
+- **The time isn't the one at which the step runs.** It can be from days ago. A step that needs
+  its own time asks for it, with `date` in its command or with a [`clock`](#tool) step before it.
+  `--resume` keeps such a step once it is done, like any other. If it has to tell the time anew,
+  put it into a group with the step that needs it, and give that `resume: restart`.
+- **`runtime.last_run` is always about the run itself**: `run_id`, `started_at`. That id is also the
+  one in `--events`, in `runtime.persistence` and for plugins.
 
 ### CEL Expressions
 
@@ -3899,8 +3939,9 @@ options. That matters for a step that uses what the group's own `finally:` remov
 as a copy of a repository or a server. The earlier run has removed it, and
 `--from` that step finds nothing. Start at the step that makes it, or give the group
 `resume: restart`: then every `--from` into it starts there. The same goes for files that a
-reused step has written: nobody checks whether they are still there, and `{{_timestamp}}` is
-new in each run, so a path with it in it is another one now.
+reused step has written: nobody checks whether they are still there. A path with
+`{{_timestamp}}` in it is the same one as in the earlier run, because the run
+[keeps its time](#time-and-id-of-the-run).
 
 **A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
 use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over

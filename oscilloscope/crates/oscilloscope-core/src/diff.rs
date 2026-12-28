@@ -926,14 +926,12 @@ impl Differ {
         // `self.run_id` is only ever set by a `run_start` event; an
         // events-less watch (`osi watch` of a bare `state.live.json`)
         // never sends one, so the exit summary falls back to the
-        // state's own `_run_id`, the same fallback the header already
-        // uses for its own name.
-        let run_id = self.run_id.clone().or_else(|| {
-            state
-                .get("_run_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
+        // state's own id, the same fallback the header already uses for
+        // its own name.
+        let run_id = self
+            .run_id
+            .clone()
+            .or_else(|| crate::model::run_id(state).map(str::to_string));
         // The same fallback order as `run_id` just above, plus one
         // more step `run_id` has no equivalent of: a label from this
         // run's own `run_start` event, else `osi watch`'s own
@@ -2330,8 +2328,7 @@ mod tests {
         // for a label instead of a run id.
         let mut differ = Differ::new();
         let ended = json!({
-            "_run_id": "936ff268-5f52-479a-887f-fda1a47dae63",
-            "runtime": {"last_run": {"completed_at": "t9", "label": "ticket 42"}},
+            "runtime": {"last_run": {"run_id": "936ff268-5f52-479a-887f-fda1a47dae63", "completed_at": "t9", "label": "ticket 42"}},
             "prime": {"value": true, "meta": {"completed_at": "t9", "error": null}}
         });
         let line = differ.finish(&ended, None).expect("a summary line");
@@ -2343,11 +2340,10 @@ mod tests {
         // `osi watch` of a bare `state.live.json` never sends a
         // `run_start` event, so `Differ::run_id` stays `None` --
         // the exit summary still names the run from the state's own
-        // `_run_id`, the same fallback the header already uses.
+        // id, the same fallback the header already uses.
         let mut differ = Differ::new();
         let ended = json!({
-            "_run_id": "936ff268-5f52-479a-887f-fda1a47dae63",
-            "runtime": {"last_run": {"completed_at": "t9"}},
+            "runtime": {"last_run": {"run_id": "936ff268-5f52-479a-887f-fda1a47dae63", "completed_at": "t9"}},
             "prime": {"value": true, "meta": {"completed_at": "t9", "error": null}}
         });
         let line = differ.finish(&ended, None).expect("a summary line");

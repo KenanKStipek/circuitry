@@ -1998,20 +1998,20 @@ pub async fn run_orchestration_with_config(
         .ensure_dict(&store.root, Value::Str("runtime".to_string()))
         .expect("Store::ensure_dict never fails");
 
-    // Step 11: run_id/timestamp.
+    // Step 11: run_id/timestamp. A run that goes on in an earlier one keeps
+    // its `_run_id` and `_timestamp`: the steps it reuses can have named
+    // files by them. This run's own id is in `runtime.last_run.run_id`.
     let run_id = uuid::Uuid::new_v4().to_string();
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     let started_at = now_iso();
-    store.set_leaf(
-        &store.root,
-        Value::Str("_run_id".to_string()),
-        Value::Str(run_id.clone()),
-    );
-    store.set_leaf(
-        &store.root,
-        Value::Str("_timestamp".to_string()),
-        Value::Str(timestamp),
-    );
+    for (name, new) in [("_run_id", run_id.clone()), ("_timestamp", timestamp)] {
+        let name = Value::from(name);
+        let is_kept =
+            is_resumed && matches!(peeked_value(&store, &store.root, &name), Value::Str(_));
+        if !is_kept {
+            store.set_leaf(&store.root, name, Value::Str(new));
+        }
+    }
 
     // Run label (#752): rendered once, here, now that `input_namespace_
     // for_label` holds its final resolved values (the same namespace

@@ -83,7 +83,6 @@ struct PlacedPass {
 
 struct PlacedTree {
     placed: PlacedPass,
-    kept_record: Value,
     kept_failed: Vec<u32>,
 }
 
@@ -315,15 +314,6 @@ pub(crate) async fn execute_loop(
             (spec, flow),
             (LoopSpec::While(_), _) | (LoopSpec::Each { .. }, LoopFlow::Chain)
         );
-    let kept_record = {
-        let mut m = IndexMap::new();
-        m.insert(
-            key("executed_effects"),
-            Value::List(body_ops.iter().map(kept_body_effect_record).collect()),
-        );
-        m.insert(key("count"), Value::from(body_ops.len() as i64));
-        Value::Dict(m)
-    };
     // The passes that a run from a step reuses.
     let mut kept_passes: Vec<u32> = Vec::new();
     let mut kept_failed: Vec<u32> = Vec::new();
@@ -444,10 +434,11 @@ pub(crate) async fn execute_loop(
         }
         state.place = Some(place);
     }
-    if is_named {
-        for _ in &kept_passes {
-            state.iterations_effects.push(kept_record.clone());
-        }
+    if let Some(node) = &node {
+        let kept = |pass: &u32| kept_pass_record(store, node, &noted, body_ops, *pass);
+        state
+            .iterations_effects
+            .extend(kept_passes.iter().map(kept));
         state.iteration_count = kept_passes.len() as u32;
         state.last_completed = kept_passes.last().copied();
     }
@@ -462,7 +453,6 @@ pub(crate) async fn execute_loop(
     state.placed_pass = placed.as_ref().map(|placed| placed.pass);
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
-        kept_record,
         kept_failed,
     });
 
@@ -1425,11 +1415,9 @@ fn local_writes_of(
 /// `{"type": ..., "name": ...}` -- `core/loop.py::LoopRuntime.
 /// _execute_body`'s own `effect_record` (no `index`, unlike a
 /// conditional branch's own effect record). A disabled op's own record
-/// additionally carries `disabled: true` (`core/loop.py:1444-1446`),
-/// always last -- unless it is *reused* (`--from`), like the steps of a
-/// kept pass ([`kept_body_effect_record`]). `count` (the caller's own
-/// `executed.len()`) includes it like every other record.
-fn body_effect_record(op: &Op, reused: bool) -> Value {
+/// additionally carries `disabled: true`, always last. `count` (the
+/// caller's own `executed.len()`) includes it like every other record.
+fn body_effect_record(op: &Op, is_disabled: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("type"), Value::from(op.python_type_name()));
     m.insert(
@@ -1439,29 +1427,39 @@ fn body_effect_record(op: &Op, reused: bool) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled && !reused {
+    if is_disabled {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)
 }
 
-/// `core/loop.py::LoopRuntime.execute`'s own fabricated `kept_record`
-/// entry (issue #727): `{"type": ..., "name": ...}` for a pass
-/// `--resume` keeps without rerunning -- deliberately never
-/// [`body_effect_record`] (no `disabled` key, regardless of *op*'s own
-/// `enabled`): cof's own kept record never looks at it either, since
-/// the saved pass already ran under whatever `enabled` meant at the
-/// time.
-fn kept_body_effect_record(op: &Op) -> Value {
+/// `core/loop.py::LoopRuntime._kept_record`: what `effects_by_iteration`
+/// says of pass *index* of *node*, the loop's own, when the pass is reused.
+/// A step was disabled if its node says so.
+fn kept_pass_record(
+    store: &Store,
+    node: &NodeRef,
+    noted: &super::noted::Noted,
+    body_ops: &[Op],
+    index: u32,
+) -> Value {
+    let pass = format!("iter_{index}");
+    let nodes = store.child(node, &key(&pass)).ok().flatten();
+    let records = RecordRegion::of_part(node, &pass, noted.clone());
+    let effects = body_ops.iter().enumerate().map(|(i, op)| {
+        let was_disabled = nodes.as_ref().is_some_and(|nodes| {
+            super::noted::was_disabled(store, nodes, op, Some(&records.place(i)))
+        });
+        body_effect_record(op, was_disabled)
+    });
+    pass_record(effects.collect())
+}
+
+fn pass_record(executed: Vec<Value>) -> Value {
+    let count = Value::from(executed.len() as i64);
     let mut m = IndexMap::new();
-    m.insert(key("type"), Value::from(op.python_type_name()));
-    m.insert(
-        key("name"),
-        match &op.name {
-            Some(n) => Value::from(n.as_str()),
-            None => Value::None,
-        },
-    );
+    m.insert(key("executed_effects"), Value::List(executed));
+    m.insert(key("count"), count);
     Value::Dict(m)
 }
 
@@ -1584,7 +1582,8 @@ async fn execute_body<'a>(
         }
         let question_only = stop.only_asks(child_op, &region)?;
         let resume = region.goes_into(index);
-        let reused = resume == Resume::Reused;
+        let goes_on = resume != Resume::No;
+        let place = records.as_ref().map(|records| records.place(index));
         match execute_op(
             child_op,
             store,
@@ -1596,7 +1595,7 @@ async fn execute_body<'a>(
             token,
             resume,
             true,
-            records.as_ref().map(|records| records.place(index)),
+            place.clone(),
             question_only,
         )
         .await
@@ -1606,7 +1605,13 @@ async fn execute_body<'a>(
                     region.ran();
                 }
                 stop.after(region.set_at() == Some(index), &region)?;
-                executed.push(body_effect_record(child_op, reused));
+                let is_disabled = match outcome {
+                    super::ExecOutcome::NotRan if goes_on => {
+                        super::noted::was_disabled(store, write_node, child_op, place.as_ref())
+                    }
+                    _ => !child_op.enabled,
+                };
+                executed.push(body_effect_record(child_op, is_disabled));
                 let local = local_writes_of(write_node, baseline, own_names);
                 step_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
             }
@@ -1625,12 +1630,7 @@ async fn execute_body<'a>(
             }
         }
     }
-    let record = {
-        let mut m = IndexMap::new();
-        m.insert(key("executed_effects"), Value::List(executed.clone()));
-        m.insert(key("count"), Value::from(executed.len() as i64));
-        Value::Dict(m)
-    };
+    let record = pass_record(executed);
     let writes = local_writes_of(write_node, baseline, own_names);
     Ok((record, writes, stop.stopping()))
 }
@@ -1910,7 +1910,8 @@ async fn run_each_tree<'a>(
     if let Some(tree) = &placed {
         kept_failed.extend(tree.kept_failed.iter().filter(|i| **i < total));
         for idx in kept.iter().filter(|idx| !kept_failed.contains(idx)) {
-            results.insert(*idx, tree.kept_record.clone());
+            let record = kept_pass_record(store, write_parent, &state.noted, body_ops, *idx);
+            results.insert(*idx, record);
         }
         let name = key(&format!("iter_{}", tree.placed.pass));
         let saved = write_parent.borrow().get(&name).cloned();

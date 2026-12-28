@@ -52,6 +52,7 @@ from .resume import (
     nested_record_key,
     next_number,
     note_writer,
+    own_node,
     saved_unnamed_record,
     sort_notes,
     start_unnamed_record,
@@ -451,19 +452,11 @@ class LoopRuntime:
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
             iterations_effects: list[dict[str, Any]] = []
 
-            kept_record = {
-                "executed_effects": [
-                    {"type": type(e).__name__, "name": getattr(e, "name", None)}
-                    for e in self.defn.body
-                ],
-                "count": len(self.defn.body),
-            }
             if placed:
                 if self.defn.while_def is not None or self.defn.flow == "chain":
                     resume_from = resume_pass = placed.level["pass"]
                     completed_indices.extend(meta.get("completed_passes") or [])
                     failed_passes.extend(meta.get("failed_passes") or [])
-                    iterations_effects.extend(dict(kept_record) for _ in completed_indices)
                     iteration_count = len(completed_indices)
                     if completed_indices:
                         last_completed = completed_indices[-1]
@@ -495,9 +488,7 @@ class LoopRuntime:
                     resume_from = idx + 1
                     idx += 1
                 if resume_from > 0:
-                    for i in range(resume_from):
-                        iterations_effects.append(dict(kept_record))
-                        completed_indices.append(i)
+                    completed_indices.extend(range(resume_from))
                     iteration_count = resume_from
                     last_completed = resume_from - 1
                     prev_writes = _local_writes_state(
@@ -518,6 +509,7 @@ class LoopRuntime:
             if not self.resume:
                 forget_unnamed_records(node)
             self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
+            iterations_effects.extend(self._kept_record(node, i) for i in completed_indices)
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list) and not (
                 placed and "keep" in placed.level
@@ -705,7 +697,7 @@ class LoopRuntime:
                         kept_failed = [i for i in meta.get("failed_passes") or [] if i < total]
                         for i in kept - {*kept_failed}:
                             if i < total:
-                                results[i] = dict(kept_record)
+                                results[i] = self._kept_record(node, i)
                         at = placed.level["pass"]
                         if at < total:
                             isolated_stores[at].state[f"iter_{at}"] = child_store.state[
@@ -1808,6 +1800,22 @@ Answer (yes/no):"""
             self._own_names = region_effect_names(self.defn.body)
         return self._own_names
 
+    def _kept_record(self, node: dict[str, Any], index: int) -> dict[str, Any]:
+        """What ``effects_by_iteration`` says of pass *index* of *node*, the loop's
+        own, when the pass is reused: a step was disabled if its node says so."""
+        nodes = node.get(f"iter_{index}")
+        effects = []
+        for i, effect in enumerate(self.defn.body):
+            name = getattr(effect, "name", None)
+            effects.append({"type": type(effect).__name__, "name": name})
+            if (
+                name
+                and isinstance(nodes, dict)
+                and is_disabled_node(own_node(node, nodes, f"iter_{index}.{i}", name))
+            ):
+                effects[-1]["disabled"] = True
+        return {"executed_effects": effects, "count": len(effects)}
+
     @staticmethod
     def _pass_resume(index: int, resume_pass: int | None, placed: Cursor | None) -> Resume:
         if index != resume_pass:
@@ -2094,6 +2102,8 @@ Answer (yes/no):"""
                         f"{body_indent}[ok]↻[/ok] [{color}]{icon}[/{color}]"
                         f" {name} [dim](resumed)[/dim]"
                     )
+                if is_disabled_node(existing_node):
+                    effect_record["disabled"] = True
                 executed.append(effect_record)
                 ctx = _step_ctx(
                     base_ctx,
