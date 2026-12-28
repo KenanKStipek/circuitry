@@ -1162,8 +1162,10 @@ pub async fn execute_tool<R: ParamsCtx>(
                 return Err(VmError::Cancelled);
             }
             tokio::select! {
-                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
+                // First: a signal that came while this slept starts no attempt.
+                biased;
                 () = token.cancelled() => return Err(VmError::Cancelled),
+                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
             }
         }
 
@@ -1647,6 +1649,10 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 // resolved no secret at all.
                                 let scrub_closure = |s: &str| dispatch_secrets.scrub_str(s);
                                 let scrub: Option<&dyn Fn(&str) -> String> = Some(&scrub_closure);
+                                // The signal can have come while this waited for its slot.
+                                if token.is_set() {
+                                    return Err(VmError::Cancelled);
+                                }
                                 let dispatch = tokio::select! {
                                     biased;
                                     result = async {

@@ -6,7 +6,7 @@
 
 use crate::from_step::StepRange;
 pub use electricity_compiler::DocumentText;
-use electricity_value::Value;
+use electricity_value::{CancellationToken, Value};
 use std::path::PathBuf;
 
 /// Everything `electricity <config.json> <doc> ...` parses off its
@@ -168,6 +168,20 @@ pub struct RunResult {
     pub resume_refused: bool,
 }
 
+impl RunResult {
+    /// This result once nothing asks *token* any more: a signal that came after
+    /// the last step, while the run's files were being written, still makes it an
+    /// interrupted one. What the files say of the run's steps is true all the same.
+    pub fn after_a_late_signal(mut self, token: &CancellationToken) -> Self {
+        if let (true, Some(signal)) = (self.ok, crate::signal_from_token(token)) {
+            self.ok = false;
+            self.error = Some(signal.interrupt_text().to_string());
+            self.signal = Some(signal);
+        }
+        self
+    }
+}
+
 /// The three signals `cof run`/`electricity` treat specially (DESIGN
 /// §6.5/§6.9, issue #431's Signals section).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +225,31 @@ impl Signal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_signal_ends_a_success_and_nothing_else() {
+        let result = |ok: bool| RunResult {
+            ok,
+            out_path: None,
+            state: Some(Value::None),
+            error: (!ok).then(|| "it failed".to_string()),
+            warnings: Vec::new(),
+            signal: None,
+            resume_refused: false,
+        };
+        let token = CancellationToken::new();
+        assert!(result(true).after_a_late_signal(&token).ok);
+
+        token.mark(15);
+        let late = result(true).after_a_late_signal(&token);
+        assert_eq!((late.ok, late.signal), (false, Some(Signal::Sigterm)));
+        assert_eq!(late.error.as_deref(), Some("Interrupted (SIGTERM)"));
+        assert!(late.state.is_some());
+
+        let failed = result(false).after_a_late_signal(&token);
+        assert_eq!(failed.error.as_deref(), Some("it failed"));
+        assert_eq!(failed.signal, None);
+    }
 
     #[test]
     fn each_signal_has_its_own_exit_code() {

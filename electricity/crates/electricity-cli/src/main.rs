@@ -1580,6 +1580,11 @@ fn classify_run(args: &[String]) -> Action {
 /// (config/document load, every pre-execution check) with no `await`
 /// point of its own for a signal to be noticed at.
 ///
+/// A signal is in the token before this thread has its turn, which can take
+/// milliseconds on a busy computer: [`Signals::watch`] has the signal's own
+/// handler mark it there, so nothing new starts meanwhile (#1147). The thread is
+/// for what already runs or waits, and for the second signal.
+///
 /// The first SIGINT/SIGTERM/SIGHUP calls [`CancellationToken::request`];
 /// a second SIGINT/SIGTERM exits the whole process immediately with its
 /// own conventional code (no `--out`, no `run_end` -- issue #431's
@@ -1636,10 +1641,13 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
                 .build()
                 .expect("could not start the signal-handling thread's own runtime");
             runtime.block_on(async move {
-                let mut signals = Signals::watch();
+                let mut signals = Signals::watch(&token);
                 // Every handler is in place now -- safe to let
                 // `arm_signals` return.
                 let _ = ready_tx.send(());
+                if held_back_by_a_test() {
+                    return stop_for_thread.notified().await;
+                }
                 loop {
                     let signum = tokio::select! {
                         _ = stop_for_thread.notified() => return,
@@ -1676,6 +1684,12 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
         stop,
         thread: Some(thread),
     }
+}
+
+/// Whether the signal thread never gets its turn, for a test of what a run does
+/// until then.
+fn held_back_by_a_test() -> bool {
+    cfg!(feature = "test-tools") && std::env::var_os("ELECTRICITY_TEST_HOLD_SIGNALS").is_some()
 }
 
 /// Writes *text* to stdout, ignoring any error -- `print!`/`println!`
@@ -2554,6 +2568,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // the OS's own default disposition (`arm_signals`'s own doc
     // comment).
     signal_guard.disarm();
+    let result = result.after_a_late_signal(&token);
 
     if let Err(err) = print_stdout_contract(
         &result,

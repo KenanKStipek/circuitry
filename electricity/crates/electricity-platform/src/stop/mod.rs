@@ -9,6 +9,6 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
-#[cfg(windows)]
-pub use system::Requests;
 pub use system::request;
+#[cfg(windows)]
+pub use system::{ConsoleEvent, ConsoleEvents, Requests};

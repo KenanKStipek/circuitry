@@ -3,7 +3,8 @@
 //! [`electricity_platform::stop`], which is the same as Ctrl+C.
 
 use super::{SIGHUP, SIGINT, SIGTERM};
-use electricity_platform::stop::Requests;
+use electricity_platform::stop::{ConsoleEvent, ConsoleEvents, Requests};
+use electricity_value::CancellationToken;
 use std::sync::Arc;
 use tokio::signal::windows::{
     CtrlBreak, CtrlC, CtrlClose, CtrlLogoff, CtrlShutdown, ctrl_break, ctrl_c, ctrl_close,
@@ -19,6 +20,8 @@ pub struct Signals {
     logoff: CtrlLogoff,
     shutdown: CtrlShutdown,
     requests: Option<Asked>,
+    /// Marks the console's events in the run's token.
+    _marks: Option<ConsoleEvents>,
 }
 
 /// The requests of other programs, waited for on a thread of their own.
@@ -29,8 +32,9 @@ struct Asked {
 }
 
 impl Signals {
-    /// From here on, none of them ends the process by itself.
-    pub fn watch() -> Self {
+    /// From here on, none of them ends the process by itself, and *token* tells
+    /// of one as soon as the thread that the system wakes for it has run.
+    pub fn watch(token: &CancellationToken) -> Self {
         const FAILED: &str = "could not install a console handler";
         Signals {
             ctrl_c: ctrl_c().expect(FAILED),
@@ -38,9 +42,11 @@ impl Signals {
             close: ctrl_close().expect(FAILED),
             logoff: ctrl_logoff().expect(FAILED),
             shutdown: ctrl_shutdown().expect(FAILED),
-            requests: Asked::listen()
+            requests: Asked::listen(token.clone())
                 .inspect_err(|err| log::warn!("No other program can stop this run: {err}"))
                 .ok(),
+            // After tokio's: whatever is marked, `next` hears of it.
+            _marks: mark_console_events(token.clone()),
         }
     }
 
@@ -67,14 +73,33 @@ impl Signals {
     }
 }
 
+/// Without it the token only hears of an event through [`Signals::next`].
+fn mark_console_events(token: CancellationToken) -> Option<ConsoleEvents> {
+    let mark = move |event| {
+        token.mark(match event {
+            ConsoleEvent::Interrupt => SIGINT,
+            ConsoleEvent::Close => SIGHUP,
+            ConsoleEvent::Shutdown => SIGTERM,
+        });
+    };
+    ConsoleEvents::listen(mark).ok()
+}
+
 impl Asked {
-    fn listen() -> std::io::Result<Self> {
+    fn listen(token: CancellationToken) -> std::io::Result<Self> {
         let requests = Arc::new(Requests::listen()?);
         let (arrive, arrived) = unbounded_channel();
         let waiting = requests.clone();
         let thread = std::thread::Builder::new()
             .name("electricity-stop-requests".to_string())
-            .spawn(move || while waiting.wait() && arrive.send(()).is_ok() {})?;
+            .spawn(move || {
+                while waiting.wait() {
+                    token.mark(SIGINT);
+                    if arrive.send(()).is_err() {
+                        break;
+                    }
+                }
+            })?;
         Ok(Asked {
             requests,
             arrived,

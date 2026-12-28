@@ -2556,10 +2556,12 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
                 ));
             }
             tokio::select! {
-                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
+                // First: a signal that came while this slept starts no attempt.
+                biased;
                 () = token.cancelled() => return Err(record_use_cancelled(
                     store, &meta_node, &effect_path, instance, token, observer,
                 )),
+                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
             }
         }
 

@@ -1,4 +1,6 @@
 use super::{SIGHUP, SIGINT, SIGTERM};
+use electricity_value::CancellationToken;
+use signal_hook_registry::SigId;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 /// The signals that stop a run.
@@ -7,19 +9,34 @@ pub struct Signals {
     terminate: Signal,
     /// `None` when it is ignored.
     hangup: Option<Signal>,
+    /// The handlers that mark a signal in the run's token.
+    marks: Vec<SigId>,
 }
 
 impl Signals {
-    /// From here on, none of them ends the process by itself.
-    pub fn watch() -> Self {
+    /// From here on, none of them ends the process by itself, and *token* tells
+    /// of one as soon as its handler has run. For the thread that waits for
+    /// [`Signals::next`], and gets no signal itself from here on: one is handled
+    /// in the thread that runs the steps, before that goes on.
+    pub fn watch(token: &CancellationToken) -> Self {
         let install = |kind, name: &str| {
             signal(kind).unwrap_or_else(|_| panic!("could not install a {name} handler"))
         };
-        Signals {
+        let watches_hangup = !sighup_is_already_ignored();
+        let mut signals = Signals {
             interrupt: install(SignalKind::interrupt(), "SIGINT"),
             terminate: install(SignalKind::terminate(), "SIGTERM"),
-            hangup: (!sighup_is_already_ignored()).then(|| install(SignalKind::hangup(), "SIGHUP")),
+            hangup: watches_hangup.then(|| install(SignalKind::hangup(), "SIGHUP")),
+            marks: Vec::new(),
+        };
+        // After tokio's: whatever is marked, `next` hears of it.
+        for signum in [SIGINT, SIGTERM, SIGHUP] {
+            if signum != SIGHUP || watches_hangup {
+                signals.marks.push(mark_on_arrival(signum, token.clone()));
+            }
         }
+        leave_signals_to_the_other_threads();
+        signals
     }
 
     /// The next one that arrives.
@@ -35,6 +52,36 @@ impl Signals {
                 _ = self.terminate.recv() => SIGTERM,
             },
         }
+    }
+}
+
+impl Drop for Signals {
+    /// The token hears of nothing that comes later.
+    fn drop(&mut self) {
+        for mark in self.marks.drain(..) {
+            signal_hook_registry::unregister(mark);
+        }
+    }
+}
+
+fn mark_on_arrival(signum: i32, token: CancellationToken) -> SigId {
+    // SAFETY: the action only stores into an atomic, which a signal's handler may.
+    let mark = unsafe { signal_hook_registry::register(signum, move || token.mark(signum)) };
+    mark.unwrap_or_else(|err| panic!("could not install a handler for signal {signum}: {err}"))
+}
+
+/// The system can give a signal to any thread that doesn't block it. This one
+/// would have to get its turn first.
+fn leave_signals_to_the_other_threads() {
+    // SAFETY: plain calls on a set that is initialized first. They only change
+    // which signals the calling thread takes.
+    unsafe {
+        let mut stops: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut stops);
+        for signum in [SIGINT, SIGTERM, SIGHUP] {
+            libc::sigaddset(&mut stops, signum);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &stops, std::ptr::null_mut());
     }
 }
 

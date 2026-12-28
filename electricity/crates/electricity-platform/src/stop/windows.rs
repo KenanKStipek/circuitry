@@ -5,12 +5,17 @@
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::System::Console::{
+    CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+    SetConsoleCtrlHandler,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, INFINITE, OpenEventW, OpenProcessToken,
@@ -81,6 +86,63 @@ impl Requests {
             SetEvent(self.enough.as_raw_handle());
         }
     }
+}
+
+/// What a console tells the programs in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleEvent {
+    /// Ctrl+C or Ctrl+Break.
+    Interrupt,
+    /// The console closes, or the user logs off.
+    Close,
+    /// The system goes down.
+    Shutdown,
+}
+
+type Heard = Box<dyn Fn(ConsoleEvent) + Send>;
+
+/// Who hears of a [`ConsoleEvent`]. One at a time: the system calls a function,
+/// and gives it nothing else.
+static HEARD: Mutex<Option<Heard>> = Mutex::new(None);
+
+/// Hears of the console's events until it is dropped.
+pub struct ConsoleEvents(());
+
+impl ConsoleEvents {
+    /// The system calls *heard* in a thread that it starts for the event, before
+    /// every handler that was there already. Those still get the event.
+    pub fn listen(heard: impl Fn(ConsoleEvent) + Send + 'static) -> io::Result<Self> {
+        *HEARD.lock().unwrap() = Some(Box::new(heard));
+        // SAFETY: `on_console_event` is there for as long as the process is.
+        done(unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) })?;
+        Ok(ConsoleEvents(()))
+    }
+}
+
+impl Drop for ConsoleEvents {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        unsafe {
+            SetConsoleCtrlHandler(Some(on_console_event), 0);
+        }
+        *HEARD.lock().unwrap() = None;
+    }
+}
+
+unsafe extern "system" fn on_console_event(event: u32) -> i32 {
+    let event = match event {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT => ConsoleEvent::Interrupt,
+        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT => ConsoleEvent::Close,
+        CTRL_SHUTDOWN_EVENT => ConsoleEvent::Shutdown,
+        _ => return 0,
+    };
+    if let Ok(heard) = HEARD.lock() {
+        if let Some(heard) = heard.as_ref() {
+            heard(event);
+        }
+    }
+    // Not dealt with: the next handler gets it.
+    0
 }
 
 /// A security descriptor, which the system allocated.
@@ -174,6 +236,28 @@ fn done(result: i32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_event_is_heard_and_goes_on_to_the_next_handler() {
+        let (hear, heard) = std::sync::mpsc::channel();
+        let events = ConsoleEvents::listen(move |event| hear.send(event).unwrap()).unwrap();
+        // SAFETY: what the system does, without a console.
+        let tell = |event| unsafe { on_console_event(event) };
+        for event in [CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_SHUTDOWN_EVENT] {
+            assert_eq!(tell(event), 0);
+        }
+        drop(events);
+        assert_eq!(tell(CTRL_C_EVENT), 0);
+        let heard: Vec<_> = heard.iter().collect();
+        assert_eq!(
+            heard,
+            [
+                ConsoleEvent::Interrupt,
+                ConsoleEvent::Close,
+                ConsoleEvent::Shutdown
+            ]
+        );
+    }
 
     #[test]
     fn a_request_reaches_the_process_it_names() {
