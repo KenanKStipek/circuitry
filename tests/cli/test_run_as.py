@@ -4,6 +4,7 @@ text that is run as if it stood in another document."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,8 @@ def write(name: str, text: str) -> Path:
 def cof(*args: str, code: int = 0) -> str:
     result = runner.invoke(app, list(args), env={"COLUMNS": "400"})
     assert result.exit_code == code, result.output
-    return result.output
+    # (A wrong option is told in color on GitHub.)
+    return re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
 
 def run(*args: str, code: int = 0) -> Any:
