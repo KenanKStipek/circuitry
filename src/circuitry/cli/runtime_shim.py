@@ -1022,11 +1022,16 @@ def run(req: RunRequest) -> RunResult:
         # Assigned here, immediately, rather than right before execution:
         # `on_run_start` plugins and preflight both run before that point, and
         # a run that fails before then (preflight, adapter resolution) still
-        # writes `--out` — every one of those should see this run's own fresh
-        # id/timestamp next to `runtime.last_run.run_id`, not the previous
-        # run's (`--state`/persistence carryover).
-        state["_run_id"] = run_id
-        state["_timestamp"] = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        # writes `--out`. A new run that only begins with a saved state
+        # (`--state`/persistence) gets new ones. One that goes on in an
+        # earlier run keeps its: the steps it reuses can have named files by
+        # them. So `_run_id` isn't always this run's id, which is in
+        # `runtime.last_run.run_id`.
+        goes_on = req.resume or req.from_path is not None or bool(req.set_values)
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        for key, new in (("_run_id", run_id), ("_timestamp", timestamp)):
+            if not (goes_on and isinstance(state.get(key), str)):
+                state[key] = new
         try:
             from ..core.prompt_compose import document_content_digest
             from .library_sources import confinement_root_for_document

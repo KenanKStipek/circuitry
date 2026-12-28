@@ -1171,7 +1171,7 @@ check is `initial_state is None and state_path is None` — an earlier draft of 
 auto-load applies to "every run... with no other state source," without naming `-e` as one of
 those sources, which it is. On success, the loaded state (after `last`-alias relinking, above)
 becomes the run's starting state and `runtime.last_run`/`_run_id`/`_timestamp` (§6.10) are still
-assigned fresh, not carried over from the loaded snapshot. On failure, the run does not silently
+assigned fresh, not carried over from the loaded snapshot: such a run is a new one. On failure, the run does not silently
 start cold: it writes
 `state.runtime.persistence = {"enabled": true, "status": "load_failed", "error": "<str(e)>"}` into
 whatever state exists so far and raises `"Failed to load persisted state: <e>"`, matching the
@@ -1396,7 +1396,11 @@ these before it ever reaches the orchestration's own state:
   assigned after `interface.inputs` checking runs, not before** (an earlier draft of this design
   had the order backwards): state is seeded (from `--state`, persistence auto-load, or a cold
   start), `interface.inputs` is checked/defaulted against that seeded state, and only then does
-  the run get its fresh `_run_id`/`_timestamp` and its `runtime.last_run` record — so a run that
+  the run get its `_run_id`/`_timestamp` and its `runtime.last_run` record. Both are fresh, except
+  in a run that goes on in an earlier one (`--resume`, `--from`, `--set`): it keeps each one that is
+  a string in the loaded state, so that a file which a reused step has named by it is found again.
+  `runtime.last_run.run_id` is always the run's own, and whoever needs to know which run wrote a
+  state reads that one. So a run that
   fails during `interface.inputs` checking itself never reaches this point and writes no fresh
   `_run_id`/`_timestamp`/`runtime.last_run` record of its own. **That is not the same as writing
   nothing at all.** Every failure, this one included, goes through the one shared

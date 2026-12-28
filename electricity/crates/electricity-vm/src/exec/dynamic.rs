@@ -602,6 +602,7 @@ fn write_dynamic_meta_start(
     );
     store.set_leaf(meta_node, key("dry_run"), Value::Bool(run_ctx.dry_run));
     store.set_leaf(meta_node, key("labels"), normalize_labels(labels));
+    super::pop_leaf(meta_node, "finally_error");
 }
 
 /// `core/dynamic.py::DynamicRuntime._execute_chain`/the chain half of

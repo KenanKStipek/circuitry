@@ -225,7 +225,7 @@ pub struct Header {
     /// This run's own label (issue #752), already [`crate::names::
     /// clean_label`]'d -- `run_start`'s own `label` first, else
     /// state's own `runtime.last_run.label`, the same fallback order
-    /// `run_id` already uses against `_run_id`. `names::display_name`
+    /// `run_id` already uses. `names::display_name`
     /// shows it in place of the generated name wherever one is
     /// shown; `None` with no label at all.
     pub label: Option<String>,
@@ -1522,16 +1522,13 @@ fn build_header(
     let status = run_status(state, process.clone());
     // Issue #717: a run's own name needs its id even with no
     // `--events` stream at all (`osi watch` of a bare
-    // `state.live.json`) -- both engines write the same id into
-    // state's own top-level `_run_id` (`cli/runtime_shim.py`'s
-    // `state["_run_id"]`), so this falls back to it exactly where
-    // `run_start` never arrived to set `model`'s own copy.
-    let run_id = model.run_start_id().map(str::to_string).or_else(|| {
-        state
-            .and_then(|s| s.get("_run_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    });
+    // `state.live.json`) -- both engines write the same id into the
+    // state, so this falls back to it exactly where `run_start` never
+    // arrived to set `model`'s own copy.
+    let run_id = model
+        .run_start_id()
+        .or_else(|| state.and_then(crate::model::run_id))
+        .map(str::to_string);
 
     // Issue #752: a run's own label, the same fallback order as
     // `run_id` just above -- `run_start`'s own `label` field, else
@@ -3691,8 +3688,7 @@ mod tests {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state_json = json!({
-            "_run_id": "r1",
-            "runtime": {"last_run": {"label": "ticket 42"}}
+            "runtime": {"last_run": {"run_id": "r1", "label": "ticket 42"}}
         });
         let rendered = build(
             "do-thing.yml",

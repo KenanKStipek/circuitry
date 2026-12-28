@@ -749,7 +749,8 @@ async fn decide_and_run<'a>(
         }
         let question_only = stop.only_asks(child_op, &region)?;
         let resume = region.goes_into(index);
-        let reused = resume == Resume::Reused;
+        let goes_on = resume != Resume::No;
+        let place = records.as_ref().map(|records| records.place(index));
         let result = if token.is_set() {
             Err(VmError::Cancelled)
         } else {
@@ -764,7 +765,7 @@ async fn decide_and_run<'a>(
                 token,
                 resume,
                 true,
-                records.as_ref().map(|records| records.place(index)),
+                place.clone(),
                 question_only,
             )
             .await
@@ -775,7 +776,13 @@ async fn decide_and_run<'a>(
                     region.ran();
                 }
                 stop.after(region.set_at() == Some(index), &region)?;
-                executed.push(effect_record(child_op, index, reused));
+                let is_disabled = match outcome {
+                    super::ExecOutcome::NotRan if goes_on => {
+                        super::noted::was_disabled(store, branch_parent, child_op, place.as_ref())
+                    }
+                    _ => !child_op.enabled,
+                };
+                executed.push(effect_record(child_op, index, is_disabled));
                 let local = local_writes(branch_parent, &baseline, &own_names);
                 // `core/scope.py::scope_ctx`'s own early return (`if not
                 // local: return ctx`): nothing has been written at this
@@ -951,9 +958,8 @@ fn select_branch_ops<'a>(
 /// `ConditionalRuntime._effect_record` -- `index`/`type`/`name`, in that
 /// order; `type` is the Python class name [`Op::python_type_name`]
 /// already reproduces. A disabled op's own record additionally carries
-/// `disabled: true` (`core/conditional.py:285-287`), always last --
-/// unless it is *reused* (`--from`), whatever a profile says of it now.
-fn effect_record(op: &Op, index: usize, reused: bool) -> Value {
+/// `disabled: true`, always last.
+fn effect_record(op: &Op, index: usize, is_disabled: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("index"), Value::from(index as i64));
     m.insert(key("type"), Value::from(op.python_type_name()));
@@ -964,7 +970,7 @@ fn effect_record(op: &Op, index: usize, reused: bool) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled && !reused {
+    if is_disabled {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)

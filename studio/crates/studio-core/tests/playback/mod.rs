@@ -297,7 +297,7 @@ impl Player {
         };
         let about = |place: &str| recording.state.pointer(place).and_then(Value::as_str);
         let label = about("/runtime/last_run/label");
-        let shown = names::display_name(label, about("/_run_id"));
+        let shown = names::display_name(label, about("/runtime/last_run/run_id"));
         Player {
             recording,
             reader: RunReader::new(files, Arc::new(computer)),

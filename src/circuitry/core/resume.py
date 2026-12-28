@@ -95,6 +95,10 @@ _PLACE = re.compile(
 )
 _MAX_N = 2**53
 
+#: What a node's ``meta`` says of a step that didn't run: a profile had disabled it, or
+#: ``--set`` gave it its value.
+_MARKS = ("disabled", "edited")
+
 #: The node of a step that had ended when a later one of the same name began, and that
 #: no step has seen since (``own_node``).
 WRITTEN_OVER: dict[str, Any] = {"value": None, "meta": {"completed_at": True}}
@@ -443,6 +447,14 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
         if last is None or last["by"] != place:
             resume = False
         note_writer(store, name, place, goes_on=bool(resume) and _can_go_on(effect))
+    if name:
+        # After the node was noted: there, the marks belong to the step that was before.
+        with store._lock:
+            node = store.state.get(name)
+            meta = node.get("meta") if isinstance(node, dict) else None
+            if isinstance(meta, dict):
+                for mark in _MARKS:
+                    meta.pop(mark, None)
     return resume
 
 

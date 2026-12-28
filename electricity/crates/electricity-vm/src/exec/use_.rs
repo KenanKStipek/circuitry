@@ -1667,6 +1667,8 @@ async fn attempt_once<R: ParamsCtx>(
     }
     if let Some(pin) = &loaded.pin {
         set_leaf(store, meta_node, "library_ref", pin.clone());
+    } else {
+        pop_leaf(meta_node, "library_ref");
     }
 
     if matches!(
@@ -2510,6 +2512,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     pop_leaf(&meta_node, "expect");
     pop_leaf(&meta_node, "retries_used");
     pop_leaf(&meta_node, "attempts");
+    pop_leaf(&meta_node, "dry_run");
 
     // An optional label (#861), rendered against the same context the
     // child's own inputs render against, right before this use's own

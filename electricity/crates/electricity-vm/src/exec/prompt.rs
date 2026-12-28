@@ -1288,10 +1288,11 @@ pub(crate) async fn execute_prompt(
         Ok(rendered) => rendered,
         Err(failure) => {
             let RenderFailure { message, py_class } = failure;
+            // No model was asked, so nothing that an earlier pass or run left of
+            // its answer is this one's, nor are its tokens spent again.
+            meta_node.borrow_mut().clear();
             set_leaf(store, &meta_node, "created_at", now_iso());
             set_leaf(store, &meta_node, "error", Value::Str(redact_str(&message)));
-            pop_leaf(&meta_node, "error_code");
-            pop_leaf(&meta_node, "http_status");
             set_leaf(store, &meta_node, "completed_at", now_iso());
             set_leaf(store, &effect_node, "value", Value::None);
             let (label, label_warning) =
@@ -1449,6 +1450,7 @@ pub(crate) async fn execute_prompt(
     pop_leaf(&meta_node, "template_files");
     pop_leaf(&meta_node, "error_code");
     pop_leaf(&meta_node, "http_status");
+    pop_leaf(&meta_node, "live");
     set_leaf(store, &meta_node, "waiting_for", Value::None);
     if !template_files.is_empty() {
         set_leaf(
@@ -1474,6 +1476,8 @@ pub(crate) async fn execute_prompt(
     )?;
     if let Some(complexity_value) = &complexity_meta {
         set_leaf(store, &meta_node, "complexity", complexity_value.clone());
+    } else {
+        pop_leaf(&meta_node, "complexity");
     }
     if let Some(routed) = routed_model {
         unchosen = None;

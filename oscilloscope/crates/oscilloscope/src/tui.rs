@@ -14778,7 +14778,9 @@ mod tape_frame_goldens {
         let latest = &earlier[0];
         let which = (1..=10)
             .map(|n| format!("hist/run-h{n}"))
-            .find(|which| lanes_run(which).state["_run_id"] == latest.key.as_str())
+            .find(|which| {
+                oscilloscope_core::model::run_id(&lanes_run(which).state) == Some(&latest.key)
+            })
             .unwrap();
         let run = lanes_run(&which);
         let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW).unwrap();

@@ -302,3 +302,12 @@ fn a_run_stays_as_it_was_when_a_later_one_writes_over_its_files() {
     let after = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
     assert_eq!(before, after);
 }
+
+/// The `_run_id` of its state is that of the earlier run.
+#[test]
+fn the_result_of_a_run_that_goes_on_in_an_earlier_one_is_its_own() {
+    let mut player = Player::new("issue");
+    player.recording.state["_run_id"] = "the earlier one".into();
+    player.end();
+    assert!(player.reader.is_whole());
+}

@@ -175,6 +175,13 @@ def test_a_dry_run_saves_nothing(document: Path) -> None:
     assert Path("home/last-run.json").read_bytes() == stash
 
 
+def test_a_dry_run_and_a_real_one_leave_nothing_of_each_other_in_a_step(document: Path) -> None:
+    cof("run", "doc.yml", "--state", "run.json", "--dry-run", "--out", "dry.json")
+    assert read("dry.json")["prime"]["a"]["meta"].keys() == {"completed_at", "dry_run"}
+    cof("run", "doc.yml", "--state", "dry.json", "--out", "real.json")
+    assert read("real.json")["prime"]["a"]["meta"].keys() == read("run.json")["prime"]["a"]["meta"].keys()
+
+
 def test_beside_last_it_starts_from_what_that_one_saved(document: Path) -> None:
     before = Path("run.json").read_bytes()
     said = cof("run", "--last", "--from", "prime.b")

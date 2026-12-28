@@ -1846,7 +1846,8 @@ class UseRuntime:
         #: or reproduce this step.
         meta["inputs"] = None
         meta["orchestration_sha256"] = None
-        meta.pop("attempts", None)
+        for key in ("expect", "retries_used", "attempts", "dry_run"):
+            meta.pop(key, None)
 
         #: This effect's canonical dotted path — what child effects namespace
         #: under and where their live state is mirrored for observers.
@@ -2009,6 +2010,8 @@ class UseRuntime:
                         meta["resolved_path"] = resolved_label
                     if self._pin is not None:
                         meta["library_ref"] = self._pin
+                    else:
+                        meta.pop("library_ref", None)
                     if meta["inline"]:
                         # Before the first step, not in the middle (#1096).
                         unknown = unknown_tool_errors(child_orch)

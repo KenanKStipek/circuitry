@@ -584,7 +584,7 @@ fn wait_for_stdout(
 
 /// `osi watch <dir> --log` follows a run that replaces one still
 /// going, the same way the TUI does, when the switch (a fresh
-/// `run_start`, or the live state's own `_run_id` changing) is
+/// `run_start`, or the live state's own run id changing) is
 /// observed before the replaced run's own pid goes away -- the only
 /// order this is ever reachable in, since a plain watch exits the
 /// moment it notices that pid is gone with nothing left to follow.

@@ -392,6 +392,15 @@ def test_a_disabled_effect_did_not_run(tmp_path: Path) -> None:
     )
 
 
+@requires_pty
+def test_an_effect_that_ran_after_it_was_disabled_is_the_result(tmp_path: Path) -> None:
+    effects = [says("draft", "the text")]
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "off.yml").write_text("effects: {draft: {enabled: false}}\n")
+    assert "the text" not in _run(tmp_path, effects, "--profile", "off", "--out", "first.json")
+    assert "the text" in _run(tmp_path, effects, "--state", "first.json")
+
+
 def test_a_use_has_its_outputs_or_its_childs_effects(tmp_path: Path) -> None:
     child = json.dumps({"effects": [says("x"), says("y")]})
     use = {"type": "use", "name": "kid", "inline": child}
