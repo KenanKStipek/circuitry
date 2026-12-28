@@ -1262,6 +1262,8 @@ enum AttemptProblem {
     Retryable {
         message: String,
         child_record: Option<NodeRef>,
+        /// Whether the child's run failed, and not what came after it.
+        by_child: bool,
     },
 }
 
@@ -2173,6 +2175,7 @@ async fn attempt_once<R: ParamsCtx>(
             return Err(AttemptProblem::Retryable {
                 message: other.to_string(),
                 child_record,
+                by_child: true,
             });
         }
         Ok(()) => {}
@@ -2250,6 +2253,7 @@ async fn attempt_once<R: ParamsCtx>(
                             return Err(AttemptProblem::Retryable {
                                 message: format!("expect failed: {expr}"),
                                 child_record: None,
+                                by_child: false,
                             });
                         }
                     }
@@ -2279,6 +2283,7 @@ async fn attempt_once<R: ParamsCtx>(
                         return Err(AttemptProblem::Retryable {
                             message: format!("expect failed: {expr}"),
                             child_record: None,
+                            by_child: false,
                         });
                     }
                 }
@@ -2324,6 +2329,7 @@ async fn attempt_once<R: ParamsCtx>(
                             return Err(AttemptProblem::Retryable {
                                 message: format!("expect failed: {summary}"),
                                 child_record: None,
+                                by_child: false,
                             });
                         }
                     }
@@ -2340,6 +2346,7 @@ async fn attempt_once<R: ParamsCtx>(
                         return Err(AttemptProblem::Retryable {
                             message,
                             child_record: None,
+                            by_child: false,
                         });
                     }
                 }
@@ -2628,6 +2635,18 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
         )
         .await;
 
+        // As a tool's failure: once the signal is there, it is the interrupt's.
+        // Not the child's own one: its steps know which of the two came first.
+        let attempt_result = match attempt_result {
+            Err(
+                AttemptProblem::NotRetried { .. }
+                | AttemptProblem::Retryable {
+                    by_child: false, ..
+                },
+            ) if token.is_set() => Err(AttemptProblem::Fatal(VmError::Cancelled)),
+            result => result,
+        };
+
         let entry_error = match &attempt_result {
             Ok(()) => None,
             Err(AttemptProblem::Fatal(e)) => Some(e.to_string()),
@@ -2737,6 +2756,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             Err(AttemptProblem::Retryable {
                 message,
                 child_record,
+                ..
             }) => (message, PyExc::RuntimeError, child_record),
         };
 

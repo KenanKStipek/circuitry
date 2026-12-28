@@ -50,7 +50,8 @@ impl Signals {
         }
     }
 
-    /// The next one that arrives.
+    /// The next one that arrives. Of several that wait, the ones that count as
+    /// SIGHUP are the last: they must not make a second signal of another.
     pub async fn next(&mut self) -> i32 {
         let requests = &mut self.requests;
         let asked = async {
@@ -63,12 +64,13 @@ impl Signals {
             }
         };
         tokio::select! {
+            biased;
             _ = self.ctrl_c.recv() => SIGINT,
             _ = self.ctrl_break.recv() => SIGINT,
             () = asked => SIGINT,
+            _ = self.shutdown.recv() => SIGTERM,
             _ = self.close.recv() => SIGHUP,
             _ = self.logoff.recv() => SIGHUP,
-            _ = self.shutdown.recv() => SIGTERM,
         }
     }
 }

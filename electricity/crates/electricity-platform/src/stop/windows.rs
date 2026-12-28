@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -112,19 +112,24 @@ impl ConsoleEvents {
     /// The system calls *heard* in a thread that it starts for the event, before
     /// every handler that was there already. Those still get the event.
     pub fn listen(heard: impl Fn(ConsoleEvent) + Send + 'static) -> io::Result<Self> {
+        static ADDED: OnceLock<Result<(), i32>> = OnceLock::new();
+        ADDED
+            .get_or_init(|| {
+                // SAFETY: `on_console_event` is there for as long as the process is.
+                done(unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) })
+                    .map_err(|err| err.raw_os_error().unwrap_or_default())
+            })
+            .map_err(io::Error::from_raw_os_error)?;
         *HEARD.lock().unwrap() = Some(Box::new(heard));
-        // SAFETY: `on_console_event` is there for as long as the process is.
-        done(unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) })?;
         Ok(ConsoleEvents(()))
     }
 }
 
 impl Drop for ConsoleEvents {
+    /// The handler stays, and nobody hears of its events. To take it away would
+    /// wait for the handlers that run, and tokio's for a console that closes never
+    /// ends: the run couldn't end either, before the system ends the process.
     fn drop(&mut self) {
-        // SAFETY: as above.
-        unsafe {
-            SetConsoleCtrlHandler(Some(on_console_event), 0);
-        }
         *HEARD.lock().unwrap() = None;
     }
 }
@@ -236,6 +241,24 @@ fn done(result: i32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support;
+
+    #[test]
+    fn listening_ends_while_a_handler_still_runs() {
+        const NAME: &str = "stop::system::tests::listening_ends_while_a_handler_still_runs";
+        if !test_support::in_a_console_of_its_own(NAME) {
+            return;
+        }
+        let events = ConsoleEvents::listen(|_| {}).unwrap();
+        let took = test_support::while_a_console_handler_runs(|| drop(events));
+        assert!(took < test_support::CONSOLE_HANDLER_RUNS / 2, "{took:?}");
+        // Why the handler stays: this waits until the other one has ended.
+        let start = std::time::Instant::now();
+        // SAFETY: as in `listen`.
+        unsafe { SetConsoleCtrlHandler(Some(on_console_event), 0) };
+        let took = start.elapsed();
+        assert!(took > test_support::CONSOLE_HANDLER_RUNS / 2, "{took:?}");
+    }
 
     #[test]
     fn a_console_event_is_heard_and_goes_on_to_the_next_handler() {

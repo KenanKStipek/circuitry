@@ -2134,6 +2134,12 @@ pub async fn execute_tool<R: ParamsCtx>(
             }
         }
 
+        // As in cof: a step that fails once the signal is there was interrupted.
+        // Nothing of it is recorded as a failure, so `--resume` runs it again.
+        if failure.is_some() && token.is_set() {
+            return Err(VmError::Cancelled);
+        }
+
         let completed_at = now_iso();
         set_leaf(store, &meta_node, "completed_at", completed_at.clone());
 
@@ -5393,10 +5399,7 @@ mod tests {
     // `acquire_reporting`'s own future is genuinely pending (not ready)
     // at the select's first poll, so `token.cancelled()` is the only
     // ready branch here -- no race, `biased;` only decides *which* ready
-    // branch wins when more than one is. This is the deterministic half
-    // of the pair, run 20 times for the same reason as its sibling above:
-    // a regression that made the acquire select non-biased again would
-    // not show up here, only there.
+    // branch wins when more than one is.
     async fn a_cancelled_token_before_the_call_with_the_slot_held_cancels_after_waiting_for() {
         for _ in 0..20 {
             let mut params = IndexMap::new();
@@ -5455,10 +5458,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    // The signal comes while the first attempt runs, or while the second one
-    // waits for its time. That one doesn't begin: what the first one said stays
-    // in `meta.error`, and `retries_used` is never set.
-    async fn a_signal_before_a_due_retry_leaves_the_first_attempts_error() {
+    // The signal comes while the first attempt runs, which was interrupted then,
+    // or while the second one waits for its time. That one doesn't begin: what the
+    // first one said stays in `meta.error`, and `retries_used` is never set.
+    async fn a_signal_before_a_due_retry_starts_none() {
         /// Fails; the signal comes meanwhile if it has a token.
         struct FailingTool(Option<CancellationToken>);
         #[async_trait::async_trait(?Send)]
@@ -5534,7 +5537,13 @@ mod tests {
             let meta = node.unwrap().as_dict().unwrap().get(&Value::from("meta"));
             let meta = meta.unwrap().as_dict().unwrap();
             let error = meta.get(&Value::from("error"));
-            assert_eq!(error, Some(&Value::from("it failed")));
+            let failed = Value::from("it failed");
+            let expected = if while_it_waits {
+                &failed
+            } else {
+                &Value::None
+            };
+            assert_eq!(error, Some(expected));
             assert!(!meta.contains_key(&Value::from("retries_used")));
         }
     }

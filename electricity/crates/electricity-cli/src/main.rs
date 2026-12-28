@@ -2747,6 +2747,22 @@ mod unit_tests {
     use super::*;
     use log::Log;
 
+    /// A console that closes: its handlers run until the system ends the process,
+    /// and the run has to end before that.
+    #[cfg(windows)]
+    #[test]
+    fn a_run_ends_while_a_console_handler_still_runs() {
+        use electricity_platform::test_support::{
+            CONSOLE_HANDLER_RUNS, in_a_console_of_its_own, while_a_console_handler_runs,
+        };
+        if !in_a_console_of_its_own("unit_tests::a_run_ends_while_a_console_handler_still_runs") {
+            return;
+        }
+        let guard = arm_signals(CancellationToken::new());
+        let took = while_a_console_handler_runs(|| guard.disarm());
+        assert!(took < CONSOLE_HANDLER_RUNS / 2, "{took:?}");
+    }
+
     fn warn_metadata(target: &str) -> log::Metadata<'_> {
         log::Metadata::builder()
             .level(log::Level::Warn)

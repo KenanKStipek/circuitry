@@ -418,6 +418,7 @@ async fn decide_and_run<'a>(
                     }
                     b
                 }
+                Err(_) if token.is_set() => return Err(VmError::Cancelled),
                 Err(e) => {
                     let text = e.to_string();
                     if let Some(record) = record {

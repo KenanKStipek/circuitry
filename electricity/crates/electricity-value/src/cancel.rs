@@ -85,15 +85,15 @@ impl CancellationToken {
     }
 
     /// Requests cancellation with *signum*. Returns `true` exactly when
-    /// this call was the one that set *this token's own* flag (DESIGN's
-    /// "first signal wins" rule, issue #431's `request(signum) -> first?`)
+    /// this was the first `request` of *this token's own* (DESIGN's
+    /// "first signal wins" rule, issue #431's `request(signum) -> first?`),
+    /// whether or not a [`mark`](Self::mark) had set the flag before it
     /// -- a second call, with the same or a different signum, returns
     /// `false` and leaves the original signum in place. Setting an
     /// ancestor's flag separately (a run-wide SIGINT after a branch was
     /// already cancelled on its own) is a distinct, independent "first"
     /// for that ancestor's own token. Safe to call from any thread,
-    /// including one that doesn't hold a Tokio runtime at all. A signal that
-    /// [`mark`](Self::mark) has left here before is still the first one.
+    /// including one that doesn't hold a Tokio runtime at all.
     pub fn request(&self, signum: i32) -> bool {
         self.mark(signum);
         let first = !self.inner.requested.swap(true, Ordering::SeqCst);

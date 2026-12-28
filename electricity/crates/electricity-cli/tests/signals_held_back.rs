@@ -76,8 +76,8 @@ impl Run {
         fs::read_to_string(self.folder.join(name)).unwrap_or_default()
     }
 
-    /// Waits for the end of a run that was interrupted, and returns its state.
-    fn interrupted(&self, mut started: Started, exit_code: i32, error: &str) -> Value {
+    /// Waits for the end of the run, and returns its exit code and its summary.
+    fn ended(&self, mut started: Started) -> (Option<i32>, Value) {
         let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
             if let Some(status) = started.0.try_wait().unwrap() {
@@ -87,8 +87,14 @@ impl Run {
             std::thread::sleep(Duration::from_millis(10));
         };
         let said = format!("{}{}", self.text("stdout"), self.text("stderr"));
-        assert_eq!(status.code(), Some(exit_code), "{said}");
-        let summary: Value = serde_json::from_str(&self.text("stdout")).expect(&said);
+        let summary = serde_json::from_str(&self.text("stdout")).expect(&said);
+        (status.code(), summary)
+    }
+
+    /// Waits for the end of a run that was interrupted, and returns its state.
+    fn interrupted(&self, started: Started, exit_code: i32, error: &str) -> Value {
+        let (code, summary) = self.ended(started);
+        assert_eq!(code, Some(exit_code), "{summary}");
         assert_eq!(summary["ok"], false);
         assert_eq!(summary["error"], error);
         let events = self.text("events.jsonl");
@@ -182,9 +188,8 @@ fn no_next_step_of_a_chain() {
     let Ended { tries, state, .. } =
         after_sigterm("chain", "effects:\n  - {stop: a}\n  - {run: b}\n");
     assert_eq!(tries, ["a"]);
-    // The step that had ended keeps what it did.
+    // The signal can have come before the step's end or after it.
     assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
-    assert!(state["prime"]["a"]["meta"]["completed_at"].is_string());
 }
 
 #[cfg(unix)]
@@ -285,6 +290,77 @@ fn a_run_whose_last_step_gets_the_signal_is_no_success() {
     let Ended { tries, state, .. } = after_sigterm("last", "effects:\n  - {stop: a}\n");
     assert_eq!(tries, ["a"]);
     assert_eq!(state["prime"]["meta"]["error"], "Interrupted (SIGTERM)");
+}
+
+/// As in cof: the step was interrupted, whatever it says itself.
+#[cfg(unix)]
+#[test]
+fn a_last_step_that_fails_after_the_signal_was_interrupted() {
+    let Ended {
+        tries,
+        state,
+        events,
+    } = after_sigterm("last-fails", "effects:\n  - {fail: a}\n");
+    assert_eq!(tries, ["a"]);
+    let meta = &state["prime"]["a"]["meta"];
+    assert!(
+        meta["error"].is_null() && meta["completed_at"].is_null(),
+        "{state}"
+    );
+    assert_eq!(state["prime"]["meta"]["error"], "Interrupted (SIGTERM)");
+    let ends = |line: &&str| line.contains("\"ev\":\"end\"") && line.contains("\"prime.a\"");
+    assert_eq!(events.lines().find(ends), None);
+    assert!(events.contains("\"signal\":\"SIGTERM\""), "{events}");
+}
+
+/// The run's own failure stays its own when the signal comes after it (#799).
+#[cfg(unix)]
+#[test]
+fn a_failure_before_the_signal_stays_the_runs_own() {
+    let document = "\
+effects:
+  - {name: a, type: tool, provider: json, params: {mode: parse, input: no}}
+finally:
+  - {stop: b}
+";
+    for (name, document) in [
+        ("failed", document.to_string()),
+        (
+            "child-failed",
+            format!(
+                "effects:\n  - name: child\n    type: use\n    inline: |\n{}",
+                document
+                    .lines()
+                    .map(|line| format!("      {line}\n"))
+                    .collect::<String>()
+            ),
+        ),
+    ] {
+        let run = Run::of(name, &with_tools(&document));
+        let (code, summary) = run.ended(run.start());
+        assert_eq!(code, Some(1), "{summary}");
+        assert!(
+            summary["error"].as_str().unwrap().contains("prime.a"),
+            "{summary}"
+        );
+        assert_eq!(run.text("tries"), "b\n");
+    }
+}
+
+/// The first secret's program sends the signal, and the second's never starts.
+#[cfg(unix)]
+#[test]
+fn a_signal_while_a_secret_is_fetched_interrupts_the_step() {
+    let run = Run::of("secret", &with_tools("effects:\n  - {run: a}\n"));
+    let config = r#"{"runtime": {
+        "secrets": {
+            "one": {"command": ["sh", "-c", "echo one >> tries; kill -TERM $PPID; echo 1"]},
+            "two": {"command": ["sh", "-c", "echo two >> tries; echo 2"]}},
+        "plugins": {"shell": {"env": {"A": {"secret": "one"}, "B": {"secret": "two"}}}}}}"#;
+    fs::write(run.folder.join("config.json"), config).unwrap();
+    let state = run.interrupted(run.start(), 143, "Interrupted (SIGTERM)");
+    assert_eq!(run.text("tries"), "one\n");
+    assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
 }
 
 #[cfg(unix)]

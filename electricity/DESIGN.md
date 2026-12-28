@@ -1198,12 +1198,17 @@ still run before the process actually exits. A thread of its own waits for the s
 runs, and tells a first signal from a second. It can get its turn milliseconds late on a busy
 computer, so a handler beside tokio's marks the signal in that token itself: from then on no step,
 attempt, pass or question to a model starts, and the run ends as interrupted, also when the signal
-came with its last step or while its files were being written (#1147). Windows has no such handler.
+came with its last step (#1147). A step that fails once the signal is there was interrupted, as in
+Circuitry: its failure isn't recorded, and `--resume` runs it again. A failure from before the
+signal stays the run's own, with exit code `1` (#799). A signal that comes while the run's files are
+being written changes the exit code and the summary alone: `--out` and `run_end` can already say
+that the run finished, which its steps have. Windows has no such handler.
 There the thread that the system wakes for Ctrl+C, or for another program's request, marks the token
-before anything else, and what starts before that thread has its turn still starts. A **second** SIGINT/SIGTERM delivered while that
-stop-and-unwind sequence is still running (§6.5) ends the process at once, with that second
-signal's own exit code (`130`/`143`), as in Circuitry — cleanup is given one chance, not an
-unbounded one; a repeated SIGHUP never ends it (§6.5). The exit-code set `{0, 1, 2, 129, 130, 143}`
+before anything else, and what starts before that thread has its turn still starts. A **second**
+SIGINT/SIGTERM delivered while that stop-and-unwind sequence is still running (§6.5) ends the process
+at once, with that second signal's own exit code (`130`/`143`), as in Circuitry — cleanup is given
+one chance, not an unbounded one; a repeated SIGHUP never ends it, nor does one that waits together
+with a SIGINT or SIGTERM (§6.5). The exit-code set `{0, 1, 2, 129, 130, 143}`
 is settled (2026-10-06: "plus 2 for usage errors, as `cof` (click)"; `129` since Circuitry #357) — but *which* pre-run usage problem
 gets `2` versus `1` follows the reference's own CLI case by case, not a blanket "any usage error
 is 2" rule: the reference explicitly catches a failed `--resume` safety check's

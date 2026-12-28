@@ -16,8 +16,9 @@ pub struct Signals {
 impl Signals {
     /// From here on, none of them ends the process by itself, and *token* tells
     /// of one as soon as its handler has run. For the thread that waits for
-    /// [`Signals::next`], and gets no signal itself from here on: one is handled
-    /// in the thread that runs the steps, before that goes on.
+    /// [`Signals::next`], and gets no signal itself from here on. So the thread
+    /// that runs the steps handles one before it goes on. On Linux, a helper
+    /// thread of a tool can still get it while another signal waits for that one.
     pub fn watch(token: &CancellationToken) -> Self {
         let install = |kind, name: &str| {
             signal(kind).unwrap_or_else(|_| panic!("could not install a {name} handler"))
@@ -39,15 +40,18 @@ impl Signals {
         signals
     }
 
-    /// The next one that arrives.
+    /// The next one that arrives. Of several that wait, SIGHUP is the last: it
+    /// must not make a second signal of the SIGINT or SIGTERM beside it.
     pub async fn next(&mut self) -> i32 {
         match self.hangup.as_mut() {
             Some(hangup) => tokio::select! {
+                biased;
                 _ = self.interrupt.recv() => SIGINT,
                 _ = self.terminate.recv() => SIGTERM,
                 _ = hangup.recv() => SIGHUP,
             },
             None => tokio::select! {
+                biased;
                 _ = self.interrupt.recv() => SIGINT,
                 _ = self.terminate.recv() => SIGTERM,
             },
@@ -104,9 +108,46 @@ fn sighup_is_already_ignored() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, mpsc::channel};
+
+    /// Every signal reaches all tests of this process.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Ctrl+C in a terminal, which is then closed, before anybody has looked.
+    #[test]
+    fn a_hangup_is_told_of_after_the_interrupt_beside_it() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap();
+        if sighup_is_already_ignored() {
+            return;
+        }
+        for first in [SIGINT, SIGTERM].repeat(10) {
+            let (ready, is_ready) = channel();
+            let (raised, are_raised) = channel();
+            let waiting = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    let mut signals = Signals::watch(&CancellationToken::new());
+                    ready.send(()).unwrap();
+                    are_raised.recv().unwrap();
+                    [signals.next().await, signals.next().await]
+                })
+            });
+            is_ready.recv().unwrap();
+            for signum in [SIGHUP, first] {
+                // SAFETY: `watch` has replaced what would end this process.
+                assert_eq!(unsafe { libc::raise(signum) }, 0);
+            }
+            raised.send(()).unwrap();
+            assert_eq!(waiting.join().unwrap(), [first, SIGHUP]);
+        }
+    }
 
     #[test]
     fn a_runs_token_hears_of_a_signal_at_once_and_of_no_other_runs() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap();
         let (first, second) = (CancellationToken::new(), CancellationToken::new());
         // SAFETY: `mark_on_arrival` has replaced what would end this process, and
         // that stays when the mark is gone. `raise` returns after the handler has.
