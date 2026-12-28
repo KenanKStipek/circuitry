@@ -144,7 +144,10 @@ impl Desk {
 fn registry_id(folder: &Path) -> String {
     let state = std::fs::read(folder.join("state.json")).unwrap();
     let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
-    state["runtime"]["last_run"]["run_id"].as_str().unwrap().to_string()
+    state["runtime"]["last_run"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn electricity() -> Option<PathBuf> {
