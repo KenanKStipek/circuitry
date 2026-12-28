@@ -23,11 +23,13 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/nunito-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="ground.js" defer></script>
 <script src="loop.js" defer></script>
 <script src="page.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
+<canvas id="ground" aria-hidden="true"></canvas>
 <div class="wrap">
   <header class="top">
     <a href="./"><img class="lockup" src="art/lockup.svg" alt="Circuitry" width="165" height="43"></a>
@@ -37,7 +39,7 @@
   <main id="main">
     <section class="hero">
       <div>
-        <h1>Systems that steer themselves.</h1>
+        <h1>Systems that <em>steer themselves.</em></h1>
         <p class="lead">Circuitry lets you model cybernetic systems, where language models change the control flow while the system runs. You set the limits, and every decision goes on the record.</p>
         <div class="install"><code id="install">curl -fsSL https://kenankstipek.github.io/<wbr>circuitry/install.sh | sh</code><button type="button" hidden>Copy</button></div>
         <p class="small">Free and open source. Needs Python 3.10 or newer.</p>
@@ -57,74 +59,84 @@
     </figure>
 
     <section>
-      <h2>You write the system down. The model steers it.</h2>
+      <h2>You write the system down. <em>The model steers it.</em></h2>
       <p class="lead">A document is a list of steps in YAML. In three kinds of step the model decides what happens next, and you set how far it can go.</p>
+      <svg class="shapes" aria-hidden="true"><symbol id="mind" viewBox="-16 -16 32 32"><circle r="13" fill="#121315" stroke="#ffa94d" stroke-width="2.4"/><path d="M-7.6 .6 C-5.3 -4 -2.3 -4 0 .6 S5.3 5.2 7.6 .6" fill="none" stroke="#63e6be" stroke-width="2.8" stroke-linecap="round"/></symbol></svg>
       <div class="three">
         <div>
           <h3>It picks the path</h3>
           <p>An <code>if</code> asks a question, and takes one of two branches.</p>
-          <pre class="yaml" tabindex="0">- <b>type</b>: if
-  <b>name</b>: triage
-  <b>if</b>:
-    <b>mode</b>: model
-    <b>template</b>: >
-      Is this a bug?
-      {{input.issue}}
-  <b>then</b>: <i>…</i>
-  <b>else</b>: <i>…</i></pre>
+          <div class="card"><svg class="draw" viewBox="0 0 340 150" role="img" aria-label="The model answers the question with yes, so the run goes on with fix and not with answer"><path class="wire" d="M170 50 V76 L240 96 V108"/><path class="wire lit" pathLength="1" d="M170 50 V76 L100 96 V108"/><circle class="knob" cx="170" cy="76" r="4.5"/><g class="on"><rect x="56" y="8" width="228" height="42" rx="21"/><use href="#mind" x="61" y="13" width="32" height="32"/><text x="102" y="34.5">Is this a bug?</text><g class="late"><rect class="answer" x="228" y="17" width="46" height="24" rx="12"/><text class="in" x="251" y="33.8">yes</text></g></g><g class="node on next"><rect x="44" y="108" width="112" height="34" rx="8"/><text class="mono" x="100" y="129.5">fix</text></g><g class="node dim"><rect x="184" y="108" width="112" height="34" rx="8"/><text class="mono" x="240" y="129.5">answer</text></g></svg><pre class="yaml" tabindex="0"><i>- </i><b>type</b><i>:</i><u> if</u>
+  <b>name</b><i>:</i> triage
+  <b>if</b><i>:</i>
+    <b>mode</b><i>:</i><u> model</u>
+    <b>template</b><i>:</i> >
+<s>      Is this a bug?</s>
+<s>      {{input.issue}}</s>
+  <b>then</b><i>:</i> <i>…</i>
+  <b>else</b><i>:</i> <i>…</i></pre></div>
         </div>
         <div>
           <h3>It decides when the work is good enough</h3>
           <p>A <code>loop</code> goes round again, up to the limit that you set.</p>
-          <pre class="yaml" tabindex="0">- <b>type</b>: loop
-  <b>name</b>: fix
-  <b>max_iterations</b>: 5
-  <b>while</b>:
-    <b>mode</b>: model
-    <b>template</b>: >
-      Does it ask for a change?
-      {{prime.review.value}}
-  <b>body</b>: <i>…</i></pre>
+          <div class="card"><svg class="draw" viewBox="0 0 340 150" role="img" aria-label="Patch and review go round until the review asks for no more changes, in pass 3 of at most 5"><rect class="frame" x="3" y="3" width="334" height="144" rx="12"/><text class="label" x="18" y="25">fix</text><g class="count"><text class="p1" x="322" y="25">pass 1 of 5</text><text class="p2" x="322" y="25">pass 2 of 5</text><text class="p3" x="322" y="25">pass 3 of 5</text></g><path class="wire lit" d="M80 65 H96 M164 65 H180"/><path class="back" pathLength="1" d="M252 86 V108 Q252 118 242 118 H59 Q49 118 49 108 V91"/><path class="tip" d="M43 97 L49 89 L55 97"/><g class="node on"><rect x="18" y="48" width="62" height="34" rx="8"/><text class="mono" x="49" y="69.5">patch</text></g><g class="node on"><rect x="96" y="48" width="68" height="34" rx="8"/><text class="mono" x="130" y="69.5">review</text></g><g class="on"><rect x="180" y="44" width="144" height="42" rx="21"/><use href="#mind" x="185" y="49" width="32" height="32"/><text x="226" y="70.5">Again?</text><g class="late"><rect class="answer" x="283" y="53" width="34" height="24" rx="12"/><text class="in" x="300" y="69.8">no</text></g></g><text class="again" x="150" y="136">yes: again</text></svg><pre class="yaml" tabindex="0"><i>- </i><b>type</b><i>:</i><u> loop</u>
+  <b>name</b><i>:</i> fix
+  <b>max_iterations</b><i>:</i> 5
+  <b>while</b><i>:</i>
+    <b>mode</b><i>:</i><u> model</u>
+    <b>template</b><i>:</i> >
+<s>      Does it ask for a change?</s>
+<s>      {{prime.review.value}}</s>
+  <b>body</b><i>:</i> <i>…</i></pre></div>
         </div>
         <div>
           <h3>It plans the next steps</h3>
           <p>A <code>reflector</code> writes new steps, which are checked before they run.</p>
-          <pre class="yaml" tabindex="0">- <b>type</b>: reflector
-  <b>name</b>: follow_up
-  <b>max_effects</b>: 4
-  <b>effects</b>:
-    - <b>type</b>: prompt
-      <b>name</b>: propose_steps
-      <b>template</b>: >
-        The fix is merged.
-        Plan what goes out.</pre>
+          <div class="card"><svg class="draw" viewBox="0 0 340 150" role="img" aria-label="The model plans three new steps, a changelog, a reply and a note, and each is checked before it runs"><path class="wire lit trunk" pathLength="1" d="M170 50 V108"/><path class="wire lit trunk" pathLength="1" d="M170 78 H60 V108"/><path class="wire lit trunk" pathLength="1" d="M170 78 H280 V108"/><g class="on"><rect x="68" y="8" width="204" height="42" rx="21"/><use href="#mind" x="73" y="13" width="32" height="32"/><text x="114" y="34.5">What comes next?</text></g><g class="node on new n1"><rect x="6" y="108" width="108" height="34" rx="8"/><path class="check" d="M18 125.5 l4 4 l7.5 -9"/><text class="mono" x="68" y="129.5">changelog</text></g><g class="node on new n2"><rect x="126" y="108" width="88" height="34" rx="8"/><path class="check" d="M138 125.5 l4 4 l7.5 -9"/><text class="mono" x="178" y="129.5">reply</text></g><g class="node on new n3"><rect x="226" y="108" width="108" height="34" rx="8"/><path class="check" d="M238 125.5 l4 4 l7.5 -9"/><text class="mono" x="288" y="129.5">note</text></g></svg><pre class="yaml" tabindex="0"><i>- </i><b>type</b><i>:</i><u> reflector</u>
+  <b>name</b><i>:</i> follow_up
+  <b>max_effects</b><i>:</i> 4
+  <b>effects</b><i>:</i>
+    <i>- </i><b>type</b><i>:</i> prompt
+      <b>name</b><i>:</i> propose_steps
+      <b>template</b><i>:</i> >
+<s>        The fix is merged.</s>
+<s>        Plan what goes out.</s></pre></div>
         </div>
       </div>
     </section>
 
+    <section class="pask">
+      <blockquote>“…control mechanisms that lay their own plans.”</blockquote>
+      <p>Gordon Pask, <cite>An Approach to Cybernetics</cite>, 1961, p. 11</p>
+    </section>
+
     <section id="studio">
-      <h2>See every step, and why it was taken.</h2>
+      <h2>See every step, <em>and why it was taken.</em></h2>
       <p class="lead">Circuitry Studio is a desktop app for macOS, Windows and Linux. Write a document, see it as a drawing, run it, and look at each decision: what the model read, what it said, and what else could have happened.</p>
       <p class="small">A preview. Its first packages come with version 0.4.0. <a href="https://github.com/KenanKStipek/circuitry/blob/main/docs/studio.md">More about the Studio</a></p>
       <img class="shot" src="art/studio.webp" width="2240" height="1353" loading="lazy" alt="Circuitry Studio after a run: the document as a drawing, and beside it the decision of a loop, with the review that the model read in each of three passes and its answers yes, yes and no">
     </section>
 
     <section>
-      <h2>It works with what you have.</h2>
-      <div class="three">
+      <h2>It works with <em>what you have.</em></h2>
+      <div class="three plain">
         <div>
           <h3>Your models</h3>
-          <p>On your own computer with Ollama, LM Studio, llama.cpp or vLLM, or from OpenAI, Anthropic, Google, Mistral and many other providers.</p>
+          <p>On your own computer, or from a provider.</p>
+          <ul class="tags"><li class="own">Ollama</li><li class="own">LM Studio</li><li class="own">llama.cpp</li><li class="own">vLLM</li><li>OpenAI</li><li>Anthropic</li><li>Gemini</li><li>Mistral</li><li>Groq</li><li>OpenRouter</li><li>xAI</li><li>DeepSeek</li><li>and more</li></ul>
         </div>
         <div>
           <h3>Your tools</h3>
-          <p>Git, GitHub, the shell, pytest, Docker, Postgres, Slack and dozens more, and every MCP server.</p>
+          <p>Dozens of them, and every MCP server.</p>
+          <ul class="tags"><li>git</li><li>GitHub</li><li>shell</li><li>pytest</li><li>HTTP</li><li>Docker</li><li>Postgres</li><li>Slack</li><li>Playwright</li><li>ffmpeg</li><li>S3</li><li>Jira</li><li>and more</li></ul>
         </div>
         <div>
-          <h3>Your rules</h3>
-          <p>No account and no telemetry. A document from a library needs your permission before it uses your files, programs or network.</p>
+          <h3>Your limits</h3>
+          <p>A loop and a plan stop where you say.</p>
+          <div><div class="gauge"><p><b>3 of 5 passes</b><code>max_iterations: 5</code></p><ul aria-hidden="true"><li class="on"></li><li class="on"></li><li class="on"></li><li></li><li></li></ul></div><div class="gauge"><p><b>3 of 4 new steps</b><code>max_effects: 4</code></p><ul aria-hidden="true"><li class="on"></li><li class="on"></li><li class="on"></li><li></li></ul></div></div>
         </div>
       </div>
+      <p class="small">No account and no telemetry. A document from a library needs your permission before it uses your files, programs or network.</p>
     </section>
 
     <section class="book" id="guidebook">
@@ -134,11 +146,6 @@
         <p class="lead">Every part of the language, one at a time, building one agent from its first prompt to a pull request it opens by itself.</p>
         <p class="links"><a href="https://github.com/KenanKStipek/circuitry/blob/main/docs/guidebook/README.md">Read it online</a><a href="circuitry-guidebook.pdf">PDF</a><a href="circuitry-guidebook.epub">EPUB</a></p>
       </div>
-    </section>
-
-    <section class="pask">
-      <blockquote>“…control mechanisms that lay their own plans.”</blockquote>
-      <p>Gordon Pask, <cite>An Approach to Cybernetics</cite>, 1961, p. 11</p>
     </section>
   </main>
 </div>
