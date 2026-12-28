@@ -8,7 +8,7 @@ We pledge to make participation in this project a respectful experience for ever
 
 ## Reporting
 
-Concerns about behavior in project spaces (issues, pull requests, Discussions, code review) can be reported privately to:
+Concerns about behavior in project spaces (issues, pull requests, code review) can be reported privately to:
 
 **kenan@stipek.org**
 

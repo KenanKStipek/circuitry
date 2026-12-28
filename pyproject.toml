@@ -206,10 +206,9 @@ cof = "circuitry.cli.app:main"
 circuitry-mcp = "circuitry.mcp.server:main"
 
 [project.urls]
-Homepage = "https://github.com/kenankstipek/circuitry"
+Homepage = "https://kenankstipek.github.io/circuitry/"
 Repository = "https://github.com/kenankstipek/circuitry"
 Issues = "https://github.com/kenankstipek/circuitry/issues"
-Discussions = "https://github.com/kenankstipek/circuitry/discussions"
 Changelog = "https://github.com/kenankstipek/circuitry/blob/main/CHANGELOG.md"
 
 [tool.pytest.ini_options]

@@ -7,8 +7,8 @@ Please skim this document before opening your first PR.
 ## Ground rules
 
 - Be patient and constructive. The project follows our [Code of Conduct](CODE_OF_CONDUCT.md).
-- Open an issue or a Discussion before starting any non-trivial PR — this avoids duplicated work and helps confirm scope.
-- Questions, ideas, and "show and tell" belong in [GitHub Discussions](https://github.com/kenankstipek/circuitry/discussions). There is no Discord or Slack at this time.
+- Open an issue before starting any non-trivial PR — this avoids duplicated work and helps confirm scope.
+- Questions, ideas, and "show and tell" belong in [Issues](https://github.com/KenanKStipek/circuitry/issues), too. There is no Discord or Slack at this time.
 
 ## Development setup
 
