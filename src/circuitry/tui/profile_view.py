@@ -399,6 +399,9 @@ class ProfileScreen(ViewScreen):
         """Make ``draft`` the working copy and repaint every panel from it."""
         self.draft = draft
         self._show_name()
+        with self.prevent(Select.Changed):
+            # A save after the choice can have put the list back on the one before.
+            self.query_one("#profile-picker", Select).value = self._picked
         self._sync_defaults()
         await self._render_inputs(self._input_fields)
         await self._render_tree(self._tree)
