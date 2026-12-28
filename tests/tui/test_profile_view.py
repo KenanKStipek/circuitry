@@ -496,6 +496,57 @@ def test_a_copy_keeps_its_name_while_its_profile_is_still_being_shown(
     assert set(run_app(scenario)) == {"fast-copy"}
 
 
+@pytest.mark.parametrize("then", ["save as", "type a name"])
+def test_what_comes_right_after_a_save_stays(run_app: Any, tmp_path: Path, then: str) -> None:
+    """The profile isn't opened again, over what is there by then (#1074)."""
+    orchestration = _write(tmp_path, FIXTURE)
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "fast.yml").write_text("model: mine", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, Path | None]:
+        screen = await _open(pilot, _screen(orchestration))
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+        assert screen.action_save() is not None
+        if then == "save as":
+            screen.action_save_as()
+        else:
+            screen.query_one("#profile-name", Input).value = "fast-copy"
+        for _ in range(3):
+            await pilot.pause()
+        return screen.status_text, screen.action_save()
+
+    said, copy = run_app(scenario)
+    assert said.startswith("Duplicated as fast-copy" if then == "save as" else "Saved ")
+    assert copy == profiles / "fast-copy.yml"
+    assert sorted(file.name for file in profiles.iterdir()) == ["fast-copy.yml", "fast.yml"]
+
+
+def test_another_document_brings_its_own_profile_of_that_name(
+    run_app: Any, tmp_path: Path
+) -> None:
+    """Saving here must not put the first one's into it."""
+    documents = []
+    for model in ("one", "two"):
+        folder = tmp_path / model
+        (folder / "profiles").mkdir(parents=True)
+        (folder / "profiles" / "fast.yml").write_text(f"model: {model}", encoding="utf-8")
+        documents.append(_write(folder, FIXTURE))
+
+    async def scenario(pilot: Pilot[Any]) -> list[str | None]:
+        screen = _screen(documents[0])
+        screen._choices.append(_choice(documents[1]))
+        await _open(pilot, screen)
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+        models = [screen.draft.model]
+        await _set(
+            pilot, screen.query_one("#profile-orchestration", Select), screen._choices[1].key
+        )
+        return [*models, screen.draft.model]
+
+    assert run_app(scenario) == ["one", "two"]
+
+
 def test_nothing_is_saved_into_a_library(
     run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

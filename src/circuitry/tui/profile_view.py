@@ -792,7 +792,10 @@ class ProfileScreen(ViewScreen):
         except OSError as exc:
             self._set_status(f"Could not write the profile: {exc}", "-failed")
             return None
-        self._refresh_profile_picker()
+        # The draft that was saved stays open. Filling the list tells of a choice that
+        # nobody made, and would load that profile again, over whatever came since.
+        with self.prevent(Select.Changed):
+            self._refresh_profile_picker()
         self._refresh_dirty()
         self._set_status(
             f"Saved {path} — cof run {self._choice.label} "
