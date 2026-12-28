@@ -8,6 +8,7 @@ overrides) actually works, not just that the widgets render.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -457,6 +458,42 @@ def test_a_library_document_is_edited_with_the_users_own_profile(
     assert (saved, copy) == (mine / "profiles" / "fast.yml", mine / "profiles" / "fast-copy.yml")
     assert [file.name for file in (tree / "profiles").iterdir()] == ["fast.yml"]
     assert (tree / "profiles" / "fast.yml").read_text(encoding="utf-8") == "model: theirs"
+
+
+def test_a_copy_keeps_its_name_while_its_profile_is_still_being_shown(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever the field for the name still had to say about the first one."""
+    orchestration = _write(tmp_path, FIXTURE)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "fast.yml").write_text("model: mine", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> list[str]:
+        screen = await _open(pilot, _screen(orchestration))
+        begun, shown = asyncio.Event(), asyncio.Event()
+        show, refresh = screen._render_tree, screen._refresh_dirty
+        names: list[str] = []
+
+        async def show_later(tree: Any) -> None:
+            begun.set()
+            await shown.wait()
+            await show(tree)
+
+        def note_the_name() -> None:
+            names.append(screen.draft.name)
+            refresh()
+
+        monkeypatch.setattr(screen, "_render_tree", show_later)
+        screen.query_one("#profile-picker", Select).value = "fast"
+        await begun.wait()
+        monkeypatch.setattr(screen, "_refresh_dirty", note_the_name)
+        screen.action_save_as()
+        shown.set()
+        for _ in range(3):
+            await pilot.pause()
+        return names
+
+    assert set(run_app(scenario)) == {"fast-copy"}
 
 
 def test_nothing_is_saved_into_a_library(
