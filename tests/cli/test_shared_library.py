@@ -177,6 +177,33 @@ def test_run_library_tail_leaves_stdout_to_the_value(tmp_path: Path) -> None:
     assert "✓" in result.stderr
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["ends well", "fails"])
+def test_run_library_verbose_leaves_stdout_to_the_json(tmp_path: Path, fails: bool) -> None:
+    """The runner's stdout is no terminal, so this is a `--json` run (#1133)."""
+    lib_root = tmp_path / "library"
+    config_path = tmp_path / "config.json"
+    _write_library_asset(lib_root, "welcome", "1.0.0", "hello")
+    text = "not json" if fails else "1"
+    _write(
+        lib_root / "welcome" / "1.0.0.yml",
+        "effects:\n  - {type: yield, name: say, template: done}\n"
+        "  - {type: tool, name: parse, provider: json, "
+        f"params: {{mode: parse, input: '{text}'}}}}\n",
+    )
+    _write(lib_root / "welcome" / "profiles" / "p.yml", "out: theirs.json\n")
+    _write_config(config_path, lib_root)
+
+    result = runner.invoke(
+        app, ["run-library", "welcome", "--config", str(config_path), "--verbose", "--profile", "p"]
+    )
+
+    assert result.exit_code == int(fails), result.output
+    printed = json.loads(result.stdout)
+    assert (printed["ok"] is False) if fails else printed["prime"]["say"]["value"] == "done"
+    assert "✓" in result.stderr
+    assert "Ignored out from profile 'p'" in result.stderr
+
+
 def test_run_library_accepts_skip_preflight_and_profile_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

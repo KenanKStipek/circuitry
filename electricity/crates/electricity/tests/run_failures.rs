@@ -94,6 +94,7 @@ async fn run_case(case: &CorpusCase) -> Ran {
     let req = RunRequest {
         config_path: Some(config_path),
         orchestration_path: doc_path,
+        text: None,
         inputs,
         out_path: Some(out_path.clone()),
         pretty: false,

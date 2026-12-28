@@ -14,7 +14,7 @@
 //! `Supported::use_` is `false`, never reaching either check below.
 
 use electricity_bytecode::{RefusalReason, Supported};
-use electricity_compiler::{DocumentOrigin, compile::compile_document, use_children};
+use electricity_compiler::{DocumentOrigin, Entry, compile::compile_document, use_children};
 use electricity_config::{CircuitryConfig, orchestration_denials};
 use std::fs;
 use std::path::PathBuf;
@@ -105,7 +105,8 @@ fn a_loaded_childs_own_unsupported_tool_is_found_before_any_run_reaches_it() {
     // The walk over the parent's own literal path children finds
     // `child.yaml`, and compiling + checking *it* finds the `shell`
     // tool the parent's own compiled `Program` never contained at all.
-    let children = use_children::iter_use_file_children(&document, Some(&entry), None, None);
+    let children =
+        use_children::iter_use_file_children(&document, Some(Entry::File(&entry)), None, None);
     assert_eq!(children.len(), 1);
     let child_document = &children[0].document;
     assert!(children[0].label.ends_with("child.yaml"));
@@ -156,7 +157,8 @@ fn a_loaded_childs_own_disallowed_tool_is_found_by_the_allowlist_walk() {
     // to deny yet.
     assert!(electricity_config::check_allowlist(&document, &config).is_empty());
 
-    let children = use_children::iter_use_file_children(&document, Some(&entry), None, None);
+    let children =
+        use_children::iter_use_file_children(&document, Some(Entry::File(&entry)), None, None);
     assert_eq!(children.len(), 1);
     let child_document = &children[0].document;
 

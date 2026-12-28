@@ -44,6 +44,13 @@ from ..core.document_check import (
     structural_errors,
     unknown_key_warnings,
 )
+from ..core.document_text import (
+    Document,
+    DocumentText,
+    document_bytes,
+    document_suffix,
+    place_of,
+)
 from ..core.dynamic import DynamicRuntime
 from ..core.finding import Finding, Rewrite
 from ..core.interface_inputs import check_interface_inputs
@@ -184,6 +191,9 @@ class RunRequest:
     out_path: Path | None
     dry_run: bool
     validate_only: bool
+    # `--as`: the text to run instead of the file at `orchestration_path`, which
+    # it stands for.
+    text: DocumentText | None = None
     initial_state: dict[str, Any] | None = None
     # Seeds this run's own file-read cache (#405) with whatever a caller's
     # own pre-run check (`cli.app._resolve_resume_state`'s `--resume`
@@ -568,8 +578,14 @@ def _load_state(
     )
 
 
+def _is_fetched(document: Document, registry: LibraryRegistry) -> bool:
+    """Whether *document* is a file in the library cache. A text that stands for
+    one there is the user's own."""
+    return isinstance(document, Path) and registry.is_cache_path(document)
+
+
 def effective_document_trust(
-    trust_document: bool, orchestration_path: Path, registry: LibraryRegistry
+    trust_document: bool, orchestration_path: Document, registry: LibraryRegistry
 ) -> bool:
     """*trust_document*, overridden back to ``False`` when *orchestration_path*
     (symlinks followed) lies inside one of *registry*'s own cache
@@ -579,7 +595,17 @@ def effective_document_trust(
     through — ``run()``, ``validate()``, and a CLI ``--resume <run-id>``
     lookup of the document's own ``runtime.persistence`` backend.
     """
-    return trust_document and not registry.is_cache_path(orchestration_path)
+    return trust_document and not _is_fetched(orchestration_path, registry)
+
+
+def _library_around(
+    req: RunRequest, registry: LibraryRegistry, runtime: dict[str, Any] | None
+) -> Path | None:
+    """The library that the path of a text leads into, if any: the text is the
+    user's own, but a profile beside that path came with the library."""
+    if req.text is None or not registry.is_cache_path(req.orchestration_path):
+        return None
+    return library_root(req.orchestration_path, runtime=runtime)
 
 
 def run(req: RunRequest) -> RunResult:
@@ -637,7 +663,10 @@ def run(req: RunRequest) -> RunResult:
         # bytes are this run's bytes too, never a second, possibly
         # different read of the same file.
         file_cache: dict[Path, bytes] = req.file_cache if req.file_cache is not None else {}
-        orch = load_orchestration_file(req.orchestration_path, file_cache=file_cache)
+        # Whoever reads the document, or asks whether a `use` leads back to it,
+        # gets this; its name, its folder and its records are the path's.
+        document: Document = req.text or req.orchestration_path
+        orch = load_orchestration_file(document, file_cache=file_cache)
 
         # Capability consent (#275): gated on the whole document for a
         # `cof fetch`/`cof run-library` asset (`shared_library_metadata` is
@@ -654,7 +683,7 @@ def run(req: RunRequest) -> RunResult:
         # before anything compiles or dispatches, same fail-fast spirit as the
         # allowlist check above.
         library_registry = LibraryRegistry.from_runtime(cfg.runtime)
-        document_is_cache_path = library_registry.is_cache_path(req.orchestration_path)
+        document_is_cache_path = _is_fetched(document, library_registry)
         gate_whole_document = (
             req.shared_library_metadata is not None
             or req.remote_library_source
@@ -668,7 +697,7 @@ def run(req: RunRequest) -> RunResult:
         )
 
         allowlist_errors = check_allowlist(
-            orch=orch, config=cfg, root_path=req.orchestration_path, came_in=came_in
+            orch=orch, config=cfg, root_path=document, came_in=came_in
         )
         if allowlist_errors:
             raise AllowlistError(
@@ -681,7 +710,7 @@ def run(req: RunRequest) -> RunResult:
         # its runtime:/plugins: block must stay limited too, or the cache
         # path is a second door around #284's path-trust rule (#343).
         document_trust_document = effective_document_trust(
-            req.trust_document, req.orchestration_path, library_registry
+            req.trust_document, document, library_registry
         )
         # The user's own document may name libraries of its own, and the run
         # finds what it uses there.
@@ -697,7 +726,7 @@ def run(req: RunRequest) -> RunResult:
 
         granted = enforce_consent(
             orch=orch,
-            orchestration_path=req.orchestration_path,
+            orchestration_path=document,
             gate_whole_document=gate_whole_document,
             runtime=consent_runtime,
             store_path=trust_store_path(),
@@ -720,7 +749,7 @@ def run(req: RunRequest) -> RunResult:
                 name=req.profile_name,
                 orchestration_path=req.orchestration_path,
                 orch=orch,
-                came_in=came_in,
+                came_in=came_in or _library_around(req, library_registry, cfg.runtime),
                 runtime=cfg.runtime,
                 file_cache=file_cache,
             )
@@ -1006,7 +1035,7 @@ def run(req: RunRequest) -> RunResult:
             # for this document (#407). A document can read this one, so it
             # isn't the digest that its consent is recorded under.
             document_hash = document_content_digest(
-                req.orchestration_path,
+                document,
                 orch,
                 confinement_root=confinement_root_for_document(
                     req.orchestration_path,
@@ -1028,6 +1057,7 @@ def run(req: RunRequest) -> RunResult:
         state["runtime"]["last_run"] = {
             "run_id": run_id,
             "orchestration_path": str(req.orchestration_path),
+            **({"text_path": str(req.text.read_from)} if req.text is not None else {}),
             "document_hash": document_hash,
             "dry_run": req.dry_run,
             "validate_only": req.validate_only,
@@ -1184,7 +1214,7 @@ def run(req: RunRequest) -> RunResult:
 
         cycle = detect_cycles(
             orch,
-            root_path=req.orchestration_path,
+            root_path=document,
             runtime=effective.runtime,
             came_in=came_in,
             file_cache=file_cache,
@@ -1346,7 +1376,7 @@ def run(req: RunRequest) -> RunResult:
         if not req.skip_preflight and not req.dry_run and req.config is not None:
             preflight_runtime = with_document_aliases(req.config.runtime, effective.runtime)
             preflight_results = preflight(
-                req.orchestration_path,
+                document,
                 req.config,
                 skip_adapter_check=req.adapter is not None,
                 runtime=preflight_runtime,
@@ -1354,7 +1384,7 @@ def run(req: RunRequest) -> RunResult:
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
-                req.orchestration_path,
+                document,
                 preflight_results,
                 preflight_runtime,
                 file_cache=file_cache,
@@ -1940,7 +1970,7 @@ def _relative_to_root(path: str, root_dir: Path) -> str:
 def _use_path_child_check_errors(
     orch: dict[str, Any],
     *,
-    orchestration_path: Path,
+    orchestration_path: Document,
     trusted: bool,
     runtime: dict[str, Any] | None,
     known_groups: frozenset[str] = frozenset(),
@@ -1961,7 +1991,7 @@ def _use_path_child_check_errors(
     """
     from ..core.cycle_check import ChildProblem, check_use_path_children
 
-    root_dir = document_folder(orchestration_path)
+    root_dir = document_folder(place_of(orchestration_path))
     failures, soft = check_use_path_children(
         orch,
         root_path=orchestration_path,
@@ -1989,7 +2019,7 @@ def _use_path_child_check_errors(
 def _use_path_child_secrets(
     orch: dict[str, Any],
     *,
-    orchestration_path: Path,
+    orchestration_path: Document,
     trusted: bool,
     runtime: dict[str, Any] | None,
     file_cache: dict[Path, bytes] | None = None,
@@ -2041,7 +2071,7 @@ def _use_path_child_secrets(
 
 
 def validate(
-    orchestration_path: Path,
+    orchestration_path: Document,
     *,
     config: CircuitryConfig | None = None,
     skip_preflight: bool = False,
@@ -2050,7 +2080,8 @@ def validate(
 ) -> dict[str, Any]:
     """What ``cof check`` says of the document: ``ok``, its ``errors`` and
     ``warnings`` as sentences, and both again as ``problems``, with a code, a
-    place and sometimes a fix (``core.problems``)."""
+    place and sometimes a fix (``core.problems``). A text that stands for a
+    document is checked as if it stood there."""
     file_cache: dict[Path, bytes] = {}
     report = _validate(
         orchestration_path,
@@ -2062,8 +2093,8 @@ def validate(
     )
     errors, warnings = report["errors"], report["warnings"]
     report["problems"] = problems(
-        file_cache[orchestration_path].decode("utf-8"),
-        orchestration_path.suffix.lower(),
+        document_bytes(orchestration_path, file_cache).decode("utf-8"),
+        document_suffix(orchestration_path),
         errors,
         warnings,
         read=lambda: load_orchestration_file(orchestration_path, file_cache=file_cache),
@@ -2095,7 +2126,7 @@ def _about_adapter(
 
 
 def _validate(
-    orchestration_path: Path,
+    document: Document,
     *,
     config: CircuitryConfig | None = None,
     skip_preflight: bool = False,
@@ -2138,19 +2169,16 @@ def _validate(
         )
     except LibrarySourceError:
         library_registry = LibraryRegistry.default()
-    document_is_cache_path = library_registry.is_cache_path(orchestration_path)
+    orchestration_path = place_of(document)
+    document_is_cache_path = _is_fetched(document, library_registry)
     if trust_document:
-        trust_document = effective_document_trust(
-            trust_document, orchestration_path, library_registry
-        )
+        trust_document = effective_document_trust(trust_document, document, library_registry)
     # *file_cache* is this command's own load/compile cycle (#405): reused
     # below by the actual parse and by `compile_orchestration` further down,
     # so a `{file: ...}` prompt source referenced from this document is never
     # read from disk more than once for this one check.
-    from ..core.prompt_files import read_file_cached
-
     text = (
-        read_file_cached(orchestration_path, file_cache)
+        document_bytes(document, file_cache)
         .decode("utf-8")
         .replace("\r\n", "\n")
         .replace("\r", "\n")
@@ -2166,7 +2194,7 @@ def _validate(
     lint_warnings: list[str] = list(config_warnings)
 
     try:
-        orch = load_orchestration_file(orchestration_path, file_cache=file_cache)
+        orch = load_orchestration_file(document, file_cache=file_cache)
 
         from ..core.lint import lint_orchestration
         lint_warnings = [
@@ -2213,7 +2241,7 @@ def _validate(
         # passes it explicitly so AC 0.2 (env-var enforcement) holds.
         if config is not None:
             allowlist_errors = check_allowlist(
-                orch=orch, config=config, root_path=orchestration_path
+                orch=orch, config=config, root_path=document
             )
             if allowlist_errors:
                 return {
@@ -2273,7 +2301,7 @@ def _validate(
         # secret anyway stays the actual run's job, unchanged by this.
         child_secret_labels = _use_path_child_secrets(
             orch,
-            orchestration_path=orchestration_path,
+            orchestration_path=document,
             trusted=trusted,
             runtime=config.runtime if config is not None else None,
             file_cache=file_cache,
@@ -2374,7 +2402,7 @@ def _validate(
 
         found_cycle = find_cycle(
             orch,
-            root_path=orchestration_path,
+            root_path=document,
             runtime=(config.runtime if config is not None else None),
             file_cache=file_cache,
         )
@@ -2399,7 +2427,7 @@ def _validate(
         # resolves it.
         child_check_errors, child_check_warnings = _use_path_child_check_errors(
             orch,
-            orchestration_path=orchestration_path,
+            orchestration_path=document,
             trusted=trusted,
             runtime=merged_runtime,
             known_groups=frozenset(groups),
@@ -2422,14 +2450,14 @@ def _validate(
         if config is not None and not skip_preflight:
             preflight_runtime = with_document_aliases(config.runtime, merged_runtime)
             preflight_results = preflight(
-                orchestration_path,
+                document,
                 config,
                 skip_adapter_check=skip_adapter_check,
                 runtime=preflight_runtime,
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
-                orchestration_path,
+                document,
                 preflight_results,
                 preflight_runtime,
                 file_cache=file_cache,
@@ -2493,7 +2521,7 @@ def with_document_aliases(
 
 
 def preflight(
-    orchestration_path: Path,
+    orchestration_path: Document,
     config: CircuitryConfig,
     *,
     skip_adapter_check: bool = False,
@@ -2747,7 +2775,7 @@ def _classify_missing_tool(
 
 
 def classify_preflight_results(
-    orchestration_path: Path,
+    orchestration_path: Document,
     results: list[tuple[str, CheckResult]],
     runtime: dict[str, Any] | None = None,
     *,

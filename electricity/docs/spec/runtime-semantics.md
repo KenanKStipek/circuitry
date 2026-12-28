@@ -1830,6 +1830,10 @@ document's own top-level `name:` template (#908), rendered (against
 same way, whichever the run resolved to. A top-level `description:` is
 stored nowhere. Absent (never `null`) with no label, so an
 unlabelled run's state is unchanged by this field existing.
+`text_path` is there, right after `orchestration_path`, only for a run with
+`--as` (#1130): the path, as given, of the file that the text was read from.
+`orchestration_path` is then the path that the text stands for, and
+`document_hash` is that of the text.
 `document_hash` is `document_content_digest`: SHA-256 over the document
 file's own bytes; then, for each prompt file it references (`{file: ...}`),
 in ascending order of resolved absolute paths compared component by

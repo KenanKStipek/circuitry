@@ -20,6 +20,7 @@
 
 mod support;
 
+use electricity_compiler::Entry;
 use electricity_compiler::{DocumentOrigin, RunCheckError, compile_document, cycles, groups};
 use electricity_value::Value;
 use std::collections::BTreeSet;
@@ -98,7 +99,7 @@ fn our_post_compile_run_error(
     if !group_errors.is_empty() {
         return Some(RunCheckError::Structural(group_errors).to_string());
     }
-    if let Err(err) = cycles::detect_cycles(document, Some(entry), None, None) {
+    if let Err(err) = cycles::detect_cycles(document, Some(Entry::File(entry)), None, None) {
         return Some(RunCheckError::Cycle(err.0).to_string());
     }
     None

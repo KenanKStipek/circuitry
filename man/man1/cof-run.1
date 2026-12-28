@@ -44,7 +44,7 @@ Suppress non-essential output. With --out and without --json, a run that
 succeeds prints nothing.
 .TP
 .B --verbose, -v
-Show detailed progress; with --tail, on stderr.
+Show detailed progress; with --tail or --json, and into a pipe, on stderr.
 .TP
 .B --live-state
 \fILIVE_STATE\fR Mirror state atomically to this file while the run goes (at
@@ -89,6 +89,11 @@ whose node already finished without error are skipped and reused; the first
 unfinished or failed one, and everything after it, reruns. A named loop
 resumes at its first unfinished pass. Combine with --state <file> to resume
 from a specific saved state file directly instead of 'last'/a run-id.
+.TP
+.B --as
+\fIPATH\fR Run the text of the file as if it stood in the document at this
+path: relative paths, profiles and names are those of that document. It isn't
+read or changed, and needn't be there; its folder does.
 .TP
 .B --from
 \fIPATH\fR Start from this step of an earlier run (e.g.

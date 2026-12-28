@@ -30,7 +30,7 @@ def test_warns_declared_inputs_first_then_undeclared_sorted(
     )
     with caplog.at_level(logging.WARNING, logger="circuitry.cli.app"):
         _warn_resumed_input_changes(
-            orch_path=orch,
+            document=orch,
             saved_input={"first": "a", "second": "a", "zzz": "a"},
             overrides={"zzz": "b", "second": "b", "first": "b"},
         )
@@ -50,7 +50,7 @@ def test_a_saved_state_with_no_input_mapping_counts_as_empty(
     )
     with caplog.at_level(logging.WARNING, logger="circuitry.cli.app"):
         _warn_resumed_input_changes(
-            orch_path=orch,
+            document=orch,
             saved_input={},
             overrides={"x": "b"},
         )
@@ -70,7 +70,7 @@ def test_unchanged_inputs_warn_nothing(
     )
     with caplog.at_level(logging.WARNING, logger="circuitry.cli.app"):
         _warn_resumed_input_changes(
-            orch_path=orch,
+            document=orch,
             saved_input={"x": "a"},
             overrides={"x": "a"},
         )

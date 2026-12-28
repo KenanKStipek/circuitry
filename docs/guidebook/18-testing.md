@@ -284,6 +284,16 @@ It should say which part it did not understand.
 
 The old mistake was still there, and there was a new one, in all of three runs. The larger model had 11, 12 and 11. So we took it out again. Without the twelve issues, we would have kept it and believed that we had made something better.
 
+Before you count, you may want to see what a changed prompt does to one issue. For that, the agent can stay as it is. Copy `triage.yml` to `runs/try.yml`, change the prompt in the copy, and run it in place of the document:
+
+```bash
+cof run runs/try.yml --as triage.yml --state runs/7.json \
+  --from prime.facts --until prime.facts --force \
+  --out runs/try.json
+```
+
+`--as` takes the text from the copy, and everything else from where `triage.yml` is, so the paths in it still fit. `--from` and `--until` run only `facts`, with everything before it from run 7. `--force` is there because the text isn't the one of that run.
+
 Twelve cases are few, but far more than none. Whenever the agent is wrong about a real issue, add that one. And run the cases more than once before you believe a small difference, as we did. The larger model didn't give the same answers every time.
 
 ## On every change

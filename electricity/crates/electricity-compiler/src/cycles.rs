@@ -25,6 +25,7 @@
 //!   rather than propagating a hard error.
 
 use crate::CompileError;
+use crate::document_text::Entry;
 use crate::finding::Code;
 use crate::library_sources::{Registry, wrong_source};
 use crate::prompt_files::document_path;
@@ -95,31 +96,32 @@ impl Search<'_> {
 /// -- ported from `core/cycle_check.py::detect_cycles` (see this
 /// module's own docs for the divergences from the Python reference).
 ///
-/// *entry_path* is the entry document's own path as given (Python's
-/// `root_path`, e.g. `req.orchestration_path` at
-/// `cli/runtime_shim.py:786`/`:1394`) -- `None` for a document with no
+/// *entry* is where the entry document is, its path as given (Python's
+/// `root_path`) -- `None` for a document with no
 /// path of its own (generated at run time, or with no path at all).
 /// Matching `detect_cycles(root_orch, root_path=...)` exactly: the
-/// root's own node identity is *entry_path*'s resolved (symlink-
+/// root's own node identity is its path's resolved (symlink-
 /// following) form, so a `use` cycle that loops back through the
 /// *entry* document itself -- not just among its children -- is
 /// caught; and a `path:`/`orchestration:` child of the root resolves
-/// against that form's parent directory, as it does in a run.
+/// against that form's parent directory, as it does in a run. A text that stands
+/// for a document ([`Entry::Text`]) has the directory alone: a child that uses
+/// that path gets the file there, which is a cycle only if the file leads back.
 ///
 /// *came_in* is the folder that a library's document came in: it finds its
 /// own files there first. *runtime* is a config's own `runtime:` block, whose
 /// sources say what a `ref:` leads to; a mistake in them is an error, too.
 pub fn detect_cycles(
     document: &Value,
-    entry_path: Option<&Path>,
+    entry: Option<Entry<'_>>,
     came_in: Option<&Path>,
     runtime: Option<&Value>,
 ) -> Result<(), CompileError> {
-    let root_identity = match entry_path {
+    let root_identity = match entry.and_then(Entry::file) {
         Some(path) => document_path(path).to_string_lossy().into_owned(),
         None => "<root>".to_string(),
     };
-    let (folder, came_in) = start(entry_path, came_in, runtime);
+    let (folder, came_in) = start(entry, came_in, runtime);
     let mut search = Search {
         registry: Registry::from_runtime(runtime).map_err(wrong_source)?,
         runtime,
@@ -152,6 +154,7 @@ pub fn detect_cycles(
 #[cfg(test)]
 mod tests {
     use super::detect_cycles;
+    use crate::document_text::Entry;
     use electricity_value::{Dict, Value};
     use std::fs;
     use std::path::PathBuf;
@@ -197,7 +200,7 @@ mod tests {
     fn no_use_effects_is_fine() {
         let document = doc_with_effects(vec![]);
         let dir = tmp_dir("none");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
+        assert!(detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -205,7 +208,7 @@ mod tests {
     fn unresolvable_reference_is_not_a_cycle() {
         let document = doc_with_effects(vec![use_effect("sub", "does-not-exist.yaml")]);
         let dir = tmp_dir("unresolvable");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
+        assert!(detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -224,7 +227,8 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir)), None, None).unwrap_err();
+        let err =
+            detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -241,7 +245,7 @@ mod tests {
         fs::write(dir.join("b.yaml"), "effects: []\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
+        assert!(detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -251,7 +255,7 @@ mod tests {
         fs::write(dir.join("a.yaml"), "not: [valid: yaml:\n").unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
+        assert!(detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -269,7 +273,7 @@ mod tests {
         );
         let document = doc_with_effects(vec![Value::Dict(inline_effect)]);
         let dir = tmp_dir("inline");
-        assert!(detect_cycles(&document, Some(&entry_at(&dir)), None, None).is_ok());
+        assert!(detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -284,7 +288,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
+        let err = detect_cycles(&document, Some(Entry::File(&entry)), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -305,7 +309,7 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
+        let err = detect_cycles(&document, Some(Entry::File(&entry)), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
         let _ = fs::remove_dir_all(&dir);
@@ -327,9 +331,27 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("s", "root.yaml")]);
-        let err = detect_cycles(&document, Some(&entry), None, None).unwrap_err();
+        let err = detect_cycles(&document, Some(Entry::File(&entry)), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         assert!(err.0.contains(" → "));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What uses the path that a text stands for gets the file there (#1130).
+    #[test]
+    fn a_text_is_in_a_cycle_only_when_the_file_leads_back_to_itself() {
+        let dir = tmp_dir("text");
+        let issue = dir.join("root.yaml");
+        let uses = |path: &str| format!("effects: [{{type: use, name: s, path: {path}}}]\n");
+        fs::write(dir.join("a.yaml"), uses("root.yaml")).unwrap();
+        let document = doc_with_effects(vec![use_effect("s", "a.yaml")]);
+        let cycle = || detect_cycles(&document, Some(Entry::Text(&issue)), None, None);
+
+        assert!(cycle().is_ok(), "the file isn't there");
+        fs::write(&issue, "effects: []\n").unwrap();
+        assert!(cycle().is_ok(), "the file uses nothing");
+        fs::write(&issue, uses("a.yaml")).unwrap();
+        assert!(cycle().unwrap_err().0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -352,7 +374,8 @@ mod tests {
         .unwrap();
 
         let document = doc_with_effects(vec![use_effect("sub", "a.yaml")]);
-        let err = detect_cycles(&document, Some(&entry_at(&dir)), None, None).unwrap_err();
+        let err =
+            detect_cycles(&document, Some(Entry::File(&entry_at(&dir))), None, None).unwrap_err();
         assert!(err.0.starts_with("Cycle: "));
         let _ = fs::remove_dir_all(&dir);
     }

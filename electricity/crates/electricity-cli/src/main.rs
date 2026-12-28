@@ -43,7 +43,7 @@ use std::process::ExitCode;
 
 use electricity::CancellationToken;
 use electricity::from_step::{StepRange, remembered_set, source_file_error};
-use electricity::run::{RunRequest, RunResult, Signal};
+use electricity::run::{DocumentText, RunRequest, RunResult, Signal};
 use signals::{SIGHUP, SIGINT, SIGTERM, Signals};
 
 mod signals;
@@ -59,6 +59,7 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
                     [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
                     [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
                     [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
+                    [--as PATH]
        electricity man [run] [--roff]
 
 electricity is a preview: it runs tool/dynamic/if/finally/loop/use/yield/prompt/reflector documents
@@ -192,6 +193,9 @@ struct RunArgs {
     /// given, the state file still seeds the run, just without the
     /// skip-and-continue behaviour.
     resume: Option<String>,
+    /// `--as PATH` (`run` only): the document that the text of *orchestration*
+    /// stands for.
+    as_path: Option<String>,
     /// `--from`, `--set` and `--until` (`run` only).
     steps: StepRange,
     /// `--force` (issue #727, `run` only).
@@ -410,6 +414,14 @@ const OPTION_TABLE: &[OptionRow] = &[
                a named effect whose saved node already finished without error. A bare run id \
                (looked up through a persistence backend) is not supported. Refuses a document \
                that changed since the saved run unless --force.",
+    },
+    OptionRow {
+        flags: "--as",
+        metavar: Some("path"),
+        scope: Scope::Run,
+        help: "Run the text of the file as if it stood in the document at this path: relative \
+               paths and names are those of that document. It isn't read or changed, and \
+               needn't be there; its folder does.",
     },
     OptionRow {
         flags: "--from",
@@ -693,6 +705,11 @@ const ELECTRICITY_EXAMPLES: &[(&str, &str)] = &[
         "electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft",
         "Runs one step of a previous run again, with everything before it as it was \
          recorded.",
+    ),
+    (
+        "electricity run changed.yml --as orchestration.yml",
+        "Tries a changed text without touching the document: its relative paths lead \
+         from the document's folder.",
     ),
 ];
 
@@ -992,6 +1009,7 @@ const RUN_FLAGS: &[(&str, Arity)] = &[
     ("--state", Arity::Value),
     ("-s", Arity::Value),
     ("--resume", Arity::Value),
+    ("--as", Arity::Value),
     ("--from", Arity::Value),
     ("--set", Arity::Value),
     ("--until", Arity::Value),
@@ -1099,6 +1117,7 @@ fn last_run_stash_args(
         Value::Str("orchestration".to_string()),
         Value::Str(normalize_path_str(&run_args.orchestration)),
     );
+    args.insert(Value::from("as"), opt_path_str(run_args.as_path.as_ref()));
     args.insert(
         Value::Str("cwd".to_string()),
         // `None` when the working directory couldn't be read (removed
@@ -1242,6 +1261,7 @@ struct ParsedFlags {
     label: Option<String>,
     state: Option<String>,
     resume: Option<String>,
+    as_path: Option<String>,
     steps: StepRange,
     force: bool,
     last: bool,
@@ -1269,6 +1289,7 @@ fn parse_flags(
         label: None,
         state: None,
         resume: None,
+        as_path: None,
         steps: StepRange::default(),
         force: false,
         last: false,
@@ -1340,6 +1361,7 @@ fn parse_flags(
                     "--label" => parsed.label = Some(value),
                     "--state" | "-s" => parsed.state = Some(value),
                     "--resume" => parsed.resume = Some(value),
+                    "--as" => parsed.as_path = Some(value),
                     "--from" => parsed.steps.from = Some(value),
                     "--set" => parsed.steps.set.push(value),
                     "--until" => parsed.steps.until = Some(value),
@@ -1451,6 +1473,7 @@ fn classify(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: None,
             resume: None,
+            as_path: None,
             steps: StepRange::default(),
             force: false,
             last: false,
@@ -1504,6 +1527,7 @@ fn classify_run(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
+            as_path: parsed.as_path,
             steps: parsed.steps,
             force: parsed.force,
             last: true,
@@ -1524,6 +1548,7 @@ fn classify_run(args: &[String]) -> Action {
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
+            as_path: parsed.as_path,
             steps: parsed.steps,
             force: parsed.force,
             last: parsed.last,
@@ -1921,6 +1946,7 @@ fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
         (run_args.config.is_some(), "--config"),
         (run_args.state.is_some(), "--state"),
         (!run_args.inputs.is_empty(), "-e"),
+        (run_args.as_path.is_some(), "--as"),
         (run_args.force, "--force"),
         (run_args.profile.is_some(), "--profile"),
         (run_args.adapter.is_some(), "--adapter"),
@@ -2086,6 +2112,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         // from the stash, unless this invocation has an option that
         // counts beside `--last`.
         run_args.orchestration = stash.orchestration();
+        run_args.as_path = stash.as_path().map(path_to_string);
         run_args.config = stash.config_path().map(path_to_string);
         // Resolve a relative stashed `orchestration`/`config`/`state`
         // against the working directory *that run* ran from, not this
@@ -2106,6 +2133,12 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 {
                     run_args.orchestration = path_to_string(base.join(&run_args.orchestration));
                     resolved_names.push("orchestration");
+                }
+                if let Some(as_path) = run_args.as_path.clone() {
+                    if !Path::new(&as_path).is_absolute() {
+                        run_args.as_path = Some(path_to_string(base.join(&as_path)));
+                        resolved_names.push("as");
+                    }
                 }
                 if let Some(cfg) = run_args.config.clone() {
                     if !Path::new(&cfg).is_absolute() {
@@ -2134,6 +2167,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             let mut args = stash.args.clone();
             for (key, path) in [
                 ("orchestration", Some(&run_args.orchestration)),
+                ("as", run_args.as_path.as_ref()),
                 ("config", run_args.config.as_ref()),
                 ("state", run_args.state.as_ref()),
             ] {
@@ -2236,8 +2270,20 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // accompanying `Tip: run cof list ...` line cof also prints is left
     // out on purpose: electricity has no `list` subcommand of its own
     // for it to name.
-    let orchestration_path = PathBuf::from(&run_args.orchestration);
-    if !orchestration_path.is_file() {
+    let mut orchestration_path = PathBuf::from(&run_args.orchestration);
+    let mut text = None;
+    if let Some(as_path) = &run_args.as_path {
+        let as_path = PathBuf::from(as_path);
+        match DocumentText::read(&orchestration_path, &as_path, cfg.runtime.as_ref()) {
+            Ok(read) => text = Some(read),
+            Err(message) => {
+                signal_guard.disarm();
+                write_stdout(&format!("Error: {message}\n"));
+                return ExitCode::from(1);
+            }
+        }
+        orchestration_path = as_path;
+    } else if !orchestration_path.is_file() {
         signal_guard.disarm();
         // `cli/app.py::run_cmd`'s own `_print_run_warnings(cfg.
         // resolution_warnings())`, right before its own `Tip: ...` line
@@ -2328,8 +2374,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                     Some(format!("{} Nothing to resume from.", stash.error))
                 }
                 Some(stash) => {
-                    let stashed_orchestration = stash.orchestration();
-                    let normalized_orchestration = normalize_path_str(&run_args.orchestration);
+                    let stashed_orchestration = stash.document();
+                    let normalized_orchestration = normalize_path_str(
+                        run_args.as_path.as_ref().unwrap_or(&run_args.orchestration),
+                    );
                     if stashed_orchestration != normalized_orchestration {
                         Some(format!(
                             "The last run was '{stashed_orchestration}', not {} \u{2014} run \
@@ -2411,6 +2459,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     let req = RunRequest {
         config_path: explicit_config_path,
         orchestration_path,
+        text,
         inputs,
         out_path: out_path.clone(),
         pretty: run_args.pretty,

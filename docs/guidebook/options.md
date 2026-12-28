@@ -19,7 +19,7 @@ Execute an orchestration.
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
 | `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
-| `--verbose`, `-v` | Show detailed progress; with `--tail`, on stderr. |
+| `--verbose`, `-v` | Show detailed progress; with `--tail` or `--json`, and into a pipe, on stderr. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what `--live-state` cannot: a running tree branch, use child, or chain leaf. |
 | `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
@@ -27,6 +27,7 @@ Execute an orchestration.
 | `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
 | `--last` | Re-run the most recent orchestration with the same arguments. The options that say how the run is shown and saved count beside it, for this run and the next `--last`: `--out`, `--pretty`, `--print`, `--json`, `--quiet`, `--verbose`, `--tail`, `--live-state`, `--events`, `--explain-routing`, `--decompose-out`, `--label`, `--skip-preflight`. So do `--from` and `--set`, which start from the last run's `--out`, and `--until`. So do `--allow-capabilities` and `--dry-run`, for this run only. A dry run beside it is a look: it writes only to a file that you name beside it, and the next `--last` is the real run again. Any other option is an error, and so is an orchestration. |
 | `--resume` RESUME | Resume an interrupted or failed run of the SAME orchestration from its saved state: 'last' (the most recent run's `--out`) or a run-id (looked up in the orchestration's configured `runtime.persistence` backend). Effects whose node already finished without error are skipped and reused; the first unfinished or failed one, and everything after it, reruns. A named loop resumes at its first unfinished pass. Combine with `--state` \<file\> to resume from a specific saved state file directly instead of 'last'/a run-id. |
+| `--as` PATH | Run the text of the file as if it stood in the document at this path: relative paths, profiles and names are those of that document. It isn't read or changed, and needn't be there; its folder does. |
 | `--from` PATH | Start from this step of an earlier run (e.g. `prime.fix.iter_1.review`): everything before it is reused as recorded, it and what comes after it runs. Needs `--state` \<file\>, `--resume` or `--last`, whose file isn't changed. |
 | `--set` PATH.value=VALUE | Give a step of an earlier run this value (or =@FILE, what is in the file). The run goes on after it, or starts at `--from`. Repeatable with `--from`. Needs `--state` \<file\>, `--resume` or `--last`. |
 | `--until` PATH | End the run after this step, and after the question that comes right after it. That is a success. `--resume` goes on from there by its own rules, and can run some finished steps again: see 'From a step, and up to a step' in the orchestration reference. |
@@ -54,6 +55,7 @@ Validate an orchestration file against the schema. (alias: check)
 | `--json` | Output machine-readable JSON only. |
 | `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
 | `--skip-preflight` | Skip dependency-readiness checks; only verify structure / schema. |
+| `--as` PATH | Check the text of the file as if it stood in the document at this path, as `cof run --as` runs it. |
 
 ## `cof check`
 
@@ -65,6 +67,7 @@ Validate an orchestration file against the schema. (alias of `validate`)
 | `--json` | Output machine-readable JSON only. |
 | `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
 | `--skip-preflight` | Skip dependency-readiness checks; only verify structure / schema. |
+| `--as` PATH | Check the text of the file as if it stood in the document at this path, as `cof run --as` runs it. |
 
 ## `cof inspect`
 
@@ -143,7 +146,7 @@ Fetch and run a shared library orchestration.
 | `--dry-run` | Skip adapter calls; validate/plan only. |
 | `--json` | Machine-readable output only (minimal logs). |
 | `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
-| `--verbose`, `-v` | Show detailed progress; with `--tail`, on stderr. |
+| `--verbose`, `-v` | Show detailed progress; with `--tail` or `--json`, and into a pipe, on stderr. |
 | `--live-state` LIVE_STATE | Mirror state atomically to this file while the run goes (at most every 0.5 s, and once more when it ends). For live monitoring. |
 | `--events` EVENTS | Write a JSONL stream of effect starts and ends to this file as the run goes (created or truncated up front). Shows what `--live-state` cannot: a running tree branch, use child, or chain leaf. |
 | `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |

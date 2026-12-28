@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use electricity_compiler::Entry;
 use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::use_children::{reached_by, unfetched_refs};
@@ -213,7 +214,12 @@ impl Needed {
         let mut needed = Needed::default();
         let unfetched = |runtime| {
             let came_in = is_cached(path, runtime).then(|| library_root(path, runtime));
-            unfetched_refs(&document, Some(path), came_in.as_deref(), runtime)
+            unfetched_refs(
+                &document,
+                Some(Entry::File(path)),
+                came_in.as_deref(),
+                runtime,
+            )
         };
         needed.not_fetched.extend(unfetched(runtime)?);
         needed.must_fetch = !needed.not_fetched.is_empty();
@@ -245,7 +251,7 @@ impl Needed {
             let file = child.path.as_deref().map(file_name);
             needed.read(&child.document, &file.unwrap_or(child.label));
         }
-        for (file, entry) in entries_used(path, &document, runtime) {
+        for (file, entry) in entries_used(Entry::File(path), &document, runtime) {
             let name = names.remove(&Some(file.clone()));
             let name = name.unwrap_or_else(|| file_name(&file));
             let at = (file.as_path(), computer.places.home.as_path());

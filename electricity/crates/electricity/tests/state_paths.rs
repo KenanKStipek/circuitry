@@ -34,6 +34,7 @@ async fn run(dir: &Path, document: &Value) -> Value {
     let request = RunRequest {
         config_path: Some(config_path),
         orchestration_path,
+        text: None,
         inputs: IndexMap::new(),
         out_path: None,
         pretty: false,

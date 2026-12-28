@@ -7,6 +7,7 @@
 //! prefixed with the path as given.
 
 use crate::CompileError;
+use crate::document_text::DocumentText;
 use crate::finding::{Code, Finding};
 use electricity_value::Value;
 use std::path::Path;
@@ -14,7 +15,7 @@ use std::path::Path;
 /// `cli/orchestration_loader.ORCHESTRATION_SUFFIXES`, sorted the same
 /// way `", ".join(sorted(ORCHESTRATION_SUFFIXES))` lists them in the
 /// unsupported-format message.
-const SUPPORTED_SUFFIXES: [&str; 4] = [".json", ".toon", ".yaml", ".yml"];
+pub(crate) const SUPPORTED_SUFFIXES: [&str; 4] = [".json", ".toon", ".yaml", ".yml"];
 
 /// Loads *path* the way `cli/orchestration_loader.py::load_orchestration_file`
 /// does: picks a parser by suffix, reads the file with Python's
@@ -28,10 +29,27 @@ const SUPPORTED_SUFFIXES: [&str; 4] = [".json", ".toon", ".yaml", ".yml"];
 /// Circuitry's own `validate`/`run`, which catch a load failure no
 /// differently from a compile failure).
 pub fn load_document(path: &Path) -> Result<Value, CompileError> {
-    let suffix = suffix_lowercase(path);
+    load(path, suffix_lowercase(path), || {
+        read_universal_newlines(path)
+    })
+}
+
+/// [`load_document`] for a text that stands for the document at *path*. A
+/// sentence about it names *path*.
+pub(crate) fn load_text(text: &DocumentText, path: &Path) -> Result<Value, CompileError> {
+    load(path, suffix_lowercase(&text.read_from), || {
+        decode_universal_newlines(text.bytes.clone(), path)
+    })
+}
+
+fn load(
+    path: &Path,
+    suffix: String,
+    read: impl FnOnce() -> Result<String, CompileError>,
+) -> Result<Value, CompileError> {
     match suffix.as_str() {
-        ".yml" | ".yaml" => parse_yaml(&read_universal_newlines(path)?, Some(path)),
-        ".json" => parse_json(&read_universal_newlines(path)?, Some(path)),
+        ".yml" | ".yaml" => parse_yaml(&read()?, Some(path)),
+        ".json" => parse_json(&read()?, Some(path)),
         // `.toon` is refused outright (a documented divergence, issue
         // #408's Scope section) without reading the file at all --
         // unlike Python's own `load_orchestration_file`, which reads it
@@ -144,7 +162,7 @@ fn pathlib_str(path: &Path) -> String {
     electricity_platform::paths::written_by_python(&path.to_string_lossy())
 }
 
-fn suffix_lowercase(path: &Path) -> String {
+pub(crate) fn suffix_lowercase(path: &Path) -> String {
     path.extension()
         .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
         .unwrap_or_default()
@@ -194,6 +212,10 @@ pub(crate) fn read_universal_newlines(path: &Path) -> Result<String, CompileErro
     // thread -- `crate::file_cache::read_cached`'s own doc comment.
     let bytes = crate::file_cache::read_cached(path)
         .map_err(|err| CompileError::other(format!("{}: {err}", path.display())))?;
+    decode_universal_newlines(bytes, path)
+}
+
+fn decode_universal_newlines(bytes: Vec<u8>, path: &Path) -> Result<String, CompileError> {
     let text = String::from_utf8(bytes)
         .map_err(|err| CompileError::other(format!("{}: invalid UTF-8 ({err})", path.display())))?;
     Ok(translate_universal_newlines(&text))

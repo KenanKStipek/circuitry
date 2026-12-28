@@ -61,6 +61,13 @@ class LastRun:
         return str(self.resolve(Path(raw))) if raw else raw
 
     @property
+    def document(self) -> str:
+        """The document that the run was a run of: the one that its text stood
+        for, with ``--as``, and otherwise :attr:`orchestration`."""
+        stands_for = self.resolve(self._path_arg("as"))
+        return str(stands_for) if stands_for is not None else self.orchestration
+
+    @property
     def adapter(self) -> str:
         return str(self.args.get("adapter") or "")
 
@@ -200,6 +207,8 @@ class LastRun:
             return "The stashed run names no orchestration."
         if self.has_redacted_secrets:
             return REDACTED_REFUSAL
+        if self.args.get("as"):
+            return "This run took its text from another file. `cof run --last` repeats it."
         if any(self.args.get(key) for key in ("from", "set", "until")):
             return "This run began or ended at a step. `cof run --last` repeats it."
         return ""

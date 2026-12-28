@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml  # type: ignore[import-untyped]
 
+from .document_text import Document, DocumentText, place_of
 from .prompt_files import document_folder, document_path, leads_into, read_file_cached
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -278,7 +279,7 @@ class Child(NamedTuple):
 
 
 def _start(
-    root_path: Path | None,
+    root_path: Document | None,
     came_in: Path | None,
     *,
     registry: LibraryRegistry,
@@ -286,20 +287,29 @@ def _start(
 ) -> tuple[Path | None, Path | None]:
     """The folder that a walk of the document at *root_path* starts in, links
     followed as a run does, and the one it came in: *came_in*, or what tells
-    for a document in the library cache."""
+    for a document in the library cache. A text that stands for one there is
+    still the user's own."""
     from ..cli.library_sources import library_root
 
     if root_path is None:
         return None, came_in
+    if isinstance(root_path, DocumentText):
+        return document_folder(root_path.stands_for), came_in
     if came_in is None and registry.is_cache_path(root_path):
         came_in = library_root(root_path, runtime=runtime)
     return document_folder(root_path), came_in
 
 
+def _root_identity(root_path: Document | None) -> str | None:
+    """What a `use` that leads back to the root finds there. ``None`` for a text:
+    the path that it stands for leads to the file."""
+    return str(document_path(root_path)) if isinstance(root_path, Path) else None
+
+
 def iter_use_children(
     root_orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
     into_entries: bool = True,
@@ -326,7 +336,7 @@ def iter_use_children(
     # another document under another format or as a library's. Reached from
     # outside (`Followed.outside`), it is another find.
     seen: set[tuple[Any, ...]] = set()
-    if root_path is not None:
+    if isinstance(root_path, Path):
         seen.add((document_path(root_path), root_path.suffix.lower(), came_in, False, False))
     out: list[Child] = []
 
@@ -430,7 +440,7 @@ def names_the_users_file(
 def iter_use_path_children(
     root_orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, dict[str, Any], Path | None]]:
     """Every orchestration reachable from root_orch by following only
@@ -455,7 +465,8 @@ def iter_use_path_children(
     """
     from .use import resolve_filesystem_use_path
 
-    seen: set[str] = {str(document_path(root_path))} if root_path is not None else set()
+    root_identity = _root_identity(root_path)
+    seen: set[str] = {root_identity} if root_identity is not None else set()
     out: list[tuple[str, dict[str, Any], Path | None]] = []
 
     def visit(orch: dict[str, Any], parent_dir: Path | None) -> None:
@@ -471,7 +482,7 @@ def iter_use_path_children(
             out.append((str(resolved), child, resolved.parent))
             visit(child, resolved.parent)
 
-    visit(root_orch, document_folder(root_path) if root_path is not None else None)
+    visit(root_orch, document_folder(place_of(root_path)) if root_path is not None else None)
     return out
 
 
@@ -586,7 +597,7 @@ class ChildProblem(NamedTuple):
 def check_use_path_children(
     root_orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     trusted: bool = False,
     runtime: dict[str, Any] | None = None,
     known_groups: frozenset[str] = frozenset(),
@@ -677,7 +688,7 @@ def check_use_path_children(
         two_files_warning,
     )
 
-    root_identity = str(document_path(root_path)) if root_path is not None else None
+    root_identity = _root_identity(root_path)
     seen: set[tuple[str, bool, bool]] = set()
     seen_entries: set[tuple[str, bool]] = set()
     failures: list[ChildProblem] = []
@@ -922,13 +933,13 @@ def check_use_path_children(
                 visit_entry(kind, value, found.path.parent, effect_tolerant, found.came_in)
 
     root_came_in = None
-    if root_path is not None and is_cached(root_path):
+    if isinstance(root_path, Path) and is_cached(root_path):
         root_came_in = library_root(root_path, runtime=runtime)
     visit(
         root_orch,
-        document_folder(root_path) if root_path is not None else None,
+        document_folder(place_of(root_path)) if root_path is not None else None,
         trusted,
-        str(document_path(root_path)) if root_path is not None else None,
+        str(document_path(place_of(root_path))) if root_path is not None else None,
         False,
         root_came_in,
     )
@@ -937,7 +948,7 @@ def check_use_path_children(
 def detect_cycles(
     root_orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
     file_cache: dict[Path, bytes] | None = None,
@@ -949,6 +960,8 @@ def detect_cycles(
 
     `root_path` is the path of the root orchestration if it was loaded from disk;
     used both as a node identity for the root and to scope parent-relative paths.
+    A text that stands for the document there only does the latter: a child that
+    uses that path gets the file, which is a cycle only if the file leads back.
     `runtime` is the resolved runtime config; its `library.sources` decide which
     sources `ref:` edges may traverse (curation-only when omitted). *came_in* as
     in :func:`iter_use_children`.
@@ -966,7 +979,7 @@ def detect_cycles(
 def find_cycle(
     root_orch: dict[str, Any],
     *,
-    root_path: Path | None = None,
+    root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
     file_cache: dict[Path, bytes] | None = None,
@@ -1026,7 +1039,7 @@ def find_cycle(
 
         return None
 
-    root_identity = str(document_path(root_path)) if root_path is not None else "<root>"
+    root_identity = _root_identity(root_path) or "<root>"
     start = _start(root_path, came_in, registry=registry, runtime=runtime)
     cycle = visit(root_orch, root_identity, *start)
     if cycle is None:

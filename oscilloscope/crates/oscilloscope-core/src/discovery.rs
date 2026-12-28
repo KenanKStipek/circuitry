@@ -197,6 +197,7 @@ pub fn match_scanned_process(
     let mut live_state: Option<&str> = None;
     let mut out: Option<&str> = None;
     let mut config_flag: Option<&str> = None;
+    let mut as_path: Option<&str> = None;
     let mut positionals: Vec<&str> = Vec::new();
     let mut i = positional_start;
     while i < tokens.len() {
@@ -217,13 +218,27 @@ pub fn match_scanned_process(
                 config_flag = tokens.get(i + 1).copied();
                 i += 2;
             }
+            // `changed.yml --as issue.yml` runs the text of the first in
+            // place of the second, which is the document (issue #1130).
+            "--as" => {
+                as_path = tokens.get(i + 1).copied();
+                i += 2;
+            }
+            // Every other option of `cof run` with a value:
+            // `tests/test_osi_process_scan.py` finds one that is missing.
             "-e"
             | "--adapter"
             | "--allow-capabilities"
+            | "--decompose-out"
+            | "--from"
+            | "--model"
             | "--profile"
+            | "--profile-from-state"
+            | "--resume"
+            | "--set"
             | "--state"
             | "-s"
-            | "--resume" => {
+            | "--until" => {
                 i += 2;
             }
             // `--label TEXT` (issue #752): never read here (osi
@@ -261,7 +276,7 @@ pub fn match_scanned_process(
 
     let (orchestration, config) = if says_run {
         (
-            positionals.first().map(|s| s.to_string()),
+            as_path.or(positionals.first().copied()).map(str::to_string),
             config_flag.map(str::to_string),
         )
     } else {
@@ -764,6 +779,34 @@ mod tests {
             let line = format!("electricity run {state} saved.json doc.yml --events events.jsonl");
             let run = match_scanned_process(9, &line, None).unwrap();
             assert_eq!(run.orchestration.as_deref(), Some("doc.yml"));
+        }
+    }
+
+    #[test]
+    fn match_scanned_process_takes_the_path_after_as_for_the_document() {
+        for words in ["changed.yml --as issue.yml", "--as issue.yml changed.yml"] {
+            for engine in ["cof", "electricity"] {
+                let line = format!("{engine} run {words} --config cfg.json --events events.jsonl");
+                let run = match_scanned_process(9, &line, None).unwrap();
+                assert_eq!(run.orchestration.as_deref(), Some("issue.yml"), "{line}");
+                assert_eq!(run.config.as_deref(), Some("cfg.json"), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn match_scanned_process_never_takes_the_value_of_an_option_for_the_document() {
+        for option in [
+            "--decompose-out parts.json",
+            "--from prime.b",
+            "--model qwen4",
+            "--profile-from-state saved.json",
+            "--set prime.b.value=x",
+            "--until prime.c",
+        ] {
+            let line = format!("cof run {option} doc.yml --events events.jsonl");
+            let run = match_scanned_process(9, &line, None).unwrap();
+            assert_eq!(run.orchestration.as_deref(), Some("doc.yml"), "{line}");
         }
     }
 

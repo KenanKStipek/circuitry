@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
+use electricity_compiler::Entry;
 use electricity_compiler::bundled::is_bundled;
 use electricity_compiler::library::{approval_for, library_root, limits_of, needed_by};
 use electricity_compiler::use_children::iter_use_children;
@@ -98,7 +99,13 @@ impl LibraryDocument {
         let (files, nothing) = (approval.files, BTreeSet::new());
         let limits = limits_of(name, path, digest, files, &needs, runtime, &nothing);
         let came_in = library_root(path, runtime);
-        let used = iter_use_children(document, Some(path), Some(&came_in), runtime, true);
+        let used = iter_use_children(
+            document,
+            Some(Entry::File(path)),
+            Some(&came_in),
+            runtime,
+            true,
+        );
         let used = used.into_iter().map(|child| {
             let file = child.path.as_deref().map(file_name);
             (file.unwrap_or(child.label), child.document)

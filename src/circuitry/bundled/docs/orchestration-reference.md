@@ -2766,7 +2766,7 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
-For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` and `--explain-routing` print goes to stderr with `--tail`.
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
 
 ---
 
@@ -3912,6 +3912,47 @@ never ran, because it was refused or said that it was done, and for one with mor
 
 **Tools.** Only the tools that a step still needs have to be there. A step that is
 reused doesn't need its own any more.
+
+---
+
+<a id="run-as"></a>
+## A Changed Text in Place of a Document (`cof run --as`)
+
+A changed prompt can be tried without touching the document. Copy the document,
+change the copy, and run that in the document's place:
+
+```bash
+cof run tries/changed.yml --as issue.yml
+
+# Only the step whose prompt has changed, with everything before it from an earlier run.
+cof run tries/changed.yml --as issue.yml --state run.json --out try.json --force \
+  --from prime.draft --until prime.draft
+```
+
+The text comes from `tries/changed.yml`, which also says whether it is YAML or JSON.
+Everything else is as if that text stood in `issue.yml`:
+
+- **Paths.** `use: {path: tests.yml}`, `{file: prompts/voice.md}` and the `profiles` folder
+  are those beside `issue.yml`. A document that uses `issue.yml` gets the file, not the
+  text.
+- **Names.** Messages, `cof check` and `--events` say `issue.yml`, and so does
+  `runtime.last_run.orchestration_path`. Beside it, `runtime.last_run.text_path` says where
+  the text came from. A run of a document doesn't have that field. A database from
+  `runtime.persistence` keeps the run under `issue.yml`, too. A later plain run of
+  `issue.yml`, one without `-e` or `--state`, starts from the newest state there: that can
+  be the one of a try, with the try's inputs.
+- **An earlier run.** With `--resume` and `--from`, the text is compared with the document
+  of that run. If they differ, it takes `--force`, as for any document that has changed.
+- **`--last`** repeats both, and reads the text again.
+
+`issue.yml` itself is neither read nor changed. It needn't be there, but its folder has to
+be. `cof check` has the same option, and so has `electricity run`.
+
+Both are files: neither can be the name of a library's document. The text is your own,
+like a document that you run by its path, also when `--as` leads into a library's folder.
+What it uses from a library
+[asks as always](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own),
+and a file out of the library cache can't be the text.
 
 ---
 

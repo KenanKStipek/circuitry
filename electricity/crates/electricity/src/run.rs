@@ -5,6 +5,7 @@
 //! neither is wired into anything yet.
 
 use crate::from_step::StepRange;
+pub use electricity_compiler::DocumentText;
 use electricity_value::Value;
 use std::path::PathBuf;
 
@@ -25,6 +26,10 @@ pub struct RunRequest {
     /// (its first positional).
     pub config_path: Option<PathBuf>,
     pub orchestration_path: PathBuf,
+    /// `--as` (#1130): the text to run instead of the file at
+    /// *orchestration_path*, which it stands for. That file isn't read, and
+    /// needn't be there; its folder does.
+    pub text: Option<DocumentText>,
     /// `-e key=value`, in command-line order ([`crate::parse_inputs`]'s
     /// own output).
     pub inputs: indexmap::IndexMap<String, String>,

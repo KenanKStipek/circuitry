@@ -6,6 +6,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from ..core.document_text import Document, document_bytes, document_suffix, place_of
 from ..core.finding import Finding
 from ..core.json_load import DuplicateKeyError as JsonDuplicateKeyError
 from ..core.json_load import load_json
@@ -29,9 +30,10 @@ FORMAT_LABELS: dict[str, str] = {
 
 
 def load_orchestration_file(
-    path: Path, *, file_cache: dict[Path, bytes] | None = None
+    path: Document, *, file_cache: dict[Path, bytes] | None = None
 ) -> dict[str, Any]:
-    """Loads and parses *path* as an orchestration document.
+    """Loads and parses *path* as an orchestration document, or the text that
+    stands for one.
 
     *file_cache*, when given, is this document's single on-disk read for
     the whole load/consent/compile cycle it belongs to (#405): the exact
@@ -40,7 +42,7 @@ def load_orchestration_file(
     file_cache=file_cache)`` call resolves every ``{file: ...}`` prompt
     source against.
     """
-    suffix = path.suffix.lower()
+    suffix = document_suffix(path)
     if suffix not in ORCHESTRATION_SUFFIXES:
         supported = ", ".join(sorted(ORCHESTRATION_SUFFIXES))
         raise ValueError(
@@ -51,21 +53,18 @@ def load_orchestration_file(
         )
 
     label = FORMAT_LABELS[suffix]
-    from ..core.prompt_files import read_file_cached
-
-    raw_bytes = read_file_cached(path, file_cache)
-    raw = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    raw = document_bytes(path, file_cache).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
     if suffix in {".yml", ".yaml"}:
         try:
             data = load_yaml(raw) or {}
         except DuplicateKeyError as exc:
-            raise DuplicateKeyError(exc.args[0].saying(f"{path}: {exc}")) from None
+            raise DuplicateKeyError(exc.args[0].saying(f"{place_of(path)}: {exc}")) from None
     elif suffix == ".json":
         try:
             data = load_json(raw)
         except JsonDuplicateKeyError as exc:
-            raise JsonDuplicateKeyError(exc.args[0].saying(f"{path}: {exc}")) from None
+            raise JsonDuplicateKeyError(exc.args[0].saying(f"{place_of(path)}: {exc}")) from None
     elif suffix == ".toon":
         if _toon_decode is None:
             raise ImportError(

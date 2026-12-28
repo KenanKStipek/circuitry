@@ -720,7 +720,10 @@ library entry too: it is limited, and asked about by its own digest. A
 `cof fetch -o file.yml` copy (a *different*, filesystem-backed "shared
 library", see `circuitry.cli.shared_library`) stays an ordinary run by path
 as documented above — its destination is the caller's own `-o` choice, not
-a source's cache directory, unless deliberately pointed there. Replaying a
+a source's cache directory, unless deliberately pointed there. So is the text
+of `cof run changed.yml --as issue.yml` (#1130), wherever `--as` points; a file
+in a cache directory is refused as that text, or `--as` would be another way
+around the gate. Replaying a
 `cof run-library` run via `cof run --last` or the TUI Runs view's replay
 now also carries that run's own `remote_library_source` classification
 through the stash, closing a second hole (also #337) where a replay skipped

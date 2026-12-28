@@ -8,6 +8,7 @@ electricity run [orchestration.yml] [-e key=value]... [--config config.json]
 [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
 [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
 [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
+[--as PATH]
 .fi
 .SH DESCRIPTION
 electricity is a preview: it runs
@@ -92,6 +93,11 @@ skips a named effect whose saved node already finished without error. A bare
 run id (looked up through a persistence backend) is not supported. Refuses a
 document that changed since the saved run unless --force.
 .TP
+.B --as
+\fIpath\fR Run the text of the file as if it stood in the document at this
+path: relative paths and names are those of that document. It isn't read or
+changed, and needn't be there; its folder does.
+.TP
 .B --from
 \fIpath\fR Start from this step of an earlier run (as in
 prime.fix.iter_1.review): everything before it is reused as recorded, it and
@@ -137,6 +143,10 @@ already finished without error.
 .B electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft
 Runs one step of a previous run again, with everything before it as it was
 recorded.
+.TP
+.B electricity run changed.yml --as orchestration.yml
+Tries a changed text without touching the document: its relative paths lead
+from the document's folder.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG

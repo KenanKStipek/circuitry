@@ -1398,7 +1398,8 @@ these before it ever reaches the orchestration's own state:
   `on_run_failure` event for every plugin that loaded. `--out` is written with that partial
   record, the same as any other in-run failure (§6.9).
 - **`runtime.last_run`**: `{run_id, orchestration_path, document_hash, dry_run, validate_only,
-  verbose, started_at, completed_at}`. `document_hash` is `document_content_digest`: SHA-256
+  verbose, started_at, completed_at}`, and `text_path` after `orchestration_path` for a run with
+  `--as` (the file that the text came from). `document_hash` is `document_content_digest`: SHA-256
   over the orchestration file's own bytes; then, for each prompt file it references
   (`{file: ...}`), in ascending order of resolved absolute paths compared component by component
   (Python's `Path` ordering) — its label (UTF-8, `/`-separated, relative to the document's

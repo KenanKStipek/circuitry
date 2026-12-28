@@ -10,7 +10,9 @@ use crate::use_children::{
     NamedChild, find_file, find_orchestration_file, follow_use, load_child, named_children,
     not_found_message, start, two_files_warning,
 };
-use crate::{DocumentOrigin, compile_document, groups, library, project_root, provider_names};
+use crate::{
+    DocumentOrigin, compile_document, document_text, groups, library, project_root, provider_names,
+};
 use electricity_value::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -26,7 +28,7 @@ pub(crate) fn child_findings(
     known_groups: &BTreeSet<String>,
 ) -> (Vec<Finding>, Vec<Finding>) {
     let own_path = document_path(path);
-    let (folder, came_in) = start(Some(path), None, runtime);
+    let (folder, came_in) = start(Some(document_text::Entry::File(path)), None, runtime);
     let mut check = ChildCheck {
         runtime,
         known_groups,

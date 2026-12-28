@@ -24,9 +24,9 @@
 
 use crate::finding::{Code, Finding, messages};
 use crate::{
-    CheckOptions, CheckReport, CompileError, DocumentOrigin, RunCheckError, child_check,
-    compile_document, compose, cycles, digest, groups, library, lint, load, load_document,
-    provider_names, structural, structural_errors,
+    CheckOptions, CheckReport, CompileError, DocumentOrigin, DocumentText, Entry, RunCheckError,
+    child_check, compile_document, compose, cycles, digest, groups, library, lint, load,
+    load_document, provider_names, structural, structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::{Dict, Value};
@@ -950,7 +950,8 @@ pub(crate) fn check_document(
         checked.errors = groups::unknown_group_findings(document, program, &known);
     }
     if checked.errors.is_empty() && !matches!(origin, DocumentOrigin::Text) {
-        let cycle = cycles::detect_cycles(document, path, None, options.config_runtime.as_ref());
+        let entry = path.map(Entry::File);
+        let cycle = cycles::detect_cycles(document, entry, None, options.config_runtime.as_ref());
         checked
             .errors
             .extend(cycle.err().map(CompileError::into_finding));
@@ -1006,6 +1007,8 @@ fn complexity_finding(document: &Value, path: Option<&Path>, message: &str) -> F
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub path: PathBuf,
+    /// The text that stands for the file at *path* ([`prepare_text`]).
+    pub text: Option<DocumentText>,
     pub document: Value,
     pub origin: DocumentOrigin,
     pub document_dir: PathBuf,
@@ -1016,6 +1019,33 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Where a walk of what it uses starts.
+    pub fn entry(&self) -> Entry<'_> {
+        match self.text {
+            Some(_) => Entry::Text(&self.path),
+            None => Entry::File(&self.path),
+        }
+    }
+
+    /// [`digest::document_content_digest`]. `None` when the file can't be read
+    /// any more.
+    pub fn content_digest(&self) -> Option<String> {
+        let (path, document, root) = (&self.path, &self.document, &self.confinement_root);
+        match &self.text {
+            Some(text) => Some(digest::content_digest_of(&text.bytes, path, document, root)),
+            None => digest::document_content_digest(path, document, root).ok(),
+        }
+    }
+
+    /// [`digest::legacy_document_sha256`], `None` as in [`Loaded::content_digest`].
+    pub fn legacy_sha256(&self) -> Option<String> {
+        let (path, document, root) = (&self.path, &self.document, &self.confinement_root);
+        match &self.text {
+            Some(text) => Some(digest::legacy_sha256_of(&text.bytes, path, document, root)),
+            None => digest::legacy_document_sha256(path, document, root).ok(),
+        }
+    }
+
     /// The same document as one from the library cache directory
     /// (`cli/runtime_shim.py::effective_document_trust`): somebody else
     /// wrote it, so it is limited unless the config says otherwise
@@ -1059,15 +1089,27 @@ impl Loaded {
 pub fn prepare_document(path: &Path, options: &CheckOptions) -> Result<Loaded, RunCheckError> {
     let _ = options;
     let document = load_document(path).map_err(|err| RunCheckError::Compile(err.0))?;
+    Ok(loaded_at(path, None, document))
+}
+
+/// [`prepare_document`] for a *text* that stands for the document at *path*,
+/// whose file isn't read.
+pub fn prepare_text(path: &Path, text: DocumentText) -> Result<Loaded, RunCheckError> {
+    let document = load::load_text(&text, path).map_err(|err| RunCheckError::Compile(err.0))?;
+    Ok(loaded_at(path, Some(text), document))
+}
+
+fn loaded_at(path: &Path, text: Option<DocumentText>, document: Value) -> Loaded {
     let (origin, document_dir, confinement_root) = document_origin(path);
-    Ok(Loaded {
+    Loaded {
         path: path.to_path_buf(),
+        text,
         document,
         origin,
         document_dir,
         confinement_root,
         came_in: None,
-    })
+    }
 }
 
 /// Phase 2 of [`check_for_run`]'s own order: the shape/concurrency/
@@ -1194,7 +1236,7 @@ pub fn post_state_checks(
 
     cycles::detect_cycles(
         &loaded.document,
-        Some(&loaded.path),
+        Some(loaded.entry()),
         loaded.came_in.as_deref(),
         effective_runtime,
     )
@@ -1204,14 +1246,11 @@ pub fn post_state_checks(
     // OSError: document_hash = None` exactly (`cli/runtime_shim.py::run`,
     // ~:678-683) -- a digest only matters for a future `--resume`, so a
     // failure computing it must never fail the run itself.
-    let computed_digest =
-        digest::document_content_digest(&loaded.path, &loaded.document, &loaded.confinement_root)
-            .ok();
     program.document = Some(DocumentInfo {
         path_as_given: loaded.path.display().to_string(),
         resolved_directory: loaded.document_dir.clone(),
         confinement_root: loaded.confinement_root.clone(),
-        digest: computed_digest,
+        digest: loaded.content_digest(),
     });
 
     Ok(program)
