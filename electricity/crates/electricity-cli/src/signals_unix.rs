@@ -1,4 +1,6 @@
 use super::{SIGHUP, SIGINT, SIGTERM};
+use electricity_value::CancellationToken;
+use signal_hook_registry::SigId;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 /// The signals that stop a run.
@@ -7,34 +9,83 @@ pub struct Signals {
     terminate: Signal,
     /// `None` when it is ignored.
     hangup: Option<Signal>,
+    /// The handlers that mark a signal in the run's token.
+    marks: Vec<SigId>,
 }
 
 impl Signals {
-    /// From here on, none of them ends the process by itself.
-    pub fn watch() -> Self {
+    /// From here on, none of them ends the process by itself, and *token* tells
+    /// of one as soon as its handler has run. For the thread that waits for
+    /// [`Signals::next`], and gets no signal itself from here on. So the thread
+    /// that runs the steps handles one before it goes on. On Linux, a helper
+    /// thread of a tool can still get it while another signal waits for that one.
+    pub fn watch(token: &CancellationToken) -> Self {
         let install = |kind, name: &str| {
             signal(kind).unwrap_or_else(|_| panic!("could not install a {name} handler"))
         };
-        Signals {
+        let watches_hangup = !sighup_is_already_ignored();
+        let mut signals = Signals {
             interrupt: install(SignalKind::interrupt(), "SIGINT"),
             terminate: install(SignalKind::terminate(), "SIGTERM"),
-            hangup: (!sighup_is_already_ignored()).then(|| install(SignalKind::hangup(), "SIGHUP")),
+            hangup: watches_hangup.then(|| install(SignalKind::hangup(), "SIGHUP")),
+            marks: Vec::new(),
+        };
+        // After tokio's: whatever is marked, `next` hears of it.
+        for signum in [SIGINT, SIGTERM, SIGHUP] {
+            if signum != SIGHUP || watches_hangup {
+                signals.marks.push(mark_on_arrival(signum, token.clone()));
+            }
         }
+        leave_signals_to_the_other_threads();
+        signals
     }
 
-    /// The next one that arrives.
+    /// The next one that arrives. Of several that wait, SIGHUP is the last: it
+    /// must not make a second signal of the SIGINT or SIGTERM beside it.
     pub async fn next(&mut self) -> i32 {
         match self.hangup.as_mut() {
             Some(hangup) => tokio::select! {
+                biased;
                 _ = self.interrupt.recv() => SIGINT,
                 _ = self.terminate.recv() => SIGTERM,
                 _ = hangup.recv() => SIGHUP,
             },
             None => tokio::select! {
+                biased;
                 _ = self.interrupt.recv() => SIGINT,
                 _ = self.terminate.recv() => SIGTERM,
             },
         }
+    }
+}
+
+impl Drop for Signals {
+    /// The token hears of nothing that comes later.
+    fn drop(&mut self) {
+        for mark in self.marks.drain(..) {
+            signal_hook_registry::unregister(mark);
+        }
+    }
+}
+
+fn mark_on_arrival(signum: i32, token: CancellationToken) -> SigId {
+    // SAFETY: the action only stores into an atomic, which a signal's handler may.
+    let mark = unsafe { signal_hook_registry::register(signum, move || token.mark(signum)) };
+    mark.unwrap_or_else(|err| panic!("could not install a handler for signal {signum}: {err}"))
+}
+
+/// The system can give a signal to any thread that doesn't block it. This one
+/// would have to get its turn first.
+fn leave_signals_to_the_other_threads() {
+    // SAFETY: plain calls on a set that is initialized first. They only change
+    // which signals the calling thread takes.
+    unsafe {
+        let mut stops: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut stops);
+        for signum in [SIGINT, SIGTERM, SIGHUP] {
+            libc::sigaddset(&mut stops, signum);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &stops, std::ptr::null_mut());
     }
 }
 
@@ -51,5 +102,67 @@ fn sighup_is_already_ignored() -> bool {
             return false;
         }
         current.sa_sigaction == libc::SIG_IGN
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, mpsc::channel};
+
+    /// Every signal reaches all tests of this process.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Ctrl+C in a terminal, which is then closed, before anybody has looked.
+    #[test]
+    fn a_hangup_is_told_of_after_the_interrupt_beside_it() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap();
+        if sighup_is_already_ignored() {
+            return;
+        }
+        for first in [SIGINT, SIGTERM].repeat(10) {
+            let (ready, is_ready) = channel();
+            let (raised, are_raised) = channel();
+            let waiting = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    let mut signals = Signals::watch(&CancellationToken::new());
+                    ready.send(()).unwrap();
+                    are_raised.recv().unwrap();
+                    [signals.next().await, signals.next().await]
+                })
+            });
+            is_ready.recv().unwrap();
+            for signum in [SIGHUP, first] {
+                // SAFETY: `watch` has replaced what would end this process.
+                assert_eq!(unsafe { libc::raise(signum) }, 0);
+            }
+            raised.send(()).unwrap();
+            assert_eq!(waiting.join().unwrap(), [first, SIGHUP]);
+        }
+    }
+
+    #[test]
+    fn a_runs_token_hears_of_a_signal_at_once_and_of_no_other_runs() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap();
+        let (first, second) = (CancellationToken::new(), CancellationToken::new());
+        // SAFETY: `mark_on_arrival` has replaced what would end this process, and
+        // that stays when the mark is gone. `raise` returns after the handler has.
+        let raise = || assert_eq!(unsafe { libc::raise(SIGTERM) }, 0);
+
+        let mark = mark_on_arrival(SIGTERM, first.clone());
+        raise();
+        assert_eq!(first.signum(), Some(SIGTERM));
+        signal_hook_registry::unregister(mark);
+        raise();
+
+        let mark = mark_on_arrival(SIGTERM, second.clone());
+        assert!(!second.is_set());
+        raise();
+        assert_eq!(second.signum(), Some(SIGTERM));
+        signal_hook_registry::unregister(mark);
     }
 }

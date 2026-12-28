@@ -92,6 +92,9 @@ pub enum Posture {
 pub struct DecompositionResult {
     pub meta: Value,
     pub posture: Posture,
+    /// A step of the plan failed, and no signal had come by then: one that fails
+    /// later is interrupted, and the whole prompt with it.
+    pub by_step: bool,
     /// `runtime.state.record_children`'s own filtered copy of the
     /// child's declared effects (issue #672, `core/decompose.py::
     /// _graft_declared_children`): empty unless the setting is on and
@@ -618,6 +621,7 @@ pub fn max_depth_result(mut base: Dict, fallback_model: Option<String>) -> Decom
     DecompositionResult {
         meta: Value::Dict(base),
         posture: Posture::Dispatch { fallback_model },
+        by_step: false,
         child_record: Vec::new(),
     }
 }
@@ -673,6 +677,7 @@ pub fn failure_result(
     DecompositionResult {
         meta: Value::Dict(base),
         posture,
+        by_step: false,
         child_record: Vec::new(),
     }
 }
@@ -692,6 +697,7 @@ pub fn success_result(mut base: Dict, value: Value) -> DecompositionResult {
     DecompositionResult {
         meta: Value::Dict(base),
         posture: Posture::Decomposed(value),
+        by_step: false,
         child_record: Vec::new(),
     }
 }
@@ -1275,6 +1281,7 @@ pub(crate) async fn maybe_decompose(
                 fallback,
                 None,
             );
+            result.by_step = true;
             result.child_record = child_record_from(&child_store, run_ctx, &declared);
             return Ok(Some(result));
         }
@@ -1389,6 +1396,7 @@ fn split_failure_result(
     DecompositionResult {
         meta: Value::Dict(base),
         posture,
+        by_step: false,
         child_record: Vec::new(),
     }
 }
@@ -2643,6 +2651,7 @@ async fn maybe_split(
                 Value::Str(name.to_string()).py_repr()
             );
             let mut result = split_failure_result(base, sset, "execution_failed", err.to_string());
+            result.by_step = true;
             result.child_record = child_record_from(&child_store, run_ctx, &declared);
             return Ok(Some(result));
         }

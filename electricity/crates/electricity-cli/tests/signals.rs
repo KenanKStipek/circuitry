@@ -437,6 +437,34 @@ fn a_double_sighup_still_exits_129_cleanly() {
     assert!(out.exists());
 }
 
+/// Ctrl+C in a terminal that closes at once: both signals wait when the process
+/// has its turn again, and the hangup must not make a second one of the interrupt.
+#[cfg(unix)] // Windows has no such signal.
+#[test]
+fn a_sigint_and_a_sighup_at_once_still_run_finally() {
+    const DOC: &str = "\
+effects:
+  - {name: slow, type: tool, provider: sleep, params: {seconds: 30}}
+finally:
+  - {name: cleanup, type: tool, provider: json, params: {mode: parse, input: \"1\"}}
+";
+    for round in 0..8 {
+        let home = TempHome::new(&format!("sigint-sighup-{round}"));
+        let config = home.write("config.json", "{}");
+        let doc = home.write("doc.yml", DOC);
+        let out = home.path.join("out.json");
+        let mut child = spawn(&home, &config, &doc, &["--out", out.to_str().unwrap()]);
+        wait_until_started(&home, &["prime.slow"]);
+        for signum in [libc::SIGSTOP, libc::SIGINT, libc::SIGHUP, libc::SIGCONT] {
+            child.send(signum);
+        }
+        let status = child.wait_timeout(Duration::from_secs(10));
+        let code = status.expect("it ended").code();
+        assert!(matches!(code, Some(129 | 130)), "{code:?}");
+        assert_finally_ran(&out);
+    }
+}
+
 #[test]
 fn a_second_sigint_during_a_blocking_finally_exits_immediately_with_no_out() {
     let home = TempHome::new("double-sigint");

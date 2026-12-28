@@ -147,7 +147,7 @@ pub async fn execute_yield_with_ctx<R: ScopeRoot>(
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
-    _token: &CancellationToken,
+    token: &CancellationToken,
 ) -> Result<(), VmError> {
     let name = op
         .name
@@ -267,6 +267,8 @@ pub async fn execute_yield_with_ctx<R: ScopeRoot>(
             observer.write();
             Ok(())
         }
+        // As a tool's failure: once the signal is there, it is the interrupt's.
+        Err(_) if token.is_set() => Err(VmError::Cancelled),
         Err(message) => {
             // `meta.error = redact(str(e))` -- the *stored* error text
             // is redacted; the propagated failure (below, under

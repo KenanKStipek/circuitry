@@ -339,8 +339,7 @@ async fn run_iteration(
         // theirs can fail on. Recorded the same way as any other phase
         // failure rather than special-cased further.
         Err(e) => {
-            rec.error = Some(format!("prime_render_failed: {e}"));
-            return Ok(rec);
+            return failed_planning(rec, format!("prime_render_failed: {e}"), token);
         }
     };
 
@@ -440,8 +439,7 @@ async fn run_iteration(
     let (done, parsed_plan) = match extract_done_flag(&plan_text) {
         Ok(v) => v,
         Err(e) => {
-            rec.error = Some(format!("parse_failed: {e}"));
-            return Ok(rec);
+            return failed_planning(rec, format!("parse_failed: {e}"), token);
         }
     };
     rec.done = done;
@@ -468,12 +466,12 @@ async fn run_iteration(
     if !stopping {
         if let Value::List(items) = &effects_value {
             if items.len() > reflector.max_effects as usize {
-                rec.error = Some(format!(
+                let error = format!(
                     "invalid_plan: generated plan has {} top-level effects, exceeds max_effects ({})",
                     items.len(),
                     reflector.max_effects
-                ));
-                return Ok(rec);
+                );
+                return failed_planning(rec, error, token);
             }
         }
     }
@@ -499,6 +497,20 @@ async fn run_iteration(
         Resume::No,
     )
     .await
+}
+
+/// *rec* ends with *error*, which nothing that ran has raised. As a tool's
+/// failure: once the signal is there, it is the interrupt's.
+fn failed_planning(
+    mut rec: IterationRecord,
+    error: String,
+    token: &CancellationToken,
+) -> Result<IterationRecord, VmError> {
+    if token.is_set() {
+        return Err(VmError::Cancelled);
+    }
+    rec.error = Some(error);
+    Ok(rec)
 }
 
 /// The step that a plan runs as. *generating_path* is the reflector's own.

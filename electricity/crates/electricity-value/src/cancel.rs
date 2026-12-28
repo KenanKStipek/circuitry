@@ -19,11 +19,18 @@
 //! that boundary. Backed by `Arc`/`AtomicI32` rather than `Rc`/`Cell`
 //! (which an earlier version of this file used, single-threaded only)
 //! so a `Clone` stays cheap while the token itself is safely shared.
+//!
+//! That thread can get its turn late on a busy computer. So the signal's own
+//! handler already calls [`CancellationToken::mark`], and everything that asks
+//! the token sees the signal from then on (#1147). The thread's
+//! [`CancellationToken::request`] wakes what waits, and tells a first signal
+//! from a second one.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::task::Poll;
 use tokio::sync::Notify;
 
 /// `0` means "unset" -- every real signal number (`SIGINT` 2, `SIGTERM`
@@ -33,7 +40,20 @@ const UNSET: i32 = 0;
 #[derive(Debug)]
 struct Inner {
     signum: AtomicI32,
+    /// Whether somebody called [`CancellationToken::request`]: a `signum` alone
+    /// can be from [`CancellationToken::mark`].
+    requested: AtomicBool,
     notify: Notify,
+}
+
+impl Inner {
+    fn unset() -> Arc<Self> {
+        Arc::new(Inner {
+            signum: AtomicI32::new(UNSET),
+            requested: AtomicBool::new(false),
+            notify: Notify::new(),
+        })
+    }
 }
 
 /// A cancellation flag, shareable across threads and tasks, with an
@@ -59,34 +79,37 @@ impl CancellationToken {
     /// A fresh, unset root token.
     pub fn new() -> Self {
         CancellationToken {
-            inner: Arc::new(Inner {
-                signum: AtomicI32::new(UNSET),
-                notify: Notify::new(),
-            }),
+            inner: Inner::unset(),
             parent: None,
         }
     }
 
     /// Requests cancellation with *signum*. Returns `true` exactly when
-    /// this call was the one that set *this token's own* flag (DESIGN's
-    /// "first signal wins" rule, issue #431's `request(signum) -> first?`)
+    /// this was the first `request` of *this token's own* (DESIGN's
+    /// "first signal wins" rule, issue #431's `request(signum) -> first?`),
+    /// whether or not a [`mark`](Self::mark) had set the flag before it
     /// -- a second call, with the same or a different signum, returns
     /// `false` and leaves the original signum in place. Setting an
     /// ancestor's flag separately (a run-wide SIGINT after a branch was
     /// already cancelled on its own) is a distinct, independent "first"
     /// for that ancestor's own token. Safe to call from any thread,
-    /// including one that doesn't hold a Tokio runtime at all (a signal
-    /// handler, for example).
+    /// including one that doesn't hold a Tokio runtime at all.
     pub fn request(&self, signum: i32) -> bool {
-        let won = self
-            .inner
-            .signum
-            .compare_exchange(UNSET, signum, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok();
-        if won {
+        self.mark(signum);
+        let first = !self.inner.requested.swap(true, Ordering::SeqCst);
+        if first {
             self.inner.notify.notify_waiters();
         }
-        won
+        first
+    }
+
+    /// The part of [`request`](Self::request) that a signal's handler may do:
+    /// from here on [`is_set`](Self::is_set) and [`signum`](Self::signum) tell
+    /// of *signum*, unless there was one before. It wakes nobody, and the
+    /// `request` that follows for the same signal does.
+    pub fn mark(&self, signum: i32) {
+        let signal = &self.inner.signum;
+        let _ = signal.compare_exchange(UNSET, signum, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     /// `true` once this token or any ancestor has been [`request`]ed.
@@ -109,10 +132,7 @@ impl CancellationToken {
     /// [`is_set`]/[`signum`] also see *self*'s cancellation.
     pub fn child(&self) -> CancellationToken {
         CancellationToken {
-            inner: Arc::new(Inner {
-                signum: AtomicI32::new(UNSET),
-                notify: Notify::new(),
-            }),
+            inner: Inner::unset(),
             parent: Some(Arc::new(self.clone())),
         }
     }
@@ -126,7 +146,8 @@ impl CancellationToken {
     /// awaiting this future. A VM loop selects on this future beside
     /// whatever it's actually waiting on (a tool call, a tree branch) to
     /// react to cancellation promptly instead of polling [`is_set`] in a
-    /// loop.
+    /// loop. A [`mark`](Self::mark) alone doesn't wake it, but every poll sees
+    /// it: listed first in a `biased` select, it wins over a timer that is due.
     pub fn cancelled(&self) -> impl Future<Output = ()> + Send + '_ {
         self.cancelled_boxed()
     }
@@ -160,7 +181,14 @@ impl CancellationToken {
             if self.inner.signum.load(Ordering::SeqCst) != UNSET {
                 return;
             }
-            notified.await;
+            tokio::pin!(notified);
+            std::future::poll_fn(|cx| {
+                if self.inner.signum.load(Ordering::SeqCst) != UNSET {
+                    return Poll::Ready(());
+                }
+                notified.as_mut().poll(cx)
+            })
+            .await;
         }
     }
 }
@@ -267,5 +295,60 @@ mod tests {
             .await
             .expect("a child's cancelled() must wake when its parent is requested")
             .unwrap();
+    }
+
+    #[test]
+    fn a_mark_is_seen_at_once_by_the_token_and_its_children() {
+        let token = CancellationToken::new();
+        let child = token.child();
+        token.mark(15);
+        assert!(token.is_set() && child.is_set());
+        assert_eq!(child.signum(), Some(15));
+        token.mark(2);
+        assert_eq!(token.signum(), Some(15));
+    }
+
+    /// The handler and the thread both tell of the one signal.
+    #[test]
+    fn a_signal_that_was_marked_counts_once() {
+        let token = CancellationToken::new();
+        token.mark(15);
+        assert!(token.request(15));
+        token.mark(15);
+        assert!(!token.request(15));
+    }
+
+    #[tokio::test]
+    async fn a_mark_wins_over_a_timer_that_is_due() {
+        let token = CancellationToken::new();
+        let child = token.child();
+        let marker = token.clone();
+        let mark = async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            marker.mark(2);
+            std::future::pending::<()>().await;
+        };
+        let cancelled = async {
+            tokio::select! {
+                biased;
+                () = child.cancelled() => true,
+                () = tokio::time::sleep(Duration::from_millis(10)) => false,
+            }
+        };
+        tokio::select! {
+            () = mark => unreachable!(),
+            cancelled = cancelled => assert!(cancelled),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_after_a_mark_wakes_what_waits() {
+        let token = CancellationToken::new();
+        let waiting = token.clone();
+        let waiter = tokio::spawn(async move { waiting.cancelled().await });
+        tokio::task::yield_now().await;
+        token.mark(2);
+        assert!(token.request(2));
+        waiter.await.unwrap();
     }
 }

@@ -374,6 +374,12 @@ pub(crate) fn execute_dynamic<'a>(
         let ended = frame.stop_after().and_then(StopAfter::take);
         let finally_frame = frame.until(None);
         let was_set_before_finally = token.is_set();
+        // A signal that came when the last step was about to end: nothing in the
+        // body has noticed it, and the run doesn't end as a success (#1147).
+        let body_result = match body_result {
+            Ok(()) | Err(VmError::Stopped) if was_set_before_finally => Err(VmError::Cancelled),
+            result => result,
+        };
         let finally_result = match finally {
             Some(Region::Block { ops, .. }) => {
                 // Connected to no other token, so no signal cuts it short. A

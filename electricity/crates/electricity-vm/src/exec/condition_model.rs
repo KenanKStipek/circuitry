@@ -178,21 +178,21 @@ pub(crate) async fn judge_condition<'a, R: crate::params::ParamsCtx>(
     run_ctx: &RunContext<'_>,
     token: &CancellationToken,
 ) -> Result<(Judgement<'a>, Result<bool, ModelConditionFailure>), VmError> {
-    match cond {
+    let judged = match cond {
         Condition::Cel { .. } => unreachable!("no model judges a CEL condition"),
         Condition::Model { template } => {
             let outcome =
                 evaluate_model_condition(kind, template, ctx, path, run_ctx, token).await?;
-            Ok((Judgement::Model(outcome.generated), outcome.verdict))
+            (Judgement::Model(outcome.generated), outcome.verdict)
         }
         Condition::Decision(def) if run_ctx.dry_run => {
-            Ok((Judgement::Decision(def, None), Ok(kind.dry_run_default())))
+            (Judgement::Decision(def, None), Ok(kind.dry_run_default()))
         }
         Condition::Decision(def) => {
             let label = effect_name.unwrap_or("<unnamed>");
             let asked =
                 super::decision::ask_decision(kind, def, label, ctx, frame, run_ctx, token).await?;
-            Ok(match asked {
+            match asked {
                 Ok(decision) => {
                     let verdict = decision.probability >= def.threshold;
                     (Judgement::Decision(def, Some(decision)), Ok(verdict))
@@ -204,8 +204,13 @@ pub(crate) async fn judge_condition<'a, R: crate::params::ParamsCtx>(
                         message: err.message,
                     }),
                 ),
-            })
+            }
         }
+    };
+    // As a tool's failure: once the signal is there, it is the interrupt's.
+    match judged {
+        (_, Err(_)) if token.is_set() => Err(VmError::Cancelled),
+        judged => Ok(judged),
     }
 }
 

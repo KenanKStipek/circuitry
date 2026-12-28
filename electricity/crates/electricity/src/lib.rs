@@ -2743,6 +2743,10 @@ pub async fn run_orchestration_with_config(
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
     let exec_result = match exec_result {
+        // The run's last look for a signal: one that got it is no success.
+        Ok(()) | Err(electricity_vm::VmError::Stopped) if token.is_set() => {
+            Err(electricity_vm::VmError::Cancelled)
+        }
         Err(electricity_vm::VmError::Stopped) => Ok(()),
         result => result,
     };

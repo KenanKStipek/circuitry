@@ -1162,8 +1162,10 @@ pub async fn execute_tool<R: ParamsCtx>(
                 return Err(VmError::Cancelled);
             }
             tokio::select! {
-                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
+                // First: a signal that came while this slept starts no attempt.
+                biased;
                 () = token.cancelled() => return Err(VmError::Cancelled),
+                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
             }
         }
 
@@ -1651,6 +1653,10 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 // resolved no secret at all.
                                 let scrub_closure = |s: &str| dispatch_secrets.scrub_str(s);
                                 let scrub: Option<&dyn Fn(&str) -> String> = Some(&scrub_closure);
+                                // The signal can have come while this waited for its slot.
+                                if token.is_set() {
+                                    return Err(VmError::Cancelled);
+                                }
                                 let dispatch = tokio::select! {
                                     biased;
                                     result = async {
@@ -1741,20 +1747,9 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 // cancellation into an ordinary, `on_error`-
                                 // recordable tool failure instead of
                                 // `VmError::Cancelled`. Caught here by its
-                                // exact, narrow text rather than by skipping
-                                // dispatch outright: the `a_cancelled_token_
-                                // before_the_call_still_runs_a_ready_slot_
-                                // and_tool` test below is deliberate, tested
-                                // Python parity (`core/tool.py`'s own
-                                // `_acquire_one` just takes a free slot and
-                                // dispatches, with no cancellation check of
-                                // its own at all) that an ordinary tool
-                                // dispatched with the token already
-                                // cancelled must still run to completion --
-                                // this only ever intercepts the one shape a
-                                // process-backed tool's own cancellation path
-                                // produces, never an ordinary tool's
-                                // unrelated success or failure.
+                                // exact, narrow text: a signal that came
+                                // during an ordinary tool's call leaves that
+                                // one's own success or failure alone.
                                 if token.is_set()
                                     && matches!(&dispatch, Err(err) if err.message == "cancelled")
                                 {
@@ -2141,6 +2136,12 @@ pub async fn execute_tool<R: ParamsCtx>(
                     }
                 }
             }
+        }
+
+        // As in cof: a step that fails once the signal is there was interrupted.
+        // Nothing of it is recorded as a failure, so `--resume` runs it again.
+        if failure.is_some() && token.is_set() {
+            return Err(VmError::Cancelled);
         }
 
         let completed_at = now_iso();
@@ -5105,18 +5106,8 @@ mod tests {
     }
 
     #[tokio::test]
-    // Cancellation point 1 of 3 this module tests directly (the fourth,
-    // the synchronous `token.is_set()` fast path in front of a retry --
-    // the same guard clause as the `tokio::select!` below, just for a
-    // token that was already cancelled before this attempt was even due
-    // -- is not independently observable by a black-box test: a token
-    // cancelled before `execute_tool` is even called also races this
-    // same attempt's own limiter-wait `select!` below, so a test built
-    // that way is flaky rather than exercising the fast path in
-    // isolation. This test instead cancels *while genuinely suspended*
-    // in the backoff sleep -- no race, since `token.cancelled()` is the
-    // only ready branch at that point -- which is the deterministic,
-    // reachable half of the same guard clause.
+    // Cancellation point 1 of 3 this module tests directly: suspended in the
+    // backoff sleep, where `token.cancelled()` is the only ready branch.
     async fn a_cancelled_token_stops_a_queued_retry() {
         let mut params = IndexMap::new();
         params.insert(Value::from("mode"), template("bogus"));
@@ -5297,81 +5288,58 @@ mod tests {
     }
 
     #[tokio::test]
-    // The race `biased;` fixes: with a token already cancelled *before*
-    // `execute_tool` is even called, a free global slot and an
-    // instantly-finished json tool call are both ready works the very
-    // first time either `select!` above is polled, same as the
-    // concurrent `token.cancelled()` branch -- without `biased;`, tokio
-    // picks one of two ready branches at random, so the very same call
-    // would sometimes run the tool (matching Python's own
-    // `_acquire_one`: a free slot is just taken, never checked against
-    // the token) and sometimes return `VmError::Cancelled` instead,
-    // depending on nothing but scheduler luck. Run 20 times: every one
-    // of them must run the tool, never flip to `Cancelled`.
-    async fn a_cancelled_token_before_the_call_still_runs_a_ready_slot_and_tool() {
-        for _ in 0..20 {
-            let mut params = IndexMap::new();
-            params.insert(Value::from("mode"), template("parse"));
-            params.insert(Value::from("input"), template("1"));
-            let tool = tool_op(params);
-            let op = Op {
-                kind: electricity_bytecode::NodeKind::Leaf(Box::new(
-                    electricity_bytecode::LeafKind::Tool(tool.clone()),
-                )),
-                ..tool_node(OnError::Fail)
-            };
-            let store = crate::Store::new();
-            let registry = json_registry();
-            let limiter = crate::Limiter::new();
-            let runtime_config = Value::None;
-            let run_ctx = default_run_ctx(&registry, &limiter, &runtime_config);
-            let token = CancellationToken::new();
-            token.request(2);
+    // A free slot is taken all the same, but the tool doesn't start (#1147):
+    // the signal can have come while the call was being prepared, or while it
+    // waited for the slot.
+    async fn a_signal_before_the_dispatch_starts_no_tool() {
+        let mut params = IndexMap::new();
+        params.insert(Value::from("mode"), template("parse"));
+        params.insert(Value::from("input"), template("1"));
+        let tool = tool_op(params);
+        let op = Op {
+            kind: electricity_bytecode::NodeKind::Leaf(Box::new(
+                electricity_bytecode::LeafKind::Tool(tool.clone()),
+            )),
+            ..tool_node(OnError::Fail)
+        };
+        let store = crate::Store::new();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let runtime_config = Value::None;
+        let run_ctx = default_run_ctx(&registry, &limiter, &runtime_config);
+        let token = CancellationToken::new();
+        token.mark(2);
 
-            execute_tool(
-                &op,
-                &tool,
-                &store,
-                &store.root,
-                &Value::None,
-                &Frame::root(),
-                &run_ctx,
-                &crate::NullObserver,
-                &token,
-            )
-            .await
-            .unwrap();
+        let result = execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &run_ctx,
+            &crate::NullObserver,
+            &token,
+        )
+        .await;
 
-            let snapshot = store.snapshot(&store.root);
-            let node = snapshot
-                .as_dict()
-                .unwrap()
-                .get(&Value::from("fetch"))
-                .unwrap()
-                .as_dict()
-                .unwrap();
-            assert_eq!(node.get(&Value::from("value")), Some(&Value::from(1i64)));
-            let meta = node.get(&Value::from("meta")).unwrap().as_dict().unwrap();
-            assert_eq!(meta.get(&Value::from("error")), Some(&Value::None));
-        }
+        assert_eq!(result, Err(VmError::Cancelled));
+        let snapshot = store.snapshot(&store.root);
+        let node = snapshot.as_dict().unwrap().get(&Value::from("fetch"));
+        let node = node.unwrap().as_dict().unwrap();
+        assert_eq!(node.get(&Value::from("value")), Some(&Value::None));
     }
 
     #[tokio::test]
-    // This test's own sibling above ("...
-    // still_runs_a_ready_slot_and_tool") already proves a ready slot
-    // wins the *acquire* race even with the token already cancelled --
-    // this proves the *other* half, for a dispatch that itself
-    // surfaces that same already-cancelled token as a tool failure
-    // (exactly what a process-backed tool's `run_tracked` does: it
-    // returns `Err(Cancelled)` synchronously, before its first
-    // `.await`, turned into `ToolError::message("cancelled")` by
-    // `subprocess_tool.rs`/`shell.rs`/`ffmpeg.rs` alike). Against
-    // `biased;`, that makes the dispatch `select!`'s `run_tool(...)`
-    // branch already `Ready` on its very first poll, so without this
-    // fix it would always win over `token.cancelled()` -- this must
+    // What a process-backed tool's `run_tracked` does when the signal comes just
+    // before it starts anything: it returns `Err(Cancelled)` synchronously,
+    // before its first `.await`, turned into `ToolError::message("cancelled")`
+    // by `subprocess_tool.rs`/`shell.rs`/`ffmpeg.rs` alike. Against `biased;`,
+    // that makes the dispatch `select!`'s `run_tool(...)` branch already `Ready`
+    // on its very first poll, so it wins over `token.cancelled()` -- this must
     // still come back as `VmError::Cancelled`, not an ordinary,
     // `on_error`-recordable failure.
-    async fn a_cancelled_token_before_the_call_with_a_dispatch_that_itself_says_cancelled() {
+    async fn a_dispatch_that_itself_says_cancelled_is_no_failure_of_the_tool() {
         struct SynchronouslyCancelledTool;
         #[async_trait::async_trait(?Send)]
         impl electricity_tools::ToolPlugin for SynchronouslyCancelledTool {
@@ -5381,11 +5349,12 @@ mod tests {
             async fn execute(
                 &self,
                 _params: Value,
-                _call: &electricity_tools::ToolCall<'_>,
+                call: &electricity_tools::ToolCall<'_>,
             ) -> Result<electricity_tools::ToolResult, electricity_tools::ToolError> {
                 // No `.await` at all -- mirrors `run_tracked`'s own
                 // `if token.is_set() { return Err(ProcError::Cancelled) }`
                 // ahead of `Popen`, which never yields either.
+                call.token.request(2);
                 Err(electricity_tools::ToolError::message("cancelled"))
             }
             fn check(&self) -> electricity_tools::CheckResult {
@@ -5412,7 +5381,6 @@ mod tests {
         let runtime_config = Value::None;
         let run_ctx = default_run_ctx(&registry, &limiter, &runtime_config);
         let token = CancellationToken::new();
-        token.request(2);
 
         let err = execute_tool(
             &op,
@@ -5435,10 +5403,7 @@ mod tests {
     // `acquire_reporting`'s own future is genuinely pending (not ready)
     // at the select's first poll, so `token.cancelled()` is the only
     // ready branch here -- no race, `biased;` only decides *which* ready
-    // branch wins when more than one is. This is the deterministic half
-    // of the pair, run 20 times for the same reason as its sibling above:
-    // a regression that made the acquire select non-biased again would
-    // not show up here, only there.
+    // branch wins when more than one is.
     async fn a_cancelled_token_before_the_call_with_the_slot_held_cancels_after_waiting_for() {
         for _ in 0..20 {
             let mut params = IndexMap::new();
@@ -5496,26 +5461,40 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    // The fast path not tested in isolation elsewhere (see
-    // this module's own cancellation-points doc comment above the first
-    // of the three `a_cancelled_token_stops_a_queued_*` tests): the
-    // synchronous `token.is_set()` guard in front of a *due* retry's own
-    // backoff sleep. Before `biased;`, a token cancelled ahead of the
-    // whole call also raced the first attempt's own acquire/dispatch
-    // selects, so a test built that way was flaky rather than reaching
-    // this guard deterministically. With both of those biased, a
-    // pre-cancelled token's first attempt still runs to its own
-    // ordinary (non-cancellation) failure, so the second attempt's
-    // `is_set()` check is reached every time, before that attempt's own
-    // meta reset ever runs -- the stored `meta.error` stays the first
-    // attempt's own text, and `retries_used` (only ever set by a
-    // *successful* later attempt) is never set at all.
-    async fn a_token_cancelled_before_the_call_stops_a_due_retry_before_its_own_backoff() {
-        for _ in 0..20 {
-            let mut params = IndexMap::new();
-            params.insert(Value::from("mode"), template("bogus"));
-            let mut tool = tool_op(params);
+    #[tokio::test(start_paused = true)]
+    // The signal comes while the first attempt runs, which was interrupted then,
+    // or while the second one waits for its time. That one doesn't begin: what the
+    // first one said stays in `meta.error`, and `retries_used` is never set.
+    async fn a_signal_before_a_due_retry_starts_none() {
+        /// Fails; the signal comes meanwhile if it has a token.
+        struct FailingTool(Option<CancellationToken>);
+        #[async_trait::async_trait(?Send)]
+        impl electricity_tools::ToolPlugin for FailingTool {
+            fn name(&self) -> &str {
+                "failing"
+            }
+            async fn execute(
+                &self,
+                _params: Value,
+                _call: &electricity_tools::ToolCall<'_>,
+            ) -> Result<electricity_tools::ToolResult, electricity_tools::ToolError> {
+                if let Some(token) = &self.0 {
+                    token.mark(2);
+                }
+                Err(electricity_tools::ToolError::message("it failed"))
+            }
+            fn check(&self) -> electricity_tools::CheckResult {
+                electricity_tools::CheckResult {
+                    ok: true,
+                    missing: Vec::new(),
+                    message: None,
+                }
+            }
+        }
+
+        for while_it_waits in [false, true].repeat(10) {
+            let mut tool = tool_op(IndexMap::new());
+            tool.provider = "failing".to_string();
             tool.retries = electricity_bytecode::RetryPolicy {
                 max_attempts: 2,
                 backoff_ms: 60_000,
@@ -5527,41 +5506,48 @@ mod tests {
                 ..tool_node(OnError::Fail)
             };
             let store = crate::Store::new();
-            let registry = json_registry();
+            let token = CancellationToken::new();
+            let mut registry = ToolRegistry::new();
+            let during = (!while_it_waits).then(|| token.clone());
+            registry.register(Box::new(FailingTool(during)));
             let limiter = crate::Limiter::new();
             let runtime_config = Value::None;
             let run_ctx = default_run_ctx(&registry, &limiter, &runtime_config);
-            let token = CancellationToken::new();
-            token.request(2);
 
-            let err = execute_tool(
-                &op,
-                &tool,
-                &store,
-                &store.root,
-                &Value::None,
-                &Frame::root(),
-                &run_ctx,
-                &crate::NullObserver,
-                &token,
-            )
-            .await
-            .unwrap_err();
-            assert_eq!(err, VmError::Cancelled);
+            let frame = Frame::root();
+            let mark = async {
+                token.mark(2);
+                std::future::pending::<()>().await;
+            };
+            let result = tokio::select! {
+                biased;
+                result = execute_tool(
+                    &op,
+                    &tool,
+                    &store,
+                    &store.root,
+                    &runtime_config,
+                    &frame,
+                    &run_ctx,
+                    &crate::NullObserver,
+                    &token,
+                ) => result,
+                () = mark => unreachable!(),
+            };
+            assert_eq!(result, Err(VmError::Cancelled));
 
             let snapshot = store.snapshot(&store.root);
-            let node = snapshot
-                .as_dict()
-                .unwrap()
-                .get(&Value::from("fetch"))
-                .unwrap()
-                .as_dict()
-                .unwrap();
-            let meta = node.get(&Value::from("meta")).unwrap().as_dict().unwrap();
-            assert_eq!(
-                meta.get(&Value::from("error")),
-                Some(&Value::from("json: unknown mode 'bogus'"))
-            );
+            let node = snapshot.as_dict().unwrap().get(&Value::from("fetch"));
+            let meta = node.unwrap().as_dict().unwrap().get(&Value::from("meta"));
+            let meta = meta.unwrap().as_dict().unwrap();
+            let error = meta.get(&Value::from("error"));
+            let failed = Value::from("it failed");
+            let expected = if while_it_waits {
+                &failed
+            } else {
+                &Value::None
+            };
+            assert_eq!(error, Some(expected));
             assert!(!meta.contains_key(&Value::from("retries_used")));
         }
     }

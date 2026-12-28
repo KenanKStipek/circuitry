@@ -2273,6 +2273,7 @@ async fn run_while<'a>(
                             }
                             b
                         }
+                        Err(_) if token.is_set() => return Err(VmError::Cancelled),
                         Err(e) => match on_error {
                             OnError::Fail => {
                                 if observer.wants_decisions() {

@@ -1122,7 +1122,13 @@ fn finish_failure(
     cause: electricity_tools::ErrorCause,
     from_last_attempt: bool,
     mut recorded_attempts: Vec<Value>,
+    // Once it has a signal, the failure is the interrupt's, as a tool's is. `None`:
+    // a step of the prompt's plan failed before any signal.
+    token: Option<&CancellationToken>,
 ) -> Result<(), VmError> {
+    if token.is_some_and(CancellationToken::is_set) {
+        return Err(VmError::Cancelled);
+    }
     // Issue #660: the top-level fields come from the attempt whose
     // error ended the effect -- the last entry of this pass's own
     // chain, read before it moves into the `fallback_attempts` list.
@@ -1545,6 +1551,7 @@ pub(crate) async fn execute_prompt(
             electricity_tools::ErrorCause::None,
             false,
             Vec::new(),
+            Some(token),
         );
     }
 
@@ -1601,6 +1608,7 @@ pub(crate) async fn execute_prompt(
                 cause,
                 false,
                 Vec::new(),
+                Some(token),
             );
         }
         Err(err) => return Err(err),
@@ -1659,6 +1667,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     Vec::new(),
+                    (!result.by_step).then_some(token),
                 );
             }
             crate::decompose::Posture::Dispatch { fallback_model } => {
@@ -1695,6 +1704,7 @@ pub(crate) async fn execute_prompt(
                 electricity_tools::ErrorCause::None,
                 false,
                 Vec::new(),
+                Some(token),
             );
         }
     };
@@ -1726,6 +1736,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     Vec::new(),
+                    Some(token),
                 );
             }
         };
@@ -1766,6 +1777,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     Vec::new(),
+                    Some(token),
                 );
             }
         }
@@ -1820,8 +1832,10 @@ pub(crate) async fn execute_prompt(
                 return Err(VmError::Cancelled);
             }
             tokio::select! {
-                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
+                // First: a signal that came while this slept starts no attempt.
+                biased;
                 () = token.cancelled() => return Err(VmError::Cancelled),
+                () = tokio::time::sleep(std::time::Duration::from_millis(u64::from(next_delay_ms))) => {}
             }
         }
 
@@ -1853,6 +1867,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     retry_attempts.clone(),
+                    Some(token),
                 );
             }
         };
@@ -1898,6 +1913,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     retry_attempts.clone(),
+                    Some(token),
                 );
             }
             Some(Ok(guard)) => guard,
@@ -1946,6 +1962,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     retry_attempts.clone(),
+                    Some(token),
                 );
             }
             Ok(PassOutcome::Success {
@@ -2090,6 +2107,11 @@ pub(crate) async fn execute_prompt(
                 attempts_meta,
                 failure,
             }) => {
+                // As a tool's failure: once the signal is there, it is the
+                // interrupt's.
+                if token.is_set() {
+                    return Err(VmError::Cancelled);
+                }
                 accumulate_tokens(&mut totals, &attempts_meta);
                 set_leaf(
                     store,
@@ -2184,6 +2206,7 @@ pub(crate) async fn execute_prompt(
                         cause,
                         true,
                         retry_attempts,
+                        Some(token),
                     );
                 }
                 // The finished attempts, readable (and on --live-state)
@@ -2692,6 +2715,7 @@ mod tests {
                 }
                 .into_value(),
             ],
+            None,
         )
         .unwrap();
         let meta = store.snapshot(&meta_node);
@@ -2738,6 +2762,7 @@ mod tests {
             electricity_tools::ErrorCause::None,
             true,
             Vec::new(),
+            None,
         )
         .unwrap();
         let meta = store.snapshot(&meta_node);

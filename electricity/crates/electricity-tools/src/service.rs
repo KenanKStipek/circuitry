@@ -1753,6 +1753,10 @@ mod imp {
                     repr_str(&argv[0])
                 ))
             };
+            // The signal can have come while this waited for the lock and the ports.
+            if call.token.is_set() {
+                return Err(ToolError::message("cancelled"));
+            }
             let (child, listed) = run_processes::start(true, || {
                 let mut child = command.spawn().map_err(|e| {
                     cannot_start(crate::process::describe_spawn_error(&e, &argv[0], None).1)
@@ -2972,6 +2976,34 @@ mod imp {
                 .unwrap();
             assert_eq!(String::from_utf8_lossy(&found.stdout), "");
             true
+        }
+
+        /// The signal comes while `start` waits for the lock.
+        #[tokio::test]
+        async fn a_signal_before_the_process_starts_starts_none() {
+            let dir = tempdir();
+            let token = CancellationToken::new();
+            let plugin = plugin(dir.path());
+            let the_call = call(&token);
+            let ran = dir.path().join("ran");
+            let command = vec![Value::from("touch"), Value::from(ran.to_str().unwrap())];
+            let lock = LockGuard::acquire(dir.path()).await.unwrap();
+            let start = plugin.execute(
+                params(vec![
+                    ("action", Value::from("start")),
+                    ("name", Value::from("late")),
+                    ("command", Value::List(command)),
+                ]),
+                &the_call,
+            );
+            let signal = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                token.mark(15);
+                drop(lock);
+            };
+            let (started, ()) = tokio::join!(start, signal);
+            assert_eq!(started.unwrap_err().message, "cancelled");
+            assert!(!ran.exists() && !dir.path().join("late.json").exists());
         }
 
         /// Two `start`s, then two `stop`s, run in parallel on one

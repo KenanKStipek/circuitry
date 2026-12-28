@@ -418,6 +418,7 @@ async fn decide_and_run<'a>(
                     }
                     b
                 }
+                Err(_) if token.is_set() => return Err(VmError::Cancelled),
                 Err(e) => {
                     let text = e.to_string();
                     if let Some(record) = record {
@@ -750,22 +751,26 @@ async fn decide_and_run<'a>(
         let resume = region.goes_into(index);
         let goes_on = resume != Resume::No;
         let place = records.as_ref().map(|records| records.place(index));
-        match execute_op(
-            child_op,
-            store,
-            branch_parent,
-            &step_chain,
-            &branch_frame,
-            run_ctx,
-            observer,
-            token,
-            resume,
-            true,
-            place.clone(),
-            question_only,
-        )
-        .await
-        {
+        let result = if token.is_set() {
+            Err(VmError::Cancelled)
+        } else {
+            execute_op(
+                child_op,
+                store,
+                branch_parent,
+                &step_chain,
+                &branch_frame,
+                run_ctx,
+                observer,
+                token,
+                resume,
+                true,
+                place.clone(),
+                question_only,
+            )
+            .await
+        };
+        match result {
             Ok(outcome) => {
                 if outcome == super::ExecOutcome::Ran {
                     region.ran();

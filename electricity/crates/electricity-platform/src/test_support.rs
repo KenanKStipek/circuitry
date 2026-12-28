@@ -163,3 +163,64 @@ pub fn end_group(pid: u32) {
         let _ = end.args(["/F", "/T", "/PID", &pid]).output();
     }
 }
+
+/// How long the handler of [`while_a_console_handler_runs`] takes.
+#[cfg(windows)]
+pub const CONSOLE_HANDLER_RUNS: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Runs the test *name* of this test program once more, in a process that has a
+/// console of its own, and fails if it fails there. `true` in that process.
+#[cfg(windows)]
+pub fn in_a_console_of_its_own(name: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP};
+    const INSIDE: &str = "CIRCUITRY_TEST_IN_ITS_OWN_CONSOLE";
+    if std::env::var_os(INSIDE).is_some() {
+        return true;
+    }
+    let mut again = Command::new(std::env::current_exe().unwrap());
+    again
+        .args(["--exact", name, "--nocapture"])
+        .env(INSIDE, "1");
+    again.creation_flags(CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP);
+    let ended = again.output().unwrap();
+    let said = [ended.stdout, ended.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
+    assert!(ended.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "there is no test {name}: {said}");
+    false
+}
+
+/// How long *act* takes while the system calls a console handler that doesn't end
+/// yet. For a process of [`in_a_console_of_its_own`], once.
+#[cfg(windows)]
+pub fn while_a_console_handler_runs(act: impl FnOnce()) -> std::time::Duration {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
+    };
+    static RUNS: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn slow(_event: u32) -> i32 {
+        RUNS.store(true, Ordering::SeqCst);
+        std::thread::sleep(CONSOLE_HANDLER_RUNS);
+        1
+    }
+    // SAFETY: plain calls; `slow` is there for as long as the process is, and the
+    // process group is this process's own.
+    unsafe {
+        assert_ne!(SetConsoleCtrlHandler(Some(slow), 1), 0);
+        assert_ne!(
+            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, std::process::id()),
+            0
+        );
+    }
+    let sent = Instant::now();
+    while !RUNS.load(Ordering::SeqCst) {
+        assert!(sent.elapsed() < Duration::from_secs(20), "no event came");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let start = Instant::now();
+    act();
+    start.elapsed()
+}

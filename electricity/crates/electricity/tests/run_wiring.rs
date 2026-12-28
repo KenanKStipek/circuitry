@@ -646,10 +646,9 @@ async fn run_start_names_only_the_config_files_own_file_name() {
 async fn a_token_cancelled_before_execute_root_starts_is_an_interrupted_run() {
     let dir = temp_dir("pre-cancelled");
     let config = write(&dir, "config.json", "{}");
-    // At least one real effect: an empty chain has nothing to dispatch
-    // at all, so there would be no per-effect cancellation check for
-    // an already-cancelled token to ever hit, and the run would
-    // succeed regardless.
+    // One real effect, which the check before each effect keeps from
+    // starting. (A run with nothing to dispatch is interrupted, too: the
+    // token is asked once more at its end.)
     let doc = write(
         &dir,
         "doc.yml",
