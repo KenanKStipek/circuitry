@@ -399,6 +399,9 @@ class ProfileScreen(ViewScreen):
         """Make ``draft`` the working copy and repaint every panel from it."""
         self.draft = draft
         self._show_name()
+        with self.prevent(Select.Changed):
+            # A save after the choice can have put the list back on the one before.
+            self.query_one("#profile-picker", Select).value = self._picked
         self._sync_defaults()
         await self._render_inputs(self._input_fields)
         await self._render_tree(self._tree)
@@ -792,7 +795,10 @@ class ProfileScreen(ViewScreen):
         except OSError as exc:
             self._set_status(f"Could not write the profile: {exc}", "-failed")
             return None
-        self._refresh_profile_picker()
+        # The draft that was saved stays open. Filling the list tells of a choice that
+        # nobody made, and would load that profile again, over whatever came since.
+        with self.prevent(Select.Changed):
+            self._refresh_profile_picker()
         self._refresh_dirty()
         self._set_status(
             f"Saved {path} — cof run {self._choice.label} "

@@ -496,6 +496,86 @@ def test_a_copy_keeps_its_name_while_its_profile_is_still_being_shown(
     assert set(run_app(scenario)) == {"fast-copy"}
 
 
+@pytest.mark.parametrize("then", ["save as", "type a name"])
+def test_what_comes_right_after_a_save_stays(run_app: Any, tmp_path: Path, then: str) -> None:
+    """The profile isn't opened again, over what is there by then (#1074)."""
+    orchestration = _write(tmp_path, FIXTURE)
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "fast.yml").write_text("model: mine", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, Path | None]:
+        screen = await _open(pilot, _screen(orchestration))
+        await _set(pilot, screen.query_one("#profile-picker", Select), "fast")
+        assert screen.action_save() is not None
+        if then == "save as":
+            screen.action_save_as()
+        else:
+            screen.query_one("#profile-name", Input).value = "fast-copy"
+        for _ in range(3):
+            await pilot.pause()
+        return screen.status_text, screen.action_save()
+
+    said, copy = run_app(scenario)
+    assert said.startswith("Duplicated as fast-copy" if then == "save as" else "Saved ")
+    assert copy == profiles / "fast-copy.yml"
+    assert sorted(file.name for file in profiles.iterdir()) == ["fast-copy.yml", "fast.yml"]
+
+
+def test_a_save_before_the_choice_of_another_profile_is_heard(
+    run_app: Any, tmp_path: Path
+) -> None:
+    """It saves the one that is open. Then the other one opens, and the list says so."""
+    orchestration = _write(tmp_path, FIXTURE)
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    for name in ("fast", "slow"):
+        (profiles / f"{name}.yml").write_text(f"model: {name}", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = await _open(pilot, _screen(orchestration))
+        picker = screen.query_one("#profile-picker", Select)
+        await _set(pilot, picker, "fast")
+        picker.value = "slow"
+        saved = screen.action_save()
+        for _ in range(3):
+            await pilot.pause()
+        return saved, screen.draft.model, picker.value
+
+    assert run_app(scenario) == (profiles / "fast.yml", "slow", "slow")
+
+
+@pytest.mark.parametrize("late", [None, "slow"])
+def test_another_document_brings_its_own_profile_of_that_name(
+    run_app: Any, tmp_path: Path, late: str | None
+) -> None:
+    """Saving here must not put the first one's into it. A choice that was made in the
+    first one's list, and is heard after it, opens nothing: there is no such profile."""
+    documents = []
+    for folder, names in ((tmp_path / "one", ("fast", "slow")), (tmp_path / "two", ("fast",))):
+        (folder / "profiles").mkdir(parents=True)
+        for name in names:
+            text = f"model: {folder.name}"
+            (folder / "profiles" / f"{name}.yml").write_text(text, encoding="utf-8")
+        documents.append(_write(folder, FIXTURE))
+
+    async def scenario(pilot: Pilot[Any]) -> list[Any]:
+        screen = _screen(documents[0], cwd=tmp_path)
+        screen._choices.append(_choice(documents[1]))
+        await _open(pilot, screen)
+        picker = screen.query_one("#profile-picker", Select)
+        await _set(pilot, picker, "fast")
+        models = [screen.draft.model]
+        screen.query_one("#profile-orchestration", Select).value = screen._choices[1].key
+        if late is not None:
+            picker.value = late
+        for _ in range(5):
+            await pilot.pause()
+        return [*models, screen.draft.model, picker.value]
+
+    assert run_app(scenario) == ["one", "two", "fast"]
+
+
 def test_nothing_is_saved_into_a_library(
     run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
