@@ -1194,7 +1194,13 @@ All three interrupted cases still write `--out` exactly like an ordinary failure
 §6.5, §8.4) — the exit code alone distinguishes them; resumability is identical across all
 of them. `tokio::signal` installs the handlers; cancellation reaches the whole frame tree via
 the top-level `CancellationToken` (§6.5), not a raw process-level abort, so `finally:` regions
-still run before the process actually exits. A **second** SIGINT/SIGTERM delivered while that
+still run before the process actually exits. A thread of its own waits for the signals, ends what
+runs, and tells a first signal from a second. It can get its turn milliseconds late on a busy
+computer, so a handler beside tokio's marks the signal in that token itself: from then on no step,
+attempt, pass or question to a model starts, and the run ends as interrupted, also when the signal
+came with its last step or while its files were being written (#1147). Windows has no such handler.
+There the thread that the system wakes for Ctrl+C, or for another program's request, marks the token
+before anything else, and what starts before that thread has its turn still starts. A **second** SIGINT/SIGTERM delivered while that
 stop-and-unwind sequence is still running (§6.5) ends the process at once, with that second
 signal's own exit code (`130`/`143`), as in Circuitry — cleanup is given one chance, not an
 unbounded one; a repeated SIGHUP never ends it (§6.5). The exit-code set `{0, 1, 2, 129, 130, 143}`

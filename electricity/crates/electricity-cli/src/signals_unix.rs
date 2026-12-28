@@ -100,3 +100,28 @@ fn sighup_is_already_ignored() -> bool {
         current.sa_sigaction == libc::SIG_IGN
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runs_token_hears_of_a_signal_at_once_and_of_no_other_runs() {
+        let (first, second) = (CancellationToken::new(), CancellationToken::new());
+        // SAFETY: `mark_on_arrival` has replaced what would end this process, and
+        // that stays when the mark is gone. `raise` returns after the handler has.
+        let raise = || assert_eq!(unsafe { libc::raise(SIGTERM) }, 0);
+
+        let mark = mark_on_arrival(SIGTERM, first.clone());
+        raise();
+        assert_eq!(first.signum(), Some(SIGTERM));
+        signal_hook_registry::unregister(mark);
+        raise();
+
+        let mark = mark_on_arrival(SIGTERM, second.clone());
+        assert!(!second.is_set());
+        raise();
+        assert_eq!(second.signum(), Some(SIGTERM));
+        signal_hook_registry::unregister(mark);
+    }
+}

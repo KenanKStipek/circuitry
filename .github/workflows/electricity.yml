@@ -78,7 +78,7 @@ jobs:
         working-directory: electricity
         run: cargo test --workspace --no-fail-fast
 
-      - name: cargo test -p electricity-cli --features test-tools --test signals --test signals_loop --test live_state --test leftover_export
+      - name: cargo test -p electricity-cli --features test-tools --test signals --test signals_held_back --test signals_loop --test live_state --test leftover_export
         working-directory: electricity
         # Never part of the default `cargo test --workspace` run above
         # (`test-tools` is never enabled there) -- real SIGINT/SIGTERM/
@@ -87,14 +87,15 @@ jobs:
         # both CI runners this matrix already covers (issue #431's
         # acceptance criteria; PR #441). `signals_loop`
         # (issue #461) is the `loop`-flavoured twin of `signals`'s own
-        # cases, in its own file alongside `signals.rs`
+        # cases, in its own file alongside `signals.rs`; `signals_held_back`
+        # (issue #1147) is what a run does before its signal thread has its turn
         # (see electricity/docs/spec/vm-lanes.md).
         # `leftover_export` (issue #478) adds its own
         # `test-tools`-gated, content-bearing exit 0/1 cases here; the
         # three signal-exit cases (130/143/129) and the second-signal
         # absence case live in `signals.rs` itself, reusing its own
         # process-group signal-sending infrastructure.
-        run: cargo test -p electricity-cli --features test-tools --test signals --test signals_loop --test live_state --test leftover_export
+        run: cargo test -p electricity-cli --features test-tools --test signals --test signals_held_back --test signals_loop --test live_state --test leftover_export
 
       - name: cargo test --release -p electricity-yaml --test nesting_limit
         working-directory: electricity

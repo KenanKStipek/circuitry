@@ -98,14 +98,26 @@ impl Run {
     }
 }
 
+/// What a run left.
+#[cfg(unix)]
+struct Ended {
+    /// The tools that ran, by name.
+    tries: Vec<String>,
+    state: Value,
+    events: String,
+}
+
 /// Runs a document whose tools note their names in `tries`, of which one sends
 /// SIGTERM. Every signal is in the process before that tool ends.
 #[cfg(unix)]
-fn after_sigterm(name: &str, document: &str) -> (Vec<String>, Value) {
+fn after_sigterm(name: &str, document: &str) -> Ended {
     let run = Run::of(name, &with_tools(document));
     let state = run.interrupted(run.start(), 143, "Interrupted (SIGTERM)");
-    let tries = run.text("tries");
-    (tries.lines().map(str::to_string).collect(), state)
+    Ended {
+        tries: run.text("tries").lines().map(str::to_string).collect(),
+        state,
+        events: run.text("events.jsonl"),
+    }
 }
 
 /// `run: X` is a tool that notes X, and `stop: X` one that sends the signal, too.
@@ -143,7 +155,7 @@ fn no_further_attempt_of_a_tool() {
             "effects:\n  - {{fail: a, on_error: continue, \
              retries: {{max_attempts: 3, backoff_ms: {backoff_ms}}}}}\n"
         );
-        let (tries, state) = after_sigterm("retry", &document);
+        let Ended { tries, state, .. } = after_sigterm("retry", &document);
         assert_eq!(tries, ["a"]);
         assert_eq!(state["prime"]["meta"]["error"], "Interrupted (SIGTERM)");
     }
@@ -161,13 +173,14 @@ effects:
       effects:
         - {fail: a}
 ";
-    assert_eq!(after_sigterm("use", document).0, ["a"]);
+    assert_eq!(after_sigterm("use", document).tries, ["a"]);
 }
 
 #[cfg(unix)]
 #[test]
 fn no_next_step_of_a_chain() {
-    let (tries, state) = after_sigterm("chain", "effects:\n  - {stop: a}\n  - {run: b}\n");
+    let Ended { tries, state, .. } =
+        after_sigterm("chain", "effects:\n  - {stop: a}\n  - {run: b}\n");
     assert_eq!(tries, ["a"]);
     // The step that had ended keeps what it did.
     assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
@@ -186,8 +199,16 @@ effects:
       - {stop: a}
       - {run: b}
 ";
-    let (tries, state) = after_sigterm("if", document);
+    let Ended {
+        tries,
+        state,
+        events,
+    } = after_sigterm("if", document);
     assert_eq!(tries, ["a"]);
+    assert!(
+        events.contains(".a\"") && !events.contains(".b\""),
+        "{events}"
+    );
     let error = &state["prime"]["choice"]["meta"]["error"];
     assert_eq!(error, "Interrupted (SIGTERM)");
 }
@@ -204,7 +225,7 @@ fn no_branch_of_a_tree_that_waits_for_its_turn() {
             "effects:\n  - name: fan\n    type: dynamic\n    flow: tree\n    {tree}\n    \
              effects:\n      - {{stop: a{tool}}}\n      - {{run: b{tool}}}\n"
         );
-        assert_eq!(after_sigterm("tree", &document).0, ["a"], "{tree}");
+        assert_eq!(after_sigterm("tree", &document).tries, ["a"], "{tree}");
     }
 }
 
@@ -219,7 +240,7 @@ fn no_next_pass_of_a_loop() {
              max_concurrency: 1\n    each: {{in: prime.list.value, as: item}}\n    max_iterations: 5\n    \
              body:\n      - {{stop: a}}\n"
         );
-        assert_eq!(after_sigterm("each", &document).0, ["a"], "{flow}");
+        assert_eq!(after_sigterm("each", &document).tries, ["a"], "{flow}");
     }
     let document = "\
 effects:
@@ -230,7 +251,7 @@ effects:
     body:
       - {stop: a}
 ";
-    assert_eq!(after_sigterm("while", document).0, ["a"]);
+    assert_eq!(after_sigterm("while", document).tries, ["a"]);
 }
 
 #[cfg(unix)]
@@ -261,7 +282,7 @@ effects:
 #[cfg(unix)]
 #[test]
 fn a_run_whose_last_step_gets_the_signal_is_no_success() {
-    let (tries, state) = after_sigterm("last", "effects:\n  - {stop: a}\n");
+    let Ended { tries, state, .. } = after_sigterm("last", "effects:\n  - {stop: a}\n");
     assert_eq!(tries, ["a"]);
     assert_eq!(state["prime"]["meta"]["error"], "Interrupted (SIGTERM)");
 }
@@ -270,7 +291,7 @@ fn a_run_whose_last_step_gets_the_signal_is_no_success() {
 #[test]
 fn a_finally_runs_whole_and_the_signal_counts_after_it() {
     let before = "effects:\n  - {stop: a}\n  - {run: b}\nfinally:\n  - {run: c}\n  - {run: d}\n";
-    assert_eq!(after_sigterm("finally", before).0, ["a", "c", "d"]);
+    assert_eq!(after_sigterm("finally", before).tries, ["a", "c", "d"]);
     let during = "\
 effects:
   - name: part
@@ -282,7 +303,7 @@ effects:
       - {run: c}
   - {run: d}
 ";
-    assert_eq!(after_sigterm("in-finally", during).0, ["a", "b", "c"]);
+    assert_eq!(after_sigterm("in-finally", during).tries, ["a", "b", "c"]);
 }
 
 /// Also on Windows, where another program asks for it.
