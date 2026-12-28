@@ -398,17 +398,19 @@ class ProfileScreen(ViewScreen):
     async def _adopt(self, draft: ProfileDraft) -> None:
         """Make ``draft`` the working copy and repaint every panel from it."""
         self.draft = draft
-        self._loading = True
-        try:
-            self.query_one("#profile-name", Input).value = draft.name
-        finally:
-            self._loading = False
+        self._show_name()
         self._sync_defaults()
         await self._render_inputs(self._input_fields)
         await self._render_tree(self._tree)
         await self._render_persistence()
         await self._render_orphans()
         self._refresh_dirty()
+
+    def _show_name(self) -> None:
+        """Put the draft's name into its field. The field doesn't tell of it: that
+        would be heard only later, when the draft can have another name already."""
+        with self.prevent(Input.Changed):
+            self.query_one("#profile-name", Input).value = self.draft.name
 
     # -- run defaults panel ---------------------------------------------------
 
@@ -803,11 +805,7 @@ class ProfileScreen(ViewScreen):
         """Duplicate the draft under a new name, ready to be edited and saved."""
         base = self.draft.name or DEFAULT_PROFILE_NAME
         self.draft = self.draft.duplicate(_next_name(base, self._existing_names()))
-        self._loading = True
-        try:
-            self.query_one("#profile-name", Input).value = self.draft.name
-        finally:
-            self._loading = False
+        self._show_name()
         self._refresh_dirty()
         self._set_status(
             f"Duplicated as {self.draft.name} — rename it and press Ctrl-S to save."
