@@ -1123,7 +1123,7 @@ fn finish_failure(
     from_last_attempt: bool,
     mut recorded_attempts: Vec<Value>,
     // Once it has a signal, the failure is the interrupt's, as a tool's is. `None`:
-    // the steps that this prompt was split into know which of the two came first.
+    // a step of the prompt's plan failed before any signal.
     token: Option<&CancellationToken>,
 ) -> Result<(), VmError> {
     if token.is_some_and(CancellationToken::is_set) {
@@ -1604,7 +1604,7 @@ pub(crate) async fn execute_prompt(
                 cause,
                 false,
                 Vec::new(),
-                None,
+                Some(token),
             );
         }
         Err(err) => return Err(err),
@@ -1663,7 +1663,7 @@ pub(crate) async fn execute_prompt(
                     electricity_tools::ErrorCause::None,
                     false,
                     Vec::new(),
-                    Some(token),
+                    (!result.by_step).then_some(token),
                 );
             }
             crate::decompose::Posture::Dispatch { fallback_model } => {

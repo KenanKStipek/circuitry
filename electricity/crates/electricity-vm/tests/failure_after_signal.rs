@@ -6,6 +6,7 @@ mod support;
 
 use async_trait::async_trait;
 use electricity_bytecode::EffectPath;
+use electricity_config::ComplexitySettings;
 use electricity_tools::PyExc;
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -94,6 +95,15 @@ impl Adapter for Model {
 }
 
 async fn run(document: &str, reply: Option<&'static str>, at: At) -> Result<(), VmError> {
+    run_with(&ComplexitySettings::default(), document, reply, at).await
+}
+
+async fn run_with(
+    complexity: &ComplexitySettings,
+    document: &str,
+    reply: Option<&'static str>,
+    at: At,
+) -> Result<(), VmError> {
     let document = electricity_yaml::load_yaml(document).unwrap();
     let origin = electricity_compiler::DocumentOrigin::Generated;
     let program = electricity_compiler::compile_document(&document, &origin).unwrap();
@@ -111,6 +121,7 @@ async fn run(document: &str, reply: Option<&'static str>, at: At) -> Result<(), 
     });
     ctx.adapters = &adapters;
     ctx.model = "m";
+    ctx.complexity = complexity;
     let store = Store::new();
     electricity_vm::execute_root(
         &program,
@@ -192,4 +203,35 @@ async fn a_failure_once_the_signal_is_there_is_an_interrupt() {
         let interrupted = run(&document, reply, at).await;
         assert_eq!(interrupted, Err(VmError::Cancelled), "{step}");
     }
+}
+
+/// A step of the plan that a prompt was split into failed, and the signal came in
+/// the plan's `finally:`. The failure stays the prompt's own (#799).
+#[tokio::test]
+async fn a_failure_in_a_prompts_plan_before_the_signal_stays_its_own() {
+    let plan = r#"{"say": "", "chunks": [{"name": "a", "job": "x"}, {"name": "b", "job": "x"}],
+        "yaml": "effects:\n  - {name: a, type: yield, template: x}\n  - {name: b, type: tool, provider: json, params: {mode: parse, input: no}}\n  - {name: merge, type: yield, template: x}\nfinally:\n  - {name: last, type: yield, template: x}\n"}"#;
+    let document = "effects:\n  - {name: a, type: prompt, template: hi}\n";
+    let mut complexity = ComplexitySettings::default();
+    complexity.scoring.enabled = true;
+    complexity.decomposition.enabled = true;
+    complexity.decomposition.threshold = -1.0;
+    complexity.decomposition.max_chunks = 5;
+    let in_finally = At::End("prime.a.last");
+
+    complexity.decomposition.on_failure = "fail".to_string();
+    for at in [At::Never, in_finally] {
+        let failed = run_with(&complexity, document, Some(plan), at).await;
+        assert!(
+            matches!(&failed, Err(err) if err.to_string().contains("(execution_failed)")),
+            "{failed:?}"
+        );
+    }
+
+    // Otherwise the prompt would be asked as it is now, and that no longer starts.
+    complexity.decomposition.on_failure = "route_up".to_string();
+    let answered = run_with(&complexity, document, Some(plan), At::Never).await;
+    assert_eq!(answered, Ok(()));
+    let interrupted = run_with(&complexity, document, Some(plan), in_finally).await;
+    assert_eq!(interrupted, Err(VmError::Cancelled));
 }
