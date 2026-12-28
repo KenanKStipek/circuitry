@@ -16,6 +16,7 @@ use std::io::IsTerminal as _;
 use std::path::Path;
 
 pub mod events;
+pub mod from_step;
 pub mod label;
 pub mod live_state;
 pub mod out;
@@ -188,6 +189,7 @@ use electricity_bytecode::{
 };
 use electricity_config::CircuitryConfig;
 use electricity_value::{Dict, Value};
+use electricity_vm::totals::effect_totals_fields;
 use electricity_vm::{Limiter, RunContext, RunObserver, Store};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -749,31 +751,12 @@ impl Totals {
         self.effects_run.set(self.effects_run.get() + 1);
     }
 
-    /// `_int_field_optional(meta, *keys)`: the first of *keys* present
-    /// on *meta* as a real (non-`bool`) int, else `None` -- `<field>_
-    /// total` tried before the plain field, so a prompt's own run
-    /// total (every attempt, not just the one that answered) counts
-    /// when present; `None` (not `0`) when none of *keys* is present,
-    /// for a count that is itself absent rather than null/zero when
-    /// nothing ever reported one (#627).
-    fn int_field_optional(meta: &electricity_value::Dict, keys: &[&str]) -> Option<i64> {
-        for key in keys {
-            if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-                meta.get(&Value::Str((*key).to_string()))
-            {
-                return Some(*n);
-            }
-        }
-        None
-    }
-
     /// `_TotalsAccumulator.observe`'s own tokens/cost half -- *meta* is
     /// a completing effect's own `meta` snapshot. Sums this same
-    /// effect's own [`effect_totals_fields`] (#855): the key list, the
-    /// `<field>_total`-before-plain precedence and the `completed_at`
-    /// presence rule are written once there, so a container's `meta`
-    /// (never setting any of these fields) and an effect whose `meta`
-    /// lacks a truthy `completed_at` both naturally add nothing here.
+    /// effect's own [`effect_totals_fields`] (#855): the key list and the
+    /// `<field>_total`-before-plain precedence are written once there, so a
+    /// container's `meta` (never setting any of these fields) naturally
+    /// adds nothing here.
     fn observe_meta(&self, meta: &Value) {
         let Some(meta) = meta.as_dict() else {
             return;
@@ -839,168 +822,6 @@ impl Totals {
         );
         Value::Dict(dict)
     }
-}
-
-/// `meta.completed_at`'s own truthiness (#855), the same rule
-/// `electricity_vm::exec::completed_at_is_truthy` reads from a node's
-/// own `Store` slot, read here instead from a `meta` `Value` already
-/// pulled out of the store (a non-empty string; absent, empty or any
-/// other type is falsy).
-fn meta_completed_at_is_truthy(meta: &electricity_value::Dict) -> bool {
-    match meta.get(&Value::Str("completed_at".to_string())) {
-        Some(value) => value.as_str().is_some_and(|s| !s.is_empty()),
-        None => false,
-    }
-}
-
-/// Every `expect:` check an effect's own `meta` shows was run, one
-/// `Dict` per attempt that had one (#866): `meta.attempts`'s own
-/// `expect` entries when there were retries -- the deciding attempt's
-/// included, as that list's last entry -- else just `meta.expect` for
-/// a node that only ever ran one attempt, which never gets an
-/// `attempts` list at all.
-fn expect_attempts(meta: &electricity_value::Dict) -> Vec<&electricity_value::Dict> {
-    if let Some(Value::List(attempts)) = meta.get(&Value::Str("attempts".to_string())) {
-        if !attempts.is_empty() {
-            return attempts
-                .iter()
-                .filter_map(|a| a.as_dict())
-                .filter_map(|a| a.get(&Value::Str("expect".to_string())))
-                .filter_map(|e| e.as_dict())
-                .collect();
-        }
-    }
-    match meta.get(&Value::Str("expect".to_string())) {
-        Some(Value::Dict(d)) => vec![d],
-        _ => Vec::new(),
-    }
-}
-
-/// A model-mode `expect:` check's own tokens/cost, summed over every
-/// attempt that ran one, retried ones included (#866). `has_any` is
-/// `true` once at least one attempt ran a check at all -- `tokens_sent`/
-/// `tokens_received` are then part of the effect's own totals fields
-/// even when their sum is `0`, the same zero-included presence rule the
-/// effect's own base call follows.
-struct ExpectTotals {
-    has_any: bool,
-    sent: i64,
-    received: i64,
-    cached_in: Option<i64>,
-    cache_write: Option<i64>,
-    cost: Option<f64>,
-}
-
-fn expect_totals(meta: &electricity_value::Dict) -> ExpectTotals {
-    let mut totals = ExpectTotals {
-        has_any: false,
-        sent: 0,
-        received: 0,
-        cached_in: None,
-        cache_write: None,
-        cost: None,
-    };
-    for expect in expect_attempts(meta) {
-        let sent_key = Value::Str("tokens_sent".to_string());
-        let received_key = Value::Str("tokens_received".to_string());
-        if !expect.contains_key(&sent_key) && !expect.contains_key(&received_key) {
-            // A `mode: cel` check never spends anything and never sets
-            // either key at all -- only `mode: model` always inserts
-            // both, even as `None` when the adapter reported neither.
-            continue;
-        }
-        totals.has_any = true;
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) = expect.get(&sent_key) {
-            totals.sent += n;
-        }
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) = expect.get(&received_key) {
-            totals.received += n;
-        }
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-            expect.get(&Value::Str("tokens_cached_in".to_string()))
-        {
-            totals.cached_in = Some(totals.cached_in.unwrap_or(0) + n);
-        }
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-            expect.get(&Value::Str("tokens_cache_write".to_string()))
-        {
-            totals.cache_write = Some(totals.cache_write.unwrap_or(0) + n);
-        }
-        let cost = match expect.get(&Value::Str("cost_usd".to_string())) {
-            Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n as f64),
-            Some(Value::Float(f)) => Some(*f),
-            _ => None,
-        };
-        if let Some(cost) = cost {
-            totals.cost = Some(totals.cost.unwrap_or(0.0) + cost);
-        }
-    }
-    totals
-}
-
-/// What one effect's own `meta` added to `runtime.last_run.totals`
-/// (issue #855): the same fields [`Totals::observe_meta`] sums, with
-/// the same `<field>_total`-before-plain precedence, the same
-/// present-only-when-the-adapter-reported-it rule (zero included), and
-/// the same `completed_at` presence rule (#855), in the order
-/// `--events`' `end` line carries them. A container (`use`, `dynamic`,
-/// a plain `loop`/`if`) never sets any of these fields on its own
-/// `meta` directly, but a model-mode `expect:` check on a `tool` or
-/// `use` alike spends its own tokens on every attempt it ran, retried
-/// ones included, and those are summed in here too (#866) -- a `use`'s
-/// own line can carry these keys purely from its `expect:` check even
-/// though it makes no base call of its own.
-pub(crate) fn effect_totals_fields(meta: &electricity_value::Dict) -> Vec<(&'static str, Value)> {
-    if !meta_completed_at_is_truthy(meta) {
-        return Vec::new();
-    }
-    let own_sent = Totals::int_field_optional(meta, &["tokens_sent_total", "tokens_sent"]);
-    let own_received =
-        Totals::int_field_optional(meta, &["tokens_received_total", "tokens_received"]);
-    let own_cached_in =
-        Totals::int_field_optional(meta, &["tokens_cached_in_total", "tokens_cached_in"]);
-    let own_cache_write =
-        Totals::int_field_optional(meta, &["tokens_cache_write_total", "tokens_cache_write"]);
-    let own_cost = match meta.get(&Value::Str("cost_usd".to_string())) {
-        Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n as f64),
-        Some(Value::Float(f)) => Some(*f),
-        _ => None,
-    };
-
-    let expect = expect_totals(meta);
-
-    let mut fields = Vec::new();
-    if own_sent.is_some() || expect.has_any {
-        fields.push((
-            "tokens_sent",
-            Value::from(own_sent.unwrap_or(0) + expect.sent),
-        ));
-    }
-    if own_received.is_some() || expect.has_any {
-        fields.push((
-            "tokens_received",
-            Value::from(own_received.unwrap_or(0) + expect.received),
-        ));
-    }
-    if own_cached_in.is_some() || expect.cached_in.is_some() {
-        fields.push((
-            "tokens_cached_in",
-            Value::from(own_cached_in.unwrap_or(0) + expect.cached_in.unwrap_or(0)),
-        ));
-    }
-    if own_cache_write.is_some() || expect.cache_write.is_some() {
-        fields.push((
-            "tokens_cache_write",
-            Value::from(own_cache_write.unwrap_or(0) + expect.cache_write.unwrap_or(0)),
-        ));
-    }
-    if own_cost.is_some() || expect.cost.is_some() {
-        fields.push((
-            "cost_usd",
-            Value::from(own_cost.unwrap_or(0.0) + expect.cost.unwrap_or(0.0)),
-        ));
-    }
-    fields
 }
 
 /// Fans every [`RunObserver`] hook out to `--events`/`--live-state`
@@ -1231,6 +1052,14 @@ fn format_report_line(
         format!("\x1b[33m▸ {message}\x1b[0m")
     } else {
         format!("▸ {message}")
+    }
+}
+
+/// The folder that the document's own relative paths are read in.
+fn document_folder(program: &electricity_bytecode::Program) -> &Path {
+    match &program.document {
+        Some(document) => &document.resolved_directory,
+        None => Path::new("."),
     }
 }
 
@@ -1649,6 +1478,7 @@ pub async fn run_orchestration_with_config(
     // than rebuilding the namespace from `-e` alone the way the
     // ordinary (no `--state`) path below does; with no `-e` at all,
     // the resumed `input` is left exactly as the saved state had it.
+    let is_resumed = req.resume || req.steps.starts_at_a_step();
     if req.state_path.is_some() {
         if !req.inputs.is_empty() {
             let (restored_input, _) =
@@ -1661,7 +1491,7 @@ pub async fn run_orchestration_with_config(
                     // changed it -- `cli/app.py`'s own `saved_input`
                     // snapshot, taken the same way, right before its own
                     // `apply_inline_overrides` call.
-                    let old_values: indexmap::IndexMap<Value, Value> = if req.resume {
+                    let old_values: indexmap::IndexMap<Value, Value> = if is_resumed {
                         restored_input
                             .keys()
                             .map(|k| (k.clone(), peeked_value(&store, &input_node, k)))
@@ -1672,7 +1502,7 @@ pub async fn run_orchestration_with_config(
                     for (k, v) in &restored_input {
                         store.set_leaf(&input_node, k.clone(), v.clone());
                     }
-                    if req.resume {
+                    if is_resumed {
                         warn_resumed_input_changes(&loaded.document, &old_values, &restored_input);
                     }
                 }
@@ -1688,7 +1518,7 @@ pub async fn run_orchestration_with_config(
                     // missing `saved_input` as `{}` rather than silently
                     // warning nothing the way a bare `replace_input_
                     // namespace` would.
-                    if req.resume {
+                    if is_resumed {
                         warn_resumed_input_changes(
                             &loaded.document,
                             &indexmap::IndexMap::new(),
@@ -1713,7 +1543,7 @@ pub async fn run_orchestration_with_config(
     // outright, matching `cli/runtime_shim.py`'s own `_load_state`,
     // which never checks a hash at all) and skipped entirely by
     // `--force`.
-    if req.resume && !req.force {
+    if (req.resume || req.steps.starts_at_a_step()) && !req.force {
         // `cli/app.py::_resolve_resume_state`'s own `last_run_record =
         // loaded.get("runtime", {}).get("last_run") if isinstance(...,
         // dict) else None` -- a missing/non-dict `runtime` means
@@ -1780,6 +1610,11 @@ pub async fn run_orchestration_with_config(
             }
         }
     }
+
+    let set_values = match from_step::parse_set(&req.steps.set, &store) {
+        Ok(values) => values,
+        Err(sentence) => fail_no_resume_state!(sentence),
+    };
 
     // `electricity-config`'s own first caller (vm-lanes.md's own row for
     // this module): between resolve_config and effective_settings, the
@@ -1944,6 +1779,13 @@ pub async fn run_orchestration_with_config(
             effective
                 .sources
                 .insert("out".to_string(), "resume".to_string());
+        }
+    }
+    if req.steps.starts_at_a_step() {
+        let source = req.state_path.as_deref();
+        let out = effective.out.as_deref().filter(|_| req.out_path.is_none());
+        if let Some(problem) = from_step::source_file_error(source, "The profile's 'out:'", out) {
+            fail!(problem);
         }
     }
     resolved_out_path = effective.out.clone();
@@ -2222,6 +2064,13 @@ pub async fn run_orchestration_with_config(
     )
     .ok();
 
+    let earlier_run_id = store
+        .child(&runtime_node, &Value::from("last_run"))
+        .ok()
+        .flatten()
+        .map_or(Value::None, |last_run| {
+            peeked_value(&store, &last_run, &Value::from("run_id"))
+        });
     // `state["runtime"]["last_run"] = {...}` (`cli/runtime_shim.py::run`,
     // ~:754) replaces the whole dict, rather than updating into whatever
     // `--state` resumed -- a stale `label`/`totals` from the saved run
@@ -2585,6 +2434,28 @@ pub async fn run_orchestration_with_config(
         };
     }
 
+    // `--from`, `--set` and `--until` (#1106): before anything is asked or run.
+    let begin = from_step::prepare(
+        &req.steps,
+        &set_values,
+        req.resume,
+        &store,
+        &program,
+        &runtime_config_value,
+        document_folder(&program),
+        earlier_run_id,
+        &now_iso(),
+    );
+    let begin = match begin {
+        Ok(begin) => begin,
+        Err(sentence) => fail!(sentence),
+    };
+    warnings.extend(begin.notes.iter().cloned());
+    if let Some((from, reused)) = &begin.begun {
+        store.set_leaf(&last_run_node, Value::from("from"), from.clone());
+        store.set_leaf(&last_run_node, Value::from("reused"), reused.clone());
+    }
+
     // Step 13: preflight -- always runs (electricity's own CLI shape
     // has no `--skip-preflight`/`--dry-run`).
     // `config.runtime`, never the merged `effective.runtime` (a
@@ -2620,8 +2491,10 @@ pub async fn run_orchestration_with_config(
             &known_adapters,
             Some(resolved_adapter_name.as_str()),
         );
+    let still_runs = begin.still_runs(&loaded.document);
     let (hard_results, missing_tools) = electricity_config::preflight::classify_missing_tools(
         &loaded.document,
+        still_runs.as_ref(),
         hard_results,
         &known_tools,
     );
@@ -2779,6 +2652,9 @@ pub async fn run_orchestration_with_config(
                 .and_then(|n| n.to_str()),
             run_label.as_deref(),
         );
+        if let Some((from, reused)) = &begin.begun {
+            log.reused(from, reused);
+        }
         log
     });
 
@@ -2794,11 +2670,7 @@ pub async fn run_orchestration_with_config(
 
     let model = effective.model.clone().unwrap_or_default();
     let registry = tool_registry();
-    let orchestration_dir: &Path = program
-        .document
-        .as_ref()
-        .map(|doc| doc.resolved_directory.as_path())
-        .unwrap_or_else(|| Path::new("."));
+    let orchestration_dir = document_folder(&program);
     let run_ctx = RunContext {
         registry: &registry,
         limiter: &limiter,
@@ -2844,14 +2716,15 @@ pub async fn run_orchestration_with_config(
     // bare `rt` runtime rather than `electricity-cli`'s `enable_all`
     // one) would otherwise panic on, for a feature it never asked for.
     let ctx_snapshot = store.snapshot(&store.root);
-    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root(
+    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root_until(
         &program,
         &store,
         &ctx_snapshot,
         &run_ctx,
         &observer,
         token,
-        req.resume,
+        begin.resume,
+        begin.stop_after.clone(),
     ));
     let exec_result = match &live_mirror {
         Some(mirror) => {
@@ -2871,6 +2744,24 @@ pub async fn run_orchestration_with_config(
     warnings.extend(observer.warnings.take());
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
+    let exec_result = match exec_result {
+        Err(electricity_vm::VmError::Stopped) => Ok(()),
+        result => result,
+    };
+    if let (Ok(()), Some(stop)) = (&exec_result, &begin.stop_after) {
+        if stop.reached() {
+            store.set_leaf(
+                &last_run_node,
+                Value::from("stopped_after"),
+                Value::from(stop.path()),
+            );
+        } else {
+            warnings.push(format!(
+                "--until {}: the run never got to this step, so it ran to its end.",
+                stop.path()
+            ));
+        }
+    }
     let (ok, error, signal) = match exec_result {
         Ok(()) => {
             let last_run_node = store
@@ -2969,19 +2860,18 @@ mod tests {
     }
 
     #[test]
-    fn observe_meta_adds_nothing_without_a_truthy_completed_at() {
-        // #855: the same presence rule `effect_totals_fields` and this
-        // one's own `end` line use -- a `meta` with token/cost keys but
-        // no truthy `completed_at` must not move the running totals.
+    fn observe_meta_counts_what_an_unfinished_effect_spent() {
+        // An `if` that `--until` ended the run at has asked its question
+        // and has no `completed_at` (#1106).
         let totals = Totals::new();
         let mut meta = electricity_value::Dict::new();
         meta.insert(Value::Str("tokens_sent".to_string()), Value::from(4i64));
         meta.insert(Value::Str("tokens_received".to_string()), Value::from(6i64));
         meta.insert(Value::Str("cost_usd".to_string()), Value::from(0.01));
         totals.observe_meta(&Value::Dict(meta));
-        assert_eq!(totals.tokens_sent.get(), 0);
-        assert_eq!(totals.tokens_received.get(), 0);
-        assert_eq!(totals.cost_usd.get(), None);
+        assert_eq!(totals.tokens_sent.get(), 4);
+        assert_eq!(totals.tokens_received.get(), 6);
+        assert_eq!(totals.cost_usd.get(), Some(0.01));
     }
 
     #[test]

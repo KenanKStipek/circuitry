@@ -59,6 +59,15 @@ from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 from ..core.report import build_report_payload
+from ..core.resume import Cursor, drop_bad_writes
+from ..core.rewind import (
+    RewindError,
+    Rewound,
+    kept_library_refs,
+    rewind,
+    still_runs,
+    until_error,
+)
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
     PluginContext,
@@ -68,9 +77,11 @@ from ..core.runtime_plugins import (
 )
 from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.state_ns import migrate_legacy_state
+from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
+from ..core.stop_after import RunStopped, StopAfter
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
-from ..core.use import DOCUMENT_PATH_KEY
+from ..core.use import DOCUMENT_PATH_KEY, ChildChangedError, child_loader
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
     UNCHOSEN_MODEL_KEY,
@@ -131,6 +142,7 @@ from .profiles import (
     validate_profile_routing_pins,
 )
 from .redaction import REDACTED, redact
+from .run_from import source_file_error
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +323,16 @@ class RunRequest:
     # for a bare run-id resume (no single file the state came from) or any
     # non-resumed run.
     resume_default_out: Path | None = None
+    # `cof run --from/--set`: the run starts from this step of the earlier run
+    # whose state is `initial_state`, or after the one whose value is set
+    # (`core.rewind`). Never together with `resume`.
+    from_path: str | None = None
+    set_values: tuple[tuple[str, Any], ...] = ()
+    # The file that this state came from, if this run saves its own: a profile's
+    # `out:` can't be the same one.
+    starts_from_file: Path | None = None
+    # `cof run --until`: the run ends, as a success, after this step.
+    until_path: str | None = None
     # `cof run --last --dry-run`: load from the persistence backend, but save no
     # snapshot there. The next run would start from this one's empty values.
     skip_persistence_save: bool = False
@@ -343,6 +365,8 @@ class RunResult:
     # The names of the document's effects that clean up (`finally:`), for a
     # run that ended well: their values aren't what the run was for.
     cleanup_effects: frozenset[str] = frozenset()
+    # `--from`/`--set`: the paths of the steps of the earlier run that this one reused.
+    reused_steps: list[str] = field(default_factory=list)
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -491,9 +515,10 @@ class _TotalsAccumulator:
 
     def observe(self, effect_path: str, effect_result: dict[str, Any]) -> None:
         meta = effect_result.get("meta")
-        if not isinstance(meta, dict) or not meta.get("completed_at"):
+        if not isinstance(meta, dict):
             return
-        self.effects_run += 1
+        if meta.get("completed_at"):
+            self.effects_run += 1
         # The same keys, precedence and presence rule as this one effect's
         # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
@@ -761,6 +786,11 @@ def run(req: RunRequest) -> RunResult:
                 sources["model"] = choice.source if model == choice.model else "config"
             effective = replace(effective, model=model, sources=sources)
         warnings.extend(effective.warnings)
+        problem = source_file_error(
+            req.starts_from_file, {"The profile's 'out:'": effective.out}
+        )
+        if problem is not None:
+            raise ValueError(problem)
         resolved_out = effective.out
 
         # Built once for the whole run, from the same merged runtime config
@@ -993,6 +1023,8 @@ def run(req: RunRequest) -> RunResult:
             # (the file vanished between then and now) shouldn't block a run
             # over a hash that only matters for a *future* --resume.
             document_hash = None
+        earlier = state["runtime"].get("last_run")
+        earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
             "run_id": run_id,
             "orchestration_path": str(req.orchestration_path),
@@ -1254,6 +1286,53 @@ def run(req: RunRequest) -> RunResult:
             resolved_adapter = "_noop"
             resolved_model = effective.model or ""
 
+        until: StopAfter | None = None
+        rewound: Rewound | None = None
+        load_child = child_loader(runtime_config, state)
+        if not req.validate_only and (req.from_path is not None or req.set_values):
+            rewound = rewind(
+                root_def,
+                {root_def.name: state.get(root_def.name)},
+                from_path=req.from_path,
+                set_values=req.set_values,
+                load_child=load_child,
+                now=_now_iso(),
+            )
+            library_refs = kept_library_refs(
+                state["runtime"].pop(LIBRARY_REFS_KEY, None) or [],
+                state.get(root_def.name),
+                rewound.state[root_def.name],
+            )
+            runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
+            state[root_def.name] = rewound.state[root_def.name]
+        elif req.resume:
+            drop_bad_writes(state.get(root_def.name))
+        if not req.validate_only and req.until_path is not None:
+            problem = until_error(
+                root_def,
+                req.until_path,
+                cursor=rewound.cursor if rewound is not None else (),
+                from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
+                state=state,
+                resume=req.resume,
+                load_child=load_child,
+            )
+            if problem is not None:
+                raise RewindError(problem)
+            until = StopAfter(
+                req.until_path,
+                already_set=req.from_path is None
+                and any(path == req.until_path for path, _value in req.set_values),
+            )
+        if rewound is not None:
+            warnings.extend(rewound.notes)
+            state["runtime"]["last_run"]["from"] = {
+                "run_id": earlier_run_id,
+                "step": req.from_path or req.set_values[0][0],
+                "edited": [path for path, _value in req.set_values],
+            }
+            state["runtime"]["last_run"]["reused"] = rewound.reused
+
         # Preflight (Story 1). Resolved but before the run-default adapter is
         # actually built, before any LLM / tool effect runs. ``--skip-preflight``
         # opts out for advanced use; ``--dry-run`` also skips it since the
@@ -1280,6 +1359,7 @@ def run(req: RunRequest) -> RunResult:
                 preflight_runtime,
                 file_cache=file_cache,
                 run_adapter=resolved_adapter,
+                still_runs=still_runs(orch, rewound.cursor) if rewound is not None else None,
             )
             preflight_errors = format_preflight_errors(hard_results)
             if preflight_errors:
@@ -1356,6 +1436,10 @@ def run(req: RunRequest) -> RunResult:
                 label=run_label,
                 config=req.config_path.name if req.config_path is not None else None,
             )
+        if rewound is not None and event_log is not None:
+            event_log.reused(
+                state["runtime"]["last_run"]["from"], rewound.reused
+            )
         if req.state_observer is not None:
             callbacks.append(req.state_observer)
 
@@ -1387,6 +1471,10 @@ def run(req: RunRequest) -> RunResult:
         dispatch_observers: list[Callable[[str, int, int], None]] = []
         report_observers: list[Callable[[str, str, str, Any], None]] = []
         progress_observers: list[Callable[[str, dict[str, Any]], None]] = []
+        if until is not None:
+            start_observers.append(until.observe_start)
+            effect_observers.append(until.observe)
+            report_observers.append(until.observe_report)
         if event_log is not None:
             start_observers.append(event_log.on_start)
             effect_observers.append(event_log.on_complete)
@@ -1474,6 +1562,8 @@ def run(req: RunRequest) -> RunResult:
             _lock=store_lock,
         )
 
+        if until is not None:
+            runtime_config[STOP_AFTER_KEY] = until
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,
@@ -1487,10 +1577,22 @@ def run(req: RunRequest) -> RunResult:
             dry_run=req.dry_run,
             timeout_seconds=timeout_seconds,
             verbose=req.verbose,
-            resume=req.resume,
+            resume=Cursor(rewound.cursor) if rewound is not None else req.resume,
             progress_display=req.show_loop_progress,
         )
-        runtime.execute(store=store)
+        try:
+            runtime.execute(store=store)
+        except RunStopped:
+            assert until is not None
+            state["runtime"]["last_run"]["stopped_after"] = until.path
+        else:
+            if until is not None and until.reached:
+                state["runtime"]["last_run"]["stopped_after"] = until.path
+            elif until is not None:
+                warnings.append(
+                    f"--until {until.path}: the run never got to this step, so it "
+                    "ran to its end."
+                )
 
         _record_library_pins(state, runtime_config, warnings)
         state["runtime"]["last_run"]["completed_at"] = _now_iso()
@@ -1540,10 +1642,11 @@ def run(req: RunRequest) -> RunResult:
             out_path=resolved_out,
             declared_outputs=_declared_outputs(orch),
             cleanup_effects=_cleanup_effects(orch),
+            reused_steps=rewound.steps if rewound is not None else [],
         )
         return result
 
-    except (Exception, KeyboardInterrupt, RunCancelledBySignal) as e:
+    except (Exception, KeyboardInterrupt, RunCancelledBySignal, ChildChangedError) as e:
         # Ctrl-C/SIGINT during a long effect dispatch reaches here exactly
         # like any other failure (KeyboardInterrupt isn't an Exception
         # subclass, hence the explicit tuple): the same cleanup records
@@ -2613,10 +2716,11 @@ def _classify_missing_tool(
     result: CheckResult,
     usages: list[ToolUsage],
     runtime: dict[str, Any] | None,
-) -> tuple[bool, CheckResult]:
+) -> tuple[bool, CheckResult] | None:
     """Whether the run can do without a tool that isn't ready, and *result*
-    with the steps that decide it. A tool that does not even build (no such
-    name, wrong settings) is a mistake, and never optional."""
+    with the steps that decide it; None if none of *usages* needs it. A tool
+    that does not even build (no such name, wrong settings) is a mistake, and
+    never optional."""
     try:
         tool = build_plugin(plugin_name=tool_name, runtime=runtime or {})
     except (RuntimeError, ValueError):
@@ -2624,6 +2728,8 @@ def _classify_missing_tool(
     if isinstance(tool, WebSearchPlugin):
         # One result for each engine: only the steps that ask that one.
         usages = [u for u in usages if tool.check(u.params, overlaid=u.overlaid) == result]
+    if not usages:
+        return None
     names = {
         may_fail: [u.effect_name or "<unnamed>" for u in usages if u.may_fail is may_fail]
         for may_fail in (True, False)
@@ -2647,6 +2753,7 @@ def classify_preflight_results(
     *,
     file_cache: dict[Path, bytes] | None = None,
     run_adapter: str | None = None,
+    still_runs: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, CheckResult]], list[tuple[str, CheckResult]]]:
     """Split raw ``preflight()`` results into ``(hard, soft)``.
 
@@ -2674,6 +2781,10 @@ def classify_preflight_results(
     adapter not failing here has it as a spare (#931): the earlier attempt
     answers first, so the spare never makes the adapter required, and the
     warning says the effect loses it as a fallback.
+
+    *still_runs* is the document without the steps that a run with ``--from``
+    reuses (:func:`circuitry.core.rewind.still_runs`). A tool that only those
+    need is in neither list.
     """
     orch = load_orchestration_file(orchestration_path, file_cache=file_cache)
     usages = collect_adapter_usages(orch, run_adapter or None)
@@ -2683,16 +2794,20 @@ def classify_preflight_results(
         if not result.ok and label.startswith("adapter:")
     }
     dependent = dependent_usages(usages, unavailable)
-    tool_usages = collect_tool_usages(orch)
+    tool_usages = collect_tool_usages(orch if still_runs is None else still_runs)
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
         if not result.ok and label.startswith("tool:"):
             tool_name = label.split(":", 1)[1]
-            may_fail, said = _classify_missing_tool(
+            told = _classify_missing_tool(
                 tool_name, result, tool_usages.get(tool_name, []), runtime
             )
-            (soft if may_fail else hard).append((label, said))
+            if told is not None:
+                may_fail, said = told
+                (soft if may_fail else hard).append((label, said))
+            elif still_runs is None:
+                hard.append((label, result))
             continue
         if result.ok or not label.startswith("adapter:"):
             hard.append((label, result))

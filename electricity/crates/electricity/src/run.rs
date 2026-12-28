@@ -4,6 +4,7 @@
 //! Both types are this crate's final public shape for them;
 //! neither is wired into anything yet.
 
+use crate::from_step::StepRange;
 use electricity_value::Value;
 use std::path::PathBuf;
 
@@ -114,6 +115,9 @@ pub struct RunRequest {
     /// (`runtime.last_run.document_hash` mismatch) or it carries no
     /// recorded hash at all.
     pub force: bool,
+    /// `--from`, `--set` and `--until` (#1106). The first two start from the
+    /// state at [`RunRequest::state_path`]; `resume` is off then.
+    pub steps: StepRange,
 }
 
 /// `run_orchestration`'s own result -- success and failure both carry a

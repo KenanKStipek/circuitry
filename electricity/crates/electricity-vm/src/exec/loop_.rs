@@ -8,6 +8,9 @@
 //! -- every pass here always starts at index 0.
 
 use super::condition_model::Judgement;
+use super::resume::{Level, RegionResume, Resume};
+use super::stop::{RegionStop, StopAfter};
+use super::unnamed::{RecordPlace, RecordRegion};
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
     store_err, wrap_effect_error,
@@ -22,7 +25,7 @@ use electricity_bytecode::{
     Condition, LoopFlow, LoopId, LoopSpec, OnError, Op, PathSegment, Region,
 };
 use electricity_tools::{ErrorCause, PyExc};
-use electricity_value::Value;
+use electricity_value::{IntValue, Value};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use indexmap::IndexMap;
@@ -46,6 +49,69 @@ struct RunState {
     termination_reason: String,
     unvisited: Option<u32>,
     termination_detail: Option<String>,
+    /// Where an unnamed loop keeps its record, and that record (#1116).
+    place: Option<RecordPlace>,
+    record: Option<NodeRef>,
+    /// `--from` a step in a loop without a name: the `n` of the pass it is in.
+    pass_n: Option<i64>,
+    /// Where the steps in the passes of a `flow: tree` loop without a name are noted.
+    passes_place: Option<RecordRegion>,
+    /// The names whose writers a named loop's node tells about.
+    noted: super::noted::Noted,
+    /// What the pass that a run starts in is told, if a step in it is named.
+    placed: Option<Resume>,
+    /// Its number.
+    placed_pass: Option<u32>,
+    placed_tree: Option<PlacedTree>,
+    /// `--until`'s step ended in the pass before, as its last one; false if the
+    /// loop's question isn't asked any more.
+    stopping: Option<bool>,
+    /// The passes that the record of a loop without a name has from before this call.
+    passes_before: u32,
+    /// The last pass that began, for a loop whose passes run in turn.
+    last_begun: Option<u32>,
+}
+
+/// `--from` a step in the loop: the pass that holds it goes on there, without
+/// its question, and the ones in *keep* (for `flow: tree`) are reused.
+#[derive(Clone)]
+struct PlacedPass {
+    pass: u32,
+    keep: Vec<u32>,
+    rest: Resume,
+}
+
+struct PlacedTree {
+    placed: PlacedPass,
+    kept_record: Value,
+    kept_failed: Vec<u32>,
+}
+
+pub(crate) fn small_int(value: Option<Value>) -> Option<u32> {
+    match &value {
+        Some(Value::Int(electricity_value::IntValue::Small(n))) => u32::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+/// Puts the numbers of *passes* into *meta*'s *field*, in their order.
+fn write_passes(store: &Store, meta: &NodeRef, field: &str, passes: &[u32]) {
+    let mut sorted = passes.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let numbers = sorted.into_iter().map(|i| Value::from(i64::from(i)));
+    store.set_leaf(meta, key(field), Value::List(numbers.collect()));
+}
+
+/// The numbers of passes in *meta*'s *field*.
+fn pass_numbers(store: &Store, meta: &NodeRef, field: &str) -> Vec<u32> {
+    match store.peek(meta, &key(field)) {
+        Some(Slot::Value(Value::List(ref items))) => items
+            .iter()
+            .filter_map(|item| small_int(Some(item.clone())))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl RunState {
@@ -53,6 +119,96 @@ impl RunState {
         RunState {
             termination_reason: "max_iterations_reached".to_string(),
             ..Default::default()
+        }
+    }
+
+    /// A record says which pass was the last one: they all write the same nodes.
+    fn pass_starts(&mut self, store: &Store, index: u32) {
+        self.last_begun = Some(index);
+        if let Some(record) = &self.record {
+            store.set_leaf(record, key("pass"), Value::from(i64::from(index)));
+            let next = self
+                .place
+                .as_ref()
+                .and_then(|place| super::noted::next_number(store, place));
+            if let Some(next) = next {
+                // What stands before the step that the run starts from is reused.
+                let n = self.pass_n.take().unwrap_or(next);
+                store.set_leaf(record, key("n"), Value::from(n));
+            }
+        }
+    }
+
+    /// What pass *index* is told: only the one that the run starts in goes on
+    /// inside its saved node.
+    fn pass_resume(&self, index: u32, resume_pass: Option<u32>) -> Resume {
+        if Some(index) != resume_pass {
+            return Resume::No;
+        }
+        self.placed.clone().unwrap_or(Resume::Saved)
+    }
+
+    /// A pass failed: whether `--until`'s step was in it.
+    fn pass_failed(&mut self, index: u32, stop: Option<&StopAfter>) {
+        self.failed_passes.push(index);
+        self.stopping = stop.and_then(StopAfter::take);
+    }
+
+    fn pass_completed(&mut self, store: &Store, index: u32) {
+        self.completed_indices.push(index);
+        if let Some(record) = &self.record {
+            let passes = i64::from(self.passes_before) + self.completed_indices.len() as i64;
+            store.set_leaf(record, key("passes"), Value::from(passes));
+        }
+    }
+
+    /// `core/loop.py::_forget_passes_after`: drops the passes after the last one
+    /// that began, which an earlier run left. A `--resume` would go on in the next
+    /// one.
+    fn forget_later_passes(&self, store: &Store, node: &NodeRef) {
+        let Some(last) = self.last_begun else {
+            return;
+        };
+        let later: Vec<Value> = node
+            .borrow()
+            .keys()
+            .filter(|name| {
+                let pass = name.as_str().and_then(crate::rewind::pass_number);
+                pass.is_some_and(|pass| pass > last)
+            })
+            .cloned()
+            .collect();
+        for name in later {
+            node.borrow_mut().shift_remove(&name);
+            let pass = name.as_str().unwrap_or_default();
+            super::unnamed::forget_record(store, node, pass);
+            super::noted::forget_pass(store, node, pass);
+        }
+    }
+
+    /// The loop's own error, in its `meta` or, without a name, its record.
+    fn set_error(&self, store: &Store, meta: Option<&NodeRef>, text: String) {
+        if let Some(node) = meta.or(self.record.as_ref()) {
+            store.set_leaf(node, key("error"), Value::Str(text));
+        }
+    }
+
+    /// Where the unnamed effects of pass *index* keep their records: under
+    /// `iter_<N>` in a named loop's own node, whose passes have no `meta`.
+    fn records_of_pass(
+        &self,
+        write_parent: &NodeRef,
+        is_named: bool,
+        index: u32,
+    ) -> Option<RecordRegion> {
+        if is_named {
+            Some(RecordRegion::of_part(
+                write_parent,
+                &format!("iter_{index}"),
+                self.noted.clone(),
+            ))
+        } else {
+            self.place.as_ref().map(|place| place.region("body"))
         }
     }
 }
@@ -87,12 +243,18 @@ pub(crate) async fn execute_loop(
     // beyond the one actually resumed all rerun whole regardless of
     // this flag (this crate's own `resume_from`/`resume_pass`
     // computation below).
-    resume_active: bool,
+    resume: Resume,
+    place: Option<RecordPlace>,
     token: &CancellationToken,
 ) -> Result<(), VmError> {
     let loop_name = op.name.as_deref();
     let is_named = loop_name.is_some();
 
+    let body_ops: &[Op] = match body {
+        Region::Block { ops, .. } => ops.as_slice(),
+        _ => unreachable!("a loop body is always compiled as Region::Block"),
+    };
+    let mut noted = super::noted::Noted::default();
     let (node, meta): (Option<NodeRef>, Option<NodeRef>) = if let Some(name) = loop_name {
         let node = store.ensure_dict(parent, key(name)).map_err(store_err)?;
         // `node.setdefault("value", None)` -- a reused node (a named
@@ -109,8 +271,13 @@ pub(crate) async fn execute_loop(
             max_iterations,
             min_iterations,
             op.labels.as_ref(),
-            spec,
         );
+        if resume == Resume::No {
+            super::unnamed::forget_records(store, &node, None);
+        }
+        let goes_on = resume != Resume::No;
+        noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);
+        write_loop_mode(store, &meta, spec);
         (Some(node), Some(meta))
     } else {
         (None, None)
@@ -119,10 +286,6 @@ pub(crate) async fn execute_loop(
     let write_parent: NodeRef = node.clone().unwrap_or_else(|| parent.clone());
     let baseline: HashSet<Value> = write_parent.borrow().keys().cloned().collect();
 
-    let body_ops: &[Op] = match body {
-        Region::Block { ops, .. } => ops.as_slice(),
-        _ => unreachable!("a loop body is always compiled as Region::Block"),
-    };
     let own_names: HashSet<Value> = super::dynamic::region_effect_names(body, None)
         .into_iter()
         .map(Value::Str)
@@ -137,29 +300,42 @@ pub(crate) async fn execute_loop(
     // it) already covers, contiguous from `iter_0`; `resume_pass` is
     // that same index when its own `iter_<N>` node was saved (#573) --
     // it continues inside its body instead of running fresh.
-    let resume_eligible = resume_active
+    let tree = matches!((spec, flow), (LoopSpec::Each { .. }, LoopFlow::Tree));
+    let placed = resume.placed().map(|cursor| match cursor.level() {
+        Level::Pass { pass, keep } => PlacedPass {
+            pass: *pass,
+            keep: keep.clone().unwrap_or_default(),
+            rest: cursor.rest(),
+        },
+        level => unreachable!("a loop was given {level:?}"),
+    });
+    let resume_eligible = resume.is_saved()
         && is_named
         && matches!(
             (spec, flow),
             (LoopSpec::While(_), _) | (LoopSpec::Each { .. }, LoopFlow::Chain)
         );
+    let kept_record = {
+        let mut m = IndexMap::new();
+        m.insert(
+            key("executed_effects"),
+            Value::List(body_ops.iter().map(kept_body_effect_record).collect()),
+        );
+        m.insert(key("count"), Value::from(body_ops.len() as i64));
+        Value::Dict(m)
+    };
+    // The passes that a run from a step reuses.
+    let mut kept_passes: Vec<u32> = Vec::new();
+    let mut kept_failed: Vec<u32> = Vec::new();
     let mut resume_from: u32 = 0;
     let mut resume_pass: Option<u32> = None;
-    let mut resume_prefix_records: Vec<Value> = Vec::new();
     let mut resume_prev_writes: Option<IndexMap<Value, Slot>> = None;
+    let mut pass_n = None;
+    let mut passes_before: u32 = 0;
     if resume_eligible {
         let meta = meta.as_ref().expect("resume_eligible implies is_named");
         let node = node.as_ref().expect("resume_eligible implies is_named");
-        let prior_completed: Vec<u32> = match store.peek(meta, &key("completed_passes")) {
-            Some(Slot::Value(Value::List(ref items))) => items
-                .iter()
-                .filter_map(|v| match v {
-                    Value::Int(electricity_value::IntValue::Small(n)) => u32::try_from(*n).ok(),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let prior_completed = pass_numbers(store, meta, "completed_passes");
         let prior_set: HashSet<u32> = prior_completed.into_iter().collect();
         let mut idx = 0u32;
         while prior_set.contains(&idx) {
@@ -167,18 +343,7 @@ pub(crate) async fn execute_loop(
             idx += 1;
         }
         if resume_from > 0 {
-            let kept_record = {
-                let mut m = IndexMap::new();
-                m.insert(
-                    key("executed_effects"),
-                    Value::List(body_ops.iter().map(kept_body_effect_record).collect()),
-                );
-                m.insert(key("count"), Value::from(body_ops.len() as i64));
-                Value::Dict(m)
-            };
-            for _ in 0..resume_from {
-                resume_prefix_records.push(kept_record.clone());
-            }
+            kept_passes.extend(0..resume_from);
             if let Ok(Some(last_iter)) =
                 store.child(node, &key(&format!("iter_{}", resume_from - 1)))
             {
@@ -200,7 +365,35 @@ pub(crate) async fn execute_loop(
     // an earlier call's own entries past `resume_from` (0 outside a
     // resumed run) belong to passes this call is about to redo, not
     // to keep.
-    if let Some(meta) = meta.as_ref() {
+    if let Some(placed) = &placed {
+        if let Some(meta) = meta.as_ref() {
+            kept_failed = pass_numbers(store, meta, "failed_passes");
+        }
+        if !tree {
+            resume_from = placed.pass;
+            resume_pass = Some(placed.pass);
+            if let (Some(meta), Some(node)) = (&meta, &node) {
+                kept_passes = pass_numbers(store, meta, "completed_passes");
+                if let Some(last) = kept_passes.last() {
+                    if let Ok(Some(last)) = store.child(node, &key(&format!("iter_{last}"))) {
+                        resume_prev_writes =
+                            Some(local_writes_of(&last, &HashSet::new(), &own_names));
+                    }
+                }
+            } else if let Some(place) = &place {
+                let record = super::unnamed::saved_record(store, place, op);
+                let number = |name: &str| match store.peek(record.as_ref()?, &key(name)) {
+                    Some(Slot::Value(Value::Int(IntValue::Small(n)))) => Some(n),
+                    _ => None,
+                };
+                let passes = number("passes").and_then(|n| u32::try_from(n).ok());
+                pass_n = number("n").filter(|n| *n > 0);
+                passes_before = passes.unwrap_or(0);
+            }
+        }
+    }
+    let placed_in_tree = tree && placed.is_some();
+    if let Some(meta) = meta.as_ref().filter(|_| !placed_in_tree) {
         if let Some(Slot::Value(Value::List(ref items))) = store.peek(meta, &key("pass_labels")) {
             let truncated: Vec<Value> = items.iter().take(resume_from as usize).cloned().collect();
             store.set_leaf(meta, key("pass_labels"), Value::List(truncated));
@@ -234,16 +427,44 @@ pub(crate) async fn execute_loop(
 
     let t0 = Instant::now();
     let mut state = RunState::new();
-    for record in resume_prefix_records {
-        state.iterations_effects.push(record);
+    if let Some(place) = place {
+        let outcome = [
+            ("passes", Value::from(i64::from(passes_before))),
+            ("pass", Value::None),
+        ];
+        if place.keeps_record() {
+            let record = super::unnamed::start_record(store, &place, op, &outcome)?;
+            if let (true, Some(n)) = (tree, super::noted::next_number(store, &place)) {
+                store.set_leaf(&record, key("n"), Value::from(n));
+                state.passes_place = Some(place.passes(n, parent));
+            }
+            state.record = Some(record);
+        } else if let (true, Some(since)) = (tree, place.shared_since) {
+            state.passes_place = Some(place.passes(since, parent));
+        }
+        state.place = Some(place);
     }
-    for i in 0..resume_from {
-        state.completed_indices.push(i);
+    if is_named {
+        for _ in &kept_passes {
+            state.iterations_effects.push(kept_record.clone());
+        }
+        state.iteration_count = kept_passes.len() as u32;
+        state.last_completed = kept_passes.last().copied();
     }
-    if resume_from > 0 {
-        state.iteration_count = resume_from;
-        state.last_completed = Some(resume_from - 1);
+    state.completed_indices = kept_passes;
+    state.passes_before = passes_before;
+    if !tree {
+        state.failed_passes = std::mem::take(&mut kept_failed);
     }
+    state.noted = noted;
+    state.pass_n = pass_n;
+    state.placed = placed.as_ref().map(|placed| placed.rest.clone());
+    state.placed_pass = placed.as_ref().map(|placed| placed.pass);
+    state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
+        placed,
+        kept_record,
+        kept_failed,
+    });
 
     let own_chain;
     let own_frame;
@@ -291,6 +512,33 @@ pub(crate) async fn execute_loop(
     // that finished, then propagates unchanged. `VmError::Refused` (#462)
     // is fatal for *control* only (`VmError::is_fatal`'s own doc
     // comment, PR #462): it falls through to the same write.
+    if outcome == Err(VmError::Stopped) {
+        // `--until`: unfinished and without an error. The passes that are done
+        // are on the record, so `--resume` goes on in the one that isn't.
+        if let (Some(node), Some(meta)) = (&node, &meta) {
+            store.set_leaf(node, key("value"), Value::None);
+            write_passes(store, meta, "completed_passes", &state.completed_indices);
+            if state.failed_passes.is_empty() {
+                super::pop_leaf(meta, "failed_passes");
+            } else {
+                write_passes(store, meta, "failed_passes", &state.failed_passes);
+            }
+            state.forget_later_passes(store, node);
+            super::pop_leaf(node, "last");
+            super::pop_leaf(node, "collected");
+            link_last(store, node, state.last_completed);
+            observer.record_totals(&store.snapshot(meta));
+            observer.effect_complete(&effect_path, instance, None, false);
+        }
+        return outcome;
+    }
+    if let (Some(_), Some(stop)) = (state.stopping, frame.stop_after()) {
+        stop.hand_on();
+        if let Some(node) = &node {
+            state.forget_later_passes(store, node);
+        }
+    }
+
     let error_text: Option<String> = outcome.as_ref().err().map(|err| match err {
         VmError::Cancelled => super::interrupted_text(token),
         other => other.to_string(),
@@ -312,19 +560,7 @@ pub(crate) async fn execute_loop(
         }
         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
 
-        let mut sorted_completed: Vec<u32> = state.completed_indices.clone();
-        sorted_completed.sort_unstable();
-        sorted_completed.dedup();
-        store.set_leaf(
-            meta,
-            key("completed_passes"),
-            Value::List(
-                sorted_completed
-                    .into_iter()
-                    .map(|i| Value::from(i64::from(i)))
-                    .collect(),
-            ),
-        );
+        write_passes(store, meta, "completed_passes", &state.completed_indices);
         // `core/loop.py`: the success path pops `failed_passes` when
         // empty; the `except` path only ever sets it (never pops),
         // so a reused node's stale `failed_passes` from an earlier run
@@ -334,17 +570,7 @@ pub(crate) async fn execute_loop(
                 meta.borrow_mut().shift_remove(&key("failed_passes"));
             }
         } else {
-            store.set_leaf(
-                meta,
-                key("failed_passes"),
-                Value::List(
-                    state
-                        .failed_passes
-                        .iter()
-                        .map(|&i| Value::from(i64::from(i)))
-                        .collect(),
-                ),
-            );
+            write_passes(store, meta, "failed_passes", &state.failed_passes);
         }
 
         if let Some(collect_key) = collect {
@@ -354,6 +580,12 @@ pub(crate) async fn execute_loop(
             store.set_leaf(node, key("collected"), Value::Dict(collected_map));
         }
         link_last(store, node, state.last_completed);
+    }
+    if let Some(record) = &state.record {
+        if let Some(text) = error_text {
+            store.set_leaf(record, key("error"), Value::Str(text));
+        }
+        store.set_leaf(record, key("completed_at"), Value::Str(now_iso()));
     }
 
     if is_named {
@@ -427,7 +659,6 @@ fn write_loop_meta_start(
     max_iterations: Option<u32>,
     min_iterations: u32,
     labels: Option<&Value>,
-    spec: &LoopSpec,
 ) {
     store.set_leaf(meta, key("created_at"), Value::Str(now_iso()));
     store.set_leaf(meta, key("completed_at"), Value::None);
@@ -441,6 +672,9 @@ fn write_loop_meta_start(
         Value::from(i64::from(min_iterations)),
     );
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
+}
+
+fn write_loop_mode(store: &Store, meta: &NodeRef, spec: &LoopSpec) {
     match spec {
         LoopSpec::Each {
             in_path, as_name, ..
@@ -582,9 +816,7 @@ fn handle_loop_bounds_error(
             );
             state.termination_reason = "error".to_string();
             state.termination_detail = Some(bounds_text.clone());
-            if let Some(m) = meta {
-                store.set_leaf(m, key("error"), Value::Str(bounds_text));
-            }
+            state.set_error(store, meta, bounds_text);
             // An interrupt is never lost just because on_error degraded
             // this loop's own bounds error (#799).
             if token.is_set() {
@@ -594,6 +826,17 @@ fn handle_loop_bounds_error(
         }
         OnError::Skip => unreachable!("a loop's own on_error is never skip"),
     }
+}
+
+/// `core/loop.py::LoopRuntime._has_pass`: the pass that the run starts in (`--from`) is
+/// none of this loop any more. *now* says how many there are.
+fn no_such_pass(op: &Op, frame: &Frame, pass: u32, now: &str) -> VmError {
+    let path = frame.effect_path(&op.path);
+    let what = match &op.name {
+        Some(_) => path.to_string(),
+        None => format!("the loop without a name in {path}"),
+    };
+    VmError::ChildChanged(format!("There is no pass {pass} of {what} any more. {now}"))
 }
 
 /// Dispatches to the `each`/`while` mode this loop actually runs --
@@ -637,7 +880,28 @@ async fn run_loop_body<'a>(
             truncate,
         } => {
             let ctx = super::live_ctx(ctx_chain, store);
-            match resolve_collection(in_path, &ctx) {
+            let collection = resolve_collection(in_path, &ctx);
+            let too_many = match (&collection, max_iterations) {
+                (Ok(items), Some(cap)) if !truncate && items.len() > cap as usize => {
+                    Some(loop_bounds_error_text(loop_name, in_path, items.len(), cap))
+                }
+                _ => None,
+            };
+            if let Some(pass) = state.placed_pass {
+                let problem = collection.as_ref().err().or(too_many.as_ref());
+                let items = collection.as_ref().map_or(0, Vec::len);
+                let passes = match (problem, max_iterations) {
+                    (Some(_), _) => 0,
+                    (None, Some(cap)) => items.min(cap as usize),
+                    (None, None) => items,
+                };
+                if pass as usize >= passes {
+                    let because = problem.map_or(String::new(), |problem| format!(": {problem}"));
+                    let now = format!("It has {passes} now{because}.");
+                    return Err(no_such_pass(op, frame, pass, &now));
+                }
+            }
+            match collection {
                 Err(error_text) => {
                     state.termination_reason = "collection_unresolved".to_string();
                     if let Some(m) = meta {
@@ -651,20 +915,16 @@ async fn run_loop_body<'a>(
                     Ok(())
                 }
                 Ok(collection) => {
-                    if let Some(cap) = max_iterations {
-                        if !truncate && collection.len() > cap as usize {
-                            let bounds_text =
-                                loop_bounds_error_text(loop_name, in_path, collection.len(), cap);
-                            return handle_loop_bounds_error(
-                                store,
-                                meta,
-                                loop_name,
-                                on_error,
-                                state,
-                                bounds_text,
-                                token,
-                            );
-                        }
+                    if let Some(bounds_text) = too_many {
+                        return handle_loop_bounds_error(
+                            store,
+                            meta,
+                            loop_name,
+                            on_error,
+                            state,
+                            bounds_text,
+                            token,
+                        );
                     }
                     if flow == LoopFlow::Tree {
                         run_each_tree(
@@ -725,6 +985,12 @@ async fn run_loop_body<'a>(
             }
         }
         LoopSpec::While(cond) => {
+            if let (Some(pass), Some(cap)) = (state.placed_pass, max_iterations) {
+                if pass >= cap {
+                    let now = format!("max_iterations is {cap} now.");
+                    return Err(no_such_pass(op, frame, pass, &now));
+                }
+            }
             run_while(
                 op,
                 cond,
@@ -1120,6 +1386,27 @@ fn step_overlay(store: &Store, pass_chain: &CtxChain, local: &IndexMap<Value, Sl
     layered(top_entries, Some(Rc::clone(base)))
 }
 
+/// `core.scope.step_ctx`: what the next step of a pass reads, with the *local*
+/// writes that are there already.
+fn chain_after_a_step(
+    store: &Store,
+    pass_chain: &CtxChain,
+    pass_frame: &Frame,
+    write_node: &NodeRef,
+    local: &IndexMap<Value, Slot>,
+) -> CtxChain {
+    if local.is_empty() {
+        return pass_chain.clone();
+    }
+    vec![CtxSource::Live(super::scope::after_a_step(
+        store,
+        step_overlay(store, pass_chain, local),
+        pass_frame,
+        write_node,
+        local,
+    ))]
+}
+
 /// `core.scope.local_writes` -- *node*'s own top-level keys since
 /// *baseline*, plus any of *own_names* even if already present in
 /// *baseline*.
@@ -1139,9 +1426,10 @@ fn local_writes_of(
 /// _execute_body`'s own `effect_record` (no `index`, unlike a
 /// conditional branch's own effect record). A disabled op's own record
 /// additionally carries `disabled: true` (`core/loop.py:1444-1446`),
-/// always last; `count` (the caller's own `executed.len()`) includes
-/// it like every other record.
-fn body_effect_record(op: &Op) -> Value {
+/// always last -- unless it is *reused* (`--from`), like the steps of a
+/// kept pass ([`kept_body_effect_record`]). `count` (the caller's own
+/// `executed.len()`) includes it like every other record.
+fn body_effect_record(op: &Op, reused: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert(key("type"), Value::from(op.python_type_name()));
     m.insert(
@@ -1151,7 +1439,7 @@ fn body_effect_record(op: &Op) -> Value {
             None => Value::None,
         },
     );
-    if !op.enabled {
+    if !op.enabled && !reused {
         m.insert(key("disabled"), Value::Bool(true));
     }
     Value::Dict(m)
@@ -1221,7 +1509,7 @@ async fn execute_body<'a>(
     // own `resume` parameter, true for exactly the one pass
     // `resume_pass` names (its caller's own job), positional within
     // this one pass the same way a chain/branch's own skip is.
-    resume_active: bool,
+    resume: Resume,
     // This pass's own 0-based index -- #861's own `pass` line and
     // `meta.pass_labels` key every entry by it, regardless of flow.
     iteration: u32,
@@ -1241,9 +1529,15 @@ async fn execute_body<'a>(
     // its event lines only").
     meta: Option<&'a NodeRef>,
     loop_name: Option<&'a str>,
-) -> Result<(Value, IndexMap<Value, Slot>), VmError> {
+    // Where this pass's unnamed `if`s and loops keep their records; `None`
+    // for a pass of an unnamed tree loop, whose passes share one node.
+    records: Option<RecordRegion>,
+) -> Result<(Value, IndexMap<Value, Slot>, Option<bool>), VmError> {
     if token.is_set() {
         return Err(VmError::Cancelled);
+    }
+    if let (Some(_), Some(records), false) = (loop_name, &records, resume != Resume::No) {
+        records.forget(store);
     }
     if label.is_some() {
         let pass_ctx = super::live_ctx(pass_chain, store);
@@ -1259,7 +1553,13 @@ async fn execute_body<'a>(
             observer.pass_started(loop_effect_path, iteration as usize, pass_label);
         }
     }
-    let mut resume_active = resume_active;
+    let mut region = RegionResume::new(resume);
+    let mut stop = RegionStop::new(pass_frame, |first| {
+        // A pass of a loop without a name leaves nothing that a resume reuses.
+        if let (Some(_), Some(records)) = (loop_name, &records) {
+            super::unnamed::forget_effects(store, write_node, body_ops, first, records);
+        }
+    });
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
     let body_frame = match loop_name {
         // In a pass, paths begin with what is in the body.
@@ -1272,20 +1572,19 @@ async fn execute_body<'a>(
     let pass_chain = if loop_name.is_none() {
         // What the pass before left, for the first step of this one.
         let local = local_writes_of(write_node, baseline, own_names);
-        let base = single_live(pass_chain).expect("build_pass_chain gives one live entry");
-        let base = Rc::clone(base);
-        own_pass_chain = vec![CtxSource::Live(super::scope::with_own_writes(
-            store, base, pass_frame, write_node, &local,
-        ))];
+        own_pass_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
         &own_pass_chain
     } else {
         pass_chain
     };
     let mut step_chain: CtxChain = pass_chain.clone();
-    for child_op in body_ops {
+    for (index, child_op) in body_ops.iter().enumerate() {
         if token.is_set() {
             return Err(VmError::Cancelled);
         }
+        let question_only = stop.only_asks(child_op, &region)?;
+        let resume = region.goes_into(index);
+        let reused = resume == Resume::Reused;
         match execute_op(
             child_op,
             store,
@@ -1295,31 +1594,30 @@ async fn execute_body<'a>(
             run_ctx,
             observer,
             token,
-            resume_active,
+            resume,
             true,
+            records.as_ref().map(|records| records.place(index)),
+            question_only,
         )
         .await
         {
             Ok(outcome) => {
                 if outcome == super::ExecOutcome::Ran {
-                    resume_active = false;
+                    region.ran();
                 }
-                executed.push(body_effect_record(child_op));
+                stop.after(region.set_at() == Some(index), &region)?;
+                executed.push(body_effect_record(child_op, reused));
                 let local = local_writes_of(write_node, baseline, own_names);
-                step_chain = if local.is_empty() {
-                    pass_chain.clone()
-                } else {
-                    vec![CtxSource::Live(super::scope::after_a_step(
-                        store,
-                        step_overlay(store, pass_chain, &local),
-                        pass_frame,
-                        write_node,
-                        &local,
-                    ))]
-                };
+                step_chain = chain_after_a_step(store, pass_chain, pass_frame, write_node, &local);
             }
-            Err(e) if e.is_fatal() => return Err(e),
+            Err(e) if e.is_fatal() => {
+                if e == VmError::Stopped {
+                    stop.ended_inside();
+                }
+                return Err(e);
+            }
             Err(e) => {
+                stop.failed();
                 return Err(match &child_op.name {
                     Some(name) => wrap_effect_error(name, e),
                     None => e,
@@ -1334,7 +1632,7 @@ async fn execute_body<'a>(
         Value::Dict(m)
     };
     let writes = local_writes_of(write_node, baseline, own_names);
-    Ok((record, writes))
+    Ok((record, writes, stop.stopping()))
 }
 
 /// `core/loop.py::LoopRuntime.execute`'s own chain-flow `each` branch.
@@ -1395,6 +1693,10 @@ async fn run_each_chain<'a>(
             return Err(VmError::Cancelled);
         }
 
+        if state.stopping.is_some() {
+            return Err(VmError::Stopped);
+        }
+        state.pass_starts(store, idx);
         let local = index_overlay(Some(as_name), Some(item), idx);
         let prev_arg = if is_named {
             prev_writes
@@ -1434,20 +1736,22 @@ async fn run_each_chain<'a>(
             run_ctx,
             observer,
             token,
-            Some(idx) == resume_pass,
+            state.pass_resume(idx, resume_pass),
             idx,
             op.label.as_ref(),
             &frame.effect_path(&op.path),
             meta,
             loop_name,
+            state.records_of_pass(write_parent, is_named, idx),
         )
         .await
         {
-            Ok((record, writes)) => {
+            Ok((record, writes, stopping)) => {
+                state.stopping = stopping;
                 state.iterations_effects.push(record);
                 state.iteration_count += 1;
                 state.last_completed = Some(idx);
-                state.completed_indices.push(idx);
+                state.pass_completed(store, idx);
                 prev_writes = Some(writes);
                 if let Some(m) = meta {
                     store.set_leaf(
@@ -1460,7 +1764,7 @@ async fn run_each_chain<'a>(
             }
             Err(e) if e.is_fatal() => return Err(e),
             Err(e) => {
-                state.failed_passes.push(idx);
+                state.pass_failed(idx, frame.stop_after());
                 if let Some(m) = meta {
                     store.set_leaf(
                         m,
@@ -1541,9 +1845,21 @@ async fn run_each_tree<'a>(
         );
     }
 
+    let placed = state.placed_tree.take();
+    let kept: HashSet<u32> = match &placed {
+        Some(tree) => tree
+            .placed
+            .keep
+            .iter()
+            .copied()
+            .filter(|i| *i < total)
+            .collect(),
+        None => HashSet::new(),
+    };
+    let running = total - kept.len() as u32;
     let effective_concurrency: u32 = match max_concurrency {
-        Some(mc) => std::cmp::max(1, std::cmp::min(mc, total)),
-        None => total,
+        Some(mc) => std::cmp::max(1, std::cmp::min(mc, running)),
+        None => running,
     };
     // `core/store/store.py::Store.fire_concurrent_dispatch` (#470): an
     // unnamed loop has no name of its own to append, so its `dispatch`
@@ -1554,7 +1870,7 @@ async fn run_each_tree<'a>(
     let dispatch_path = frame.effect_path(&op.path);
     observer.dispatch(
         &dispatch_path,
-        total as usize,
+        running as usize,
         effective_concurrency as usize,
     );
 
@@ -1573,8 +1889,7 @@ async fn run_each_tree<'a>(
         .map_err(store_err)?;
     observer.register_tree_branches(&dispatch_path, &branches);
 
-    let mut results: std::collections::BTreeMap<u32, (Value, IndexMap<Value, Slot>)> =
-        Default::default();
+    let mut results: std::collections::BTreeMap<u32, Value> = Default::default();
     let mut errors: std::collections::BTreeMap<u32, VmError> = Default::default();
     // `exec::dynamic::execute_tree`'s own split (PR #462):
     // `Cancelled` and a fatal-but-not-`Cancelled` result
@@ -1586,16 +1901,38 @@ async fn run_each_tree<'a>(
     // comment: fatal for *control*, not for *recording*), then is
     // returned unfolded, never folded into `errors`/the combined
     // multi-failure text the way an ordinary pass failure is.
+    let mut kept_failed: Vec<u32> = Vec::new();
+    // The passes in which `--until`'s step ended, and whether it left one of
+    // them unfinished.
+    let stop = frame.stop_after();
+    let mut until = false;
+    let mut unfinished = false;
+    if let Some(tree) = &placed {
+        kept_failed.extend(tree.kept_failed.iter().filter(|i| **i < total));
+        for idx in kept.iter().filter(|idx| !kept_failed.contains(idx)) {
+            results.insert(*idx, tree.kept_record.clone());
+        }
+        let name = key(&format!("iter_{}", tree.placed.pass));
+        let saved = write_parent.borrow().get(&name).cloned();
+        if let (Some(saved), Some(branch)) = (saved, branches.get(tree.placed.pass as usize)) {
+            branch.borrow_mut().insert(name, saved);
+        }
+    }
     let mut interrupted = false;
     let mut refused: Option<VmError> = None;
 
     {
-        let mut pending: VecDeque<u32> = (0..total).collect();
+        let mut pending: VecDeque<u32> = (0..total).filter(|idx| !kept.contains(idx)).collect();
         let mut in_flight = FuturesUnordered::new();
 
+        let (noted, passes_place) = (&state.noted, &state.passes_place);
         let launch = |idx: u32| {
             let branch_root = &branches[idx as usize];
             let item = &capped[idx as usize];
+            let resume = match &placed {
+                Some(tree) if tree.placed.pass == idx => tree.placed.rest.clone(),
+                _ => Resume::No,
+            };
             async move {
                 if token.is_set() {
                     return (idx, Err(VmError::Cancelled));
@@ -1617,10 +1954,6 @@ async fn run_each_tree<'a>(
                 .with_display_depth(
                     crate::complexity::depth::branch_or_body_ambient(frame.display_depth()),
                 );
-                // A tree-flow `each` pass never resumes granularly
-                // (this module's own doc comment, and `execute_loop`'s
-                // own `resume_eligible` check, which excludes it) --
-                // always `false`, regardless of the ambient run.
                 let result = execute_body(
                     body_ops,
                     store,
@@ -1632,12 +1965,20 @@ async fn run_each_tree<'a>(
                     run_ctx,
                     observer,
                     token,
-                    false,
+                    resume,
                     idx,
                     op.label.as_ref(),
                     &frame.effect_path(&op.path),
                     meta,
                     loop_name,
+                    match is_named {
+                        true => Some(RecordRegion::of_part(
+                            write_parent,
+                            &format!("iter_{idx}"),
+                            noted.clone(),
+                        )),
+                        false => passes_place.clone(),
+                    },
                 )
                 .await;
                 observer.write();
@@ -1654,8 +1995,13 @@ async fn run_each_tree<'a>(
 
         while let Some((idx, result)) = in_flight.next().await {
             match result {
-                Ok((record, writes)) => {
-                    results.insert(idx, (record, writes));
+                Ok((record, _writes, stopping)) => {
+                    until |= stopping.is_some();
+                    results.insert(idx, record);
+                }
+                Err(VmError::Stopped) => {
+                    until = true;
+                    unfinished = true;
                 }
                 Err(VmError::Cancelled) => {
                     interrupted = true;
@@ -1664,11 +2010,13 @@ async fn run_each_tree<'a>(
                     refused.get_or_insert(e);
                 }
                 Err(e) => {
+                    until |= stop.is_some_and(|stop| stop.take().is_some());
                     errors.insert(idx, e);
                 }
             }
             if let Some(m) = meta {
-                let done = (results.len() + errors.len()) as u32;
+                let gone = usize::from(matches!(refused, Some(VmError::ChildChanged(_))));
+                let done = (results.len() + errors.len() + kept_failed.len() + gone) as u32;
                 store.set_leaf(
                     m,
                     key("progress"),
@@ -1693,6 +2041,11 @@ async fn run_each_tree<'a>(
         observer.clear_tree_branches(&dispatch_path, &branches);
         return Err(VmError::Cancelled);
     }
+    if let Some(gone @ VmError::ChildChanged(_)) = refused {
+        // In cof a `BaseException` like a cancellation: nothing is merged.
+        observer.clear_tree_branches(&dispatch_path, &branches);
+        return Err(gone);
+    }
 
     // Cleared *before* the merge below, which takes *branches* by
     // value -- see `exec::dynamic::execute_tree`'s own identical
@@ -1702,15 +2055,18 @@ async fn run_each_tree<'a>(
     // failure -- every in-flight branch has already drained above, so
     // there is nothing left to lose by keeping whatever every branch
     // (refused or not) already wrote.
+    if is_named {
+        super::noted::sort(store, write_parent);
+    }
     store.merge(write_parent, branches).map_err(store_err)?;
     observer.write();
 
     for idx in 0..total {
-        if let Some((record, _writes)) = results.get(&idx) {
+        if let Some(record) = results.get(&idx) {
             state.iterations_effects.push(record.clone());
             state.iteration_count += 1;
             state.last_completed = Some(idx);
-            state.completed_indices.push(idx);
+            state.pass_completed(store, idx);
         }
     }
 
@@ -1725,10 +2081,19 @@ async fn run_each_tree<'a>(
         state.termination_reason = "collection_exhausted".to_string();
     }
 
-    if !errors.is_empty() {
-        state.failed_passes = errors.keys().copied().collect();
+    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
+    state.failed_passes.sort_unstable();
+    if let (true, Some(stop)) = (until, stop) {
+        if unfinished && !(on_error == OnError::Fail && !errors.is_empty()) {
+            return Err(VmError::Stopped);
+        }
+        // Every pass is done: the loop ends, and what is around it stops.
+        stop.hand_on();
+    }
+
+    if !(errors.is_empty() && kept_failed.is_empty()) {
         match on_error {
-            OnError::Fail => {
+            OnError::Fail if !errors.is_empty() => {
                 state.termination_reason = "error".to_string();
                 let lowest_idx = *errors.keys().next().expect("errors is non-empty");
                 let failing = &errors[&lowest_idx];
@@ -1747,7 +2112,7 @@ async fn run_each_tree<'a>(
             OnError::Break => {
                 state.termination_reason = "error".to_string();
             }
-            OnError::Continue => {}
+            OnError::Fail | OnError::Continue => {}
             OnError::Skip => unreachable!("a loop's own on_error is never skip"),
         }
         // Every branch already finished running (tree flow dispatches
@@ -1821,6 +2186,9 @@ async fn run_while<'a>(
         // `cof run --resume` (#573): the one pass `resume_pass` names
         // runs without asking its condition again -- the condition
         // held when the saved pass started.
+        if state.stopping == Some(false) {
+            return Err(VmError::Stopped);
+        }
         let should_continue = if Some(iteration_count) == resume_pass
             || iteration_count < min_iterations
         {
@@ -1914,9 +2282,7 @@ async fn run_while<'a>(
                                     on_error_str(on_error)
                                 );
                                 state.termination_reason = "condition_error".to_string();
-                                if let Some(m) = meta {
-                                    store.set_leaf(m, key("error"), Value::Str(e.to_string()));
-                                }
+                                state.set_error(store, meta, e.to_string());
                                 if observer.wants_decisions() {
                                     observer.decision(
                                         &effect_path,
@@ -2057,9 +2423,7 @@ async fn run_while<'a>(
                                         on_error_str(on_error)
                                     );
                                     state.termination_reason = "condition_error".to_string();
-                                    if let Some(m) = meta {
-                                        store.set_leaf(m, key("error"), Value::Str(e.to_string()));
-                                    }
+                                    state.set_error(store, meta, e.to_string());
                                     if observer.wants_decisions() {
                                         observer.decision(
                                             &effect_path,
@@ -2105,6 +2469,10 @@ async fn run_while<'a>(
             return Err(VmError::Cancelled);
         }
 
+        if state.stopping.is_some() {
+            return Err(VmError::Stopped);
+        }
+        state.pass_starts(store, iteration_count);
         let local = index_overlay(None, None, iteration_count);
         let prev_arg = if is_named {
             prev_writes
@@ -2141,19 +2509,21 @@ async fn run_while<'a>(
             run_ctx,
             observer,
             token,
-            Some(iteration_count) == resume_pass,
+            state.pass_resume(iteration_count, resume_pass),
             iteration_count,
             op.label.as_ref(),
             &frame.effect_path(&op.path),
             meta,
             loop_name,
+            state.records_of_pass(write_parent, is_named, iteration_count),
         )
         .await
         {
-            Ok((record, writes)) => {
+            Ok((record, writes, stopping)) => {
+                state.stopping = stopping;
                 state.iterations_effects.push(record);
                 state.last_completed = Some(iteration_count);
-                state.completed_indices.push(iteration_count);
+                state.pass_completed(store, iteration_count);
                 iteration_count += 1;
                 prev_writes = Some(writes.clone());
                 last_writes = writes;
@@ -2168,7 +2538,7 @@ async fn run_while<'a>(
             }
             Err(e) if e.is_fatal() => return Err(e),
             Err(e) => {
-                state.failed_passes.push(iteration_count);
+                state.pass_failed(iteration_count, frame.stop_after());
                 if let Some(m) = meta {
                     store.set_leaf(
                         m,

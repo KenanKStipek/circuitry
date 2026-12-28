@@ -16,6 +16,7 @@ on:
       - "pyproject.toml"
       - "electricity/**"
       - "tests/core/problem_cases.py"
+      - "tests/core/run_from_cases.py"
       - ".github/workflows/electricity-generated.yml"
   push:
     branches:
@@ -26,6 +27,7 @@ on:
       - "pyproject.toml"
       - "electricity/**"
       - "tests/core/problem_cases.py"
+      - "tests/core/run_from_cases.py"
       - ".github/workflows/electricity-generated.yml"
 
 # A push to a pull request ends the runs of the commit it replaces. On main

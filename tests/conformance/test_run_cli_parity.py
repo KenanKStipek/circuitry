@@ -908,6 +908,157 @@ def test_last_refuses_what_would_make_it_another_run(
     )
 
 
+THREE_STEPS = """
+effects:
+  - {type: tool, name: a, provider: json, params: {mode: parse, input: '"{{input.word}}"'}}
+  - {type: tool, name: b, provider: json, params: {mode: parse, input: "[1]"}}
+  - {type: tool, name: c, provider: json, params: {mode: stringify, input: {b: "{{prime.b.value}}"}}}
+"""
+
+
+def test_from_set_and_until_say_and_keep_the_same_on_both_engines(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    """Each command in turn: what it prints, the state that it saves, and what
+    `--last` finds after it."""
+    commands = [
+        ["orchestration.yml", "--config", "config.json", "-e", "word=w", "--out", "one.json"],
+        ["--last", "--from", "prime.b", "--out", "two.json"],
+        ["--last", "--set", "prime.a.value=@reply.txt", "--until", "prime.b", "--out", "three.json"],
+        ["--last"],
+        ["--last", "--until", "prime.a"],
+        ["orchestration.yml", "--config", "config.json", "--resume", "last", "--from", "prime.a"],
+        ["--last", "--from", "prime.b"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--set", "prime.a.value=1",
+         "--set", "prime.a.value=2", "--out", "four.json", "-e", "word=v"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b"],
+        ["orchestration.yml", "--from", "prime.b"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.d", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--set", "prime.b", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--set", "prime.b.value=@no", "--out", "five.json"],
+        ["orchestration.yml", "--state", "two.json", "--resume", "x", "--until", "prime.b",
+         "--out", "five.json"],
+        ["orchestration.yml", "--until", "prime.b", "--out", "five.json"],
+        # The file that a run starts from is never written to.
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--out", "./two.json"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--live-state", "two.json"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--profile", "PROFILE"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.d", "--profile", "PROFILE"],
+        ["orchestration.yml", "--state", "two.json", "--from", "prime.b", "--profile", "PROFILE", "--out", "five.json"],
+    ]  # fmt: skip
+    told: dict[str, list[Any]] = {}
+    for engine, profile in (("cof", "fast"), ("electricity", "profiles/fast.yml")):
+        case_dir, home_dir = tmp_path / engine, tmp_path / f"{engine}-home"
+        _write_last_stash_case(case_dir, THREE_STEPS)
+        (case_dir / "profiles").mkdir()
+        (case_dir / "profiles" / "fast.yml").write_text("out: two.json\n", encoding="utf-8")
+        (case_dir / "reply.txt").write_bytes(b"two\r\nlines\r\n")
+        told[engine] = []
+        for command in commands:
+            for saved in case_dir.glob("*.json"):
+                if command[0] != "--last" and saved.name in ("four.json", "five.json"):
+                    saved.unlink()
+            typed = [profile if word == "PROFILE" else word for word in command]
+            result = _run(engine, electricity_binary, case_dir, home_dir, typed)
+            stash_path = home_dir / ".config" / "circuitry" / "last-run.json"
+            stash = json.loads(stash_path.read_text(encoding="utf-8"))
+            if stash["profile"] == profile:
+                stash["profile"] = "PROFILE"
+            states = {}
+            for path in sorted(case_dir.glob("[a-z]*.json")):
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if "prime" not in state:
+                    continue
+                last_run = state["runtime"]["last_run"]
+                states[path.name] = {
+                    "values": {
+                        k: v["value"] for k, v in state["prime"].items() if k not in ("value", "meta")
+                    },
+                    "effects_reused": last_run.get("reused", {}).get("effects"),
+                    "stopped_after": last_run.get("stopped_after"),
+                    "from": {k: v for k, v in last_run.get("from", {}).items() if k != "run_id"},
+                }
+            is_json = result.stdout.startswith("{")
+            printed = json.loads(result.stdout) if is_json else " ".join(result.stdout.split())
+            if is_json and "prime" in printed:
+                printed = "the state"
+            elif is_json and printed["error"] and printed["state_out"] is None:
+                # What `cof` refuses before a run, it says in a line of text.
+                printed = f"Error: {printed['error']}"
+            text = json.dumps([printed, stash, states]).replace(str(case_dir), "<case>")
+            told[engine].append((result.returncode, json.loads(text)))
+    for command, cof, electricity in zip(
+        commands, told["cof"], told["electricity"], strict=True
+    ):
+        assert cof == electricity, command
+    codes = [code for code, _ in told["cof"]]
+    assert codes == [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0]
+
+
+STEPS_WITH_SECRETS = """
+effects:
+  - {type: yield, name: token, template: t}
+  - {type: dynamic, name: credentials, effects: [{type: yield, name: a, template: a}]}
+  - {type: yield, name: base_url, template: u}
+  - {type: yield, name: z, template: "z"}
+"""
+
+
+def test_a_secret_that_is_set_stays_in_the_state_alone_on_both_engines(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    given = {
+        "token": "sesame",
+        "credentials.a": "sesame",
+        "base_url": "http://me:sesame@host/x",
+        "z": "ghp_" + "sesame" * 6,
+    }
+    pairs = [f"prime.{step}.value={value}" for step, value in given.items()]
+    errors = ["prime.token.value=@sesame", "prime.token.value=@", "prime.z.value=@"]
+    told: dict[str, Any] = {}
+    for engine in ENGINES:
+        case_dir, home_dir = tmp_path / engine, tmp_path / f"{engine}-home"
+        _write_last_stash_case(case_dir, STEPS_WITH_SECRETS)
+        run = ["orchestration.yml", "--config", "config.json"]
+        said = [_run(engine, electricity_binary, case_dir, home_dir, [*run, "--out", "one.json"])]
+        assert said[0].returncode == 0, said[0].stdout
+        told[engine] = []
+        for pair in pairs:
+            said.append(
+                _run(
+                    engine, electricity_binary, case_dir, home_dir,
+                    [*run, "--state", "one.json", "--set", pair, "--out", "two.json",
+                     "--events", "events.jsonl"],
+                )
+            )  # fmt: skip
+            assert said[-1].returncode == 0, said[-1].stdout
+            state = json.loads((case_dir / "two.json").read_text(encoding="utf-8"))
+            assert "sesame" in json.dumps(state["prime"])
+            assert "sesame" not in json.dumps(state["runtime"])
+            stash = home_dir / ".config" / "circuitry" / "last-run.json"
+            kept = json.loads(stash.read_text(encoding="utf-8"))
+            assert "sesame" not in json.dumps(kept)
+            assert "sesame" not in (case_dir / "events.jsonl").read_text(encoding="utf-8")
+            again = _run(engine, electricity_binary, case_dir, home_dir, ["--last"])
+            assert again.returncode == 1
+            told[engine].append((kept["set"], " ".join(again.stdout.split())))
+        for pair in errors:
+            said.append(
+                _run(
+                    engine, electricity_binary, case_dir, home_dir,
+                    [*run, "--state", "one.json", "--set", pair],
+                )
+            )  # fmt: skip
+            assert said[-1].returncode == 1
+            text = said[-1].stdout
+            error = json.loads(text)["error"] if text.startswith("{") else text
+            told[engine].append(" ".join(error.removeprefix("Error: ").split()))
+        for result in said:
+            assert "sesame" not in result.stdout + result.stderr
+    assert told["cof"] == told["electricity"]
+    assert told["cof"][-1] == "--set prime.z.value: No file is named after the '@'."
+
+
 @pytest.mark.parametrize("resume_engine", ENGINES)
 @pytest.mark.parametrize("write_engine", ENGINES)
 def test_resume_last_resumes_the_same_state_regardless_of_which_engine_wrote_or_reads_the_stash(
@@ -1726,6 +1877,10 @@ def test_last_stash_is_byte_identical_between_engines_for_the_same_run(
         "cwd": str(case_dir),
         "config": "config.json",
         "state": None,
+        "from": None,
+        "set": None,
+        "until": None,
+        "from_run": None,
         "out": "out.json",
         "pretty": False,
         "print_state": False,

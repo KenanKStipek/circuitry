@@ -74,6 +74,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         resume: false,
         resume_default_out: None,
         force: false,
+        steps: Default::default(),
     }
 }
 

@@ -16,11 +16,15 @@ pub mod disabled;
 pub mod dynamic;
 pub(crate) mod live_scope;
 pub mod loop_;
+pub(crate) mod noted;
 pub mod prompt;
 pub mod reflector;
 pub mod report;
+pub mod resume;
 pub(crate) mod scope;
+pub mod stop;
 pub mod tool;
+pub(crate) mod unnamed;
 pub mod use_;
 pub mod yield_;
 
@@ -30,6 +34,7 @@ use crate::{
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
 use indexmap::IndexMap;
+use resume::Resume;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -241,19 +246,7 @@ pub(crate) fn effect_completed_ok(store: &Store, node: &NodeRef) -> bool {
     let Ok(Some(meta)) = store.child(node, &key("meta")) else {
         return false;
     };
-    let completed_at = match store.peek(&meta, &key("completed_at")) {
-        Some(crate::Slot::Value(v)) => is_truthy(Some(&v)),
-        Some(crate::Slot::Node(n)) => !n.borrow().is_empty(),
-        None => false,
-    };
-    if !completed_at {
-        return false;
-    }
-    match store.peek(&meta, &key("error")) {
-        Some(crate::Slot::Value(v)) => !is_truthy(Some(&v)),
-        Some(crate::Slot::Node(n)) => n.borrow().is_empty(),
-        None => true,
-    }
+    unnamed::record_completed_ok(store, &meta)
 }
 
 /// *meta*'s own `completed_at`, Python-truthy -- `cli/runtime_shim.py::
@@ -620,7 +613,7 @@ pub(crate) fn execute_op<'a>(
     // body, a conditional branch, `use`'s own entry), never read from
     // an ambient flag here. `false` for an ordinary (non-resumed) run,
     // and for every call this crate made before this parameter existed.
-    resume_active: bool,
+    resume: Resume,
     // `cof run --resume` (#584): a finished `use`'s inputs, resolved
     // now, are checked against its recorded `meta.inputs` -- changed,
     // it reruns (and so does everything after it in the chain)
@@ -631,7 +624,63 @@ pub(crate) fn execute_op<'a>(
     // `core/dynamic.py::DynamicRuntime._execute_effect`'s own
     // `check_use_input_change` parameter.
     check_use_input_change: bool,
+    // Where an unnamed `if` or loop keeps its record (#1116); nothing for
+    // every other effect, and in a `finally:`, which no resume ever skips.
+    place: Option<unnamed::RecordPlace>,
+    // `--until` ended with the step before: *op* is an `if` whose question is
+    // asked and recorded, and that goes no further.
+    question_only: bool,
 ) -> BoxExecOutcomeFuture<'a> {
+    Box::pin(async move {
+        let reused = resume == Resume::Reused;
+        let outcome = dispatch_op(
+            op,
+            store,
+            parent,
+            ctx_chain,
+            frame,
+            run_ctx,
+            observer,
+            token,
+            resume,
+            check_use_input_change,
+            place,
+            question_only,
+        )
+        .await;
+        if let (Some(stop), Some(_)) = (frame.stop_after(), &op.name) {
+            let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
+            let ended = match &outcome {
+                Ok(ExecOutcome::Ran) => true,
+                // A step that is reused doesn't end in this run.
+                Ok(ExecOutcome::NotRan) => op.enabled == is_report && !reused,
+                Err(error) => !error.is_fatal(),
+            };
+            if ended {
+                stop.effect_ended(&frame.effect_path(&op.path));
+            }
+        }
+        outcome
+    })
+}
+
+/// [`execute_op`] itself.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_op<'a>(
+    op: &'a Op,
+    store: &'a Store,
+    parent: &'a NodeRef,
+    ctx_chain: &'a CtxChain,
+    frame: &'a Frame,
+    run_ctx: &'a RunContext<'a>,
+    observer: &'a dyn RunObserver,
+    token: &'a CancellationToken,
+    resume: Resume,
+    check_use_input_change: bool,
+    place: Option<unnamed::RecordPlace>,
+    question_only: bool,
+) -> BoxExecOutcomeFuture<'a> {
+    let mut resume = resume;
     Box::pin(async move {
         // Wired now (`core/
         // dynamic.py::DynamicRuntime._execute_effect`'s own single
@@ -652,8 +701,16 @@ pub(crate) fn execute_op<'a>(
         // unlike every other leaf/container's own hook pairing in this
         // crate, which always has real work to report *between* start
         // and complete.
+        // `--from`: this run takes the effect as it was recorded, whatever a profile says
+        // of it now.
+        if resume == Resume::Reused {
+            return Ok(ExecOutcome::NotRan);
+        }
         if disabled::skip_disabled(op, &Value::None) {
-            if op.name.is_some() {
+            if let Some(name) = &op.name {
+                if let Some(place) = &place {
+                    noted::note(store, parent, name, place);
+                }
                 let effect_path = frame.effect_path(&op.path);
                 disabled::write_disabled_node(store, parent, op)?;
                 // A report never fires `effect_start`/`effect_complete`,
@@ -678,38 +735,50 @@ pub(crate) fn execute_op<'a>(
         // disabled check above, never before: a disabled effect is always
         // disabled, resume or not (Python's own `is_enabled` check comes
         // first too).
-        if resume_active {
+        if resume.is_saved() {
+            if let (None, Some(place)) = (&op.name, &place) {
+                if unnamed::saved_record(store, place, op)
+                    .is_some_and(|record| unnamed::record_completed_ok(store, &record))
+                {
+                    return Ok(ExecOutcome::NotRan);
+                }
+            }
             if let Some(name) = &op.name {
-                if let Ok(Some(existing)) = store.child(parent, &Value::Str(name.clone())) {
-                    if effect_completed_ok(store, &existing) {
-                        let use_op = if check_use_input_change {
-                            match &op.kind {
-                                NodeKind::Leaf(leaf) => match leaf.as_ref() {
-                                    LeafKind::Use(use_op) => Some(use_op),
-                                    _ => None,
-                                },
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        let use_inputs_changed = match use_op {
-                            Some(use_op) => {
-                                let live_root = live_scope::LiveRoot::new(ctx_chain, store, frame);
-                                use_::use_rerun_for_changed_inputs(
-                                    use_op, name, &existing, store, &live_root, frame, run_ctx,
-                                )
-                                .await
-                            }
-                            None => false,
-                        };
-                        if !use_inputs_changed {
-                            return Ok(ExecOutcome::NotRan);
+                let existing = match noted::saved_step(store, parent, name, place.as_ref()) {
+                    noted::SavedStep::Nothing => None,
+                    // Its inputs aren't there any more. It had ended, and that counts.
+                    noted::SavedStep::WrittenOver => return Ok(ExecOutcome::NotRan),
+                    noted::SavedStep::Node(existing) => Some(existing),
+                };
+                if let Some(existing) = existing.filter(|node| effect_completed_ok(store, node)) {
+                    let use_op = match &op.kind {
+                        NodeKind::Leaf(leaf) if check_use_input_change => match leaf.as_ref() {
+                            LeafKind::Use(use_op) => Some(use_op),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let use_inputs_changed = match use_op {
+                        Some(use_op) => {
+                            let live_root = live_scope::LiveRoot::new(ctx_chain, store, frame);
+                            use_::use_rerun_for_changed_inputs(
+                                use_op, name, &existing, store, &live_root, frame, run_ctx,
+                            )
+                            .await
                         }
+                        None => false,
+                    };
+                    if !use_inputs_changed {
+                        return Ok(ExecOutcome::NotRan);
                     }
                 }
             }
         }
+        if let Some(place) = &place {
+            resume = noted::begin_step(store, parent, op, place, resume);
+        }
+        // Only an `if` or a loop without a name keeps a record of its own.
+        let place = place.filter(|_| op.name.is_none());
         match &op.kind {
             NodeKind::Leaf(leaf) => match leaf.as_ref() {
                 LeafKind::Tool(tool_op) => {
@@ -732,16 +801,7 @@ pub(crate) fn execute_op<'a>(
                 .await
                 .map(|()| ExecOutcome::Ran),
                 LeafKind::Use(use_op) => use_::execute_use(
-                    op,
-                    use_op,
-                    store,
-                    parent,
-                    ctx_chain,
-                    frame,
-                    run_ctx,
-                    observer,
-                    token,
-                    resume_active,
+                    op, use_op, store, parent, ctx_chain, frame, run_ctx, observer, token, resume,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -755,6 +815,7 @@ pub(crate) fn execute_op<'a>(
                     run_ctx,
                     observer,
                     token,
+                    resume,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -786,7 +847,9 @@ pub(crate) fn execute_op<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume_active,
+                    resume,
+                    place,
+                    question_only,
                 )
                 .await
                 .map(|()| ExecOutcome::Ran),
@@ -812,7 +875,7 @@ pub(crate) fn execute_op<'a>(
                         run_ctx,
                         observer,
                         token,
-                        resume_active,
+                        resume,
                         false,
                     )
                     .await
@@ -845,7 +908,8 @@ pub(crate) fn execute_op<'a>(
                     frame,
                     run_ctx,
                     observer,
-                    resume_active,
+                    resume,
+                    place,
                     token,
                 )
                 .await

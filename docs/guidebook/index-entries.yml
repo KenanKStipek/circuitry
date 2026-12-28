@@ -1015,7 +1015,7 @@
         - [02-prompt, "Names are made of letters"]
     - term: steps without one
       at:
-        - [17-resuming, "leaves no record.** So nobody can say"]
+        - [17-resuming, "is kept, too.** Its record is in the group"]
 - term: Ollama
   at:
     - [01-first-run, "Install [Ollama]"]

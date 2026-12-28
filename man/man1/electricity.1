@@ -11,7 +11,7 @@ electricity run [orchestration.yml] [-e key=value]... [--config config.json]
              [--out state.json] [--live-state state.json] [--events events.jsonl]
              [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
              [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
-             [--last]
+             [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
 electricity man [run] [--roff]
 .fi
 .SH DESCRIPTION
@@ -95,6 +95,10 @@ writing the final state to a file instead of stdout.
 .B electricity run orchestration.yml --state state.json --resume continue
 Resumes a previous run from its saved state, skipping any named effect that
 already finished without error.
+.TP
+.B electricity run orchestration.yml --state state.json --from prime.draft --until prime.draft
+Runs one step of a previous run again, with everything before it as it was
+recorded.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG

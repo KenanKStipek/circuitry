@@ -35,10 +35,10 @@
 //! which only the actual run of a generated plan writes.
 //!
 //! **Fatal errors, never absorbed, never wrapped** (`VmError::is_fatal`).
-//! [`VmError::Cancelled`] propagates with *no* record at all -- not
-//! even the iteration that was in flight -- from wherever it's first
-//! observed (the inner dynamic or the generated child), balanced only
-//! by this effect's own `effect_complete`. A [`VmError::Refused`]
+//! [`VmError::Cancelled`] propagates with no error on the record, balanced
+//! only by this effect's own `effect_complete`: during the planning there is no
+//! record of that iteration at all, and a plan that was running stays there as
+//! it was put before it began, so that a run can go on in it. A [`VmError::Refused`]
 //! either the inner planner's own dispatch (an unbuildable `adapter:`)
 //! or a generated child's own fresh compile turns up (PR #462)
 //! *is* recorded on this effect's own node
@@ -52,6 +52,7 @@
 //! the same no-record branch as `VmError::Cancelled`).
 
 use super::live_scope::LiveRoot;
+use super::resume::{Level, Resume};
 use super::use_::{clean_yaml_fences, execute_use_with_ctx};
 use super::{CtxChain, CtxSource, key, store_err};
 use crate::exec::dynamic::{execute_dynamic, now_iso};
@@ -77,6 +78,9 @@ pub(crate) async fn execute_reflector(
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
+    // `--from` a step of the planning or of a plan. An ordinary `--resume` never
+    // goes into a reflector.
+    resume: Resume,
 ) -> Result<(), VmError> {
     let name = op
         .name
@@ -87,18 +91,40 @@ pub(crate) async fn execute_reflector(
         store.set_leaf(&node, key("value"), Value::None);
     }
     let meta_node = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
-    if !meta_node.borrow().contains_key(&key("iterations")) {
-        store.set_leaf(&meta_node, key("iterations"), Value::List(Vec::new()));
-    }
-    store
+    let start = resume.placed().map(|cursor| match cursor.level() {
+        Level::Iteration {
+            iteration,
+            planning,
+        } => Start {
+            iteration: *iteration,
+            planning: *planning,
+            rest: cursor.rest(),
+        },
+        level => unreachable!("a reflector was given {level:?}"),
+    });
+    let generated = store
         .ensure_dict(&node, key(&reflector.generated_key))
         .map_err(store_err)?;
+    let mut plans = recorded_iterations(store, &meta_node);
+    if start.is_none() {
+        let generated = store.snapshot(&generated);
+        if (plans.last()).is_some_and(|last| !plan_ended(last, generated.as_dict())) {
+            plans.pop(); // The run ended in this plan, and now another one is made.
+        }
+    }
+    // Where the record of the next iteration goes.
+    let mut at = plans.len();
+    if start.as_ref().is_some_and(|start| !start.planning) {
+        at = at.saturating_sub(1);
+    }
+    store.set_leaf(&meta_node, key("iterations"), Value::List(plans));
     // A rerun (resumed after an earlier failed attempt, or any other
     // reason this reflector runs again) starts with a clean slate --
     // `effect_completed_ok` cares about *this* attempt's own outcome,
     // not a stale `meta.error` a prior one left behind (`core/
     // reflector.py::ReflectorRuntime.execute`'s own matching clear).
     store.set_leaf(&meta_node, key("error"), Value::None);
+    super::pop_leaf(&meta_node, "completed_at");
 
     // An optional label (#861), rendered against exactly the context a
     // sibling effect at this position sees (as `core/reflector.py::
@@ -123,8 +149,19 @@ pub(crate) async fn execute_reflector(
     let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
+    if let Some(first) = start.as_ref().map(|start| start.iteration) {
+        if first >= iterations {
+            observer.effect_complete(&effect_path, instance, None, false);
+            observer.write();
+            return Err(VmError::ChildChanged(format!(
+                "There is no iteration {first} of {effect_path} any more. max_iterations is \
+                 {iterations} now."
+            )));
+        }
+    }
+    let stop = frame.stop_after();
 
-    for i in 0..iterations {
+    for i in start.as_ref().map_or(0, |start| start.iteration)..iterations {
         // No cancellation check of this loop's own -- the issue's own
         // Rust design ("Paths, --resume, loops and finally:") adds
         // none beyond what the containers this calls already respect
@@ -135,15 +172,29 @@ pub(crate) async fn execute_reflector(
         // and lets the inner `DynamicRuntime.execute`'s own chain check
         // observe it instead, balanced).
         let rec = match run_iteration(
-            i, op, reflector, store, &node, parent, frame, run_ctx, observer, token,
+            i,
+            op,
+            reflector,
+            store,
+            &node,
+            &meta_node,
+            parent,
+            frame,
+            run_ctx,
+            observer,
+            token,
+            start.as_ref().filter(|start| start.iteration == i),
+            at,
         )
         .await
         {
             Ok(rec) => rec,
             Err(e) => {
-                // Only ever `VmError::Cancelled` here -- see this
-                // module's own doc comment on "Fatal errors": no
-                // value/meta write at all, the start is still balanced.
+                if matches!(e, VmError::Stopped) {
+                    store.set_leaf(&node, key("value"), Value::None);
+                }
+                // The run ends: see this module's own doc comment on
+                // "Fatal errors". The start is still balanced.
                 observer.effect_complete(
                     &effect_path,
                     instance,
@@ -155,8 +206,20 @@ pub(crate) async fn execute_reflector(
             }
         };
 
-        append_iteration_record(store, &meta_node, &rec);
+        put_iteration_record(store, &meta_node, at, &rec);
+        at += 1;
         observer.write();
+        // `--until`: the step was in this plan. Without an error or a next
+        // iteration the reflector ends as always, and what is around it stops.
+        if let Some(stop) = stop.filter(|stop| stop.take().is_some()) {
+            if rec.error.is_none() && !rec.stop && i + 1 < iterations {
+                store.set_leaf(&node, key("value"), Value::None);
+                observer.effect_complete(&effect_path, instance, None, false);
+                observer.write();
+                return Err(VmError::Stopped);
+            }
+            stop.hand_on();
+        }
 
         if let Some(error_text) = rec.error.clone() {
             store.set_leaf(&node, key("value"), Value::Bool(false));
@@ -216,12 +279,38 @@ async fn run_iteration(
     reflector: &ReflectorOp,
     store: &Store,
     node: &NodeRef,
+    meta_node: &NodeRef,
     parent: &NodeRef,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
+    start: Option<&Start>,
+    at: usize,
 ) -> Result<IterationRecord, VmError> {
+    if let Some(start) = start.filter(|start| !start.planning) {
+        // Its plan is made: it goes on in there.
+        let rec = recorded_iterations(store, meta_node)
+            .get(at)
+            .and_then(IterationRecord::from_value);
+        if let Some((plan, rec)) = rec.and_then(|rec| Some((rec.parsed.clone()?, rec))) {
+            return run_plan(
+                rec,
+                plan,
+                op,
+                reflector,
+                store,
+                node,
+                parent,
+                frame,
+                run_ctx,
+                observer,
+                token,
+                start.rest.clone(),
+            )
+            .await;
+        }
+    }
     let mut rec = IterationRecord {
         i,
         plan_from_step: reflector.plan_from_step.clone(),
@@ -293,13 +382,19 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        false,
+        start.map_or(Resume::No, |start| start.rest.clone()),
         true,
     )
     .await;
+    let stop = frame.stop_after();
+    if let Some(stop) = stop.filter(|_| !matches!(&inner_result, Err(e) if e.is_fatal())) {
+        stop.effect_ended(&inner_frame.effect_path(&inner_op.path));
+    }
     match inner_result {
         Ok(()) => {}
-        Err(VmError::Cancelled) => return Err(VmError::Cancelled),
+        Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
+            return Err(e);
+        }
         // A `VmError::Refused` the inner planner's own dispatch finds
         // (an unbuildable `adapter:`, `exec::prompt::execute_prompt`'s
         // own up-front `RefusalReason::UnsupportedAdapter` check) is
@@ -328,6 +423,12 @@ async fn run_iteration(
     // ── Phase 3: plan text ─────────────────────────────────────────
     let plan_text = get_plan_text(store, node, &reflector.plan_from_step);
     rec.plan_text = plan_text.clone();
+    // On the record before the plan runs: a run that ends in the plan can be taken
+    // up there later.
+    put_iteration_record(store, meta_node, at, &rec);
+    if stop.is_some_and(|stop| stop.take().is_some()) {
+        return Err(VmError::Stopped);
+    }
 
     if run_ctx.dry_run {
         rec.done = true;
@@ -382,14 +483,34 @@ async fn run_iteration(
     }
 
     // ── Phase 5: validate + compile + execute via use(inline) ─────
-    let gen_node = store
-        .ensure_dict(node, key(&reflector.generated_key))
-        .map_err(store_err)?;
-    let iter_name = format!("iter_{i}");
-    let use_op = UseOp {
+    put_iteration_record(store, meta_node, at, &rec);
+    run_plan(
+        rec,
+        parsed_plan,
+        op,
+        reflector,
+        store,
+        node,
+        parent,
+        frame,
+        run_ctx,
+        observer,
+        token,
+        Resume::No,
+    )
+    .await
+}
+
+/// The step that a plan runs as. *generating_path* is the reflector's own.
+pub(crate) fn plan_use_op(
+    reflector: &ReflectorOp,
+    plan: Value,
+    generating_path: Option<String>,
+) -> UseOp {
+    UseOp {
         resume_mode: electricity_bytecode::ResumeMode::Continue,
         parent_trusted: false,
-        source: UseSource::InlineDocument(parsed_plan),
+        source: UseSource::InlineDocument(plan),
         inputs: None,
         outputs: None,
         validate: true,
@@ -403,10 +524,38 @@ async fn run_iteration(
         // Named in a refusal as the effect to add allow_tools to -- the
         // reflector's own run-absolute path, not the synthetic use's
         // (#811; see `Frame::effect_path`'s own doc comment).
-        generating_effect_path_override: Some(frame.effect_path(&op.path).to_string()),
+        generating_effect_path_override: generating_path,
         model: None,
         provider: None,
-    };
+    }
+}
+
+/// `core/reflector.py::ReflectorRuntime._run_plan`: validates, compiles and runs
+/// *plan* as an inline `use`.
+#[allow(clippy::too_many_arguments)]
+async fn run_plan(
+    mut rec: IterationRecord,
+    parsed_plan: Value,
+    op: &Op,
+    reflector: &ReflectorOp,
+    store: &Store,
+    node: &NodeRef,
+    parent: &NodeRef,
+    frame: &Frame,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    resume: Resume,
+) -> Result<IterationRecord, VmError> {
+    let gen_node = store
+        .ensure_dict(node, key(&reflector.generated_key))
+        .map_err(store_err)?;
+    let iter_name = format!("iter_{}", rec.i);
+    let use_op = plan_use_op(
+        reflector,
+        parsed_plan,
+        Some(frame.effect_path(&op.path).to_string()),
+    );
     let use_path = op
         .path
         .push_name(reflector.generated_key.clone())
@@ -450,12 +599,20 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        false,
+        resume,
     )
     .await;
+    if let Some(stop) = frame
+        .stop_after()
+        .filter(|_| !matches!(&use_result, Err(e) if e.is_fatal()))
+    {
+        stop.effect_ended(&frame.effect_path(&use_synth_op.path));
+    }
     match use_result {
         Ok(()) => {}
-        Err(VmError::Cancelled) => return Err(VmError::Cancelled),
+        Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
+            return Err(e);
+        }
         Err(e @ VmError::Refused { .. }) => {
             rec.error = Some(format!("generated_exec_failed: {e}"));
             rec.fatal = Some(e);
@@ -465,6 +622,14 @@ async fn run_iteration(
         }
     }
     Ok(rec)
+}
+
+/// Where a run starts that begins in this reflector.
+struct Start {
+    iteration: u32,
+    /// In the planning, not in the plan.
+    planning: bool,
+    rest: Resume,
 }
 
 /// `rec = {"i":..., "plan_from_step":..., "done":..., "stop":...,
@@ -489,6 +654,24 @@ struct IterationRecord {
 }
 
 impl IterationRecord {
+    /// The record of an earlier run, whose plan goes on.
+    fn from_value(record: &Value) -> Option<Self> {
+        let record = record.as_dict()?;
+        let get = |name: &str| record.get(&Value::from(name));
+        let text = |name: &str| get(name).and_then(Value::as_str).unwrap_or("").to_string();
+        let is_true = |name: &str| matches!(get(name), Some(Value::Bool(true)));
+        Some(IterationRecord {
+            i: super::loop_::small_int(get("i").cloned())?,
+            plan_from_step: text("plan_from_step"),
+            done: is_true("done"),
+            stop: is_true("stop"),
+            parsed: get("parsed").filter(|plan| **plan != Value::None).cloned(),
+            error: None,
+            fatal: None,
+            plan_text: text("plan_text"),
+        })
+    }
+
     fn to_value(&self) -> Value {
         let mut d = Dict::new();
         d.insert(Value::Str("i".to_string()), Value::from(i64::from(self.i)));
@@ -514,12 +697,32 @@ impl IterationRecord {
     }
 }
 
-fn append_iteration_record(store: &Store, meta_node: &NodeRef, rec: &IterationRecord) {
-    let mut iterations: Vec<Value> = match store.peek(meta_node, &key("iterations")) {
+fn recorded_iterations(store: &Store, meta_node: &NodeRef) -> Vec<Value> {
+    match store.peek(meta_node, &key("iterations")) {
         Some(Slot::Value(v)) => v.as_list().map(<[Value]>::to_vec).unwrap_or_default(),
         _ => Vec::new(),
-    };
-    iterations.push(rec.to_value());
+    }
+}
+
+/// `core/reflector.py::plan_ended`: whether a plan in `meta.iterations` got to
+/// its end, or to an error.
+pub(crate) fn plan_ended(record: &Value, generated: Option<&Dict>) -> bool {
+    let get = |name: &str| record.as_dict()?.get(&Value::from(name));
+    let node = get("i")
+        .and_then(|i| generated?.get(&Value::from(format!("iter_{}", i.py_str()))))
+        .and_then(|node| node.as_dict()?.get(&Value::from("meta"))?.as_dict());
+    super::is_truthy(get("error"))
+        || super::is_truthy(get("stop"))
+        || crate::rewind::finished_ok(node)
+}
+
+/// Puts *rec* at its place in the reflector's `meta.iterations`.
+fn put_iteration_record(store: &Store, meta_node: &NodeRef, at: usize, rec: &IterationRecord) {
+    let mut iterations = recorded_iterations(store, meta_node);
+    match iterations.get_mut(at) {
+        Some(record) => *record = rec.to_value(),
+        None => iterations.push(rec.to_value()),
+    }
     store.set_leaf(meta_node, key("iterations"), Value::List(iterations));
 }
 

@@ -27,6 +27,8 @@ pub mod complexity;
 pub mod compose;
 pub mod decompose;
 pub mod exec;
+pub use exec::resume::{Cursor, Level, Resume};
+pub use exec::stop::StopAfter;
 pub mod frame;
 pub mod generated_doc;
 mod large_prompt;
@@ -34,8 +36,11 @@ pub mod limiter;
 pub mod observer;
 pub mod params;
 pub mod retry;
+pub mod rewind;
 pub mod split;
 pub mod store;
+pub mod totals;
+pub mod writes;
 
 /// Moved to `electricity-value` (issue #449): a `ToolCall`
 /// (`electricity-tools`) and the VM both need the same concrete token
@@ -210,6 +215,15 @@ pub enum VmError {
     /// variant only ever signals *that* cancellation happened here, not with
     /// what signal.
     Cancelled,
+    /// The run has reached its `--until` ([`StopAfter`]): fatal, so that no
+    /// `on_error` and no `retries` takes it for a failure, and recorded nowhere
+    /// as one. `core/stop_after.py::RunStopped`.
+    Stopped,
+    /// The step of `--from` can't be found any more: what a `use` runs isn't what ran
+    /// when the state was saved, or a loop or a reflector has fewer passes now. Fatal, so
+    /// that nothing passes it over or runs instead.
+    /// `core/use.py::ChildChangedError`.
+    ChildChanged(String),
     /// A `use` child, compiled at run time (so the static refusal
     /// walker could never see it ahead of time), is itself unsupported
     /// once `electricity_bytecode::first_unsupported` runs against its
@@ -339,7 +353,13 @@ impl VmError {
     /// Loop containers and the `use` effect copy this rule exactly,
     /// rather than re-deriving it per effect type.
     pub fn is_fatal(&self) -> bool {
-        matches!(self, VmError::Cancelled | VmError::Refused { .. })
+        matches!(
+            self,
+            VmError::Cancelled
+                | VmError::Refused { .. }
+                | VmError::Stopped
+                | VmError::ChildChanged(_)
+        )
     }
 }
 
@@ -359,6 +379,7 @@ impl fmt::Display for VmError {
         match self {
             VmError::Raised { message, .. } => write!(f, "{message}"),
             VmError::Cancelled => write!(f, "cancelled"),
+            VmError::Stopped => write!(f, "stopped"),
             VmError::Refused {
                 refusal,
                 child_label,
@@ -370,7 +391,9 @@ impl fmt::Display for VmError {
                 ),
                 None => write!(f, "{}", electricity_bytecode::format_refusal(refusal)),
             },
-            VmError::NotImplemented(message) => write!(f, "{message}"),
+            VmError::NotImplemented(message) | VmError::ChildChanged(message) => {
+                write!(f, "{message}")
+            }
             VmError::Message(message) => write!(f, "{message}"),
         }
     }
@@ -413,7 +436,23 @@ pub async fn execute_root(
     // `cof run --resume` (issue #727): whether the document root's own
     // children may skip a finished saved node -- the run-wide flag
     // every call site but a genuinely resumed run passes `false`.
-    resume_active: bool,
+    resume: Resume,
+) -> Result<(), VmError> {
+    execute_root_until(program, store, ctx, run_ctx, observer, token, resume, None).await
+}
+
+/// [`execute_root`] for a run that ends after the step of *stop_after*
+/// (`--until`): it gives back [`VmError::Stopped`] if it ended there.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_root_until(
+    program: &Program,
+    store: &Store,
+    ctx: &Value,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    resume: Resume,
+    stop_after: Option<Rc<StopAfter>>,
 ) -> Result<(), VmError> {
     let chain: exec::CtxChain = match ctx {
         Value::None => Vec::new(),
@@ -423,21 +462,23 @@ pub async fn execute_root(
     // use/reflector effect's generated child is judged against (#772),
     // never itself generated.
     let host_pin = crate::generated_doc::host_shell_pin(run_ctx.runtime_config);
-    let frame = Frame::root().with_document_tool_providers(
-        crate::generated_doc::static_tool_providers_from_op(&program.root),
-        crate::generated_doc::resolved_shell_allowlist(
-            &crate::generated_doc::static_shell_allowed_commands_from_op(&program.root),
-            host_pin.as_ref(),
-        ),
-        false,
-        String::new(),
-        true,
-    );
+    let frame = Frame::root()
+        .until(stop_after)
+        .with_document_tool_providers(
+            crate::generated_doc::static_tool_providers_from_op(&program.root),
+            crate::generated_doc::resolved_shell_allowlist(
+                &crate::generated_doc::static_shell_allowed_commands_from_op(&program.root),
+                host_pin.as_ref(),
+            ),
+            false,
+            String::new(),
+            true,
+        );
     let get = |from: &Value, key: &str| from.as_dict()?.get(&Value::from(key)).cloned();
     let saved_pins = get(ctx, "runtime").and_then(|runtime| get(&runtime, "library_refs"));
     let document = program.document.as_ref();
     let frame = frame.with_library_pins(frame::LibraryPins::going_on_from(
-        saved_pins.as_ref().filter(|_| resume_active),
+        saved_pins.as_ref().filter(|_| resume != Resume::No),
         document.map(|document| {
             electricity_compiler::prompt_files::document_path(Path::new(&document.path_as_given))
         }),
@@ -451,7 +492,7 @@ pub async fn execute_root(
         run_ctx,
         observer,
         token,
-        resume_active,
+        resume,
         true,
     )
     .await;
@@ -550,7 +591,7 @@ mod tests {
             &run_ctx,
             &NullObserver,
             &token,
-            false,
+            Resume::No,
         )
         .await
         .unwrap();

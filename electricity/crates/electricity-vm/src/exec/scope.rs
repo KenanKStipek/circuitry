@@ -1,4 +1,4 @@
-//! `core/scope.py`'s `enter_container` and `with_own_writes`: a value's full
+//! `core/scope.py`'s `enter_container` and `step_ctx`: a value's full
 //! path is the names above it, from everywhere (#1095).
 //!
 //! Python copies the dicts on the way to a node; here each level is an overlay
@@ -52,7 +52,7 @@ pub(crate) fn after_a_step(
 /// path of *write_node*, the container that they are in, if that isn't there
 /// anyway. An unnamed `if` or loop writes into the container around it, and in
 /// a branch of a tree nobody sees that one before the tree is done.
-pub(crate) fn with_own_writes(
+fn with_own_writes(
     store: &Store,
     base: NodeRef,
     frame: &Frame,

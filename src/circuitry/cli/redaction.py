@@ -12,6 +12,7 @@ credentials via environment variables, never `-e`.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -188,17 +189,42 @@ def redact_env_pairs(pairs: list[str] | None) -> list[str] | None:
         return None
     out: list[str] = []
     for pair in pairs:
-        if "=" not in pair:
-            out.append(pair)
-            continue
-        key, value = pair.split("=", 1)
-        if _is_sensitive_key(key):
-            out.append(f"{key}={REDACTED}")
-        elif _is_url_key(key):
-            masked = REDACTED if _is_token_shaped(value) else http_conventions.redact_url(value, REDACTED)
-            out.append(f"{key}={masked}")
-        else:
-            # Even non-sensitive keys can carry credential-shaped values
-            # (e.g. `-e my_var=sk-abc...`). Apply string-level checks too.
-            out.append(f"{key}={_redact_string(value)}")
+        key, equals, value = pair.partition("=")
+        out.append(f"{key}={_redact_given(value, [key])}" if equals else pair)
     return out
+
+
+def _redact_given(value: str, names: Sequence[str]) -> str:
+    """*value* as it is kept of what the command line gave to something with these *names*."""
+    if any(map(_is_sensitive_key, names)):
+        return REDACTED
+    if any(map(_is_url_key, names)):
+        return (
+            REDACTED
+            if _is_token_shaped(value)
+            else http_conventions.redact_url(value, REDACTED)
+        )
+    # Even non-sensitive keys can carry credential-shaped values
+    # (e.g. `-e my_var=sk-abc...`). Apply string-level checks too.
+    return _redact_string(value)
+
+
+def redact_set_pairs(pairs: list[str] | None) -> list[str] | None:
+    """Redact a list of ``PATH.value=VALUE`` strings (``cof run --set``).
+
+    The step, and each group around it, has a name that says the same of the value as the
+    key of an ``-e`` does. What an ``=@FILE`` keeps is the file, not the value.
+    """
+    if pairs is None:
+        return None
+    out: list[str] = []
+    for pair in pairs:
+        path, _, value = pair.partition("=")
+        kept = value if value.startswith("@") else _redact_given(value, path.split("."))
+        out.append(f"{path}={kept}")
+    return out
+
+
+def names_a_secret(path: str) -> bool:
+    """Whether the step at *path*, or a group around it, has the name of a secret."""
+    return any(map(_is_sensitive_key, path.split(".")))

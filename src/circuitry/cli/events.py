@@ -160,7 +160,8 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     Reads ``meta`` with the exact same precedence
     ``_TotalsAccumulator.observe``/``_run_totals`` use (``<field>_total``
     before the plain field, present only when the adapter reported it, zero
-    included), and the same ``completed_at`` presence rule (#855) --
+    included). What an ``if`` or a loop spent on its question counts also when
+    ``--until`` ended the run there, before it finished (#1106) --
     ``_TotalsAccumulator.observe`` sums this function's own return value,
     so the key list, the precedence and the presence rule are written once
     -- so the sum of every effect's own end-line fields equals the run's
@@ -172,7 +173,7 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     purely from its ``expect:`` check even though it makes no base call of
     its own.
     """
-    if not isinstance(meta, dict) or not meta.get("completed_at"):
+    if not isinstance(meta, dict):
         return {}
     own_fields: dict[str, Any] = {}
     sent = _int_field_optional(meta, "tokens_sent_total", "tokens_sent")
@@ -330,6 +331,29 @@ class EventLog:
                 self._write_line(payload)
         except Exception as exc:
             self._disable("run_start", exc)
+
+    def reused(self, start: dict[str, Any], totals: dict[str, Any]) -> None:
+        """Once, right after ``run_start``, for a run that starts from a step of
+        an earlier one (``--from``, ``--set``): where, and what it reuses. No other
+        line tells of the steps that are reused."""
+        if self._disabled:
+            return
+        try:
+            with self._lock:
+                if self._disabled:
+                    return
+                self._write_line(
+                    {
+                        "v": 1,
+                        "seq": self._take_seq(),
+                        "ts": _now_iso_ms(),
+                        "ev": "reused",
+                        "from": start,
+                        **totals,
+                    }
+                )
+        except Exception as exc:
+            self._disable("reused", exc)
 
     def on_dispatch(self, path: str, concurrency: int, total: int) -> None:
         if self._disabled:

@@ -267,7 +267,7 @@ async fn run_with_observer(
         &ctx,
         observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
 }
@@ -993,7 +993,7 @@ async fn run_with_adapter(
         &ctx,
         observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
 }
@@ -1162,7 +1162,7 @@ async fn a_cancelled_named_chain_each_keeps_its_completed_passes() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
     .unwrap_err();
@@ -1251,7 +1251,7 @@ async fn cancelled_nested_loops_both_keep_their_completed_passes() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
     .unwrap_err();
@@ -1475,7 +1475,7 @@ async fn a_cancelled_tree_loop_still_clears_its_overlay() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
     .unwrap_err();
@@ -1724,7 +1724,7 @@ async fn value_on_a_reused_node_survives_a_cancellation_that_skips_the_final_wri
         &ctx,
         &electricity_vm::NullObserver,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     assert!(matches!(result, Err(VmError::Cancelled)));

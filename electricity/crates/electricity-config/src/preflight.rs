@@ -529,13 +529,16 @@ fn walk_tool_usages(
 /// hard: a tool that isn't ready is soft when each step that needs it may
 /// fail, or a group around it (#1081). *known_tool_names* are the tools that
 /// build: one that doesn't (no such name, wrong settings) is a mistake, and
-/// never optional.
+/// never optional. *still_runs* is the document without the steps that a run
+/// with `--from` reuses (`electricity_vm::rewind::still_runs`): a tool that only
+/// those need is in neither list.
 pub fn classify_missing_tools(
     document: &Value,
+    still_runs: Option<&Value>,
     results: Vec<PreflightResult>,
     known_tool_names: &[&str],
 ) -> ClassifiedPreflightResults {
-    let usages = collect_tool_usages(document);
+    let usages = collect_tool_usages(still_runs.unwrap_or(document));
     let mut hard = Vec::new();
     let mut soft = Vec::new();
     for (label, mut result) in results {
@@ -551,7 +554,9 @@ pub fn classify_missing_tools(
         };
         let (optional, required) = (names(true), names(false));
         if optional.is_empty() {
-            hard.push((label, result));
+            if !required.is_empty() || still_runs.is_none() {
+                hard.push((label, result));
+            }
             continue;
         }
         let decides = match required.is_empty() {

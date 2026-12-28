@@ -413,6 +413,8 @@ rebuilt from the original `ctx` after *every* sibling in a loop body /
 conditional branch (never layered on the previous overlay) — confirmed in
 `core/loop.py` (`_execute_body`, `base_ctx = ctx` then rebuild per iteration)
 and `core/conditional.py` (`_decide_and_run`, same pattern).
+The passes of an *unnamed* loop write the same nodes, so there a pass begins with
+this overlay, too: its first step reads what the pass before left (#1132).
 
 **Shadowing**: `local_writes()` (`core/scope.py:30`) keeps a name "local" to
 the current container if it is in `own_names` (the body/branch's own effect
@@ -1297,7 +1299,10 @@ first attempt). Each retry starts from a clean node: from the second
 attempt on, the previous attempt's child effects are removed from under the
 node first (kept in its own `attempts` entry when `record_children` is on),
 so the final node never mixes an earlier attempt's step with the deciding
-one's, in either `record_children` or full-namespace mode. Reset at the
+one's, in either `record_children` or full-namespace mode. The first attempt
+removes what is there of an earlier run of the effect (a pass of an unnamed
+loop, a `--state`) once its inputs are rendered, right before the child
+runs. `meta.attempts` is reset at the
 start of every pass, same as `expect`/`retries_used`. A `--resume`d,
 unfinished retried `use` lists only the resumed run's attempts, as
 `retries_used` counts them. Ported in `electricity-vm::exec::use_` the same
@@ -1841,6 +1846,14 @@ algorithm (document bytes plus every referenced prompt file's bytes, with
 no path label or length) against a saved state that recorded one, kept as
 a private, temporary compatibility fallback.
 
+Three more fields are there only for a run with `--from`, `--set` or `--until`
+(#1106, §8.5): `from` (`{"run_id", "step", "edited"}`: the earlier run, the step
+that it starts at or whose value was set, and the paths of all steps whose value
+was set), `reused` (`effects`, `ms`, `tokens_sent`, `tokens_received`, and
+`tokens_cached_in`, `tokens_cache_write` and `cost_usd` if a reused node has them;
+`ms` is that of the steps alone, not of the groups around them), and
+`stopped_after`, the path of the step that `--until` ended the run at.
+
 `completed_at` and `totals` are filled in on **every** exit path (success or
 failure, §6.5): `totals = {"wall_time_s", "effects_run", "tokens_sent",
 "tokens_received", "cost_usd"}`, computed **live** by `_TotalsAccumulator`
@@ -1971,15 +1984,12 @@ Three state sources (`cli/app.py:490` `_resolve_resume_state`):
 stashed `-e` args are **not** replayed on top, since the loaded state already
 carries its own resolved `input.*`); `--resume <run-id>` (looked up via the
 orchestration's own configured `runtime.persistence` backend — raises if
-none is configured). **Two safety checks**, both raising `typer.BadParameter`
-unless `--force`: (1) the loaded state's `runtime.last_run.document_hash`
+none is configured). All three take the inputs from the loaded state's own `input.*`; an `-e`
+replaces the one it names. **One safety check** raises `typer.BadParameter`
+unless `--force`: the loaded state's `runtime.last_run.document_hash`
 must equal the **current** document's hash — a state with no such field at
 all (pre-dates the field, or wasn't written by `cof run`) always raises
-without `--force`; (2) for a **bare run-id** resume only (neither `--state`
-nor `last`, since those two already carry their own resolved inputs), **every**
-key the loaded state's `input` namespace has must be re-passed via `-e` —
-a single unrelated `-e` is not enough (closes a prior gap where any `-e` at
-all satisfied the check).
+without `--force`.
 
 Engine-level skip behavior (`core/resume.py`, `effect_completed_ok()`,
 §6.1/§2.2): an effect is resumable (skipped, node reused as-is) exactly when
@@ -1995,7 +2005,7 @@ after an `on_error`-absorbed failure the chain already moved past). A named
 contiguous-from-0 prefix (not by eyeballing whether `iter_<N>` merely *looks*
 finished — a pass that died partway through writing its own node must not
 be mistaken for complete) — chain flow only (every `while`, or an `each` not
-running `flow: tree`); a tree-flow `each` loop and an unnamed loop always
+running `flow: tree`); an unfinished tree-flow `each` loop and an unfinished unnamed loop
 rerun whole. The loop writes that record on success, on failure, and on an
 interrupt (#574): `core/loop.py`'s outer handler is `except BaseException`,
 so Ctrl-C/SIGTERM/SIGHUP or a cancelled run gets the failure path's own
@@ -2020,12 +2030,84 @@ unfinished **named `if`** (`core/conditional.py`, `resume`) reads its saved
 `meta.branch` before anything else, evaluates its condition again (a model
 condition asks again), and, when the condition selects that branch again,
 runs the branch by the same positional rule; the other branch runs from its
-start. An unnamed `if` reruns whole. A `reflector` follows the same
+start. An unnamed `if` does the same from its record (below). A `reflector` follows the same
 `effect_completed_ok()` rule as any other effect (issue #585): one that
 finished without error is skipped whole, keeping its saved value and its own
 `meta.iterations` record; one that didn't finish reruns whole, planning call
 and generated plan included. electricity run
 accepts --state/--resume/--force too (issue #727), with the same rules.
+
+**An unnamed `if` or loop** has no node, so the enclosing group's node keeps
+its record (#1116, `core/resume.py` `start_unnamed_record`,
+`electricity-vm/src/exec/unnamed.rs`):
+
+```
+<node>.meta.unnamed.<key> = {type: "if" | "loop", steps: [<names, sorted>],
+                             branch: "then" | "else" | null   (an `if`)
+                             passes: <finished passes>        (a loop),
+                             completed_at, error}
+```
+
+A loop's record also has `pass`, the pass that began last, and in a group that has
+`meta.writes` (below) `n`, the number that the first step of that pass gets; in an unnamed
+`flow: tree` loop, the number of the first step of all. A run that starts in the pass keeps
+it. After `--until` ended a
+run in an `if`, its record has `next`, too (see below).
+
+- `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
+  named `if`; `iter_<N>.0` in a named loop, in the *loop's* `meta`, since a
+  pass has none; `<own key>.then.0`, `<own key>.body.0` in an unnamed one.
+- It is written when the effect starts, with `completed_at` null, and has the
+  meaning of a node's `meta`: `effect_completed_ok()` is asked of it. `branch`
+  is written after the `decision` event, whose values are the state that the
+  condition read. A failed condition is in `error`.
+- `--resume` uses it only if `type` and `steps` fit the effect that stands
+  there now.
+- An unfinished unnamed `if` goes on inside the branch it had taken, if its
+  condition selects it again, but reuses no effect from `next` on. An unfinished
+  unnamed loop starts from its first pass.
+- In a `flow: tree` group, a branch writes its record to the group's node
+  directly, not to its isolated state. A finished unnamed branch gives the
+  nodes of its steps to the merge; an unfinished one starts without them, and
+  the records under its key are dropped.
+- Nothing is recorded in a `finally:`, or in the passes of an unnamed
+  `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
+  pass that starts anew the keys under its own `iter_<N>.`.
+- Where a `use`'s child effects go into its node, its child root's `unnamed` and
+  `writes` (below) go into its `meta`, and back when it resumes.
+
+**Who wrote a node** (#1106, `core/resume.py` `start_writes`/`note_writer`,
+`electricity-vm/src/writes.rs` and `exec/noted.rs`). A group, a named `if` or a named
+loop that can write a node more than once has
+
+```
+<node>.meta.writes.<name> = {by: <place>, n: <int>, before: [<version>, ...]}
+<version> = {by: <place> | null, n: <int>, to: <int>, node: <a copy>}
+```
+
+- It can if a name is at two places, or in a loop without a name; the `finally:` counts,
+  the two branches of one `if` don't. Then every named step in it gets an entry. No other
+  group has `writes`.
+- `<place>` is the `<key>` that `meta.unnamed` would have there, and `finally` for the
+  steps of a `finally:`, which are all noted when it begins. The passes of an unnamed
+  `flow: tree` loop run at the same time: their steps have the loop's own place, and each
+  name is noted once, by the first pass that gets to it. In a named loop, the name is `iter_<N>.<name>`, and `n` counts for
+  each pass.
+- `writes` is `{}` when the group begins, whatever nodes are left from before. The entry is
+  written when the step begins, also if it is disabled, but not if it goes on in what an
+  earlier run left. `n` is 1 more than the highest of the list.
+- A version was there from its `n` to `to`, where the next step wrote over it. `by` null
+  and `n` 0: it is from before the group began. No `node`: nothing was there. `before` has
+  the versions with the newest first, and keeps one only if a step's last `n` is in
+  (`n`, `to`]. (For a step of an unnamed `flow: tree` loop, the `n` of the loop's record
+  counts, since the loop starts again as a whole. When a `finally:` begins, the step that it writes over counts, too: a run can
+  start from that one.) No `before` at all: nothing was there before the step.
+- `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
+  name has ended, and its version says how, if it is there; one at a later place hasn't
+  begun. A resumed run only goes into a container if the node is its own.
+- `writes` that no run can have written, or that names a step which isn't at that place in
+  the document, counts as not there. `--resume` then goes by the nodes alone, and leaves
+  no `writes` in that group.
 
 An unfinished **`use`** (`core/use.py` `UseRuntime.execute`,
 `_SavedChildRun`) reruns its child from the start in a fresh state, unless
@@ -2070,6 +2152,86 @@ whole, and the rule holds at any depth. `resume: continue` is the default.
 electricity's compiler checks the key's value, but its IR does not carry
 it; once electricity has `--resume`, the IR must carry `resume`, or a
 resumed run would silently continue such a scope.
+
+**`--from`, `--set` and `--until`** (#1106). `core/rewind.py` `rewind` and
+`electricity-vm`'s `rewind.rs` are the same pure function: from a saved state and
+a path, the state as it was when the run got to the step, a *cursor* (the place in
+the document, one level for each container on the way; the module's docstring has
+its form), and what is reused. A corpus that Python writes compares the two
+(`electricity/scripts/generate_rewind_corpus.py`).
+
+- The state's own file is never written to: `--out`, `--live-state` or a
+  profile's `out:` that names it is an error before the run
+  (`source_file_error`).
+- The run gets the cursor instead of the resume flag. A container on the way
+  doesn't ask its nodes whether they finished: the cursor says which of its
+  effects are reused, which one is entered, and that the rest runs. A condition
+  on the way isn't asked. The branch is the recorded one, and the fields about what
+  the question cost go from the node into `last_run.reused`.
+- With `meta.writes`, the step is the one at `by`, and began at its `n`. Every node of the
+  group with an `n` from there on goes back to the version that was there then. If that one
+  isn't kept, the start is refused, and so is every start in a group that can write a node
+  again and has no `writes`. A group that begins again in an unnamed loop begins on what the
+  pass before left in it, so what isn't noted there goes back to that. What a group began on
+  has to be there, too: in its entry, `to` of the first version is `n`.
+- An entry with an `n` below that of the loop's record is from an earlier pass, and a node
+  that is the same as before its group began is from before it. The start is refused.
+- These start again as a whole, with a warning, and `--set` in them is refused: a group with
+  `resume: restart`; an unnamed `flow: tree` loop; a `flow: tree` group or loop that began on
+  nodes from before (a branch begins with an empty state, so entering one would need both);
+  a `flow: tree` group with one name in several branches (the merge keeps one node). The
+  whole path has to be there. If it is the root, the start is refused.
+- The run got to the step only if every effect before it in its list has ended (with an
+  error only if its `on_error` passes it over), none of them has begun again since, and,
+  in a named loop, every pass before has finished. Otherwise the error names the effect
+  that the run ended at. The branches of a `flow: tree` don't wait for each other: those
+  that have ended, in the same sense, are kept, and all that another one wrote is dropped.
+  So it is with the passes of a named `flow: tree` loop: those in `completed_passes`, and,
+  unless its `on_error` is `fail`, those in `failed_passes`.
+- What is reused stays as it was recorded, also where a profile disables the effect now.
+- The pass that the cursor names may be gone when the run gets to the loop: other inputs, or
+  a lower `max_iterations` with `--force`. The run then ends before a pass begins, with an
+  error like the one of a `use` whose document has changed: no `on_error` passes it over
+  (`ChildChangedError`, `VmError::ChildChanged`). The same goes for the iteration of a
+  reflector. In a loop without a name the number comes from its record, so `rewind` also cuts
+  the record's `passes` down to it.
+- What comes after the step is dropped from the state: nodes, passes,
+  `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
+  records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only
+  dropped steps have used. The containers on the way are open again:
+  value and `completed_at` null, no error.
+- A reflector is entered in its last planning or in a plan of it. A record is put into
+  `meta.iterations` as soon as the plan is there, before it runs. If the run ends in the
+  plan, the record stays; a reflector that plans anew takes it off first. Every planning
+  runs in the same `inner` node, and its planner can read what the one before left there. No
+  copy of that is kept. So a start is refused in a plan if the reflector has planned again
+  since, and in a planning that had one before it: iteration 1 or later, or iteration 0
+  after a `--resume`, when `meta.iterations` still has the plans of the failed run. A start
+  is refused, too, in a plan that never ran, since what stands under `generated` in its place
+  is from another one: its record has `stop`, or an `error` that begins with `invalid_plan` or
+  `parse_failed`, or with `generated_exec_failed` while the plan's node has no `meta.inputs`.
+  And in a plan with more steps than `max_effects`, which is only checked where a plan is made.
+- In a `use`, the child's document has to have the recorded
+  `orchestration_sha256`, both when the start is looked for and when the run gets there. If
+  the `use` failed before its first step (`meta.error`, and `meta.inputs` is null), no step in
+  it can be named.
+- `--until` is no cancellation. When the step has ended, the list of effects around it
+  stops: it asks the question that comes next (the condition of a following
+  `if`, or the `while` after the last step of a pass) and starts nothing more.
+  Each `finally:` on the way out runs whole. A container that was left has value, `error` and
+  `completed_at` null, so an ordinary `--resume` goes on in it. What an earlier run
+  left behind it is dropped, since the resume would ask those nodes, too: the nodes and
+  records of the later effects of the list (a name that an earlier effect of it writes,
+  too, stays), a loop's later passes with `last`, `collected` and `failed_passes`,
+  the other steps in a `use`, and the branches of a named `if` that was only asked.
+  With `meta.writes`, a node goes back to the newest version from a place before the stop.
+  An unnamed `if` has no namespace of its own, so nothing is dropped there. Its
+  record gets `next`, the index of the first effect of the branch that the run didn't get
+  to (0 if it was only asked), and a resume reuses none from there on. After a
+  report nothing is stale, and what was finished stays. If the container ends
+  through the step itself (it was the last one, or it failed and the failure was
+  absorbed), the container ends as always, and the list around it stops.
+- Preflight leaves out a tool that isn't ready if only reused steps need it.
 
 ### 8.6 Config keys that affect a run
 
@@ -2138,7 +2300,8 @@ way a bare `json.dumps(payload)` call does.
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order, starting at `0`. |
 | `ts` | Wall-clock UTC, millisecond precision, `isoformat(timespec="milliseconds")` with the `+00:00` suffix replaced by `Z`. |
-| `ev` | `run_start`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so a reader built before `report`/`progress`/`decision`/`pass` existed (#605/#674/#628/#861) still reads the rest of the stream fine. |
+| `reused` | `from` (`run_id`, `step`, `edited`), then the fields of `last_run.reused` (§8.1). Once, right after `run_start`, and only for a run with `--from` or `--set` (#1106). |
+| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so a reader built before `report`/`progress`/`decision`/`pass`/`reused` existed (#605/#674/#628/#861/#1106) still reads the rest of the stream fine. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one (#752). The `--config` file's name (its last path component), the same form `orchestration` already uses (`cof run --config some/dir/X.json` → `"X.json"`; `electricity some/dir/X.json doc.yml` → `"X.json"`) — never the full path given, never resolved or made absolute. `null` on `cof` when no `--config` was given: discovery (`CIRCUITRY_CONFIG`, project, global) can merge more than one file, so there is no single path to report. `electricity run <doc>` (issue #728) discovers a config the same way and is `null` there too; only the legacy `electricity <config.json> <doc>` form always has one, its config argument being a required positional. Always present. |
 | `label` | On `run_start`, right after `orchestration`, present only when the run has one (#752): the document's own top-level `name:` template (#908), rendered and cleaned, or `--label`'s literal text, cleaned the same way — whichever the run resolved to. On an effect's own `start`, right after `path`, present only when that effect has one (#861): its own `label:`, rendered against the same context its other templates see at that moment, cleaned the same way (`core/label.py::clean_label`/`electricity_template::clean_label`) and scrubbed the way every other text an event line or the state already carries is (`cli/redaction.py::redact`/`electricity_redaction::redact`) — a run's own label never could carry a secret (it renders before anything resolves one), an effect's can. On `pass` (below), that pass's own label, by the identical rule. Absent (never `null`) when the template was absent, or the result was empty after cleaning, so an unlabelled run or effect produces a byte-for-byte unchanged line. |
 | `id` | Present on `start`/`end` only. Unique per effect *instance* — a loop pass or a tree branch each get their own — from one counter, incremented under the same lock as every write. An unnamed loop's repeated pass, or several `flow: tree` branches sharing one path, still pair `start` with the right `end`: `EventLog` keeps a per-thread stack keyed by path (`threading.local`), since one effect instance's `start` and `end` always arrive on the same thread (including nested instances) — `on_start` pushes, `on_complete` pops. **An `end` whose `start` was not seen carries `id: null`** (and no `ms`) rather than erroring — popping from an empty per-path stack is simply treated as a double-fire or an unseen start, not a bug to raise on. None of the reference's own `fire_effect_complete` call sites double-fire for one instance today, so this cannot actually happen from `cof` itself; it is a defensive invariant for any reader, and for any other engine (or any future composed observer) that might call `on_complete` without a matching `on_start`. electricity's own `EventLog` (`electricity/src/events.rs`) has no per-thread stack — it has no threads to key one by — but gives the same observable pairing: `on_start` returns the instance id it assigned instead of pushing it onto thread-local storage, and the caller hands that same id back to `on_complete`, which removes it from wherever it sits on *path*'s own stack (by id, never by position, so two overlapping instances at the same path — an unnamed `flow: tree` loop's own concurrent passes — still pair correctly even when they finish out of start order). A completion whose id isn't found on that stack gets the same `id: null`/no-`ms` treatment as the reference's own unseen-start case. |

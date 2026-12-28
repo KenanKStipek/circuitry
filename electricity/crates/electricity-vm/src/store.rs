@@ -809,7 +809,7 @@ pub fn hydrate_resumed_state(mut value: Value) -> NodeRef {
     }
 }
 
-fn hydrate_slot(mut value: Value) -> Slot {
+pub(crate) fn hydrate_slot(mut value: Value) -> Slot {
     if let Value::Dict(ref mut map) = value {
         let taken = std::mem::take(map);
         Slot::Node(hydrate_resumed_state(Value::Dict(taken)))

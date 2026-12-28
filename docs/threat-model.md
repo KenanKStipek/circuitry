@@ -288,7 +288,8 @@ Implementation:
 [`src/circuitry/http_conventions.py`](../src/circuitry/http_conventions.py).
 
 **Mitigation — `--last` env-var stash.** The `cof run -e KEY=VALUE` list is
-also redacted before being written to `last-run.json`. If a previous run
+also redacted before being written to `last-run.json`, and so are the values
+of `--set`, by the names of the step and of the groups around it. If a previous run
 included a redacted secret, `cof run --last` aborts loudly with guidance
 rather than silently passing the redaction sentinel through as a literal
 value.
@@ -297,7 +298,7 @@ value.
 user who passes an unusual secret-bearing key (e.g. `mySigningJwt` —
 mixed-case, no separator, no canonical suffix) might slip through. The
 recommended posture is unchanged: pass credentials via environment
-variables, never via `-e`, and never check a populated `config.json` into
+variables, never via `-e` or `--set`, and never check a populated `config.json` into
 a git repo.
 
 ### 4. Persistence backends
@@ -459,7 +460,7 @@ on a shared machine: both are created mode `0600` in a `0700`
 looser from before this), and `cof doctor` warns if either is still group- or
 world-readable. Every other file either engine creates in that directory is
 `0600` the same way, whatever the umask — including the `--last`/`--resume
-last` stash (`last-run.json`), which holds every `-e` value of the most
+last` stash (`last-run.json`), which holds every `-e` and `--set` value of the most
 recent run and is rewritten on every run: a sibling temp file, `0600` from
 creation, renamed over the old one, so a reader never sees a half-written
 file. An existing file or directory keeps its own mode; only the stash is

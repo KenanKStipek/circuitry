@@ -89,7 +89,7 @@ async fn run_use_with_supported(
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     (store, observer, result)
@@ -644,7 +644,7 @@ async fn use_inside_a_tree_dynamic_has_no_false_cycle_between_sibling_branches()
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     result.expect("two tree-dynamic siblings using the identical child must never false-cycle");
@@ -785,7 +785,7 @@ effects:
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     result.expect("a child with several ordinary steps must succeed");
@@ -925,7 +925,7 @@ async fn a_cancelled_use_pairs_its_own_start_and_end_and_records_the_interrupt()
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     assert!(matches!(result, Err(VmError::Cancelled)), "got {result:?}");

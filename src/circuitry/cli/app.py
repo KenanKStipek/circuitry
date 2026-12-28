@@ -71,8 +71,9 @@ from .logging_setup import configure_cli_logging
 from .man_pages import register_man
 from .orchestration_loader import load_orchestration_file, serialize_orchestration
 from .profiles import ProfileError, ProfileSettings, load_profile
-from .redaction import REDACTED, redact_env_pairs
+from .redaction import REDACTED, redact_env_pairs, redact_set_pairs
 from .registry import eject_destination, load_index, resolve_bundled, write_ejected
+from .run_from import parse_set, remembered_set, source_file_error
 from .score import register_score
 from .setup import register_setup
 from .shared_library import (
@@ -130,6 +131,12 @@ def print_run_result(*args: Any, **kwargs: Any) -> None:
     from .run_result import print_run_result as _print_run_result
 
     _print_run_result(*args, **kwargs)
+
+
+def stopped_step_value(state: dict[str, Any]) -> tuple[str, Any] | None:
+    from .run_result import stopped_step_value as _stopped_step_value
+
+    return _stopped_step_value(state)
 
 
 def inspect_orchestration(*args: Any, **kwargs: Any) -> Any:
@@ -388,6 +395,30 @@ def _format_run_totals_line(totals: Any) -> str | None:
     return "  ·  ".join(bits)
 
 
+def _format_reused_line(reused: Any) -> str | None:
+    """What a run that starts from a step takes from the earlier one."""
+    if not isinstance(reused, dict) or not reused.get("effects"):
+        return None
+    return _format_run_totals_line(
+        {**reused, "wall_time_s": reused["ms"] / 1000, "effects_run": reused["effects"]}
+    )
+
+
+def _print_what_a_run_reuses(
+    steps: list[str], from_path: str | None, until_path: str | None
+) -> None:
+    """For ``--dry-run`` with ``--from`` or ``--set``."""
+    console.print("[bold]Would reuse:[/bold]" + ("" if steps else " nothing"))
+    for step in steps:
+        console.print(f"  {escape(step)}")
+    runs = from_path or "what comes after it"
+    if until_path and until_path != from_path:
+        runs += f", up to {until_path}"
+    elif from_path and not until_path:
+        runs += " and what comes after it"
+    console.print(f"[bold]Would run:[/bold] {escape(runs)}")
+
+
 def _print_missing_state_file_error(exc: FileNotFoundError, *, json_out: bool) -> None:
     """Report a missing `--state` file the same way a failed run does, so
     `--json` output stays valid JSON on this (`--state ... -e ...`) early-exit
@@ -575,8 +606,9 @@ def _save_last_run(args: dict[str, Any]) -> None:
         pass  # Best-effort; don't fail the run
 
 
-#: What counts beside ``--last``: how the same run is shown and saved. Any other
-#: option would make it another run, so ``cof run`` refuses it there.
+#: What counts beside ``--last``: how the same run is shown and saved, and where in
+#: it to begin and to end. Any other option would make it another run, so ``cof run``
+#: refuses it there.
 _BESIDE_LAST = frozenset(
     {
         "allow_capabilities",
@@ -584,6 +616,7 @@ _BESIDE_LAST = frozenset(
         "dry_run",
         "events",
         "explain_routing",
+        "from_path",
         "json_out",
         "label",
         "live_state",
@@ -591,8 +624,10 @@ _BESIDE_LAST = frozenset(
         "pretty",
         "print_state",
         "quiet",
+        "set_pairs",
         "skip_preflight",
         "tail",
+        "until_path",
         "verbose",
     }
 )
@@ -737,8 +772,8 @@ def _resolve_resume_state(
     alongside it, the file it came from (``None`` for a run-id, which has
     no single file of its own), and the file-read cache its own document-
     change check already built (``None`` when ``--force`` skipped that
-    check, or it failed to even read the document) — with both safety
-    checks (#270) already applied. The caller uses the third value as the
+    check, or it failed to even read the document) — with the safety
+    check (#270) already applied. The caller uses the third value as the
     default ``--out`` when it didn't name one itself (#270 F10), and the
     fourth as ``RunRequest.file_cache`` (#405): the document this check
     found unchanged is the exact same one the run then loads, digests and
@@ -917,33 +952,6 @@ def _resolve_resume_state(
                     "hash differs) — rerun from scratch, or pass --force to "
                     "resume anyway."
                 )
-
-    # Safety 2: refuse silently-inherited inputs when there's no args stash
-    # to fall back on. --state names its own file (as explicit as it gets)
-    # and --resume last loads the prior run's own --out, which already
-    # carries its resolved input.* — only a bare run-id has neither, so
-    # that's the one path that must see every one of the saved run's input
-    # keys named again via -e, not merely *some* -e, before reusing
-    # anything (#270 F7: a single unrelated -e used to be enough to pass).
-    recorded_input_ns = loaded.get("input")
-    if (
-        state_arg is None
-        and resume != "last"
-        and isinstance(recorded_input_ns, dict)
-        and recorded_input_ns
-    ):
-        passed_keys = {
-            pair.split("=", 1)[0]
-            for pair in (env_vars or [])
-            if isinstance(pair, str) and "=" in pair
-        }
-        missing = sorted(set(recorded_input_ns) - passed_keys)
-        if missing:
-            raise typer.BadParameter(
-                f"The saved run had explicit inputs ({', '.join(missing)}) "
-                "that this invocation didn't pass again — pass them with "
-                "-e to resume, or rerun from scratch."
-            )
 
     return loaded, replay_env_vars, resume_source_path, resume_file_cache
 
@@ -1139,6 +1147,8 @@ RUN_EPILOG = """
   cof run --last
   cof run ./my-orch.yml --resume last
   cof run ./my-orch.yml --state ./run.json --resume x
+  cof run ./my-orch.yml --state ./run.json --from prime.draft --until prime.draft
+  cof run ./my-orch.yml --state ./run.json --set prime.draft.value=@draft.txt
 
 [bold]Resolution order:[/bold] local file path > bundled orchestration name.
 
@@ -1149,8 +1159,16 @@ everything after it, reruns (a named loop resumes at its first unfinished
 pass). 'last' finds the saved state through the --last stash; a run-id is
 looked up in the orchestration's runtime.persistence backend; --state
 <file> --resume names a saved state file directly. Refuses a document that
-changed since that run unless --force, and refuses silently-inherited
-inputs on the run-id path unless -e passes them again.
+changed since that run unless --force. The inputs are those of the saved run;
+-e changes them.
+
+[bold]--from[/bold] starts from a step of an earlier run: what comes before it is
+reused as it was recorded, decisions and plans too, and the step and what comes
+after it runs. [bold]--set[/bold] gives a step a value of your own, and the run goes
+on after it. [bold]--until[/bold] ends the run after a step, and after the question
+that comes right after it. The earlier run comes from --state <file>, --resume or
+--last, and its file isn't changed; --out says where the new state goes. With
+--dry-run you see what would be reused.
 
 [bold]Trust:[/bold] a file you name by path applies its whole runtime: block
 and plugins: list, with one notice naming any host settings among them; a
@@ -1170,8 +1188,8 @@ needs no scoring. --no-routing also overrides any --profile per-effect
 routing pin, since routing is off for the whole run either way.
 Run [bold]cof list[/bold] to see available bundled orchestrations.
 
-[yellow]Note:[/yellow] do not pass secrets via -e KEY=VALUE; use environment
-variables or a config file instead. Values for keys matching common secret
+[yellow]Note:[/yellow] do not pass secrets via -e KEY=VALUE or --set; use environment
+variables or a config file instead. Values for keys and steps matching common secret
 patterns (api_key, token, password, secret, etc.) are redacted before being
 written to ~/.config/circuitry/last-run.json, and `--last` will refuse to
 replay redacted runs.
@@ -1261,7 +1279,8 @@ def run_cmd(
             "that say how the run is shown and saved count beside it, for this run and the "
             "next --last: --out, --pretty, --print, --json, --quiet, --verbose, --tail, "
             "--live-state, --events, --explain-routing, --decompose-out, --label, "
-            "--skip-preflight. So do --allow-capabilities and --dry-run, for this run only. "
+            "--skip-preflight. So do --from and --set, which start from the last run's "
+            "--out, and --until. So do --allow-capabilities and --dry-run, for this run only. "
             "A dry run beside it is a look: it writes only to a file that you name beside "
             "it, and the next --last is the real run again. "
             "Any other option is an error, and so is an orchestration."
@@ -1281,11 +1300,39 @@ def run_cmd(
             "directly instead of 'last'/a run-id."
         ),
     ),
+    from_path: str | None = typer.Option(
+        None, "--from",
+        metavar="PATH",
+        help=(
+            "Start from this step of an earlier run (e.g. prime.fix.iter_1.review): "
+            "everything before it is reused as recorded, it and what comes after it "
+            "runs. Needs --state <file>, --resume or --last, whose file isn't changed."
+        ),
+    ),
+    set_pairs: list[str] | None = typer.Option(
+        None, "--set",
+        metavar="PATH.value=VALUE",
+        help=(
+            "Give a step of an earlier run this value (or =@FILE, what is in the "
+            "file). The run goes on after it, or starts at --from. Repeatable "
+            "with --from. Needs --state <file>, --resume or --last."
+        ),
+    ),
+    until_path: str | None = typer.Option(
+        None, "--until",
+        metavar="PATH",
+        help=(
+            "End the run after this step, and after the question that comes right "
+            "after it. That is a success. --resume goes on from there by its own rules, "
+            "and can run some finished steps again: see 'From a step, and up to a step' in "
+            "the orchestration reference."
+        ),
+    ),
     force: bool = typer.Option(
         False, "--force",
         help=(
-            "With --resume, continue even though the orchestration's "
-            "content changed since the saved run."
+            "With --resume, --from or --set, continue even though the "
+            "orchestration's content changed since the saved run."
         ),
     ),
     skip_preflight: bool = typer.Option(
@@ -1432,7 +1479,15 @@ def run_cmd(
         # every one of them (#265 part 2 follow-up).
         stashed_service_profile = stashed.get("service_profile")
         config = Path(stashed["config"]) if stashed.get("config") else None
-        state = Path(stashed["state"]) if stashed.get("state") else None
+        from_the_last = bool({"from_path", "set_pairs"} & given.keys())
+        if from_the_last and not stashed.get("out"):
+            console.print(
+                "[red]Error:[/red] The last run did not use --out, so it saved no state to "
+                "start from."
+            )
+            raise typer.Exit(code=1)
+        state_before = stashed.get("out" if from_the_last else "state")
+        state = Path(state_before) if state_before else None
         profile_from_state = (
             Path(stashed["profile_from_state"]) if stashed.get("profile_from_state") else None
         )
@@ -1463,6 +1518,22 @@ def run_cmd(
         routing = stashed.get("routing")
         decompose = stashed.get("decompose")
         split = stashed.get("split")
+        if from_the_last:
+            # They start from what the last run saved, with its inputs. Its file
+            # stays as it is, so this run needs one of its own.
+            env_vars = None
+            if "out" not in given:
+                out = None
+                if not looks_at_last:
+                    _warn(
+                        "The state of this run isn't saved: the last run's --out is what "
+                        "it starts from, and stays as it is. Name another file with --out."
+                    )
+        else:
+            from_path = stashed.get("from")
+            set_pairs = stashed.get("set")
+            until_path = until_path or stashed.get("until")
+            resume = stashed.get("from_run")
 
         # Refuse to replay if the previous run stashed redacted secrets — the
         # sentinel string would silently flow into the new run as a literal.
@@ -1471,15 +1542,18 @@ def run_cmd(
         # so this checks for the marker anywhere past the first `=`, not
         # just an exact `=***REDACTED***` suffix (matching `LastRun.
         # has_redacted_secrets`, which this raw-dict check predates).
-        if env_vars and any(
-            isinstance(pair, str) and REDACTED in pair.partition("=")[2] for pair in env_vars
-        ):
+        given_values = {"-e": env_vars, "--set": set_pairs}
+        for flag, pairs in given_values.items():
+            if not any(
+                isinstance(pair, str) and REDACTED in pair.partition("=")[2] for pair in pairs or ()
+            ):
+                continue
             console.print(
-                "[red]Error:[/red] previous run included redacted secrets in -e values."
+                f"[red]Error:[/red] previous run included redacted secrets in {flag} values."
             )
             console.print(
                 "[dim]Re-run explicitly with the secret supplied via env var or"
-                " config file (recommended), or via -e for this invocation.[/dim]"
+                f" config file (recommended), or via {flag} for this invocation.[/dim]"
             )
             raise typer.Exit(code=1)
 
@@ -1556,7 +1630,14 @@ def run_cmd(
     resume_replay_env_vars: list[str] = []
     resume_default_out: Path | None = None
     resume_file_cache: dict[Path, bytes] | None = None
-    if resume:
+    starts_from_step = bool(from_path or set_pairs)
+    if starts_from_step and not (resume or state):
+        console.print(
+            "[red]Error:[/red] --from and --set start from an earlier run. Name its state "
+            "with --state <file>, --resume last, --resume <run-id> or --last."
+        )
+        raise typer.Exit(code=1)
+    if resume or starts_from_step:
         try:
             (
                 resumed_state,
@@ -1564,7 +1645,7 @@ def run_cmd(
                 resume_default_out,
                 resume_file_cache,
             ) = _resolve_resume_state(
-                resume=resume,
+                resume=resume or "last",
                 force=force,
                 state_arg=state,
                 orch_path=orch_path,
@@ -1577,6 +1658,23 @@ def run_cmd(
         except typer.BadParameter as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
+
+    set_values: dict[str, Any] = {}
+    source_path = resume_default_out
+    if starts_from_step:
+        # The earlier run's file is never where this one is saved without being asked.
+        resume_default_out = None
+        problem = source_file_error(source_path, {"--out": out, "--live-state": live_state})
+        if problem is not None:
+            console.print(f"[red]Error:[/red] {escape(problem)}")
+            raise typer.Exit(code=1)
+        try:
+            set_values = parse_set(set_pairs, resumed_state or {})
+        except ValueError as exc:
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
+            raise typer.Exit(code=1) from exc
+    #: A look at a real run: nothing of it is saved but to a file that is named here.
+    only_looks = looks_at_last or (starts_from_step and dry_run)
 
     if profile and profile_from_state:
         console.print("[red]Error:[/red] --profile and --profile-from-state are mutually exclusive.")
@@ -1630,6 +1728,12 @@ def run_cmd(
         console.print(f"[bold]Dry run:[/bold] {dry_run}")
         if resume:
             console.print(f"[bold]Resume:[/bold] {escape(str(resume))}{' (--force)' if force else ''}")
+        if from_path:
+            console.print(f"[bold]From:[/bold] {escape(from_path)}")
+        for path in set_values:
+            console.print(f"[bold]Set:[/bold] {escape(path)}")
+        if until_path:
+            console.print(f"[bold]Until:[/bold] {escape(until_path)}")
         if label:
             header_line = _label_override_header_line(label)
             if header_line:
@@ -1645,7 +1749,7 @@ def run_cmd(
     # from the resolved resume source + -e overrides (the stashed env_vars,
     # for --resume last, when this invocation didn't pass its own).
     initial_state: dict[str, Any] | None = None
-    if resume:
+    if resume or starts_from_step:
         assert resumed_state is not None
         effective_env_vars = env_vars or resume_replay_env_vars or None
         inline = _parse_env_vars(effective_env_vars)
@@ -1737,9 +1841,13 @@ def run_cmd(
             if show_status
             else _capability_prompt(quiet=quiet, json_out=json_out)
         ),
-        resume=bool(resume),
+        resume=bool(resume) and not starts_from_step,
         resume_default_out=resume_default_out,
-        skip_persistence_save=looks_at_last,
+        from_path=from_path,
+        starts_from_file=source_path if starts_from_step and not only_looks else None,
+        set_values=tuple(set_values.items()),
+        until_path=until_path,
+        skip_persistence_save=only_looks,
     )
 
     # A capability-consent prompt (#275), when one actually fires, pauses this
@@ -1759,7 +1867,7 @@ def run_cmd(
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
     # (precedence cli > profile > default — see cli.effective_settings).
-    resolved_out = out if looks_at_last else result.out_path
+    resolved_out = out if only_looks else result.out_path
 
     # Write --out for both success and failure (failure state still contains runtime metadata).
     if resolved_out:
@@ -1773,13 +1881,21 @@ def run_cmd(
     # A `--last` with an option of its own is another run to repeat, and its
     # `--out` is where `--resume last` finds the state. A dry run beside `--last`
     # replaces nothing.
-    if not last or (changed_beside_last and "dry_run" not in changed_beside_last):
+    if not (only_looks and starts_from_step) and (
+        not last or (changed_beside_last and "dry_run" not in changed_beside_last)
+    ):
+        # A run that starts from a step is repeated from the same state.
+        starts_at = source_path if starts_from_step else state
         _save_last_run({
             **stashed,
             "orchestration": str(orch_path),
             "cwd": _current_cwd_or_none(),
             "config": str(config) if config else None,
-            "state": str(state) if state else None,
+            "state": str(starts_at) if starts_at else None,
+            "from": from_path,
+            "set": redact_set_pairs(remembered_set(set_pairs)),
+            "until": until_path,
+            "from_run": resume if starts_from_step and source_path is None else None,
             # The raw --out flag, not the resolved path — a profile's own
             # `out:` is deliberately NOT frozen here, so a later edit to the
             # profile is still honoured on replay (see
@@ -1856,20 +1972,27 @@ def run_cmd(
         )
 
     if tail:
-        val = _find_last_effect_value(result.state)
+        stopped = stopped_step_value(result.state)
+        val = stopped[1] if stopped else _find_last_effect_value(result.state)
         if val is not None:
             print_text(val if isinstance(val, str) else json.dumps(val))
     elif not (quiet or json_out):
+        last_run = result.state.get("runtime", {}).get("last_run", {})
         console.print("[green]Run succeeded[/green]")
+        if last_run.get("stopped_after"):
+            console.print(f"[bold]Stopped after:[/bold] {escape(last_run['stopped_after'])}")
         if resolved_out:
             console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
-        if not print_state:
-            print_run_result(console, result, resumed=bool(resume))
-        totals_line = _format_run_totals_line(
-            result.state.get("runtime", {}).get("last_run", {}).get("totals")
-        )
+        if starts_from_step and dry_run:
+            _print_what_a_run_reuses(result.reused_steps, from_path, until_path)
+        elif not print_state:
+            print_run_result(console, result, resumed=bool(resume) or starts_from_step)
+        totals_line = _format_run_totals_line(last_run.get("totals"))
         if totals_line:
             console.print(f"[bold]Totals:[/bold] {totals_line}")
+        reused_line = _format_reused_line(last_run.get("reused"))
+        if reused_line:
+            console.print(f"[bold]Reused:[/bold] {reused_line}")
 
     # Print --print (or default print for --json with no --out)
     if not tail and (print_state or (not resolved_out and json_out)):

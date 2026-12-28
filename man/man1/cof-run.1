@@ -75,10 +75,11 @@ Re-run the most recent orchestration with the same arguments. The options that
 say how the run is shown and saved count beside it, for this run and the next
 --last: --out, --pretty, --print, --json, --quiet, --verbose, --tail,
 --live-state, --events, --explain-routing, --decompose-out, --label,
---skip-preflight. So do --allow-capabilities and --dry-run, for this run only.
-A dry run beside it is a look: it writes only to a file that you name beside
-it, and the next --last is the real run again. Any other option is an error,
-and so is an orchestration.
+--skip-preflight. So do --from and --set, which start from the last run's
+--out, and --until. So do --allow-capabilities and --dry-run, for this run
+only. A dry run beside it is a look: it writes only to a file that you name
+beside it, and the next --last is the real run again. Any other option is an
+error, and so is an orchestration.
 .TP
 .B --resume
 \fIRESUME\fR Resume an interrupted or failed run of the SAME orchestration
@@ -89,9 +90,26 @@ unfinished or failed one, and everything after it, reruns. A named loop
 resumes at its first unfinished pass. Combine with --state <file> to resume
 from a specific saved state file directly instead of 'last'/a run-id.
 .TP
+.B --from
+\fIPATH\fR Start from this step of an earlier run (e.g.
+prime.fix.iter_1.review): everything before it is reused as recorded, it and
+what comes after it runs. Needs --state <file>, --resume or --last, whose file
+isn't changed.
+.TP
+.B --set
+\fIPATH.value=VALUE\fR Give a step of an earlier run this value (or =@FILE,
+what is in the file). The run goes on after it, or starts at --from.
+Repeatable with --from. Needs --state <file>, --resume or --last.
+.TP
+.B --until
+\fIPATH\fR End the run after this step, and after the question that comes
+right after it. That is a success. --resume goes on from there by its own
+rules, and can run some finished steps again: see 'From a step, and up to a
+step' in the orchestration reference.
+.TP
 .B --force
-With --resume, continue even though the orchestration's content changed since
-the saved run.
+With --resume, --from or --set, continue even though the orchestration's
+content changed since the saved run.
 .TP
 .B --skip-preflight
 Bypass dependency preflight; run even if check()s reported missing deps.

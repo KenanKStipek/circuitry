@@ -33,6 +33,9 @@
 //! a [`super::CtxSource::Live`] entry instead -- see that module's own
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
+use super::resume::{RegionResume, Resume};
+use super::stop::{RegionStop, StopAfter};
+use super::unnamed::RecordRegion;
 use super::{
     BoxExecFuture, CtxChain, CtxSource, effect_label, execute_op, interrupted_text, key,
     normalize_labels, store_err, wrap_effect_error,
@@ -65,44 +68,55 @@ pub(super) fn region_effect_names(
     body: &Region,
     finally: Option<&Region>,
 ) -> std::collections::BTreeSet<String> {
-    // Ports `core/dynamic.py::_region_effect_names` (#778): the names
-    // that write straight into the enclosing container's own namespace
-    // -- every named op in *region*, plus -- because it has no
-    // namespace of its own to write into instead -- the names an
-    // unnamed `if`'s own branches or an unnamed loop's own body write
-    // there too, at any depth through further unnamed `if`/loop
-    // nesting. A named `if`/loop, like a nested `dynamic`/`use`/
-    // `reflector`, owns its own node and its children's names stay out
-    // of this set.
-    fn names_of(region: &Region, out: &mut std::collections::BTreeSet<String>) {
-        let ops: &[Op] = match region {
-            Region::Block { ops, .. } => ops,
-            Region::Parallel { branches, .. } => branches,
-            Region::If { .. } | Region::Loop { .. } | Region::TryFinally { .. } => &[],
-        };
-        for op in ops {
-            if let Some(name) = &op.name {
-                out.insert(name.clone());
-                continue;
-            }
-            match &op.kind {
-                NodeKind::Control(Region::If { then_, else_, .. }) => {
-                    names_of(then_, out);
-                    if let Some(else_) = else_ {
-                        names_of(else_, out);
-                    }
-                }
-                NodeKind::Control(Region::Loop { body, .. }) => {
-                    names_of(body, out);
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut names = std::collections::BTreeSet::new();
-    names_of(body, &mut names);
+    let mut names = names_of_ops(region_ops(body));
     if let Some(finally) = finally {
-        names_of(finally, &mut names);
+        names.extend(names_of_ops(region_ops(finally)));
+    }
+    names
+}
+
+/// The names that *op* itself writes: its own, or for an unnamed `if` or loop
+/// the ones in it.
+pub(super) fn op_effect_names(op: &Op) -> std::collections::BTreeSet<String> {
+    names_of_ops(std::slice::from_ref(op))
+}
+
+pub(crate) fn region_ops(region: &Region) -> &[Op] {
+    match region {
+        Region::Block { ops, .. } => ops,
+        Region::Parallel { branches, .. } => branches,
+        Region::If { .. } | Region::Loop { .. } | Region::TryFinally { .. } => &[],
+    }
+}
+
+/// Ports `core/dynamic.py::_region_effect_names` (#778): the names
+/// that write straight into the enclosing container's own namespace
+/// -- every named op in *region*, plus -- because it has no
+/// namespace of its own to write into instead -- the names an
+/// unnamed `if`'s own branches or an unnamed loop's own body write
+/// there too, at any depth through further unnamed `if`/loop
+/// nesting. A named `if`/loop, like a nested `dynamic`/`use`/
+/// `reflector`, owns its own node and its children's names stay out
+/// of this set.
+pub(crate) fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for op in ops {
+        if let Some(name) = &op.name {
+            names.insert(name.clone());
+            continue;
+        }
+        match &op.kind {
+            NodeKind::Control(Region::If { then_, else_, .. }) => {
+                names.extend(names_of_ops(region_ops(then_)));
+                if let Some(else_) = else_ {
+                    names.extend(names_of_ops(region_ops(else_)));
+                }
+            }
+            NodeKind::Control(Region::Loop { body, .. }) => {
+                names.extend(names_of_ops(region_ops(body)));
+            }
+            _ => {}
+        }
     }
     names
 }
@@ -135,7 +149,7 @@ pub(crate) fn execute_dynamic<'a>(
     // may skip a child whose saved node already finished without error
     // -- `core/dynamic.py::DynamicRuntime.resume`, decided by the
     // caller.
-    resume_active: bool,
+    resume: Resume,
     // `core/dynamic.py::DynamicRuntime.execute`'s own `ctx_override is
     // None` (issue #778's `push_bare_effect_scope`): `true` for the
     // document's real root, a `use`/decomposition/split child's own
@@ -164,9 +178,9 @@ pub(crate) fn execute_dynamic<'a>(
         // loop/`if`-branch overlay -- the same invariant `ensure_dict`'s
         // own `debug_assert!` already requires of it, just below), so
         // removing a key from it directly is safe.
-        let mut resume_active = resume_active;
-        if resume_active && op.resume_mode == electricity_bytecode::ResumeMode::Restart {
-            resume_active = false;
+        let mut resume = resume;
+        if resume.is_saved() && op.resume_mode == electricity_bytecode::ResumeMode::Restart {
+            resume = Resume::No;
             parent
                 .borrow_mut()
                 .shift_remove(&Value::Str(name.to_string()));
@@ -214,6 +228,9 @@ pub(crate) fn execute_dynamic<'a>(
         let meta_node = store
             .ensure_dict(&dyn_node, key("meta"))
             .map_err(store_err)?;
+        if resume == Resume::No {
+            super::unnamed::forget_records(store, &dyn_node, None);
+        }
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
 
         // *ctx_chain* for this dynamic's own children always extends the
@@ -282,6 +299,10 @@ pub(crate) fn execute_dynamic<'a>(
         let effect_path = frame.effect_path(&op.path);
         let instance = observer.effect_start(&effect_path, own_label.as_deref());
 
+        let cleanup = finally.map_or(&[][..], region_ops);
+        let goes_on = resume != Resume::No;
+        let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
+        let records = RecordRegion::of_group(&dyn_node, noted);
         let body_result = match body {
             Region::Block { ops, .. } => {
                 execute_chain(
@@ -294,7 +315,8 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume_active,
+                    resume,
+                    Some(&records),
                 )
                 .await
             }
@@ -315,7 +337,8 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume_active,
+                    resume,
+                    records.clone().of_branches(),
                 )
                 .await
             }
@@ -345,6 +368,11 @@ pub(crate) fn execute_dynamic<'a>(
         // wasn't set before `finally:` started but is set once it ends,
         // treat that as if `finally:` itself were cancelled (PR #440's
         // issue #431).
+        //
+        // `--until` is handed on around it: nothing in it takes the step's end for
+        // its own, and it always runs whole.
+        let ended = frame.stop_after().and_then(StopAfter::take);
+        let finally_frame = frame.until(None);
         let was_set_before_finally = token.is_set();
         let finally_result = match finally {
             Some(Region::Block { ops, .. }) => {
@@ -352,6 +380,9 @@ pub(crate) fn execute_dynamic<'a>(
                 // second one still ends what it runs: that goes by
                 // `electricity_tools::run_processes`, not by a token (#796).
                 let finally_token = CancellationToken::new();
+                for name in names_of_ops(ops) {
+                    super::noted::note(store, &dyn_node, &name, &records.finally());
+                }
                 Some(
                     // `core/dynamic.py::_execute_chain`'s own
                     // `resume_active=False`: cleanup always reruns in
@@ -364,11 +395,12 @@ pub(crate) fn execute_dynamic<'a>(
                         &dyn_node,
                         name,
                         &child_chain,
-                        frame,
+                        &finally_frame,
                         run_ctx,
                         observer,
                         &finally_token,
-                        false,
+                        Resume::No,
+                        None,
                     )
                     .await,
                 )
@@ -377,7 +409,14 @@ pub(crate) fn execute_dynamic<'a>(
             None => None,
         };
 
-        let body_exc = body_result.err();
+        if let (Some(_), Some(stop)) = (ended, frame.stop_after()) {
+            stop.hand_on();
+        }
+        let mut body_exc = body_result.err();
+        let stopped = body_exc == Some(VmError::Stopped);
+        if stopped {
+            body_exc = None;
+        }
         let finally_exc = match finally_result {
             None => None,
             // A cleanup step's own ordinary failure, arriving once a
@@ -395,6 +434,13 @@ pub(crate) fn execute_dynamic<'a>(
             Some(Ok(())) if !was_set_before_finally && token.is_set() => Some(VmError::Cancelled),
             Some(Ok(())) => None,
         };
+
+        if stopped && finally_exc.is_none() {
+            // `--until`: unfinished and without an error, so that `--resume` goes on
+            // from here.
+            observer.effect_complete(&effect_path, instance, None, false);
+            return Err(VmError::Stopped);
+        }
 
         let reported_error = if let Some(be) = &body_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
@@ -459,6 +505,9 @@ pub(crate) fn execute_dynamic<'a>(
             return Ok(());
         }
         if let Some(fe) = finally_exc {
+            if let (true, Some(stop)) = (stopped, frame.stop_after()) {
+                stop.hand_on();
+            }
             if fe.is_fatal() || matches!(op.on_error, OnError::Fail) {
                 return Err(fe);
             }
@@ -582,14 +631,23 @@ fn execute_chain<'a>(
     // is an [`super::ExecOutcome::Ran`] (`core/dynamic.py::
     // DynamicRuntime.execute`'s own `resume_active` local, chain-flow
     // branch: "positional, not per-effect").
-    resume_active: bool,
+    resume: Resume,
+    // Where its unnamed `if`s and loops leave a record (#1116), and its steps are
+    // noted: not in a `finally:`, which always runs.
+    records: Option<&'a RecordRegion>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
-        let mut resume_active = resume_active;
-        for child_op in ops {
+        let mut region = RegionResume::new(resume);
+        let mut stop = RegionStop::new(frame, |first| {
+            if let Some(records) = records {
+                super::unnamed::forget_effects(store, write_node, ops, first, records);
+            }
+        });
+        for (index, child_op) in ops.iter().enumerate() {
             if token.is_set() {
                 return Err(VmError::Cancelled);
             }
+            let question_only = stop.only_asks(child_op, &region)?;
             let result = execute_op(
                 child_op,
                 store,
@@ -599,21 +657,30 @@ fn execute_chain<'a>(
                 run_ctx,
                 observer,
                 token,
-                resume_active,
+                region.goes_into(index),
                 true,
+                records.map(|records| records.place(index)),
+                question_only,
             )
             .await;
             // `core/dynamic.py`'s own chain loop calls `store.on_write`
             // from a `finally:` around every single effect -- success or
             // failure alike, never skipped by an absorbed `on_error`.
             observer.write();
-            let outcome = result
-                .map_err(|e| wrap_effect_error(&effect_label(container_name, child_op), e))?;
+            let outcome = result.map_err(|e| {
+                if e == VmError::Stopped {
+                    stop.ended_inside();
+                } else {
+                    stop.failed();
+                }
+                wrap_effect_error(&effect_label(container_name, child_op), e)
+            })?;
             if outcome == super::ExecOutcome::Ran {
-                resume_active = false;
+                region.ran();
             }
+            stop.after(region.set_at() == Some(index), &region)?;
         }
-        Ok(())
+        stop.at_the_end()
     })
 }
 
@@ -650,7 +717,8 @@ fn execute_tree<'a>(
     // dispatch); one that didn't finish reruns whole -- a tree branch
     // has no positional record to continue inside (this crate's own
     // `execute_op` doc comment on `ExecOutcome`).
-    resume_active: bool,
+    resume: Resume,
+    records: RecordRegion,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let n = branch_ops.len();
@@ -689,9 +757,40 @@ fn execute_tree<'a>(
         // is actually responsible for from *dyn_node* (which, under
         // resume, still carries the earlier run's children) before
         // dispatch.
-        if resume_active {
+        let region = RegionResume::new(resume.clone());
+        if resume.placed().is_some() {
+            // The place says which branches are reused; the one that holds the
+            // step gets its nodes, too.
+            for (idx, branch_op) in branch_ops.iter().enumerate() {
+                if region.goes_into(idx) == Resume::No {
+                    continue;
+                }
+                for name in op_effect_names(branch_op) {
+                    let saved = dyn_node.borrow().get(&key(&name)).cloned();
+                    if let Some(saved) = saved {
+                        branches[idx].borrow_mut().insert(key(&name), saved);
+                    }
+                }
+            }
+        }
+        if resume.is_saved() {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
+                    let place = records.place(idx);
+                    if super::unnamed::saved_record(store, &place, branch_op)
+                        .is_some_and(|r| super::unnamed::record_completed_ok(store, &r))
+                    {
+                        for name in op_effect_names(branch_op) {
+                            let saved = dyn_node.borrow().get(&key(&name)).cloned();
+                            if let Some(saved) = saved {
+                                branches[idx].borrow_mut().insert(key(&name), saved);
+                            }
+                        }
+                    } else {
+                        // It starts without the nodes of its steps, so what
+                        // it recorded about unnamed ones in it goes, too.
+                        super::unnamed::forget_records(store, dyn_node, Some(&idx.to_string()));
+                    }
                     continue;
                 };
                 if let Some(existing) = dyn_node.borrow().get(&key(branch_name)).cloned() {
@@ -707,6 +806,7 @@ fn execute_tree<'a>(
                 }
             }
         }
+        let stop = frame.stop_after();
         observer.register_tree_branches(&container_path, &branches);
 
         let container_name = op
@@ -717,20 +817,25 @@ fn execute_tree<'a>(
         // Scoped so `launch`/`in_flight`/`pending` -- which all borrow
         // *branches*/*tree_chain* -- are fully dropped before *branches*
         // is moved into `store.merge` below.
-        let (tree_errors, refused, interrupted) = {
+        let set_here = region.set_at().is_some() && stop.is_some_and(StopAfter::already_set);
+        let (tree_errors, refused, interrupted, until) = {
             let mut pending: VecDeque<usize> = (0..n).collect();
             let mut in_flight = FuturesUnordered::new();
             let mut tree_errors: Vec<VmError> = Vec::new();
             let mut interrupted = false;
             let mut stopped = false;
+            // `--until`'s step ended in a branch.
+            let mut until = set_here;
 
             let launch = |idx: usize| {
                 let branch_op = &branch_ops[idx];
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
+                let records = &records;
+                let region = &region;
                 async move {
                     if token.is_set() {
-                        return (idx, Err(VmError::Cancelled));
+                        return (idx, (false, Err(VmError::Cancelled)));
                     }
                     let result = execute_op(
                         branch_op,
@@ -741,7 +846,9 @@ fn execute_tree<'a>(
                         run_ctx,
                         observer,
                         token,
-                        resume_active,
+                        region.goes_into(idx),
+                        false,
+                        Some(records.place(idx)),
                         false,
                     )
                     .await;
@@ -752,7 +859,10 @@ fn execute_tree<'a>(
                     // early return above skips it, same as Python's own
                     // `get_token().check()` before that `finally`'s try).
                     observer.write();
-                    (idx, result)
+                    // The other branches finish; the group stops after them.
+                    let until_here = stop.is_some_and(|stop| stop.take().is_some())
+                        || matches!(result, Err(VmError::Stopped));
+                    (idx, (until_here, result))
                 }
             };
 
@@ -783,9 +893,10 @@ fn execute_tree<'a>(
             // to `combine_tree_errors`.
             let mut refused: Option<VmError> = None;
 
-            while let Some((idx, result)) = in_flight.next().await {
+            while let Some((idx, (until_here, result))) = in_flight.next().await {
+                until |= until_here;
                 match result {
-                    Ok(_) => {}
+                    Ok(_) | Err(VmError::Stopped) => {}
                     Err(VmError::Cancelled) => {
                         interrupted = true;
                     }
@@ -823,7 +934,7 @@ fn execute_tree<'a>(
                 }
             }
 
-            (tree_errors, refused, interrupted)
+            (tree_errors, refused, interrupted, until)
         };
 
         if interrupted {
@@ -850,6 +961,7 @@ fn execute_tree<'a>(
         // failure -- every in-flight branch has already drained above,
         // so there is nothing left to lose by keeping whatever every
         // branch (refused or not) already wrote.
+        super::noted::sort(store, dyn_node);
         store.merge(dyn_node, branches).map_err(store_err)?;
         // `core/dynamic.py`'s own tree-flow merge loop ends with one
         // more `store.on_write(...)`, after every branch has landed.
@@ -859,7 +971,13 @@ fn execute_tree<'a>(
             return Err(refused);
         }
         if !tree_errors.is_empty() {
+            if let (true, Some(stop)) = (until, stop) {
+                stop.hand_on();
+            }
             return Err(combine_tree_errors(tree_errors));
+        }
+        if until {
+            return Err(VmError::Stopped);
         }
         Ok(())
     })

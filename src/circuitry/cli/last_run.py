@@ -1,7 +1,7 @@
 """The last-run stash: where ``cof run`` records what to replay for ``--last``.
 
 ``cof run`` writes its arguments to ``~/.config/circuitry/last-run.json``
-after every run, successful or not (credential-shaped ``-e`` values
+after every run, successful or not (credential-shaped ``-e`` and ``--set`` values
 redacted first — see :mod:`circuitry.cli.redaction`) so ``cof run --last``
 can repeat it and ``cof run --resume last`` can find the failed run's own
 ``--out`` to resume from (#270). The TUI's Runs view offers the same
@@ -36,7 +36,7 @@ LAST_RUN_PATH = GLOBAL_CONFIG_DIR / "last-run.json"
 
 #: What a replay refuses to do, and why, when the stash holds redacted values.
 REDACTED_REFUSAL = (
-    "The last run passed secrets via -e, so they were redacted before being "
+    "The last run passed secrets via -e or --set, so they were redacted before being "
     "stashed. Replaying would send the literal redaction marker — re-run it "
     "with the secret supplied through an environment variable or config file."
 )
@@ -188,7 +188,8 @@ class LastRun:
         so this checks for the marker anywhere past the first ``=``, not
         just an exact ``=***REDACTED***`` suffix.
         """
-        return any(REDACTED in pair.partition("=")[2] for pair in self.env_pairs)
+        given = [*self.env_pairs, *(self.args.get("set") or ())]
+        return any(REDACTED in pair.partition("=")[2] for pair in given)
 
     @property
     def blocked_reason(self) -> str:
@@ -199,6 +200,8 @@ class LastRun:
             return "The stashed run names no orchestration."
         if self.has_redacted_secrets:
             return REDACTED_REFUSAL
+        if any(self.args.get(key) for key in ("from", "set", "until")):
+            return "This run began or ended at a step. `cof run --last` repeats it."
         return ""
 
     def initial_state(self) -> dict[str, Any]:

@@ -49,6 +49,7 @@ async fn run(dir: &Path, document: &Value) -> Value {
         resume: false,
         resume_default_out: None,
         force: false,
+        steps: Default::default(),
     };
     let result = electricity::run_orchestration(&request, &CancellationToken::new()).await;
     assert!(result.ok, "{:?}", result.error);
@@ -81,7 +82,7 @@ fn add_readers(node: &Value, found: &mut Map<String, Value>) {
             name.starts_with('r') && name[1..].starts_with(|c: char| c.is_ascii_digit());
         if is_reader && child.is_object() {
             found.insert(name.clone(), child["value"].clone());
-        } else if name != "last" {
+        } else if name != "last" && name != "meta" {
             add_readers(child, found);
         }
     }

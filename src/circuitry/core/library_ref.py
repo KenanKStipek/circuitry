@@ -158,7 +158,7 @@ class LibraryPins:
     def record(self, resolved: ResolvedRef) -> None:
         pin = resolved.as_pin()
         with self._lock:
-            if not any(_same_entry(known, pin) for known in self._pins):
+            if not any(same_entry(known, pin) for known in self._pins):
                 self._pins.append(pin)
             if resolved.sha is None:
                 return
@@ -188,7 +188,7 @@ class LibraryPins:
             return taken
 
 
-def _same_entry(one: dict[str, Any], other: dict[str, Any]) -> bool:
+def same_entry(one: dict[str, Any], other: dict[str, Any]) -> bool:
     return all(one.get(key) == other.get(key) for key in ("ref", "source", "path", "sha"))
 
 

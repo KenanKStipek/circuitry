@@ -244,7 +244,7 @@ async fn run_reflector(
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     (store, observer, result)
@@ -375,7 +375,7 @@ async fn a_reused_node_drops_its_stale_label_when_a_later_render_is_empty() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
     .unwrap();
@@ -399,7 +399,7 @@ async fn a_reused_node_drops_its_stale_label_when_a_later_render_is_empty() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await
     .unwrap();
@@ -697,7 +697,7 @@ async fn cancellation_during_the_planner_leaves_no_record() {
         &ctx,
         &observer,
         &token,
-        false,
+        electricity_vm::Resume::No,
     )
     .await;
     assert_eq!(result.unwrap_err(), VmError::Cancelled);

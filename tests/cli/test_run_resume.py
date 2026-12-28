@@ -176,7 +176,7 @@ def test_resume_by_run_id_needs_persistence_configured(tmp_path: Path) -> None:
     assert "runtime.persistence" in result.stdout
 
 
-def test_resume_by_run_id_refuses_silent_inputs_without_minus_e(tmp_path: Path) -> None:
+def test_resume_by_run_id_takes_the_inputs_of_the_saved_run(tmp_path: Path) -> None:
     db_path = tmp_path / "runs.jsonl"
     orch = _write(
         tmp_path / "chain.yml",
@@ -206,8 +206,9 @@ effects:
     run_id = record["run_id"]
 
     no_inputs = runner.invoke(app, ["run", str(orch), "--resume", run_id])
-    assert no_inputs.exit_code == 1
-    assert "explicit inputs" in no_inputs.stdout
+    assert no_inputs.exit_code == 0, no_inputs.stdout
+    resumed = json.loads(db_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert resumed["state"]["input"] == {"topic": "widgets"}
 
     with_inputs = runner.invoke(
         app, ["run", str(orch), "--resume", run_id, "-e", "topic=widgets"]

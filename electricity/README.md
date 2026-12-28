@@ -100,6 +100,12 @@ subset of the language:
   not supported -- only `--state <file>`/`--resume last`; a `--resume` with
   neither is refused the same way cof's own safety checks refuse it
   (before anything runs, writing no state, exit 1).
+- **From a step, and up to a step.** `--from <path>`, `--set
+  <path>.value=<value>` and `--until <path>` mean what they do in `cof run`
+  ([the reference](../docs/orchestration-reference.md#run-from-a-step)),
+  with an earlier run from `--state`, `--resume last` or `--last`. The library has them as
+  `electricity::from_step::StepRange`, and `electricity_vm::rewind` says what a run from a
+  step would reuse without starting it.
 - **Checking.** A document and its literal `use` children are checked
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.
@@ -140,8 +146,8 @@ subset of the language:
 - **CLI.** `electricity run <doc>` accepts cof's own `-e`, `--config`/`-c`,
   `--out`/`-o`, `--live-state`, `--events`, `--allow-capabilities`,
   `--adapter`, `--label` and `--quiet` -- the same names, meaning and config discovery.
-  `--state`/`-s`, `--resume`, `--force` and `--last` are accepted too
-  (#727, #760, with the one narrowing above). Every other `cof run`
+  `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set` and
+  `--until` are accepted too (with the one narrowing above). Every other `cof run`
   option is engine-specific, not yet accepted: `--profile` (name,
   not a path) and `--profile-from-state`; `--print`, `--dry-run`,
   `--validate-only`, `--json`, `--verbose`/`-v`, `--tail`,

@@ -84,7 +84,10 @@ pub use effective_settings::{
     effective_settings_with_profile,
 };
 pub use electricity_platform::paths::located;
-pub use last_run::{LastRun, last_run_path, read_last_run, redacted_env_pairs, write_last_run};
+pub use last_run::{
+    LastRun, has_redacted_secrets, last_run_path, read_last_run, redacted_env_pairs,
+    redacted_set_pairs, write_last_run,
+};
 pub use merge::merge_runtime;
 pub use parsed_stdout::{drops_parsed_stdout, parsed_stdout_errors};
 pub use persistence::persistence_enabled;

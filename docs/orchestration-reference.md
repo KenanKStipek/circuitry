@@ -948,6 +948,10 @@ Rules of the form:
   — so a template renders it empty and CEL's `has()` reads false; `.meta` is
   there the same as `.value`. A nested loop's own `prev` is independent of
   any enclosing loop's.
+- **A loop without a name has no `prev`, and needs none.** Its passes write the same
+  nodes, so until a step runs again, its name still means what the pass before
+  left: `{{review.value}}` in the first step of a pass is the last review,
+  wherever the loop stands. In the first pass there is nothing yet.
 - **In a group, both spellings of the loop work in its body**: `prime.<loop>.prev`,
   and the full path `prime.<group>.<loop>.prev`, which also has the passes that
   are done. After the loop there is only the full path.
@@ -2222,7 +2226,8 @@ Then each effect type's own extra keys, in this order:
   attempt's child effects are removed from under the node — kept in its own `attempts` entry
   when `record_children` is on — so the final node never mixes an earlier attempt's step (an
   `if` branch it alone took) with the deciding one's, in either `record_children` or
-  full-namespace mode. A `tool` or `prompt` effect is a leaf and has no child effects to clean
+  full-namespace mode. What an earlier pass of a loop without a name left there goes, too,
+  right before the child runs. A `tool` or `prompt` effect is a leaf and has no child effects to clean
   up this way.
 - **Written as soon as an attempt ends**, before the backoff wait — so `--live-state`, and (for
   a `use`) the effect's own `expect` and `inputs`, can read the attempts before the current
@@ -3359,7 +3364,8 @@ instant it starts, from whichever worker thread runs it:
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order. |
 | `ts` | Wall-clock UTC, millisecond precision. |
-| `ev` | `run_start`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass` existed still reads the rest of the stream fine. |
+| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass`/`reused` existed still reads the rest of the stream fine. |
+| `reused` | Sent once, right after `run_start`, by a run that starts [from a step of an earlier one](#run-from-a-step). `from` has the `run_id` of that run, the `step`, and the steps whose value was set (`edited`). The other fields say what is reused: `effects`, `ms` (the time that the steps took then), `tokens_sent`, `tokens_received` and, where there are any, `tokens_cached_in`, `tokens_cache_write` and `cost_usd`. No other line tells of the reused steps, and none of this is in the run's own totals. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one. The `--config` file's name (its last path component), the same form `orchestration` already uses -- `--config some/dir/config.json` writes `"config.json"`, never the directory. `null` when the run was given no `--config` (config discovery can merge more than one file, so there is no single path to name). Always present. |
 | `label` | On `run_start`, right after `orchestration`: the run's own label — see [Labelling a Run](#labelling-a-run). On an effect's own `start`, right after `path`: that effect's own `label:` — see [Labelling an effect](#labelling-an-effect). On `pass`: that pass's own label (below). Present only when there is one; absent (never `null`) otherwise. |
 | `pass` | Sent by a labelled loop (#861) at the start of every pass whose own label isn't empty, before that pass's first effect's own `start` — never for an unlabelled loop, or a pass whose label rendered empty. `path` is the loop's own path (named or not, the same fallback `dispatch`'s own `path` uses for an unnamed loop). `iteration` is that pass's own 0-based index; `label` is its own rendered, cleaned, scrubbed text. Carries no `id`: like `report`/`decision`, it fires neither `start` nor `end`, so it is never counted as work. |
@@ -3474,19 +3480,81 @@ runs from its start, condition first.
 A **tree**-flow `each` loop finishes its passes out of order, and an
 **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path) — neither is sound to resume pass-by-pass, so both
-rerun their whole loop.
+rerun their whole loop when it didn't finish. A finished one is skipped whole,
+named or not.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
 or `mode: decision` condition asks the model again). If the condition selects the branch the
 saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
-branch, that branch runs from its start. An **unnamed** `if` has no node
-to record its branch, so its branch always runs from its start. A
-`reflector` whose node already finished without error is skipped whole
+branch, that branch runs from its start. This is the same for an **unnamed** `if`, whose record is in the group around
+it (below). A `reflector` whose node already finished without error is skipped whole
 too, keeping its saved value and the record of its generated plan; one
 that didn't finish reruns from its start, planning call and generated
 plan included.
+
+<a id="unnamed-records"></a>
+**An `if` or a loop without a name** has no node of its own. The group around
+it keeps its record instead, in `meta.unnamed`, under the place of the effect:
+
+```json
+"prime": {
+  "meta": {
+    "unnamed": {
+      "1": {
+        "type": "if", "steps": ["ask", "fix"], "branch": "then",
+        "completed_at": "2026-12-27T09:18:53.120000+00:00", "error": null
+      }
+    }
+  }
+}
+```
+
+`"1"` is the second effect of the group (they are counted from 0). In a named
+`if` the key begins with the branch (`then.0`), in a named loop with the pass
+(`iter_2.0`), and in another unnamed one with that one's own key (`1.then.0`,
+`1.body.2`). A loop's record has `passes`, the number of passes that finished,
+in the place of `branch`, and `pass`, the pass that began last. If
+[`--until`](#run-from-a-step) ended the run in an `if`, its record has `next`, the
+place in the branch of the first step that the run didn't get to. `steps` are the
+names of the steps in it. A resumed run uses a record only if the type and these names are still the same: with
+`--force`, another effect may stand at that place. The effects of a `finally:`
+leave no record, because they always run. A state from a version before these
+records has none, and what comes after an unnamed `if` or loop runs again, as
+it did in that version. A `use` whose own steps are in the state has the records of
+its document in its own `meta`.
+
+<a id="writes"></a>
+**Several steps can write one node.** Each pass of a loop without a name writes the
+nodes of the pass before, and a step in an unnamed `if` can have the name of another
+one in the group. The node is then that of the step that ran last. Such a group, and no
+other, says in `meta.writes` who that was, and keeps what it wrote over:
+
+```json
+"writes": {
+  "plan": {"by": "0", "n": 1},
+  "check": {
+    "by": "2.body.0", "n": 3,
+    "before": [
+      {"by": "1", "n": 2, "to": 3, "node": {"value": "...", "meta": {}}},
+      {"by": null, "n": 0, "to": 2}
+    ]
+  }
+}
+```
+
+`by` is the place of the step, as in `meta.unnamed`, or `finally`. `n` is the order in
+which the steps of this group began. Here the first step of the loop at place 2 was the third
+to begin, and wrote over the `check` of the step at place 1, the second one. Before that,
+there was no `check`.
+`before` keeps only what a run needs that [starts from a step](#run-from-a-step), each at
+the last time that it began, and not a history of every pass. An entry without `node`
+says that nothing was there. A pass of a named loop has no `meta`, so its names are in
+that of the loop, as `iter_2.check`. A resumed run reads there which of the steps have
+finished. A prompt that has a whole group in it, as `{{prime.fix}}` does, also has these
+records and the earlier answers in them. Name the values that it needs, if that is too much.
+
 Inside a resumed pass or branch, the first effect that didn't finish
 resumes the same way it would at the top level: a nested loop at its own
 first unfinished pass, a nested `if` inside its branch, a `dynamic` at its
@@ -3689,16 +3757,161 @@ changed — with that old algorithm's own blind spot: it concatenated
 referenced prompt files' bytes with no path label or length between
 them, so moving bytes from the end of one `{file: ...}` prompt source to
 the start of the next left it unchanged, and still does for a state
-carrying it. It also refuses to resume with *silently inherited* inputs:
-`--state <file>` names its own inputs explicitly and `--resume last` loads
-a state that already carries its own resolved `input.*`, but `--resume
-<run-id>` has no such
-stash, so every one of the original run's `input.*` keys must be named
-again with `-e` (changed or not) — otherwise it refuses, naming which
-inputs are missing. The persistence lookup for `--resume <run-id>` is also
+carrying it. The inputs come from the saved state, whichever form names it; an `-e` changes
+the one that it names, with the warning described above. The persistence lookup for `--resume <run-id>` is also
 scoped to the orchestration path you named, so a run-id from a different
 document — or another project's persistence log reached by accident — is
 never resumed.
+
+<a id="run-from-a-step"></a>
+### From a step, and up to a step (`--from`, `--set`, `--until`)
+
+A finished run is a good place to try something: change one reply and see what
+comes of it, or run one step again with another model.
+
+```bash
+# The review of the second pass runs again, and what comes after it.
+cof run bug.yml --state run.json --from prime.fix.iter_1.review --out try.json
+
+# That one step alone, and the question whether there is another pass.
+cof run bug.yml --state run.json --out try.json \
+  --from prime.fix.iter_1.review --until prime.fix.iter_1.review
+
+# The review has the text of a file, and the run goes on after it.
+cof run bug.yml --state run.json --out try.json \
+  --set prime.fix.iter_1.review.value=@reply.txt
+```
+
+`electricity run` has the same three options, with the same results. It has no
+`--dry-run`, and takes an earlier run from `--state <file>`, `--resume last` or `--last` only.
+
+| Option | What it does |
+|---|---|
+| `--from <path>` | Everything before this step is reused as it was recorded: values, decisions, plans, passes, and a failure that `on_error` passed over. No question before the step is asked again. The step itself and all that comes after it runs. |
+| `--set <path>.value=<value>` | The step counts as finished with this value, and the run goes on after it. Beside `--from` it changes a step before that one, and can be given several times. The step has `meta.edited: true`. |
+| `--until <path>` | The run ends after this step, and after the question that comes right after it: the `while` of the loop, if it is the last step of a pass, or the condition of an `if` that is next. |
+
+**The path** is the step's place in the state, as in `--events` and `--live-state`:
+a pass is `iter_0`, `iter_1`, and so on, a reflector's own steps are under
+`inner`, and those of its plans under `generated.iter_0`. `--from` also takes a
+group, a loop, a pass (`prime.fix.iter_1`) or a `use`, which then runs from its
+start. `--until` takes them too, but for a pass, and ends the run after the whole of it. A path that isn't there, or that the run never got to, is an error that
+names the ones that are there. If the run ended at a step before it, the error names that
+one: start there.
+
+**The value** of `--set` is text if the step's own value was text. For any other
+step it is read as JSON if it is JSON, like the value of an `-e`. `=@reply.txt`
+takes what is in the file, without the newline at its end. So a text that begins
+with `@` has to come from a file. `--last` keeps what was typed, and leaves the value out if
+the step, or a group around it, has the name of a secret (`token`, `password`), as for an `-e`.
+In the state, it is a value like any other.
+
+**The earlier run** comes from `--state <file>`, `--resume last`, `--resume
+<run-id>` or `--last`, and its file is never written to: `--out` says where the
+new state goes. If `--out`, `--live-state` or a profile's `out:` names that same
+file, the run is refused before it starts. The inputs are those of the earlier run, and an `-e` changes one
+for the steps that run now. Beside `--last`, `--from` and `--set` start from the
+state that the last run saved with `--out`, and `--until` alone repeats the last
+run up to that step. The run that they start is the new last run. A document
+that has changed is refused as with `--resume`, wherever the change is;
+`--force` goes on anyway. With `cof run --dry-run`, you see what would be reused and
+nothing runs or is saved.
+
+**What the state says.** The run has an id of its own, and
+`runtime.last_run.from` says where it comes from:
+
+```json
+"from": {"run_id": "ceaee062-...", "step": "prime.fix.iter_1.review", "edited": []},
+"reused": {"effects": 9, "ms": 32014, "tokens_sent": 20110, "tokens_received": 1290}
+```
+
+What is reused isn't counted in `totals`, which are what this run has spent. A loop
+only has the sum of what its `while` questions took, not each one. So if the run starts
+in one of its passes, the questions before that pass are in neither. The
+line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
+[`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
+exit code 0. `runtime.last_run.stopped_after` names the step. If the run never got to the
+step, it went to its end, and a warning says so.
+
+**To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
+an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
+`flow: tree`, an unfinished branch of a `flow: tree` group, and a `use` without
+[`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
+all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
+step, give it its own value with `--set`: that is refused only in a group that [starts again as
+a whole](#starts-again-as-a-whole).
+
+**Another model for one prompt**, without a change of the document, is a
+[profile](profiles.md):
+
+```yaml
+# profiles/try.yml
+effects:
+  fix.review: {model: "qwen3:32b"}
+```
+
+```bash
+cof run bug.yml --state run.json --profile try --out try.json \
+  --from prime.fix.iter_1.review --until prime.fix.iter_1.review
+```
+
+<a id="starts-again-as-a-whole"></a>
+**What starts again as a whole.** Some groups can't be entered in the middle. The
+run then starts at the first step of the group, and a warning says so:
+
+- a `dynamic` or `use` with [`resume: restart`](#resume-restart);
+- a loop without a name whose passes run at the same time (`flow: tree`);
+- a `flow: tree` group or loop that began on what was left there before, for example in the
+  second pass of a loop without a name around it. A branch begins with nothing in it, so
+  the state doesn't say what each of them had found;
+- a `flow: tree` group in which more than one branch has a step of the same name. The state
+  has only one of the two.
+
+The step that you name has to be in the group all the same. `--set` in such a group is an
+error, since its value would be lost.
+
+In any other loop without a name, the passes write over each other, so a step in
+it is always the one of the last pass. It finds what it found then, also what a later
+step has written over since: the state [keeps that](#writes). The state of an older
+version doesn't, so a run can't start in a group where steps write over each
+other. The error names them, and says where a run can start. The same goes for the few
+cases in which a second `--from` needs what the first one didn't keep.
+
+A step in a `use` can only be named if the
+state has the steps of its document
+([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
+that document hasn't changed. In a `flow: tree` group or loop, the other branches
+that finished are kept, also with a failure that `on_error` passed over: a step that reads
+one of them by its full path finds its value now, where it found nothing in the whole run.
+The ones that didn't finish run again from their start, and then what comes after the group.
+
+If the step is in a `use` with `retries` and fails, the next attempt runs the whole document
+again, also what comes before the step.
+
+**What has changed since.** A profile can disable a step that is reused: it stays as it was
+recorded. If a loop has fewer passes now than the one that the run starts in, because of an
+`-e` or a lower `max_iterations`, the run ends with an error before anything of the loop has
+run. No `on_error` passes that over.
+
+**`finally:` runs as always**, also after `--until`, and can't be named in any of the three
+options. That matters for a step that uses what the group's own `finally:` removes, such
+as a copy of a repository or a server. The earlier run has removed it, and
+`--from` that step finds nothing. Start at the step that makes it, or give the group
+`resume: restart`: then every `--from` into it starts there. The same goes for files that a
+reused step has written: nobody checks whether they are still there, and `{{_timestamp}}` is
+new in each run, so a path with it in it is another one now.
+
+**A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
+use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over
+what the one before left under `inner`, which the planner may read, so a run can't start in a
+planning that has one before it in `meta.iterations`, or in a plan after which the reflector
+planned again: the error says to start at the reflector. It says so, too, for a plan that
+never ran, because it was refused or said that it was done, and for one with more steps than
+`max_effects`.
+
+**Tools.** Only the tools that a step still needs have to be there. A step that is
+reused doesn't need its own any more.
 
 ---
 
