@@ -603,6 +603,7 @@ fn in_effects(
     meta_mut(step);
     step.insert(key("value"), walk.value.cloned().unwrap_or(Value::None));
     let meta = meta_mut(step);
+    meta.shift_remove(&key("disabled"));
     meta.insert(key("edited"), Value::Bool(true));
     meta.insert(key("error"), Value::None);
     if !is_truthy(get(meta, "completed_at")) {

@@ -851,6 +851,7 @@ class ToolRuntime:
         if self.dry_run:
             t0 = time.monotonic()
             node["value"] = None
+            meta.clear()  # Nothing in it is of this run.
             meta["completed_at"] = _now_iso()
             meta["dry_run"] = True
             mtag = _model_tag({"model": self.defn.model})
@@ -983,6 +984,8 @@ class ToolRuntime:
             meta.pop("stdout_sha256", None)
             meta.pop("template_files", None)
             meta.pop("warnings", None)
+            meta.pop("params_rendered", None)
+            meta.pop("dry_run", None)
             # An agent effect's live summary (#636): fresh per attempt,
             # removed again once this attempt ends (success or failure)
             # below, so it never lingers once nothing is running.

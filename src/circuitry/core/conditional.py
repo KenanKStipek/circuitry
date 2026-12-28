@@ -21,7 +21,7 @@ from .decision import (
     decision_meta,
     probability_inputs,
 )
-from .disabled import is_enabled
+from .disabled import is_disabled_node, is_enabled
 from .effect_identity import model_call
 from .label import render_effect_label
 from .resume import (
@@ -556,6 +556,8 @@ class ConditionalRuntime:
                             f"{branch_indent}[ok]↻[/ok] [{color}]{icon}[/{color}]"
                             f" {name} [dim](resumed)[/dim]"
                         )
+                    if is_disabled_node(existing_node):
+                        effect_record["disabled"] = True
                     executed_effects.append(effect_record)
                     ctx = step_ctx(
                         base_ctx,

@@ -734,6 +734,12 @@ fn is_ref_alias(value: &Value) -> bool {
         .is_some_and(|obj| obj.len() == 1 && obj.contains_key("$ref"))
 }
 
+/// The id of the run that wrote *state*. Its top-level `_run_id` is another
+/// one in a run that goes on in an earlier one: that run's.
+pub fn run_id(state: &Value) -> Option<&str> {
+    state.pointer("/runtime/last_run/run_id")?.as_str()
+}
+
 /// `runtime.last_run.completed_at` is set — the run has ended, whether
 /// cleanly or not (DESIGN.md §2.1 rule 7).
 pub fn run_ended(state: &Value) -> bool {

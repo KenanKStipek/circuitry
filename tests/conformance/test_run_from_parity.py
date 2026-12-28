@@ -565,6 +565,135 @@ def test_a_reused_step_that_a_profile_disables_is_not_disabled_in_the_record(
     assert record(told) == [a, b, {**c, "disabled": True}]
 
 
+@pytest.mark.parametrize("now", ["off", "on"])
+@pytest.mark.parametrize("part", ["l", "t", "gate"])
+def test_the_record_says_that_a_reused_step_was_disabled(
+    tmp_path: Path, electricity_binary: Path, ollama: str, part: str, now: str
+) -> None:
+    off = "{enabled: false}"
+    profile = f"effects: {{{part}.a: {off}, {part}.c: {off}}}\n"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, _THREE_STEPS, files={"profiles/off.yml": profile}
+    )
+    disabled = ("--profile", "profiles/off.yml"), {"profile_name": "off"}
+    options, how = disabled
+    first = engines.both({"input": {"files": ["p", "q"]}}, *options, **how)
+    step = "prime.gate.b" if part == "gate" else f"prime.{part}.iter_1.b"
+    options, how = disabled if now == "off" else ((), {})
+    told = engines.both(first["state"], *options, from_path=step, **how)
+    assert told["error"] is None, told["error"]
+
+    def records(run: Any) -> list[str]:
+        value = run["prime"][part]["value"]
+        passes = value["effects_by_iteration"] if part != "gate" else [{"executed_effects": value["effects"]}]
+        return [
+            " ".join(("-" if step.get("disabled") else "") + step["name"] for step in one["executed_effects"])
+            for one in passes
+        ]
+
+    ran_now = "-a b -c" if now == "off" else "-a b c"
+    assert records(first) == ["-a b -c"] * (1 if part == "gate" else 2)
+    assert records(told) == [*records(first)[1:], ran_now]
+
+
+def test_a_value_that_is_set_and_a_run_of_the_step_take_the_marks_away(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    """Neither ``disabled`` nor ``edited`` says something about an earlier run."""
+    document = _THREE_STEPS.replace("name: l,", "name: l, collect: a,")
+    profile = "effects: {l.a: {enabled: false}}\n"
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, document, files={"profiles/off.yml": profile}
+    )
+
+    def of_a(run: Any) -> tuple[Any, ...]:
+        loop = run["prime"]["l"]
+        passes = loop["value"]["effects_by_iteration"]
+        marks = [
+            sorted({"disabled", "edited"} & loop[f"iter_{n}"]["a"]["meta"].keys())
+            + (["off"] if one["executed_effects"][0].get("disabled") else [])
+            for n, one in enumerate(passes)
+        ]
+        return (*marks, loop["collected"]["value"])
+
+    state = {"input": {"files": ["p", "q"]}}
+    first = engines.both(state, "--profile", "profiles/off.yml", profile_name="off")
+    assert of_a(first) == (["disabled", "off"], ["disabled", "off"], [])
+    told = engines.both(first["state"], set_values=(("prime.l.iter_1.a", "mine"),))
+    assert of_a(told) == (["disabled", "off"], ["edited"], ["mine"])
+    for how in ({}, {"from_path": "prime.l"}, {"from_path": "prime.l.iter_0.a"}):
+        assert of_a(engines.both(told["state"], **how)) == ([], [], ["a", "a"])
+
+
+#: Steps that end in another way once their files or inputs are others.
+_TWO_WAYS = """
+effects:
+  - {type: dynamic, name: group, on_error: continue, effects: [IS_THERE], finally: [IS_THERE_TOO]}
+  - {type: loop, name: list, each: {in: input.files, as: file}, body: [{type: yield, name: x, template: x}]}
+  - {type: prompt, name: file, on_error: continue, template: {file: {from: input.file}, within: {from: input.folder}}}
+  - {type: tool, name: params, on_error: continue, provider: json, params: {mode: parse, input: {from: input.text}}}
+"""
+_ASKS = """
+effects:
+  - type: loop
+    name: asks
+    max_iterations: 2
+    while: {mode: model, template: "yes?"}
+    body: [{type: tool, name: stop, provider: json, params: {mode: parse, input: "no JSON"}}]
+"""
+
+
+def _spent(run: Any) -> tuple[int, int]:
+    return run["spent"]["tokens_sent"], run["spent"]["tokens_received"]
+
+
+def test_a_loop_that_goes_on_without_a_question_has_spent_nothing(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, _ASKS)
+    first = engines.both({"input": {}})
+    assert _spent(first) == (10, 1)
+    # It goes on in the pass, which fails again.
+    again = engines.both(first["state"], "--resume", "x", resume=True)
+    assert again["error"] == first["error"]
+    assert _spent(again) == (0, 0)
+    assert again["prime"]["asks"]["meta"]["tokens_sent_total"] is None
+
+
+def test_a_step_that_runs_says_nothing_about_an_earlier_run(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    is_there = _shell("a", "test -e ok"), _shell("b", "test -e ok")
+    document = _TWO_WAYS.replace("IS_THERE_TOO", is_there[1]).replace("IS_THERE", is_there[0])
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    (tmp_path / "f.md").write_text("read", encoding="utf-8")
+    inputs = {"file": "f.md", "folder": str(tmp_path), "text": "1"}
+
+    def metas(run: Any) -> dict[str, Any]:
+        return {name: run["prime"][name]["meta"] for name in ("group", "list", "file", "params")}
+
+    first = engines.both({"input": inputs})
+    before = metas(first)
+    assert "finally_error" in before["group"] and "each_in_error" in before["list"]
+    assert "params_rendered" in before["params"]
+    assert _spent(first) == (10, 1)
+
+    (tmp_path / "ok").touch()
+    (tmp_path / "f.md").unlink()
+    state = {**first["state"], "input": {**inputs, "text": None, "files": ["p"]}}
+    second = engines.both(state)
+    after = metas(second)
+    assert "finally_error" not in after["group"] and "each_in_error" not in after["list"]
+    assert sorted(after["file"]) == ["completed_at", "created_at", "error"]
+    assert "params_rendered" not in after["params"]
+    assert _spent(second) == (0, 0)
+
+    # A list that isn't there any more has no progress.
+    gone = {**second["state"], "input": inputs}
+    assert "progress" in after["list"]
+    assert "progress" not in metas(engines.both(gone))["list"]
+
+
 def _shell(name: str, script: str, *args: str, more: str = "") -> str:
     given = json.dumps(["-c", script, *args])
     params = f"{{command: sh, allowed_commands: [sh], args: {given}}}"
@@ -574,6 +703,75 @@ def _shell(name: str, script: str, *args: str, more: str = "") -> str:
 def _mark(name: str, line: str) -> str:
     """A step that leaves a *line* in a file, as a mail or a payment would."""
     return _shell(name, 'echo "$0" >> marks', line)
+
+
+_NAME = "{{_timestamp}}-{{_run_id}}"
+
+
+def _names(state: Any) -> tuple[Any, Any]:
+    return state["_timestamp"], state["_run_id"]
+
+
+def _is_new(state: Any) -> bool:
+    """Whether the run has a time and an id of its own."""
+    is_time = re.fullmatch(r"\d{8}_\d{6}", state["_timestamp"])
+    return bool(is_time) and state["_run_id"] == state["runtime"]["last_run"]["run_id"]
+
+
+def test_a_step_finds_the_file_that_a_reused_one_has_named_by_the_time(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    effects = [
+        _shell("a", 'echo "$1" > "$0"', _NAME, "hi"),
+        _shell("b", 'cat "$0"', _NAME),
+        _shell("c", 'cat "$0"', _NAME),
+    ]
+    engines = Engines(
+        tmp_path, electricity_binary, ollama, f"effects: [{', '.join(effects)}]\n"
+    )
+    ran_as = set()
+
+    def values(state: Any, *options: str, **how: Any) -> Iterator[tuple[Any, dict[str, Any]]]:
+        """The state after a run of each engine, and the value of each step."""
+        for told in (engines.cof(state, **how), engines.electricity(state, *options)):
+            assert told["error"] is None, told["error"]
+            ran_as.add(told["state"]["runtime"]["last_run"]["run_id"])
+            yield told["state"], {name: told["state"]["prime"][name]["value"].strip() for name in "abc"}
+
+    for first, _ in list(values({"input": {}})):
+        assert _is_new(first)
+        for again, found in values(first, "--from", "prime.b", from_path="prime.b"):
+            assert _names(again) == _names(first)
+            assert found == {"a": "", "b": "hi", "c": "hi"}
+            # One after the other, all have those of the first.
+            for third, found_then in values(
+                again, "--set", "prime.b.value=x", "--until", "prime.c",
+                set_values=(("prime.b", "x"),), until_path="prime.c",
+            ):  # fmt: skip
+                assert _names(third) == _names(first)
+                assert found_then == {"a": "", "b": "x", "c": "hi"}
+        for other, _ in values(first):
+            assert _is_new(other), "it only begins with the state"
+            assert list(other) == list(first)
+        for other, _ in values(first, "--until", "prime.c", until_path="prime.c"):
+            assert _is_new(other)
+    assert len(ran_as) == 2 + 2 * (2 + 4 + 2 + 2), "each run has an id of its own"
+
+
+@pytest.mark.parametrize("kept", [{}, {"_timestamp": 20261227, "_run_id": None}, {"_timestamp": {"a": "b"}}])
+def test_a_state_without_the_time_and_the_id_as_text_gets_new_ones(
+    tmp_path: Path, electricity_binary: Path, ollama: str, kept: dict[str, Any]
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, "effects: [{type: yield, name: a, template: a}]\n")
+    state = engines.cof({"input": {}})["state"]
+    del state["_timestamp"], state["_run_id"]
+    state |= kept
+    told = [
+        engines.cof(state, from_path="prime.a"),
+        engines.electricity(state, "--from", "prime.a"),
+    ]
+    assert all(_is_new(run["state"]) for run in told)
+    assert list(told[0]["state"]) == list(told[1]["state"])
 
 
 #: Waits until the step of both passes has got here, so that they end at about the same time.

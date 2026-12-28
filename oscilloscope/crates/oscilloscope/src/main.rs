@@ -781,7 +781,7 @@ struct WatchPlan {
     source: Option<WatchPlanSource>,
     /// Whether this run's plan has compiled, or failed to.
     settled: bool,
-    /// The `_run_id` of the state the plan was compiled from.
+    /// The run id of the state the plan was compiled from.
     run_id: Option<String>,
     /// The run the plan started over for: a state of another run (one
     /// the replaced run left on disk) is not compiled.
@@ -4013,15 +4013,11 @@ fn drain_observations(
     state
 }
 
-/// Live state's own top-level `_run_id` (`cli/runtime_shim.py`'s
-/// `state["_run_id"]`, both engines) -- `osi watch`'s own run-switch
-/// detection (issue #870) reads this the same way the header's own
-/// name fallback already does (`render::root_run_id_summary`).
+/// The id of the run that wrote the live state -- `osi watch`'s own
+/// run-switch detection (issue #870) reads this the same way the
+/// header's own name fallback already does.
 fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
-    state
-        .get("_run_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
+    oscilloscope_core::model::run_id(state).map(str::to_string)
 }
 
 /// Whether *state* is the ended state of the run *run_id* names. Both
@@ -4054,7 +4050,7 @@ fn wait_for_final_state(out_path: &Path, run_id: Option<&str>, engine_pid: i32) 
 
 /// `osi watch`'s own run-switch detection (issue #870): a `run_start`
 /// read right after [`EventsTailer`] started over, or the live
-/// state's own `_run_id` changing, either alone enough to mean a new
+/// state's own run id changing, either alone enough to mean a new
 /// run started in the directory being watched -- both landing in the
 /// same tick still only switch once, since the second check compares
 /// against whatever the first one already decided (`current_run_id`
@@ -4073,7 +4069,7 @@ fn wait_for_final_state(out_path: &Path, run_id: Option<&str>, engine_pid: i32) 
 /// `last_run_start_id`, not `current_run_id`: the live state can
 /// switch `current_run_id` to a run whose own `run_start` the tailer
 /// has not been read yet (electricity writes the live state, with
-/// the new run's `_run_id` already in it, before truncating the
+/// the new run's id already in it, before truncating the
 /// events file), and that run's first batch of events, read on a
 /// later tick once the tailer catches up, must still reach the
 /// model rather than being dropped as already-seen.
@@ -4464,7 +4460,7 @@ fn drain_observations_watch(
 /// run aborted at once, with no actual watching at all. Also follows
 /// a run that gets replaced by another one while it is still going,
 /// the same way `run_tui_watch` does, as long as this loop observes
-/// the switch (a new `run_start` or a changed live-state `_run_id`)
+/// the switch (a new `run_start` or a changed live-state run id)
 /// before the replaced run's own pid goes away: once that pid check
 /// fires first, this loop has nothing left to watch and stops, same
 /// as for a run that simply ends with no replacement. Returns the id
@@ -6302,14 +6298,14 @@ mod tests {
         assert_eq!(current_run_id.as_deref(), Some("run-b"));
     }
 
-    /// The live state's own `_run_id` changing is enough on its own,
+    /// The live state's own run id changing is enough on its own,
     /// with no `run_start` in this tick's events at all.
     #[test]
     fn resolve_run_switch_switches_on_the_live_states_own_run_id_alone() {
         let mut current_run_id = Some("run-a".to_string());
         let mut last_run_start_id = Some("run-a".to_string());
         let mut superseded_run_ids = HashSet::new();
-        let state = serde_json::json!({"_run_id": "run-b"});
+        let state = serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}});
         let (switched, kept, _) = resolve_run_switch(
             false,
             Vec::new(),
@@ -6332,7 +6328,7 @@ mod tests {
         let mut last_run_start_id = Some("run-a".to_string());
         let mut superseded_run_ids = HashSet::new();
         let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
-        let state = serde_json::json!({"_run_id": "run-b"});
+        let state = serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}});
         let (switched, _kept, _) = resolve_run_switch(
             true,
             events,
@@ -6347,7 +6343,7 @@ mod tests {
         let (switched_again, _kept, _) = resolve_run_switch(
             false,
             Vec::new(),
-            Some(&serde_json::json!({"_run_id": "run-b"})),
+            Some(&serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}})),
             &mut current_run_id,
             &mut last_run_start_id,
             &mut superseded_run_ids,
@@ -6384,7 +6380,7 @@ mod tests {
     }
 
     /// electricity writes the live state, with the new run's own
-    /// `_run_id` already in it, before truncating the events file --
+    /// id already in it, before truncating the events file --
     /// a tick that reads that state first switches `current_run_id`
     /// before the tailer has ever read the new run's own `run_start`.
     /// The batch carrying that `run_start`, read on a later tick once
@@ -6396,7 +6392,7 @@ mod tests {
         let mut current_run_id = Some("run-a".to_string());
         let mut last_run_start_id = Some("run-a".to_string());
         let mut superseded_run_ids = HashSet::new();
-        let state = serde_json::json!({"_run_id": "run-b"});
+        let state = serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}});
         let (switched, _kept, _) = resolve_run_switch(
             false,
             Vec::new(),
@@ -6448,7 +6444,7 @@ mod tests {
         let (switched, _kept, _) = resolve_run_switch(
             false,
             Vec::new(),
-            Some(&serde_json::json!({"_run_id": "run-b"})),
+            Some(&serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}})),
             &mut current_run_id,
             &mut last_run_start_id,
             &mut superseded_run_ids,
@@ -6459,7 +6455,7 @@ mod tests {
         let (switched_back, _kept, state_is_superseded) = resolve_run_switch(
             false,
             Vec::new(),
-            Some(&serde_json::json!({"_run_id": "run-a"})),
+            Some(&serde_json::json!({"runtime": {"last_run": {"run_id": "run-a"}}})),
             &mut current_run_id,
             &mut last_run_start_id,
             &mut superseded_run_ids,
@@ -6481,7 +6477,7 @@ mod tests {
         let (switched_again, _kept, state_is_superseded) = resolve_run_switch(
             false,
             Vec::new(),
-            Some(&serde_json::json!({"_run_id": "run-b"})),
+            Some(&serde_json::json!({"runtime": {"last_run": {"run_id": "run-b"}}})),
             &mut current_run_id,
             &mut last_run_start_id,
             &mut superseded_run_ids,
@@ -6491,6 +6487,31 @@ mod tests {
             "b's own state again is not a second switch"
         );
         assert!(!state_is_superseded);
+    }
+
+    /// The state of a run that goes on in an earlier one has the
+    /// `_run_id` of that one. In the same directory it is a new run all
+    /// the same, also after the watch has left the earlier one.
+    #[test]
+    fn resolve_run_switch_takes_a_run_that_goes_on_in_an_earlier_one_for_a_new_one() {
+        let mut current_run_id = Some("run-b".to_string());
+        let mut last_run_start_id = Some("run-b".to_string());
+        let mut superseded_run_ids = HashSet::from(["run-a".to_string()]);
+        let state = serde_json::json!({
+            "_run_id": "run-a",
+            "runtime": {"last_run": {"run_id": "run-c"}},
+        });
+        let (switched, _, state_is_superseded) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched);
+        assert!(!state_is_superseded);
+        assert_eq!(current_run_id.as_deref(), Some("run-c"));
     }
 
     /// A document with a required input: a run without it leaves osi
@@ -6557,7 +6578,11 @@ mod tests {
         )
         .unwrap();
         let live = dir.path().join("state.live.json");
-        std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
+        std::fs::write(
+            &live,
+            r#"{"runtime": {"last_run": {"run_id": "run-a"}}, "input": {}, "prime": {}}"#,
+        )
+        .unwrap();
         let plan = WatchPlan::start(Some(source), &live, dir.path());
         assert!(plan.tree.match_path("prime.report").is_some());
         let notice = plan.notice.expect("a child doesn't compile");
@@ -6603,7 +6628,11 @@ mod tests {
     fn a_new_run_in_the_watched_directory_compiles_its_own_plan_and_clears_the_notice() {
         let (dir, source) = watched_dir(NEEDS_NAME);
         let live = dir.path().join("state.live.json");
-        std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
+        std::fs::write(
+            &live,
+            r#"{"runtime": {"last_run": {"run_id": "run-a"}}, "input": {}, "prime": {}}"#,
+        )
+        .unwrap();
         let mut plan = WatchPlan::start(Some(source), &live, dir.path());
         assert!(
             plan.notice.as_ref().is_some_and(|n| n.contains("name")),
@@ -6629,7 +6658,7 @@ mod tests {
 
         std::fs::write(
             &live,
-            r#"{"_run_id": "run-b", "input": {"name": "World"}, "prime": {}}"#,
+            r#"{"runtime": {"last_run": {"run_id": "run-b"}}, "input": {"name": "World"}, "prime": {}}"#,
         )
         .unwrap();
         assert!(tick(&mut plan));
@@ -6643,7 +6672,7 @@ mod tests {
         let live = dir.path().join("state.live.json");
         std::fs::write(
             &live,
-            r#"{"_run_id": "run-a", "input": {"name": "World"}, "prime": {}}"#,
+            r#"{"runtime": {"last_run": {"run_id": "run-a"}}, "input": {"name": "World"}, "prime": {}}"#,
         )
         .unwrap();
         let mut plan = WatchPlan::start(Some(source), &live, dir.path());
@@ -6676,7 +6705,11 @@ mod tests {
     fn a_replaced_runs_state_still_on_disk_is_compiled_once_only() {
         let (dir, source) = watched_dir(NEEDS_NAME);
         let live = dir.path().join("state.live.json");
-        std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
+        std::fs::write(
+            &live,
+            r#"{"runtime": {"last_run": {"run_id": "run-a"}}, "input": {}, "prime": {}}"#,
+        )
+        .unwrap();
         std::fs::write(
             dir.path().join("events.jsonl"),
             "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n",
@@ -6726,7 +6759,7 @@ mod tests {
 
         std::fs::write(
             &live,
-            r#"{"_run_id": "run-b", "input": {"name": "World"}, "prime": {}}"#,
+            r#"{"runtime": {"last_run": {"run_id": "run-b"}}, "input": {"name": "World"}, "prime": {}}"#,
         )
         .unwrap();
         let (_, state, _) = observe_tick_watch(
@@ -6759,7 +6792,7 @@ mod tests {
         let live = dir.path().join("state.live.json");
         std::fs::write(
             dir.path().join("state.json"),
-            r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#,
+            r#"{"runtime": {"last_run": {"run_id": "run-a"}}, "input": {}, "prime": {}}"#,
         )
         .unwrap();
         let mut plan = WatchPlan::start(Some(source), &live, dir.path());
@@ -6767,7 +6800,7 @@ mod tests {
 
         std::fs::write(
             &live,
-            r#"{"_run_id": "run-b", "input": {"name": "World"}, "prime": {}}"#,
+            r#"{"runtime": {"last_run": {"run_id": "run-b"}}, "input": {"name": "World"}, "prime": {}}"#,
         )
         .unwrap();
         let switched = tick_watched_plan(
@@ -7006,8 +7039,7 @@ mod tests {
         std::fs::write(
             &live_state_path,
             serde_json::json!({
-                "_run_id": "run-a",
-                "runtime": {"last_run": {"orchestration_path": document}},
+                "runtime": {"last_run": {"run_id": "run-a", "orchestration_path": document}},
             })
             .to_string(),
         )
@@ -7301,7 +7333,11 @@ mod tests {
         )
         .unwrap();
         let live_state_path = dir.path().join("state.live.json");
-        std::fs::write(&live_state_path, br#"{"_run_id": "run-a"}"#).unwrap();
+        std::fs::write(
+            &live_state_path,
+            br#"{"runtime": {"last_run": {"run_id": "run-a"}}}"#,
+        )
+        .unwrap();
         let mut live_poller = LiveStatePoller::new(&live_state_path);
         let mut events_tailer = EventsTailer::new(&events_path);
         let mut differ = Differ::new();
@@ -7334,7 +7370,7 @@ mod tests {
         let tmp = dir.path().join("state.live.json.tmp");
         std::fs::write(
             &tmp,
-            br#"{"_run_id": "run-a", "prime": {"only_in_a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:00:01+00:00"}}}}"#,
+            br#"{"runtime": {"last_run": {"run_id": "run-a"}}, "prime": {"only_in_a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:00:01+00:00"}}}}"#,
         )
         .unwrap();
         std::fs::rename(&tmp, &live_state_path).unwrap();
@@ -7374,7 +7410,7 @@ mod tests {
     }
 
     /// electricity's own write order writes the live state, with the
-    /// new run's `_run_id` already in it, before truncating the
+    /// new run's id already in it, before truncating the
     /// events file -- a tick that observes that state switches
     /// before the tailer has ever read the new run's own `run_start`.
     /// `observe_tick_watch` must still feed that `run_start`, read on
@@ -7420,7 +7456,7 @@ mod tests {
         // written first, same as electricity's own `write_initial`
         // followed by `EventLog::open`/`run_start`.
         let tmp = dir.path().join("state.live.json.tmp");
-        std::fs::write(&tmp, br#"{"_run_id": "run-b"}"#).unwrap();
+        std::fs::write(&tmp, br#"{"runtime": {"last_run": {"run_id": "run-b"}}}"#).unwrap();
         std::fs::rename(&tmp, &live_state_path).unwrap();
         let (_, _, switched) = observe_tick_watch(
             &mut live_poller,
@@ -7435,7 +7471,7 @@ mod tests {
             &last_state,
             &history,
         );
-        assert!(switched, "the live state's own _run_id changing switches");
+        assert!(switched, "the live state's own run id changing switches");
         assert_eq!(
             model.run_start_pid(),
             None,
@@ -9484,7 +9520,7 @@ mod tests {
             &history,
         );
         assert_eq!(model.run_start_pid(), Some(1111));
-        let last_state = Some(serde_json::json!({"_run_id": "run-a"}));
+        let last_state = Some(serde_json::json!({"runtime": {"last_run": {"run_id": "run-a"}}}));
 
         // Run B has already started by the time the drain runs: the
         // events file is truncated and rewritten with its own

@@ -128,7 +128,7 @@ impl RunReader {
     }
 
     pub fn run_id(&self) -> Option<&str> {
-        let in_state = || self.state.as_ref()?.get("_run_id")?.as_str();
+        let in_state = || self.state.as_ref().and_then(model::run_id);
         self.model.run_start_id().or_else(in_state)
     }
 
@@ -248,7 +248,7 @@ impl RunReader {
         let result = result.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         let own_id = self.run_id();
         let result = result.filter(|state| {
-            let id = state.get("_run_id").and_then(Value::as_str);
+            let id = model::run_id(state);
             model::run_ended(state) && (own_id.is_none() || id.is_none() || id == own_id)
         });
         // Without a process nothing more is written.

@@ -777,6 +777,15 @@ fn dispatch_op<'a>(
         if let Some(place) = &place {
             resume = noted::begin_step(store, parent, op, place, resume);
         }
+        if let Some(name) = &op.name {
+            // `core/resume.py::begin_step`: what the node says of a step that didn't
+            // run. Where the node was noted, it belongs to the step that was before.
+            let node = store.child(parent, &key(name)).ok().flatten();
+            if let Some(meta) = node.and_then(|node| store.child(&node, &key("meta")).ok()?) {
+                pop_leaf(&meta, "disabled");
+                pop_leaf(&meta, "edited");
+            }
+        }
         // Only an `if` or a loop without a name keeps a record of its own.
         let place = place.filter(|_| op.name.is_none());
         match &op.kind {

@@ -166,6 +166,26 @@ pub(crate) fn saved_step(
     own.flatten().unwrap_or_else(there)
 }
 
+/// `core/disabled.py::is_disabled_node`, of what an earlier run left of *op*, a step that
+/// writes under *parent*. What a profile says of it now doesn't matter.
+pub(crate) fn was_disabled(
+    store: &Store,
+    parent: &NodeRef,
+    op: &Op,
+    place: Option<&RecordPlace>,
+) -> bool {
+    let saved = op
+        .name
+        .as_deref()
+        .map(|name| saved_step(store, parent, name, place));
+    let Some(SavedStep::Node(node)) = saved else {
+        return false;
+    };
+    let meta = store.child(&node, &key("meta")).ok().flatten();
+    let disabled = meta.and_then(|meta| store.peek(&meta, &key("disabled")));
+    matches!(disabled, Some(Slot::Value(Value::Bool(true))))
+}
+
 /// `core/resume.py::begin_step`: *op* at *place* begins, and isn't reused. Gives what it
 /// is told: *resume*, or nothing if the node that is there is from another step.
 pub(crate) fn begin_step(

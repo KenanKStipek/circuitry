@@ -123,7 +123,7 @@ fn osi_watch_signal_follows_now_an_hour_into_a_run() {
 
     let state = format!(
         concat!(
-            "{{\"input\":{{}},\"runtime\":{{\"last_run\":{{\"orchestration_path\":",
+            "{{\"input\":{{}},\"runtime\":{{\"last_run\":{{\"run_id\":\"r1\",\"orchestration_path\":",
             "\"pipelines/nightly-report.yml\"}}}},\"_run_id\":\"r1\",\"_timestamp\":\"{now}\",",
             "\"prime\":{{\"ask\":{{\"value\":\"ok\",\"meta\":{{\"type\":\"prompt\",",
             "\"created_at\":\"{ask_start}\",\"completed_at\":\"{ask_done}\",",

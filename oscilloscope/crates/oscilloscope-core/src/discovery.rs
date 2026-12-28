@@ -348,15 +348,14 @@ pub(crate) fn orchestration_and_run_id_from_events_first_line(
     (orchestration, run_id)
 }
 
-/// `run_id`, from `state.live.json`'s own top-level `_run_id` (both
-/// engines write it, `cli/runtime_shim.py`'s own `state["_run_id"]`)
+/// `run_id`, from `state.live.json` ([`crate::model::run_id`])
 /// -- the fallback issue #717 names for a run found with no
 /// `--events` stream of its own at all (`osi watch` of a bare
 /// `state.live.json`).
 fn run_id_from_state_file(live_state: &Path) -> Option<String> {
     let bytes = std::fs::read(live_state).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value.get("_run_id")?.as_str().map(str::to_string)
+    crate::model::run_id(&value).map(str::to_string)
 }
 
 /// `label` (issue #752), cleaned, from `events`' own first line --
@@ -370,7 +369,7 @@ fn label_from_events_first_line(events: &Path) -> Option<String> {
 /// `label`, cleaned, from `state.live.json`'s own `runtime.last_run.
 /// label` -- the fallback issue #752 names for a run found with no
 /// `--events` stream of its own at all, the same shape `run_id_
-/// from_state_file`'s own `_run_id` fallback already uses.
+/// from_state_file`'s own fallback already uses.
 fn label_from_state_file(live_state: &Path) -> Option<String> {
     let bytes = std::fs::read(live_state).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -388,7 +387,7 @@ fn discovered_label(events: Option<&Path>, live_state: Option<&Path>) -> Option<
 }
 
 /// `run_id` (issue #717), events' own first line preferred over
-/// `state.live.json`'s `_run_id` -- either, both or neither of
+/// `state.live.json`'s own -- either, both or neither of
 /// `events`/`live_state` may be known, and this never fails just
 /// because one is absent or unreadable.
 fn discovered_run_id(events: Option<&Path>, live_state: Option<&Path>) -> Option<String> {
@@ -954,7 +953,7 @@ mod tests {
         );
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].label, Some("ticket 42".to_string()));
-        // No `_run_id` in this bare `state.live.json` and no events
+        // No `run_id` in this bare `state.live.json` and no events
         // file at all -- exactly the shape a file written by
         // something other than cof/electricity can take (a label
         // with no run id known at all), which `names::
@@ -1172,7 +1171,11 @@ mod tests {
         let cwd = tempfile::tempdir().unwrap();
         let run_dir = cwd.path().join("run");
         std::fs::create_dir(&run_dir).unwrap();
-        std::fs::write(run_dir.join("state.live.json"), r#"{"_run_id":"r1"}"#).unwrap();
+        std::fs::write(
+            run_dir.join("state.live.json"),
+            r#"{"runtime":{"last_run":{"run_id":"r1"}}}"#,
+        )
+        .unwrap();
         let live_state = relative_to_current_dir(&run_dir.join("state.live.json"));
         let scan = FixedScan(vec![(
             1,

@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn disambiguated_names_never_panics_on_a_shared_label_with_no_run_id_at_all() {
         // A file written by something other than cof/electricity can
-        // carry `runtime.last_run.label` with no `_run_id` at all --
+        // carry `runtime.last_run.label` with no `run_id` at all --
         // two such runs sharing a label must never panic, and each
         // gets told apart by plain position instead of a suffix
         // derived from an id neither one has.
