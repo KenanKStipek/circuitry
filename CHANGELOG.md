@@ -6,6 +6,304 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-27
+
+Circuitry Studio is here, as a preview: a desktop app for macOS, Windows and Linux in which you write a document, see it as a drawing, run it, and look at everything that the run did. [Its page](docs/studio.md) says how to install it. electricity runs on Windows, and documents from a library. The path of a value is the same from everywhere. A run can start from any step of an earlier one and end after any step, and a changed text can be tried in the place of a document without touching its file. And the guidebook is written anew, all twenty chapters of it, with an index.
+
+**When you upgrade**
+
+- **Large outputs:** one tool step brings back at most 10 MB. A step that brings back more fails now, and says so. If yours has to, set `max_output_mb` in the step, or in your config for one tool or for all.
+- **`perplexity`** uses Perplexity's Agent API, because the Sonar API is gone. The names of the models still work. Some settings of the Sonar API don't, and neither does a `base_url` that leads to it or to a proxy that speaks OpenAI's form.
+- **A `path` in a `use` step** is looked for beside the document first, and then in the folder where you run. It was the other way round. If both have such a file, the run takes the one beside the document, and says so.
+- **Documents from a library** can ask for your yes once more: a path or a link that leads out of the library's folder needs `fs-read`, whatever is there. Your own documents run as before.
+- **Names in a loop:** if a step in a loop has the name of one before the loop, the name means the one in the loop, also inside a group of that name. Until now such a group still read the outer one.
+- **`{{...}}` in a value:** a text that is put into a reflector's plan or an `inline:` document stays as it is. Before, it could be read as a template there.
+- **Scripts that call `cof run` or `electricity run`:** `--json --out run.json` prints how the run went when it succeeds, too, not only when it fails; `--quiet` without `--json` still prints nothing. Warnings and the lines of `--verbose` no longer stand before the JSON on stdout: they go to stderr. Beside `--last`, an option that would change the run, such as `-e` or `--model`, is an error now. It was ignored.
+- **A profile's `model` and `provider` for a `use` step** count now, for the document that the step calls. They were ignored.
+- **`RestTriggerService`** refuses a request with an `out_path`, which it took and ignored. Its answer has the run's outputs.
+- **`cof check` finds more.** A tool that doesn't exist, and `runtime.complexity` settings that can't work, fail it now, also in the documents that a document uses. A name in a template that doesn't exist is a warning.
+- **A missing program** no longer stops a run before its first step if every step that needs it has `on_error: skip` or `continue`. The run begins, and those steps fail.
+- **The Studio's packages aren't signed yet.** macOS and Windows warn before the first start, and [its page](docs/studio.md) shows what they say and how to go on. A Windows PC with Smart App Control on can't run it yet.
+
+### Added
+
+- **`cof check --json` says where a problem is.** The new `problems` has every
+  error and warning again as data: a stable code, the path in the document, the
+  lines and columns, and, where there is one clear edit that puts it right (a
+  misspelled key, an old name, a missing `state.` or `input.`), that edit
+  ([Problems as data](docs/orchestration-reference.md#problems-as-data)).
+  `inspect` in `electricity-compiler` (preview, Rust) gives the same codes,
+  places and edits. (#1024)
+- **electricity runs on Windows** 10 and later, on x86-64 and Arm. Each release from this one on has a `.zip` for both, and
+  `irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex` installs it for the current user.
+  A cancelled or timed-out step is ended with everything it started, no step opens a console window, and any program of the same
+  user can stop a run by its pid. What a library's document may read holds against every way that Windows has to write a path.
+  [What is different on Windows](electricity/README.md#on-windows) lists the rest.
+- **Circuitry Studio**: the Write screen. Open a folder to see its documents, their prompt files and tests; make a new document, empty or from one of the bundled examples. A document is shown as text, as an outline and as a drawing, and a step that is selected in one is selected in all three. The editor colours YAML, templates and CEL, completes keys, values and the state's paths, finds and replaces, and folds by step. Problems stand under their line in `cof check`'s words while you type, and what `electricity` can't run yet is said there too. Saving never writes over a change that you haven't seen: when another program changed the file you reload it, keep yours, or look at the difference first. (#1027)
+- **Circuitry Studio**: the drawing of a document. Steps go across and wrap, a loop, a `dynamic` or a reflector is a frame around its own steps, an `if` shows both of its ways, and the same document always gives the same drawing. (#1027)
+- **Circuitry Studio runs documents.** It finds `electricity` and `cof`, starts a run with the environment of your shell, stops it, and leaves it going when the window closes. Its runs are in osi's registry and history, and it lists and follows the runs that osi or a terminal started. A finished run can be taken out of the list, and a document that needs more than a model asks before its first run: which steps need commands, files, the network or the environment, which program or address the document's own settings name, and which documents it uses that can't be read. A document that it uses from a library has a yes of its own, the one that `cof trust`, `cof run` and `electricity` share, so it is given once for all of them, until the library's document changes. For a library that wasn't fetched yet it names the command. The Runs screen has them all, and the Run button asks for a document's inputs. (#1028)
+- **Circuitry Studio**: the Flow screen shows a run on its document while it goes: each step's state, the passes of a loop, what a decision said, and the steps that a model wrote. Beside it are the outline with times, tokens or cost, a timeline that can be zoomed, and the story of the run. A step opens with its prompt, reply, what it read and its record; a decision with what it read in each pass and what would have happened otherwise; a plan with the steps that the model wrote. It follows the work until you select something, and again with `f`. (#1028)
+- **Circuitry Studio**: the Store screen has every value that a run has written: who wrote it, when, how big it is, who reads it, and how to name it in another step. It searches whole values, and shows one as text, Markdown or a JSON tree. A picture that a value names is shown after a click. (#1028)
+- **Circuitry Studio**: the Write screen says what a step did in the document's latest run, and what a value held beside its completion. The Runs screen has the documents opened lately. (#1028)
+- **Circuitry Studio can be installed**, as a preview: a `.dmg` for macOS 13 and later (Apple silicon and Intel in one), an installer for the current user on Windows, and `.deb`, `.rpm` and `.AppImage` for Linux, the last two systems on x86-64 and Arm. Each brings its `electricity` along and puts it where a terminal finds it. The Studio updates the one that it put there once no run goes, asks before it replaces anybody else's, and keeps a newer one. On Windows and with the `.deb` and the `.rpm` it goes again with the Studio. macOS and Windows warn of an app that isn't signed yet: [the Studio's page](docs/studio.md) says what they show and how to open it. (#1029)
+- **electricity has an archive for a Mac with an Intel processor** in each release, `electricity-<version>-x86_64-apple-darwin.tar.gz`. (#1029)
+- **The guidebook has an index and a page of its own, and can be printed.** The PDF is now
+  7 x 10 inches, set in Charter with code beside a thin rule, in black with a few quiet
+  colors. At its end, about 350 entries lead to the page that explains an option, a field, a
+  message or a task; in the EPUB they are links. `python scripts/build-guidebook.py --print`
+  writes the same book for a printer: black only, without links, with the page or the
+  address in brackets where one would be. It then checks that file for what a printer
+  would refuse. (#1044)
+- **Circuitry Studio**: your own themes, the same files as osi's. Settings lists the themes of `~/.config/circuitry/themes/` after the built-in ones, and a file with a mistake with osi's sentence and its line. Make Your Own and Make a Copy start a new one: pick a color for any role, and the whole window shows it at once, with the roles that follow it. A color that is hard to read says so, with the nearest one that isn't. A theme that you change in an editor changes in the Studio too. Your own ones can be renamed and deleted; Delete moves the file to the system's trash. (#1067)
+- electricity runs `use: {ref: ...}` (preview), for what is on your computer already: the library that comes with Circuitry (it is inside the binary), your own folders in `runtime.library.sources`, and GitHub repositories that `cof library refresh` has fetched. It downloads nothing itself: a repository in your config that was never fetched is refused before the first step, with the command that fetches it (one that only a document of yours names, at the step that uses it, as with `cof`). Library documents need the same consent as with `cof`, and a yes from `cof trust` holds for both. With this, 26 of the 28 bundled orchestrations use only what electricity has. In `osi`, the steps of a library document are in the plan from the start, as those of a `path:` document are. (#1045)
+- **`cof check` warns about `state.` in a template.** Only expressions have that name, so
+  `{{state.input.issue}}` was always empty. The warning says what to write instead, and
+  `cof check --json` has the fix. The same in electricity's check. (#1080)
+- **`cof check` says what a misspelled value was meant to be, and `--json` has the fix.** `type:
+  promt` can only be `prompt`; the same for `flow`, `prompt_type`, `mode`, `on_error`, the type of an
+  input, a key in a condition, and the name of an adapter. One misspelled key is one problem now:
+  `templat` no longer also reports that `template` is missing. The same in electricity's check.
+  (#1086)
+- **A run can start from a step of an earlier one, and end after a step.** `cof run bug.yml --state run.json --from prime.fix.iter_1.review` reuses everything before that step as it was recorded, with the decisions and plans, and runs the step and what comes after it. `--set prime.fix.iter_1.review.value=@reply.txt` gives the step a value of your own, and the run goes on after it. `--until <path>` ends the run after a step and the question that follows it, as a success. The step finds what it found then, also where a later step or a later pass of a loop without a name has written over it: the state keeps that now (`meta.writes`). Where the state can't have it, as in a plan after which a reflector has planned again, the run is refused and the error says where to start. The saved file is never changed. What is reused is told apart from what the new run spends: in the summary, in `--events` (`reused`) and in `runtime.last_run.reused`. `electricity run` has the same options. [The reference](docs/orchestration-reference.md#run-from-a-step) has the details. ([#1106](https://github.com/KenanKStipek/circuitry/issues/1106))
+- **`cof check` warns about a template that names an input or a step that isn't there.**
+  `{{input.isue}}` when the document declares `issue`, `{{prime.nope.value}}` when no step
+  is called `nope`, and a step that runs only after the one that reads it: each was a gap
+  that a model fills with something of its own. In a section and in `{from: ...}` too, with
+  the names that are close, and a fix if only one is. The same in electricity's check.
+  (#1109)
+- **`osi <document>` takes `--profile`, `--state` and `--config`**, and passes them
+  on to the engine. For electricity, which takes only the path of a profile, it
+  looks a name up in the same folders as `cof`. (#1117)
+- **A changed text can run in place of a document.** `cof run changed.yml --as issue.yml` reads the text from `changed.yml`, and everything else is as if it stood in `issue.yml`: relative paths, profiles, names, and what `--resume` and `--from` compare. `issue.yml` isn't read or changed, and needn't be there. Together with `--from` and `--until`, that tries a changed prompt on one step of an earlier run. `runtime.last_run.text_path` says where the text came from. `cof check` and `electricity run` have the same option, and electricity as a library takes the text itself. [The reference](docs/orchestration-reference.md#run-as) has the details. ([#1130](https://github.com/KenanKStipek/circuitry/issues/1130))
+
+### Changed
+
+- **The guidebook has a new order, and starts with a first run.** Its first chapter
+  goes from installing Circuitry to a document of your own and the record of its run.
+  The machine, the machine steering itself, documents and models, and running it follow,
+  in twenty chapters. What a document may do on your computer, watching a run, resuming,
+  testing and embedding have chapters of their own. New at the front are a dedication,
+  acknowledgements and a preface; at the back, every command with its options, a catalog
+  of every tool, adapter and runtime plugin, both written from the code, and a glossary.
+  Chapters have new numbers, so links to the old files need a change. (#1044)
+- **`perplexity` uses Perplexity's Agent API**, since Perplexity no longer supports the
+  Sonar API that the adapter used. `model: sonar` and the other Sonar names go on working.
+  What is new or different for a document:
+  - The sources of an answer are on its record, as `meta.citations`: a list with the
+    title, the address and the date of each. A later step can read
+    `{{prime.<step>.meta.citations.0.url}}`.
+  - The model decides whether a question needs a search. Without one the list is empty.
+    `params: {tool_choice: required}` asks for a search every time.
+  - `meta.cost_usd` has the cost of the call. `meta.finish_reason` is `completed`, or
+    `max_output_tokens` for an answer that was cut off, where it used to be `stop` and
+    `length`.
+  - These settings of the Sonar API still work under `params`: the search filters
+    (`search_recency_filter` and others), `num_search_results`, `reasoning_effort` and
+    `web_search_options.user_location`. `stop` is ignored, with a warning.
+  - The Sonar API's other settings have no counterpart, and the Agent API probably refuses
+    a request that has one: `web_search_options.search_context_size`, `search_mode`,
+    `disable_search`, `return_images`, `return_related_questions` and others. The reference
+    says what to use instead.
+  - The default model is now called `perplexity/sonar`.
+  - A `base_url` in your config that leads to the Sonar API, or to a proxy that speaks
+    OpenAI's form, no longer works with this adapter: requests go to
+    `<base_url>/v1/agent`. Give such an address to an adapter that speaks OpenAI's form
+    instead, as an alias of `openrouter` with `api_key_env: PERPLEXITY_API_KEY`. The
+    reference shows the lines, under "Perplexity: an answer with its sources". (#1064)
+- **Part I of the guidebook, the machine, is written anew.** Prompt, Dynamic, State, Tools
+  and Errors now begin with something that runs, explain one thing at a time, and use
+  nothing that comes later. The issue agent grows in every chapter: it finds the facts,
+  drafts a title and a reply, reads the code and the history, runs the tests in a copy
+  that it removes again, and plans the repair. It is in `docs/guidebook/examples/`, with
+  the small repository that it works on. New are `yield`, a figure of a chain and a tree,
+  a figure of a document beside its state, and when to use which tool. The rule for
+  conditions about something that isn't there is now the one that Circuitry follows. (#1044)
+- **A run begins without a program that it can do without.** A tool that isn't ready, such as `gh` when it isn't installed, stopped a run before its first step, even if the step had `on_error: skip`. If every step that needs the tool has `on_error: skip` or `continue`, or a group around it does, this is now a warning in `cof check`, `cof run` and `electricity run`. The step fails when it is reached, with the reason in `meta.error`. A tool that doesn't exist or has wrong settings still stops the run. (#1081)
+- **Part II of the guidebook is written anew: If, Loop and Reflector.** An `if` that
+  decides by a rule, by a model or by a probability; a loop that corrects a text, and one
+  that repairs code until the tests pass, with figures of what a pass reads from the one
+  before; and a reflector whose plan is checked, refused, written again and run. The
+  chapters show what small and larger models really did with them. The issue agent grows
+  with each chapter, as files in `docs/guidebook/examples/`. The orchestration reference
+  now says where a reflector's results are, and what the planner and its plan can
+  read. (#1044)
+- **One tool step brings back at most 10 MB, in each stream of a program and
+  in each body or file, unless `max_output_mb` says something else**
+  (`cof run` and electricity). One search over a folder that held earlier
+  results could fill the memory, the state and the next prompt. Over the limit
+  the step fails at once: the program is stopped with everything it started,
+  `meta.stdout` and `meta.stderr` hold what it had printed, and the error names
+  the limit and the setting. **A document that brings back more than that
+  stops working until it says so:** set `max_output_mb` (a number of
+  megabytes) in the step's `params`, or in the config under
+  `runtime.plugins.<tool>` or, for every tool, `runtime.plugins`. A library
+  document may lower the limit for itself, not raise it. A prompt with more
+  than 1 MB of text is still sent, and `meta.warnings` says how large it is
+  and which value in it is the largest. (#1093)
+- **The guidebook's third part is new: documents and models.** Chapters 10 to 14 are rewritten for a reader who comes from the first two parts. The issue agent is taken apart into short documents that call each other. It gets a model for each step, from a profile or by the score of the prompt, can run its tests in a container, and looks for issues that report the same bug. The chapter about trust has one table of what a document may do, by how it got to you. The EPUB has its cover, and in the PDF a short table stays on one page. (#1044)
+- **The guidebook's fourth part is new: running it.** Chapters 15 to 20 are rewritten. They show how to start runs from a script and use what comes out, how to watch a run with reports, events, `osi` and Circuitry Studio, and how to go on with a run that stopped. A document can be tested without a model, with the answers of an old run, and a prompt by counting how often it is right. Documents run from your own program, in a chat with Claude, and without Python. The last chapter has the finished agent: it takes issues that nobody has read, repairs what it can, and opens a draft pull request. Its documents and scripts are in `docs/guidebook/examples`. (#1044)
+- **`--resume` keeps what an `if` or a loop without a name has finished.** Such a step used to leave no record, so it ran again, and with it everything after it. Now the group around it records what it decided and whether it finished (`meta.unnamed`), and a resumed run goes on after it, or inside the branch where an unnamed `if` stopped. An unnamed loop that didn't finish still starts from its first pass. A state from an earlier version is resumed as before. ([#1116](https://github.com/KenanKStipek/circuitry/issues/1116))
+- **`cof run --resume <run-id>` takes the inputs from the saved run**, as `--resume last` does. They no longer have to be given again with `-e`. ([#1116](https://github.com/KenanKStipek/circuitry/issues/1116))
+- **A relative `path` of a `use` step is looked for beside the document first**, and only
+  then in the working directory. It used to be the other way round, so a file of the same
+  name where you happened to be could take the place of the document's own. The older
+  `orchestration` field has the same order. It matters to you only if both files are there
+  and differ: the run now takes the one beside the document, and `cof check` and the run
+  warn about it, naming both (`ambiguous-path` in `cof check --json`); about a `path` in the
+  text of an `inline:` child, only the run does. When you upgrade, run `cof check` on your
+  documents from the folder in which you run them. If you want the file in the working
+  directory after all, write a path that leads there from the document, such as
+  `../tests.yml`, or an absolute one. A library document that now takes another file asks for
+  your consent again. (#1123)
+
+### Fixed
+
+- **`inspect` reads every JSON text that a check reads (preview, Rust).** A tab
+  after a colon no longer ends the outline there, and a file that starts with a
+  byte-order mark, which a check refuses, has that problem in `inspect` too. (#1024)
+- `osi` shows the right document and config for a run that was started with `electricity run`: it took the document for the config. With `-s`, it took the saved state for the document. (#1028)
+- `osi` shows a loop's pass that has an `if` without a name in it as done once its steps are; it stayed waiting. (#1028)
+- **`runtime.library_refs` has the library documents of nested documents too.** A document that was used by `ref` in a `use` child was missing on the run's record, with `cof` and with electricity, unless the run's own document had used one before. Now every library document that ran is on it, once, however deep it was used. A resumed run keeps the entries of the steps that were done, and says so if a `ref` is at another commit now. (#1057)
+- **electricity scores a prompt about twenty times faster.** With
+  `runtime.complexity.scoring` on, it compiled a regular expression for each
+  keyword in each prompt. A run of 25 prompts lost 0.6 seconds to that. The
+  scores are the same.
+- **Every entry in a prompt's `meta.attempts` has its token counts.** The last entry of a prompt that failed for good had `null` for `tokens_sent` and `tokens_received`, with `cof` and with electricity, though its own `fallback_attempts` had the numbers. It now has the counts of its last call, like the entries before it. (#1082)
+- **A second Ctrl-C right after the first leaves nothing running.** When the two came a few milliseconds apart, a program that the run was just starting, for a step or for a `finally:`, could go on after the run had ended, with `cof` and with electricity. Now a second Ctrl-C or SIGTERM ends every program that the run has started, however close it is to the first. A `service` that is on record still goes on, for a later `stop`. With electricity, a single Ctrl-C also left a `service` running that had no record yet, and sometimes what a stopped program was starting itself at that moment. (#1083)
+- **electricity's check looks at the documents that a document uses, as `cof check` does.** One that
+  isn't there or has a mistake of its own is a problem now, and so are documents that use each other
+  by a path from the folder that a run starts in, which `inspect` takes as `working_dir`. A
+  `{file: ...}` in a document from the library cache has to stay in the folder that the document came
+  in, as in a run. Circuitry Studio shows all this at the step. `cof check --json` names the step,
+  too. (#1087)
+- `cof trust` marks what a project's config says under `runtime.secrets`: a `command` there starts a program, and `keychain` and `env` read a secret of this computer. It no longer marks a setting of an adapter or a tool that is only a limit, such as `timeout_seconds` or `max_output_mb`, and it says of an adapter's `binary`, `env` and `extra_args` that they decide what is executed. (#1091)
+- **The path of a value is the same from everywhere.** `{{prime.g.a.value}}` read
+  nothing, without an error, in a group in the body of a loop, in a group in an
+  `if` without a name after another step, and below a branch of a tree; and
+  `{{prime.g.l.prev.s.value}}` read nothing in a loop in a group. The full path now
+  works in all of them, in templates, `{from: ...}` and CEL, on both engines. The
+  short forms still work, the branches of a tree still don't see each other, and a
+  finished state looks as before. If a step in a loop has the name of one before
+  the loop, the name means the one in the loop, now also while a group of that
+  name is still running. (#1095)
+- **`cof check` names the paths that read nothing**: a step without the group, `if`
+  or loop that it is in (it says the whole path), a step of a loop without the pass,
+  also after the loop and with the full path, `prev` outside its loop, and a step
+  in another branch of a tree. In a loop without a name it says that such a path
+  reads the pass before. (#1095)
+- **The steps of a plan can read each other in templates.** In a `reflector`'s plan
+  and in an `inline:` document, a tag that names one of its own steps, such as
+  `{{prime.facts.value}}` or `{{> facts}}`, is filled in when the step runs. It was
+  filled in from the document around it before the plan started, and was empty. If
+  both have a step of that name, the plan's own counts, and a warning says so. The
+  text that a planner gets now explains it. On both engines. (#1096)
+- A `{{...}}` in a reflector's goal reaches the planner as it is written. It was
+  left out. (#1096)
+- **A plan with a tool that doesn't exist is refused before its first step**, with
+  the names of the tools that there are, also when the step has an `on_error`. It
+  used to run up to that step. The same holds for an `inline:` document. (#1096)
+- A value that is put into a plan or an `inline:` document is never read as a
+  template there, unless it is the document itself or a part of its steps. A
+  `{{...}}` in an input or in a model's reply could read that document's own steps,
+  also with a brace written as `\x7b`. A long value full of `{{` doesn't hold the
+  run up. (#1096)
+- **A tag at a security-sensitive key** (`provider`, `shell`, `path` and the like)
+  **that waits for a step of the same `inline:` document** makes that document a
+  generated one, with the limits of those. (#1096)
+- **Three answers that were wrong in small ways, on both engines.** A `boolean` prompt
+  reads `**Yes.** because ...`, with the period inside the bold, as a yes.
+  `{{prime.x.value.0}}` is empty text when the value is null, like every other gap, and no
+  longer fails the run. A tool's `cwd` that doesn't exist is reported as that, not as a
+  missing program. (#1097)
+- **`cof check` looks at `runtime.complexity`.** Bands without a last one for every score, `routing`
+  without `scoring` or a misspelled weight passed the check, and `cof run` then refused to start.
+  Now the check says the same as the run, for the settings of the config and of the document, and
+  names the file. electricity's check says it about a document, too. (#1101)
+- **`meta.model_reason` is `explicit` for a step whose `provider` names the model.** With `provider: "openai:gpt-6-luna"`, the model ran, but the record said `default`, or `router` with routing on, and `--explain-routing` with it. `meta.adapter` and `meta.model` now name that adapter and model from the start of the step, and also when it fails. When a later attempt answers instead, the reason is that of the rest of the chain, as before. The same with `cof` and with electricity. (#1102)
+- **The command that fetches a library can be copied, whatever the library is called.** `cof library refresh <name>` in a message now has the name quoted for a shell where it needs that, with `cof` and with electricity. A document can name libraries of its own, so a name with `;` or `$(...)` in it could run something else. A line break or another control character in the name no longer changes what the message looks like. (#1103)
+- **`cof check` finds a tool that doesn't exist, also with `--skip-preflight` and in used documents.**
+  `provider: nosuch` is a mistake in the document, not something that this machine lacks: `cof
+  check` names the step and, for `rigrep`, says `ripgrep` and has the fix. It looks at the documents
+  that a document uses, too, those of a library included, and says which one it is in. The same in
+  electricity's check. (#1110)
+- **A chat with `circuitry-mcp` no longer fails on the config's model.** The
+  assistant is the model there, so a `default_model` in the config, an adapter's
+  default and the config's routing table are left out. A model that the document
+  or a step names still ends the run with the message that says what to do
+  (`override_model`). A step with its own `provider:` keeps the config's model.
+  (#1111)
+- **`RestTriggerService` answers with the run's result, and refuses `out_path`.** The
+  answer has the run's id (`run_id`) and `outputs`, the values of the document's
+  `interface.outputs`; the rest of the state stays out of it. A request with an
+  `out_path`, which was taken and ignored, is a 400 that says what to do: the
+  service's owner can keep every run with `runtime.persistence`
+  ([REST trigger](docs/api-reference.md#rest-trigger)). A document name that is too
+  long, a `state.runtime` that isn't an object, and a body that can't be read are a
+  400 as well, where they raised an exception. (#1112)
+- **`cof run --json --out run.json` says how the run went when it succeeds, too.**
+  It printed nothing then, and a JSON object only for a failure. Now both have
+  `ok`, `error`, `warnings` and `state_out`; the state is in the file. The same
+  without `--json` when the output isn't a terminal, for `cof run-library`, and for
+  electricity. `--quiet` without `--json` still prints nothing for a success. (#1113)
+- **`cof run --tail` into a pipe prints the value and nothing else.** The header
+  came before it unless `--quiet` was there. With `--tail`, what `--verbose` and
+  `--explain-routing` say goes to stderr, for `cof run-library` as well. (#1113)
+- **`--last` no longer ignores the options beside it.** The ones that say how the
+  run is shown and saved count, `--out` for instance, and the next `--last` and
+  `--resume last` know them. Any other, such as `--model` or `-e`, is an error that
+  names it, and so is a document. `electricity run --last` does the same.
+  `--last --dry-run` is a look at the last run: it writes only to a file that you
+  name beside it, nothing goes into `runtime.persistence`, and the next `--last` is the real run again. (#1113)
+- **A wrong name in `plugins` is one sentence.** It says which plugin isn't there
+  and which file names it, instead of a Python traceback, in the run's warnings
+  and in `cof doctor`. The run goes on without that plugin, as before. (#1114)
+- **Runtime plugins hear of a run that fails before its first step**, for a
+  missing input or profile, for example. They get `on_run_start`, where a plugin
+  reads its settings, and then `on_run_failure` with the error. (#1114)
+- **Runtime plugins get the run's label**, as `context.label`, and `jsonl-file`
+  writes it in every line. (#1114)
+- **A profile's `model` and `provider` for a `use` step count.** They were ignored
+  without a word. Now every prompt in the called document runs with them, except
+  one that names its own, and `meta.model_reason` says `profile`. In both engines.
+  (#1115)
+- **`osi --label` works with electricity.** The run failed with "No such option"
+  before, because osi started electricity in a form that has no `--label`. (#1117)
+- **The complexity score no longer counts `{{=<% %>=}}` as a reference.** That tag only
+  changes the delimiters. It raised a prompt's score as a value would, and the reason for a
+  prompt that couldn't be split could name it. The same in electricity. (#1121)
+- **A `use` that runs again shows only the steps of that run.** In a loop without a name, every pass runs the `use` in the same node. If its document failed in a later pass, or took another branch of an `if`, the state still had the steps of the pass before under it, next to the new error. With `cof` and with electricity. ([#1126](https://github.com/KenanKStipek/circuitry/pull/1126))
+- **`--live-state` leaves half a second between two writes on a slow disk, too.** The pause was counted
+  from the moment when a write began, so with a slow disk or a large state the next one followed right
+  after, and electricity's run waited for each. With `cof` and with electricity. (#1128)
+- **The first step of a pass reads by its short name what the pass before left, wherever a loop without a name stands.** In a repair loop, `{{review.value}}` in the first step is the review of the last pass. When the loop was in an `if` with a name, or in a pass of a loop with a name, the first step got nothing, without a warning. With `cof` and with electricity. ([#1132](https://github.com/KenanKStipek/circuitry/issues/1132))
+- **`--verbose` leaves the JSON alone.** With `--json`, or into a pipe, the lines of `cof run --verbose` and `cof run-library --verbose` came before the JSON on stdout, so `jq` could not read it. They go to stderr now, as they do with `--tail`. On a terminal, they look as before. The `Warning:` lines that `cof run` prints before a run starts, such as the one for `--last --from` without `--out`, go to stderr like its other warnings. (#1133)
+- **osi names the right document for a run that it finds by its command line.** In `cof run --model qwen4 doc.yml --events run.jsonl`, it took `qwen4` for the document. It knows every option of `cof run` that takes a value now: `--from`, `--set`, `--until`, `--model`, `--profile-from-state` and `--decompose-out` were missing. (#1134)
+- A file in a `folder` library that isn't a document no longer takes the library away. On cof,
+  every lookup in it failed, and so could `cof list`, where the file wasn't UTF-8 text, had a
+  date like `2024-02-30` or had `effects: 5`, for example. `cof list` says of one that isn't
+  readable YAML that it can't be read as a document. cof doesn't stop any more at a
+  `config.json` or a profile that is a link into a folder you can't open. On cof and
+  electricity, a library's `manifest.json` that isn't a regular file gives no names, and a
+  resumed run leaves out such a prompt file: both waited for ever if it was a pipe. (#1136)
+- With Python 3.10, a link that leads into a folder you can't open no longer hides other entries of a `folder` library. `cof` missed those in the folders that the system lists after the link. ([#1139](https://github.com/KenanKStipek/circuitry/issues/1139))
+
+### Security
+
+- **A library document is asked about its paths and links to files outside its own folder,
+  whatever is there.** A path that goes through a folder or link that is neither in the
+  library's folder nor above it is outside, wherever it comes back
+  (`../notes/../lib/part.yml`, or `../notes/part.yml` where `notes` is a link to `lib`): it
+  needs `fs-read`, whether `notes` is there or not, also where the document names the same
+  file by a path of its own. An absolute link that the library itself holds stays its own. A
+  document needs `fs-read` too if it names an entry of a `folder` library that is a link out of your
+  libraries, wherever the link leads, or looks for a name in a library whose `manifest.json`
+  is such a link. A document that has one of these can ask once more after you upgrade. A
+  plain name in the older `orchestration` field (`summary`, not `summary.yml`) is a file of
+  the document's own or a library entry, never a file of yours. Your own documents run as
+  before. On cof and electricity. On Windows, cof asks about a path only where it ends
+  outside; electricity asks also where it goes through another folder and comes back by
+  `..`, but not where a link outside leads back. (#1136)
+
 ## [0.3.0] — 2026-12-26
 
 What the outside world had broken works again, and a first run shows what the model said. The `mcp` and `notion` tools work with their services' current versions, every provider has a default model that exists, and `web_search` really searches the web. electricity runs twice as many tools, osi takes color themes of your own, and there is [a home page](https://kenankstipek.github.io/circuitry/).
@@ -2924,7 +3222,8 @@ First public release.
 - The PyPI distribution is published as `circuitry-cof` because the `circuitry` name was already taken. The Python import name remains `circuitry` (`from circuitry import run_orchestration`). Install with `pipx install circuitry-cof` once the first release is published, or via the install script for the time being.
 - Circuitry collects no telemetry. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.4.0
 [0.3.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.3.0
 [0.2.2]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.2
 [0.2.1]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.1
