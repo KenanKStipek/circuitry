@@ -13,15 +13,15 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 
 ## Installing it
 
-The packages are attached to each [release](https://github.com/KenanKStipek/circuitry/releases) after 0.3.0:
+These are the packages of the newest [release](https://github.com/KenanKStipek/circuitry/releases):
 
 | System | Package |
 | --- | --- |
-| macOS 13 and later, Apple silicon and Intel | `circuitry-studio-macos.dmg` |
-| Windows 10 and later | `circuitry-studio-windows-x86_64.exe`, or `-windows-aarch64.exe` for an Arm processor |
-| Debian, Ubuntu and what is built on them | `circuitry-studio-linux-x86_64.deb`, or `-linux-aarch64.deb` |
-| Fedora, openSUSE and others with RPM | `circuitry-studio-linux-x86_64.rpm`, or `-linux-aarch64.rpm` |
-| Any other Linux | `circuitry-studio-linux-x86_64.AppImage`, or `-linux-aarch64.AppImage` |
+| macOS 13 and later, Apple silicon and Intel | [`circuitry-studio-macos.dmg`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-macos.dmg) |
+| Windows 10 and later | [`circuitry-studio-windows-x86_64.exe`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-x86_64.exe), or [`-windows-aarch64.exe`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-aarch64.exe) for an Arm processor |
+| Debian, Ubuntu and what is built on them | [`circuitry-studio-linux-x86_64.deb`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.deb), or [`-linux-aarch64.deb`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.deb) for an Arm processor |
+| Fedora, openSUSE and others with RPM | [`circuitry-studio-linux-x86_64.rpm`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.rpm), or [`-linux-aarch64.rpm`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.rpm) for an Arm processor |
+| Any other Linux | [`circuitry-studio-linux-x86_64.AppImage`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.AppImage), or [`-linux-aarch64.AppImage`](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.AppImage) for an Arm processor |
 
 Each has a file with its SHA-256 beside it, with `.sha256` at the end. With both in one folder, `shasum -a 256 -c <that file>` on macOS and `sha256sum -c <that file>` on Linux say `OK`.
 

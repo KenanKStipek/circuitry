@@ -62,14 +62,23 @@ Hosted providers read their keys from the environment (`OPENAI_API_KEY`, `ANTHRO
 
 ### The desktop app
 
-Circuitry Studio is an app for macOS, Windows and Linux in which you write a document, see it as a drawing, run it, and look at why the model decided what it did. The picture above is one of its screens. It is a preview, and its first packages come with version 0.4.0. [Its page](docs/studio.md) says how to install it, and what it does.
+Circuitry Studio is an app for macOS, Windows and Linux in which you write a document, see it as a drawing, run it, and look at why the model decided what it did. The picture above is one of its screens.
+
+| | Download |
+| --- | --- |
+| **macOS** 13 or later | [Apple silicon and Intel](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-macos.dmg) |
+| **Windows** 10 or later | [x86-64](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-x86_64.exe) · [Arm](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-aarch64.exe) |
+| **Linux** x86-64 | [.deb](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.deb) · [.rpm](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.rpm) · [AppImage](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.AppImage) |
+| **Linux** Arm | [.deb](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.deb) · [.rpm](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.rpm) · [AppImage](https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.AppImage) |
+
+It is a preview, and it isn't signed yet: macOS and Windows warn you before its first start. [Its page](docs/studio.md) shows what they say, how to open it, and what it does.
 
 ### Single binaries
 
 Two more previews are in each release, as programs that need nothing else:
 
 - [`osi`](oscilloscope/README.md) shows a run in the terminal while it goes, on macOS and Linux.
-- [`electricity`](electricity/README.md) runs many orchestrations without Python, on macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest one in PowerShell:
+- [`electricity`](electricity/README.md) runs many orchestrations without Python, on macOS, Linux and Windows. On Windows, this installs the newest one in PowerShell:
 
   ```powershell
   irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex

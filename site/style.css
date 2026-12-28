@@ -73,6 +73,9 @@ section { margin-top: clamp(4.5rem, 9vw, 7.5rem); }
 .gauge { margin-top: 1.1rem; } .gauge p { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin: 0; color: var(--text); } .gauge b { font-weight: 600; } .gauge code { color: var(--quiet); font-size: .8rem; }
 .gauge ul { list-style: none; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; margin-top: .55rem; } .gauge li { height: 8px; border-radius: 4px; background: #2a2e33; } .gauge li.on { background: var(--teal); }
 
+.get { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.7rem; }
+.get a { min-width: 11.5rem; padding: .7rem 1.1rem; background: var(--panel); border: 1px solid rgb(99 230 190 / .4); border-radius: 12px; color: var(--text); font-weight: 600; text-decoration: none; }
+.get a:hover { border-color: var(--teal); } .get small { display: block; color: var(--muted); font-size: .875rem; font-weight: 450; }
 .shot { display: block; width: 100%; height: auto; margin-top: 2.8rem; border: 1px solid #34384a; border-radius: 14px; box-shadow: 0 30px 80px rgb(0 0 0 / .5), 0 0 140px rgb(137 180 250 / .12); }
 
 .book { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: clamp(1.75rem, 5vw, 4rem); align-items: center; }
@@ -93,6 +96,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; } footer a { col
 @media (max-width: 40rem) {
   .top nav { gap: 1rem; font-size: .95rem; } .lockup { height: 1.95rem; }
   .install { flex-direction: column; align-items: stretch; padding: .9rem; } .install button { padding-block: .85rem; }
+  .get a { flex: 1 1 100%; }
   .play { position: static; transform: none; display: flex; justify-content: center; border-radius: 0; }
   .book { grid-template-columns: 1fr; } .book img { max-width: 10rem; }
 }

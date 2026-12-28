@@ -16,6 +16,7 @@ SITE = ROOT / "site"
 VIDEO = "circuitry-in-90-seconds.mp4"  # an asset of the release "site-assets"
 REPOSITORY = "https://github.com/KenanKStipek/circuitry"
 ADDRESS = "https://kenankstipek.github.io/circuitry/"
+LATEST = f"{REPOSITORY}/releases/latest/download/"
 
 
 class Page(HTMLParser):
@@ -79,11 +80,14 @@ def test_every_link_goes_somewhere(page: Page, built: Path) -> None:
         if href.startswith("#"):
             assert href[1:] in ids, f"no element with the id {href[1:]}"
         elif href.startswith(f"{REPOSITORY}/blob/main/"):
-            assert (ROOT / href.removeprefix(f"{REPOSITORY}/blob/main/")).is_file(), href
+            file, _, _anchor = href.removeprefix(f"{REPOSITORY}/blob/main/").partition("#")
+            assert (ROOT / file).is_file(), href
         elif href.startswith("https://"):
             assert href.startswith(REPOSITORY), f"an address outside the project: {href}"
             # What the repository has. (GitHub's Discussions are switched off.)
-            assert href.removeprefix(REPOSITORY).strip("/") in {"", "issues", "releases"}, href
+            packages = {LATEST + name for name in _studio_packages()}
+            known = {REPOSITORY, f"{REPOSITORY}/issues", f"{REPOSITORY}/releases", *packages}
+            assert href in known, href
         elif href != VIDEO:
             assert (built / href).exists(), f"{href} is missing"
 
@@ -138,9 +142,13 @@ def _studio_packages() -> set[str]:
 def test_a_studio_package_that_is_named_is_one_that_a_release_has(path: str) -> None:
     text = (ROOT / path).read_text(encoding="utf-8")
     named = set(re.findall(r"circuitry-studio-[\w-]+\.\w+", text))
+    assert named
     assert named <= _studio_packages()
+    # Each link is to the newest release's file, whatever its version is.
+    links = re.findall(r"https://[^\s)\"]*/circuitry-studio-[\w.-]*", text)
+    assert set(links) == {LATEST + name for name in named}
     if path == "docs/studio.md":
-        assert {name.rpartition(".")[2] for name in named} == {"dmg", "exe", "deb", "rpm", "AppImage"}
+        assert named == _studio_packages()
 
 
 def test_llms_txt_names_files_that_exist() -> None:
