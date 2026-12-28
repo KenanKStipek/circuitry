@@ -109,6 +109,28 @@ pub(crate) fn forget_pass(store: &Store, node: &NodeRef, pass: &str) {
     with_writes(store, node, |writes| writes::forget_pass(writes, &pass));
 }
 
+/// `core/resume.py::sort_notes`: puts what *node* has noted of its branches or passes in
+/// their order. They ran at the same time, and each noted what it did when it got to it:
+/// `meta.unnamed`, and `meta.writes` by the last writer.
+pub(crate) fn sort(store: &Store, node: &NodeRef) {
+    let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
+    if let Some(records) = child(node, "meta").and_then(|meta| child(&meta, "unnamed")) {
+        let part = |place: &Value| writes::part_of(place.as_str().unwrap_or_default());
+        records
+            .borrow_mut()
+            .sort_by_cached_key(|place, _| part(place));
+    }
+    let part = |entry: &Value| {
+        entry
+            .as_dict()
+            .and_then(writes::by)
+            .map_or(u64::MAX, writes::part_of)
+    };
+    with_writes(store, node, |writes| {
+        writes.sort_by_cached_key(|_, entry| part(entry));
+    });
+}
+
 /// What an earlier run left of a step.
 pub(crate) enum SavedStep {
     Nothing,

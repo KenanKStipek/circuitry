@@ -1,8 +1,25 @@
-# Circuitry
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/svg/circuitry-lockup-on-dark.svg">
+    <img alt="Circuitry" src="docs/assets/brand/svg/circuitry-lockup-on-light.svg" height="72">
+  </picture>
+</p>
 
-[![CI](https://github.com/kenankstipek/circuitry/actions/workflows/quality.yml/badge.svg)](https://github.com/kenankstipek/circuitry/actions/workflows/quality.yml)
-[![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg)](https://github.com/kenankstipek/circuitry)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+<p align="center"><strong>Systems that steer themselves.</strong></p>
+
+<p align="center">
+  <a href="https://kenankstipek.github.io/circuitry/">Home page</a> ·
+  <a href="docs/guidebook/README.md">Guidebook</a> ·
+  <a href="docs/studio.md">Studio</a> ·
+  <a href="docs/index.md">Documentation</a> ·
+  <a href="https://github.com/KenanKStipek/circuitry/releases">Releases</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/KenanKStipek/circuitry/actions/workflows/quality.yml"><img alt="CI" src="https://github.com/KenanKStipek/circuitry/actions/workflows/quality.yml/badge.svg"></a>
+  <img alt="Python 3.10 to 3.13" src="https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
+</p>
 
 **Circuitry** (`cof`, the **C**ybernetic **O**rchestration **F**ramework) is a YAML-first runtime for LLM pipelines that watch their own output and adapt. Loops decide whether to go again from what the model just produced, conditionals branch on it, and reflectors plan from it: a control loop around model calls, not a chain of fixed prompts. The design follows the cybernetics of [Gordon Pask](https://en.wikipedia.org/wiki/Gordon_Pask), effects in conversation with each other through a shared state.
 
@@ -10,12 +27,18 @@
 
 The model can decide what happens next: which branch to take, whether to try again, what to plan next. But every run starts from the same place, can only go where you drew the paths, and records each decision at the same spot in the [shadow state](#shadow-state). Circuitry puts the nondeterministic parts of an agent inside a deterministic frame.
 
-This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** starts with a first run and covers everything in twenty chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub).
+![Circuitry Studio after a run: the document as a drawing, and beside it the decision of a loop, with what the model read in each of three passes and what it answered](site/art/studio.webp)
+
+This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** starts with a first run and covers everything in twenty chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub). The [home page](https://kenankstipek.github.io/circuitry/) has a video of 90 seconds.
 
 ## Install and run
 
+### The command line
+
+It needs Python 3.10 or newer.
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.sh | sh
+curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh
 cof setup                           # find a local model (Ollama by default) and write config
 cof run learn/hello -e name=World   # run a bundled example
 cof list                            # the bundled library: learn, utilities, patterns, recipes, agents
@@ -33,15 +56,24 @@ Hello, World. I've been told I have a personality. …
 Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
 ```
 
-The script installs the newest `main`. [Releases](https://github.com/KenanKStipek/circuitry/releases) have a wheel of each version, and two previews as single binaries: `osi`, which shows a run in the terminal, for macOS and Linux, and `electricity`, which runs many orchestrations without Python, for macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest `electricity` in PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
-```
-
-`man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has the full reference: every command's own page, with its options, environment variables, files, exit status, and examples.
+The script installs the newest `main`; each [release](https://github.com/KenanKStipek/circuitry/releases) has a wheel. `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has every command with its options, environment variables, files, exit status, and examples.
 
 Hosted providers read their keys from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …); `cof doctor` shows what is reachable. [`config.example.json`](src/circuitry/bundled/examples/config.example.json) shows the documented config keys, and [`.env.example`](src/circuitry/bundled/examples/.env.example) lists every hosted adapter's and tool plugin's credential env var, with placeholder values, if you'd rather write the files by hand than run `cof setup`. Storage and observability runtime plugins (Postgres, Datadog, Sentry, …) have their own env vars, documented per plugin in [`docs/runtime-plugins.md`](docs/runtime-plugins.md).
+
+### The desktop app
+
+Circuitry Studio is an app for macOS, Windows and Linux in which you write a document, see it as a drawing, run it, and look at why the model decided what it did. The picture above is one of its screens. It is a preview, and its first packages come with version 0.4.0. [Its page](docs/studio.md) says how to install it, and what it does.
+
+### Single binaries
+
+Two more previews are in each release, as programs that need nothing else:
+
+- [`osi`](oscilloscope/README.md) shows a run in the terminal while it goes, on macOS and Linux.
+- [`electricity`](electricity/README.md) runs many orchestrations without Python, on macOS, Linux and, after 0.3.0, Windows. On Windows, this installs the newest one in PowerShell:
+
+  ```powershell
+  irm https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.ps1 | iex
+  ```
 
 ## Your first orchestration
 
@@ -155,7 +187,7 @@ print(result.ok, result.state["prime"]["reply"]["value"])
 | [docs/index.md](docs/index.md) | everything else: routing, profiles, the TUI, plugins, persistence, security |
 | [electricity](electricity/README.md) | a preview Rust runner for the same orchestrations, aiming at the same final state as `cof run` |
 | [oscilloscope](oscilloscope/README.md) | `osi`, a preview terminal UI that watches an orchestration run on either engine |
-| [studio](studio/README.md) | Circuitry Studio, a desktop app that is being built: its window and themes so far |
+| [Circuitry Studio](docs/studio.md) | the desktop app, a preview: installing it, the first start, running a document |
 
 ## Project
 

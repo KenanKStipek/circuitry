@@ -53,6 +53,7 @@ from .resume import (
     next_number,
     note_writer,
     saved_unnamed_record,
+    sort_notes,
     start_unnamed_record,
     start_writes,
 )
@@ -924,6 +925,9 @@ class LoopRuntime:
                             # never a wait on a still-running one.
                             executor.shutdown(wait=True)
 
+                    if self.defn.name:
+                        with child_store._lock:
+                            sort_notes(child_store.record_node)
                     # Merge isolated stores back into child_store sequentially
                     for idx in range(total):
                         for key, value in isolated_stores[idx].state.items():

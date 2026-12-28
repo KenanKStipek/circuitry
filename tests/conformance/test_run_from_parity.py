@@ -684,6 +684,32 @@ def test_which_steps_run_again(
         assert sorted(found) == lines, options
 
 
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_what_branches_note_is_in_the_order_of_the_branches(
+    tmp_path: Path, electricity_binary: Path, ollama: str, engine: str
+) -> None:
+    """Whichever of them gets to a step first: here the first one waits for the second."""
+    waits = 'n=0; while [ "$0" = p ] && ! [ -e go ] && [ $n -lt 500 ]; do n=$((n+1)); sleep 0.01; done'
+    twice = _IN_A_PASS.replace("FLOW", "").replace("BODY", "{type: yield, name: NAME, template: x}")
+    goes = _shell("goes", "touch go")
+    body = f"{_shell('waits', waits, '{{file}}')}, {twice.replace('NAME', 'x')}, {goes}"
+    passes = _IN_A_PASS.replace("type: loop", "type: loop, name: l").replace("FLOW", "flow: tree, ")
+    first = _IF.replace("BODY", f"{_shell('waits', waits, 'p')}, {twice.replace('NAME', 'a')}")
+    second = _IF.replace("BODY", f"{twice.replace('NAME', 'b')}, {goes}")
+    branches = _IN_A_BRANCH.replace("BODY", f"{first}, {second}")
+    document = f"effects: [{passes.replace('BODY', body)}, {_shell('again', 'rm go')}, {branches}]\n"
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    prime = getattr(engines, engine)({"input": {"files": ["p", "q"]}})["state"]["prime"]
+    notes = {name: {key: list(prime[name]["meta"][key]) for key in ("unnamed", "writes")} for name in "lt"}
+    assert notes == {
+        "l": {
+            "unnamed": ["iter_0.1", "iter_1.1"],
+            "writes": [f"iter_{n}.{name}" for n in (0, 1) for name in ("waits", "x", "goes")],
+        },
+        "t": {"unnamed": ["0", "0.then.1", "1", "1.then.0"], "writes": ["waits", "a", "b", "goes"]},
+    }
+
+
 def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 1) -> None:
     """Both engines run a random document, let it break somewhere, and go on from what is
     left: from steps in it, up to one, and after that with ``--resume`` or from another."""

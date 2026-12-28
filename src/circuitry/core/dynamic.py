@@ -47,6 +47,7 @@ from .resume import (
     note_writer,
     own_node,
     saved_unnamed_record,
+    sort_notes,
     start_writes,
 )
 from .scope import enter_container
@@ -862,6 +863,8 @@ class DynamicRuntime:
                             # never an additional wait on a still-running one.
                             executor.shutdown(wait=True)
 
+                    with child_store._lock:
+                        sort_notes(child_store.record_node)
                     # Merge isolated stores back into child_store sequentially
                     for idx in range(len(self.defn.effects)):
                         for key, value in isolated_stores[idx].state.items():
