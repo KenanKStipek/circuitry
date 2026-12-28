@@ -1202,6 +1202,10 @@ pub async fn execute_tool<R: ParamsCtx>(
         pop_leaf(&meta_node, "stdout_chars");
         pop_leaf(&meta_node, "stdout_sha256");
         pop_leaf(&meta_node, "template_files");
+        pop_leaf(&meta_node, "warnings");
+        pop_leaf(&meta_node, "params_rendered");
+        pop_leaf(&meta_node, "dry_run");
+        pop_leaf(&meta_node, "live");
         set_leaf(store, &meta_node, "waiting_for", Value::None);
         // Published the moment a fresh attempt's own `meta` is visible,
         // the same way `--live-state` would catch up with Python's own

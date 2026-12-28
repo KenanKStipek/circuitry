@@ -424,6 +424,7 @@ def _in_effects(
     step = nodes[name]
     meta = _meta(step)
     step["value"] = copy.deepcopy(walk.value)
+    meta.pop("disabled", None)
     meta["edited"] = True
     meta["error"] = None
     if not meta.get("completed_at"):

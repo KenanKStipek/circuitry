@@ -395,6 +395,7 @@ class DynamicRuntime:
                 "labels": dict(self.defn.labels) if self.defn.labels else None,
             }
         )
+        meta.pop("finally_error", None)
 
         if self.defn.flow not in ("chain", "tree"):
             meta["error"] = f"Unsupported flow: {self.defn.flow}"

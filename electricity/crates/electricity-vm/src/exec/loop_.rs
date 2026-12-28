@@ -662,6 +662,23 @@ fn write_loop_meta_start(
         Value::from(i64::from(min_iterations)),
     );
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
+    // What an earlier call's questions took isn't spent again, also when
+    // this one ends before it asks its own.
+    for spent in [
+        "tokens_sent",
+        "tokens_received",
+        "tokens_sent_total",
+        "tokens_received_total",
+    ] {
+        if store.peek(meta, &key(spent)).is_some() {
+            store.set_leaf(meta, key(spent), Value::None);
+        }
+    }
+    for cached in ["tokens_cached_in", "tokens_cache_write"] {
+        super::pop_leaf(meta, cached);
+        super::pop_leaf(meta, &format!("{cached}_total"));
+    }
+    super::pop_leaf(meta, "each_in_error");
 }
 
 fn write_loop_mode(store: &Store, meta: &NodeRef, spec: &LoopSpec) {
@@ -890,6 +907,10 @@ async fn run_loop_body<'a>(
                     let now = format!("It has {passes} now{because}.");
                     return Err(no_such_pass(op, frame, pass, &now));
                 }
+            }
+            let runs = matches!(&collection, Ok(items) if !items.is_empty()) && too_many.is_none();
+            if let (Some(meta), false) = (meta, runs) {
+                super::pop_leaf(meta, "progress");
             }
             match collection {
                 Err(error_text) => {

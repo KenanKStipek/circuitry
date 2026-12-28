@@ -450,6 +450,15 @@ class LoopRuntime:
                 meta["max_iterations"] = self.defn.max_iterations
             meta["min_iterations"] = self.defn.min_iterations
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
+            # What an earlier call's questions took isn't spent again, also when this
+            # one ends before it asks its own.
+            for spent in ("tokens_sent", "tokens_received", "tokens_sent_total", "tokens_received_total"):
+                if spent in meta:
+                    meta[spent] = None
+            for cached in ("tokens_cached_in", "tokens_cache_write"):
+                meta.pop(cached, None)
+                meta.pop(f"{cached}_total", None)
+            meta.pop("each_in_error", None)
             iterations_effects: list[dict[str, Any]] = []
 
             if placed:
@@ -580,6 +589,10 @@ class LoopRuntime:
                 collection, each_error = self._resolve_collection(ctx)
                 if placed:
                     self._has_pass(placed.level["pass"], collection, each_error, store)
+                if meta and (
+                    not collection or self._bounds_text(len(collection)) is not None
+                ):
+                    meta.pop("progress", None)  # No pass runs.
 
                 if each_error is not None:
                     # An unresolved path is not an exhausted collection: the

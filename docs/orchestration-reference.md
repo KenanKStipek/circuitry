@@ -2908,7 +2908,7 @@ Two names tell runs apart, for a file, a folder or a branch that each run makes 
 
 They stay the same from the first step to the last. Only templates have them: in CEL and in
 `{from: ...}` they are an error. The document of a `use` doesn't see them, so give it one as an
-input: `inputs: {time: "{{_timestamp}}"}`.
+input: `inputs: {time: "{{_timestamp}}"}`. Nor do the steps of a `reflector` and those of its plans.
 
 **A new run has new ones**, also if it begins with a saved state: with `--state` alone, or with
 the last state from `runtime.persistence`.
@@ -3664,11 +3664,8 @@ effects after it in the same chain rerun, as after any effect that did not
 resume whole. `resume: continue` is the default and the behaviour described
 above. Only `dynamic` and `use` take the key: `cof check` rejects it on any
 other effect type and rejects any value but `continue` and `restart`.
-electricity checks the key the same way cof does and, since electricity's
-own `--resume` exists (above), honors it too: `resume: restart` runs a
-`use` fresh the same way; on a plain `dynamic`, electricity still only
-checks the key, resuming as `continue` regardless of the value (a
-documented, narrower gap).
+electricity checks the key and honors it the same way, on a `dynamic` and on
+a `use`.
 
 **Where the saved state comes from.** `--resume` needs a saved state that
 records each effect's `meta.completed_at`/`meta.error` and
@@ -3828,7 +3825,7 @@ cof run bug.yml --state run.json --out try.json \
 | Option | What it does |
 |---|---|
 | `--from <path>` | Everything before this step is reused as it was recorded: values, decisions, plans, passes, and a failure that `on_error` passed over. No question before the step is asked again. The step itself and all that comes after it runs. |
-| `--set <path>.value=<value>` | The step counts as finished with this value, and the run goes on after it. Beside `--from` it changes a step before that one, and can be given several times. The step has `meta.edited: true`. |
+| `--set <path>.value=<value>` | The step counts as finished with this value, and the run goes on after it. Beside `--from` it changes a step before that one, and can be given several times. The step has `meta.edited: true` until it runs again. |
 | `--until <path>` | The run ends after this step, and after the question that comes right after it: the `while` of the loop, if it is the last step of a pass, or the condition of an `if` that is next. |
 
 **The path** is the step's place in the state, as in `--events` and `--live-state`:

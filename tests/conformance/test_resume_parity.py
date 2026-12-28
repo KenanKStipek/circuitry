@@ -317,3 +317,72 @@ def test_the_record_of_a_kept_step_says_whether_it_was_disabled(
                 # The first pass was kept. In an `if` that goes on, a profile still counts.
                 is_off = before == "off" or (part == "if" and now == "off")
                 assert records[0][1][0].get("disabled") == (True if is_off else None)
+
+
+_A = "{name: a, type: yield, template: ran}"
+
+
+def _reads(name: str, path: str, more: str = "") -> str:
+    params = f"{{mode: parse, input: '{{{{{{{path}}}}}}}'}}"
+    return f"{{name: {name}, type: tool, provider: json, {more}params: {params}}}"
+
+
+def _loop(*body: str, flow: str = "chain") -> str:
+    each = "each: {in: input.items, as: item}, collect: a"
+    return f"{{name: part, type: loop, flow: {flow}, {each}, body: [{', '.join(body)}]}}"
+
+
+_BRANCH = [_reads("first", "input.items.0", "on_error: continue, "), _A, _reads("stop", "input.items.1")]
+_ALL = '["1", "2"]'
+#: document (its effects); then the inputs of a first run with a profile that disables ``a``,
+#: and of two without it, each of which begins with the state of the one before. With True,
+#: it goes on in that run.
+DISABLED_ONCE: dict[str, tuple[str, list[tuple[str, bool]]]] = {
+    "a loop": (
+        _loop(_A, _reads("stop", "item")),
+        [(_ALL, False), ('["1", "not JSON"]', False), (_ALL, True)],
+    ),
+    "a tree loop": (_loop(_A, flow="tree"), [(_ALL, False), (_ALL, False), (_ALL, True)]),
+    "an if": (
+        f"{{name: part, type: if, if: {{mode: cel, expr: 'true'}}, then: [{', '.join(_BRANCH)}]}}",
+        [('["no", "no"]', False), ('["1", "no"]', True), (_ALL, True)],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", DISABLED_ONCE)
+def test_a_step_that_ran_after_it_was_disabled_is_not_disabled(
+    tmp_path: Path, electricity_binary: Path, name: str
+) -> None:
+    effect, runs = DISABLED_ONCE[name]
+    case = _case(tmp_path, f"\n  - {effect}\n")
+    (case / "profiles").mkdir()
+    (case / "profiles" / "off.yml").write_text("effects: {part.a: {enabled: false}}\n")
+    ended: list[Any] = []
+    for engine in ENGINES:
+        states: list[Any] = []
+        for number, (items, goes_on) in enumerate(runs):
+            args = ["-e", f"items={items}"]
+            if number == 0:
+                args += ["--profile", "off" if engine == "cof" else "profiles/off.yml"]
+            else:
+                args += ["--state", f"{engine}-{number - 1}.json", *(["--resume", "x"] if goes_on else [])]
+            code, state, _ = _run(engine, electricity_binary, case, f"{engine}-{number}.json", *args)
+            states.append(state["prime"]["part"])
+        assert code == 0, state["prime"]["meta"]
+        ended.append(normalize(states[-1]))
+        for part, is_off in ((states[0], True), (states[-1], False)):
+            passes = [part] if "loop" not in name else [part["iter_0"], part["iter_1"]]
+            for nodes in passes:
+                assert nodes["a"]["meta"].get("disabled") == (True if is_off else None)
+                assert nodes["a"]["value"] == (None if is_off else "ran")
+            value = part["value"]
+            if "loop" in name:
+                records = [one["executed_effects"] for one in value["effects_by_iteration"]]
+                assert part["collected"]["value"] == ([] if is_off else ["ran", "ran"])
+            else:
+                records = [value["effects"]]
+            for record in records:
+                off = [one["name"] for one in record if one.get("disabled")]
+                assert off == (["a"] if is_off else [])
+    assert ended[0] == ended[1]

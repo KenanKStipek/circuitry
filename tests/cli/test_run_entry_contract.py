@@ -1,7 +1,8 @@
 """Run-entry contract: fresh run identity, enforced `interface.inputs`, visible warnings.
 
-Covers #253 (`_run_id`/`_timestamp` must be fresh every run, never carried
-over from `--state` or a persisted snapshot), #255 (a missing `--state` file
+Covers #253 (`_run_id`/`_timestamp` are fresh in every new run, not carried
+over from `--state` or a persisted snapshot; one that goes on in an earlier
+run keeps them, #1137), #255 (a missing `--state` file
 is an error; the top-level document's own `interface.inputs` are enforced —
 required/type/`default:` — the same way `use:` children already are), and
 #256 (library `logger.warning()` calls reach the CLI's stderr).

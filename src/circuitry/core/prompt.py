@@ -852,10 +852,11 @@ class PromptRuntime:
             messages = self._render_messages(effective_ctx, file_texts)
             prompt_sent = self._materialize_input(effective_ctx, messages, file_texts)
         except Exception as e:
+            # No model was asked, so nothing that an earlier pass or run left of its
+            # answer is this one's, nor are its tokens spent again.
+            meta.clear()
             meta["created_at"] = _now_iso()
             meta["error"] = redact(str(e))
-            meta.pop("error_code", None)
-            meta.pop("http_status", None)
             meta["completed_at"] = _now_iso()
             node["value"] = None
             label, label_warning = render_effect_label(self.defn.label, effective_ctx)
@@ -984,6 +985,8 @@ class PromptRuntime:
         complexity, routed_model = self._score_and_route(rendered_prompt=prompt_sent)
         if complexity is not None:
             meta["complexity"] = complexity
+        else:
+            meta.pop("complexity", None)
 
         # The router's substitution, and its whole footprint: it replaces the
         # value ``resolved_model`` already holds and nothing else. Everything
