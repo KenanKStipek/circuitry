@@ -1,4 +1,4 @@
-/* The copy button, and the video in its place on the page. Without this script the video is a link and the command is selected by hand. */
+/* The copy button, the drawings, and the video in its place on the page. Without this script the video is a link and the command is selected by hand. */
 (() => {
   const button = document.querySelector(".install button"), command = document.getElementById("install");
   if (navigator.clipboard) {
@@ -7,6 +7,13 @@
       try { await navigator.clipboard.writeText(command.textContent); button.textContent = "Copied"; } catch { getSelection().selectAllChildren(command); button.textContent = "Selected"; }
       setTimeout(() => { button.textContent = "Copy"; }, 1600);
     });
+  }
+  // Each drawing plays when it is seen first, and when the pointer comes to its card.
+  const play = (drawing) => { drawing.classList.remove("plays"); drawing.getBoundingClientRect(); drawing.classList.add("plays"); };
+  const seen = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); play(e.target); } }, { threshold: 0.7 });
+  for (const drawing of document.querySelectorAll(".draw")) {
+    seen.observe(drawing);
+    drawing.parentElement.addEventListener("pointerenter", () => { if (!drawing.getAnimations({ subtree: true }).some((a) => a.playState === "running")) play(drawing); });
   }
   const film = document.querySelector("a.film");
   film.addEventListener("click", (event) => {
