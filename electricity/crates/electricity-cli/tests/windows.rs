@@ -143,14 +143,23 @@ fn a_second_request_ends_the_run_at_once() {
     assert!(!home.0.join("out.json").exists());
 }
 
-/// The pids of what the process *pid* has started itself and still runs.
-fn children_of(pid: u32) -> String {
+/// The pids of what the process *pid*, which started at *since*, has started itself
+/// and still runs. A process names its parent by a pid alone. That of `csrss.exe`
+/// ended when the system had started, and any run can get its pid: so what is older
+/// than the run isn't the run's.
+fn children_of(pid: u32, since: u64) -> Vec<u32> {
     let look = format!("(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}').ProcessId");
     let mut shell = Command::new("powershell");
     let found = shell.args(["-NoProfile", "-Command", &look]).output();
     let found = found.unwrap();
     assert!(found.status.success(), "{found:?}");
-    String::from_utf8_lossy(&found.stdout).trim().to_string()
+    let pids = String::from_utf8_lossy(&found.stdout);
+    let pids = pids.split_whitespace().map(|pid| pid.parse().unwrap());
+    pids.filter(|pid| started_at(*pid) >= Some(since)).collect()
+}
+
+fn started_at(pid: u32) -> Option<u64> {
+    start_time(pid).ok()??.parse().ok()
 }
 
 /// The second one can find the run starting the cleanup's process, which isn't
@@ -165,8 +174,9 @@ fn a_second_request_right_after_the_first_leaves_nothing_running() {
             shell_step("cleanup", &with_child("second"), "")
         );
         let mut run = home.run(&doc);
-        home.pid_in("first");
         let pid = run.0.id();
+        let since = started_at(pid).unwrap();
+        home.pid_in("first");
         stop::request(pid).unwrap();
         let second_at = Instant::now() + Duration::from_millis(gap);
         while Instant::now() < second_at {
@@ -178,7 +188,8 @@ fn a_second_request_right_after_the_first_leaves_nothing_running() {
             run.0.try_wait().unwrap().is_some()
         });
         assert_eq!(run.exit_code(), Some(130));
-        assert_eq!(children_of(pid), "", "{gap} ms");
+        let left = children_of(pid, since);
+        assert!(left.is_empty(), "{gap} ms: {left:?}");
     }
 }
 
