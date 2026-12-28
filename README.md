@@ -191,4 +191,4 @@ print(result.ok, result.state["prime"]["reply"]["value"])
 
 ## Project
 
-Circuitry is `0.x` alpha: a minor version may break things, and [`CHANGELOG.md`](CHANGELOG.md) says so when it does; [`docs/stability.md`](docs/stability.md) lists what is public. It collects no telemetry and calls only the model, tool and storage services you configure ([`SECURITY.md`](SECURITY.md), [threat model](docs/threat-model.md)). Questions go to [Discussions](https://github.com/kenankstipek/circuitry/discussions), bugs and ideas to [Issues](https://github.com/kenankstipek/circuitry/issues), and [`CONTRIBUTING.md`](CONTRIBUTING.md) covers development. MIT licensed.
+Circuitry is `0.x` alpha: a minor version may break things, and [`CHANGELOG.md`](CHANGELOG.md) says so when it does; [`docs/stability.md`](docs/stability.md) lists what is public. It collects no telemetry and calls only the model, tool and storage services you configure ([`SECURITY.md`](SECURITY.md), [threat model](docs/threat-model.md)). Questions, bugs and ideas go to [Issues](https://github.com/KenanKStipek/circuitry/issues), and [`CONTRIBUTING.md`](CONTRIBUTING.md) covers development. MIT licensed.

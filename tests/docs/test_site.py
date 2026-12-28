@@ -82,6 +82,8 @@ def test_every_link_goes_somewhere(page: Page, built: Path) -> None:
             assert (ROOT / href.removeprefix(f"{REPOSITORY}/blob/main/")).is_file(), href
         elif href.startswith("https://"):
             assert href.startswith(REPOSITORY), f"an address outside the project: {href}"
+            # What the repository has. (GitHub's Discussions are switched off.)
+            assert href.removeprefix(REPOSITORY).strip("/") in {"", "issues", "releases"}, href
         elif href != VIDEO:
             assert (built / href).exists(), f"{href} is missing"
 
