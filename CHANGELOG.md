@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-28
+
+A small version that repairs what 0.4.0 still got wrong at the edges. electricity hears a stop signal at once, also on a busy computer. A run that goes on in an earlier one finds the files that were named by that run's time or id. And a step that runs again carries nothing over from the earlier run any more: not the mark that a profile had switched it off, and not its tokens. In `cof tui`, the copy of a profile stays a copy, however fast you are.
+
+**When you upgrade**
+
+- **`{{_timestamp}}` and `{{_run_id}}`** in a run with `--resume`, `--from` or `--set` are those of the run that it goes on in, no longer new ones. A step that runs again writes over the file that it had named by them. A new run has new ones as before, also one that only begins with `--state`. A run's own id is `runtime.last_run.run_id`.
+- **The `collected` list of a loop** now has the values of steps that a profile had switched off in the earlier run and that run in this one. It left them out.
+- **The exit code of a stopped electricity** is 130, 143 or 129, also if the signal comes during the very last step. It could be 0 or 1.
+
+### Changed
+
+- **A run that goes on in an earlier one keeps its `{{_timestamp}}` and `{{_run_id}}`.** With `--resume`, `--from` and `--set`, a later step now finds the file, folder or branch that a reused step has named by them. A step that runs again writes over the file of that name. A new run has new ones as before, also with `--state` alone. If a step needs the time at which it runs, let it ask: with `date` in its command, or a step before it with the `clock` tool. The run's own id is `runtime.last_run.run_id`, as always. ([#1137](https://github.com/KenanKStipek/circuitry/issues/1137))
+
+### Fixed
+
+- After `--resume`, `--from` or `--set`, the record of a loop or an `if` (`effects_by_iteration`, `effects`) says `"disabled": true` for each kept step that a profile had switched off. It looked as if the step had run. ([#1142](https://github.com/KenanKStipek/circuitry/issues/1142))
+- A step that runs, or gets its value from `--set`, isn't called disabled any more because a profile had switched it off in the earlier run whose state this one began with. So the `collected` list of a loop no longer loses the values of such steps, and `cof` shows their results on the terminal and in `cof tui`. In the same way, `meta.edited` goes once the step runs again. ([#1142](https://github.com/KenanKStipek/circuitry/issues/1142))
+- A run that begins with an earlier state no longer counts tokens of that run as its own if the file of a prompt is gone, or if a `while` loop ends before it has asked its question. An error in a `finally:`, a list that wasn't there, the parameters of a tool or the mark of a dry run don't stay in `meta` either when the step runs again. ([#1142](https://github.com/KenanKStipek/circuitry/issues/1142))
+- **electricity starts nothing more once it has got Ctrl+C or a `kill`.** On a busy computer it could still begin the next step, or the next attempt of a tool that had just failed, a few milliseconds after the signal; if that attempt sent a signal itself, the run ended without its summary. A run that is stopped during its very last step now also ends as interrupted (exit code 130, 143 or 129), never with 0, and not with 1 if that step fails because of it. Ctrl+C in a terminal that is closed right after it no longer skips `finally:` and `--out`. ([#1147](https://github.com/KenanKStipek/circuitry/issues/1147))
+- In `cof tui`, what you do right after saving a profile stays: Save As keeps its copy, and a name that you type isn't lost. The editor opened the saved profile once more, over whatever had come since, and the next save could go into the original. The line that says where the profile was saved now stays on the screen, too. ([#1074](https://github.com/KenanKStipek/circuitry/issues/1074))
+- In `cof tui`, a copy of a profile keeps its new name when you press Save As while the profile is still being opened. On a slow computer it could get the old name back for a moment, and a save in that moment went into the original. ([#1149](https://github.com/KenanKStipek/circuitry/pull/1149))
+
 ## [0.4.0] — 2026-12-27
 
 Circuitry Studio is here, as a preview: a desktop app for macOS, Windows and Linux in which you write a document, see it as a drawing, run it, and look at everything that the run did. [Its page](docs/studio.md) says how to install it. electricity runs on Windows, and documents from a library. The path of a value is the same from everywhere. A run can start from any step of an earlier one and end after any step, and a changed text can be tried in the place of a document without touching its file. And the guidebook is written anew, all twenty chapters of it, with an index.
@@ -3222,7 +3245,8 @@ First public release.
 - The PyPI distribution is published as `circuitry-cof` because the `circuitry` name was already taken. The Python import name remains `circuitry` (`from circuitry import run_orchestration`). Install with `pipx install circuitry-cof` once the first release is published, or via the install script for the time being.
 - Circuitry collects no telemetry. See [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/KenanKStipek/circuitry/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.4.1
 [0.4.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.4.0
 [0.3.0]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.3.0
 [0.2.2]: https://github.com/KenanKStipek/circuitry/releases/tag/v0.2.2
