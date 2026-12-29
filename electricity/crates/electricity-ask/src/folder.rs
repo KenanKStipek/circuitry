@@ -815,6 +815,15 @@ pub enum Outcome {
     Waits,
 }
 
+/// Whether a file couldn't be written because the *folder* isn't there any more.
+/// macOS says "Invalid argument" of one that goes at the same moment.
+fn has_gone(folder: &Path, err: &std::io::Error) -> bool {
+    let is_not_there = |err: &std::io::Error| err.kind() == ErrorKind::NotFound;
+    is_not_there(err)
+        || err.kind() == ErrorKind::NotADirectory
+        || std::fs::symlink_metadata(folder).is_err_and(|err| is_not_there(&err))
+}
+
 /// Whether the answer in the way is one that its run has refused: it says so first
 /// and then clears the answer away, and the question is open again.
 fn has_been_refused(folder: &Path) -> bool {
@@ -860,7 +869,7 @@ pub fn send(
                 std::thread::sleep(POLL);
             }
             Ok(false) => return Ok(Outcome::Another),
-            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Err(err) if has_gone(&question.folder, &err) => {
                 return Ok(match run.is_there() {
                     true => Outcome::Another,
                     false => Outcome::Gone,
@@ -919,4 +928,21 @@ pub fn hold(folder: &Path, by: &str) {
 
 pub fn let_go(folder: &Path) {
     unlink(&folder.join("hold.json"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_that_goes_at_this_moment_is_no_error() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
+        // What macOS says of a new file in a folder that is renamed or removed just then.
+        let odd = std::io::Error::from(ErrorKind::InvalidInput);
+        assert!(!has_gone(&folder, &odd));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(has_gone(&folder, &odd));
+        assert!(has_gone(&folder, &ErrorKind::NotFound.into()));
+    }
 }

@@ -586,6 +586,20 @@ class Outcome:
     errors: tuple[str, ...] = ()
 
 
+def _has_gone(folder: Path, exc: OSError) -> bool:
+    """Whether a file couldn't be written because the *folder* isn't there any more.
+    macOS says "Invalid argument" of one that goes at the same moment."""
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return True
+    try:
+        os.lstat(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _has_been_refused(folder: Path) -> bool:
     """Whether the answer in the way is one that its run has refused: it says so
     first and then clears the answer away, and the question is open again."""
@@ -614,10 +628,10 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
             if not run.is_there():
                 return Outcome("gone")
             time.sleep(_POLL_S)
-    except (FileNotFoundError, NotADirectoryError):
-        return Outcome("another" if run.is_there() else "gone")
     except OSError as exc:
-        raise unusable(exc, question.folder) from exc
+        if not _has_gone(question.folder, exc):
+            raise unusable(exc, question.folder) from exc
+        return Outcome("another" if run.is_there() else "gone")
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in

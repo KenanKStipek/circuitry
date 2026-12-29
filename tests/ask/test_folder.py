@@ -117,6 +117,23 @@ def test_an_answer_counts_that_comes_while_a_refused_one_is_cleared_away(run: Qu
         assert second.result().kind == "taken"
 
 
+def test_an_answer_to_a_question_that_goes_at_this_moment_is_no_error(
+    run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+
+    def put_first(*_: object) -> bool:
+        # What macOS says of a new file in a folder that is renamed or removed just then.
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    monkeypatch.setattr(folder_module, "_put_first", put_first)
+    with pytest.raises(FolderError, match="can't be used: Invalid argument"):
+        send(waiting, waiting.questions[0], "yes", source="osi")
+    question.take()
+    assert send(waiting, waiting.questions[0], "yes", source="osi").kind == "another"
+
+
 @pytest.mark.parametrize("has_hard_links", [True, False])
 def test_of_many_answers_in_one_moment_one_counts(
     run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch, has_hard_links: bool
