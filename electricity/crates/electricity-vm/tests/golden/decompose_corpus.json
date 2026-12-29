@@ -1233,7 +1233,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -1491,7 +1491,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -1739,7 +1739,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -1975,7 +1975,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -2218,7 +2218,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -2479,7 +2479,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -2698,7 +2698,7 @@
                 [
                   {
                     "t": "str",
-                    "v": "plan"
+                    "v": "kept"
                   },
                   {
                     "t": "dict",
@@ -3592,6 +3592,9 @@
       "done": {
         "t": "none"
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "the planner returned no orchestration YAML"
       ],
@@ -3611,6 +3614,9 @@
         "t": "none"
       },
       "done": {
+        "t": "none"
+      },
+      "errors": {
         "t": "none"
       },
       "expected": [
@@ -3643,6 +3649,9 @@
       "done": {
         "t": "bool",
         "v": false
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "the planner's own done gate is false (its output never validated within budget)",
@@ -3677,6 +3686,279 @@
         ]
       },
       "done": {
+        "t": "bool",
+        "v": false
+      },
+      "errors": {
+        "t": "list",
+        "v": [
+          {
+            "t": "str",
+            "v": "effects[0].provider: no tool is called 'nope'"
+          }
+        ]
+      },
+      "expected": [
+        "the planner's own done gate is false (its output never validated within budget)",
+        "effects[0].provider: no tool is called 'nope'"
+      ],
+      "max_chunks": 5,
+      "name": "done_false_with_the_planners_errors",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: parse, input: \"1\"}}\n  - {type: tool, name: merge, provider: json, params: {mode: parse, input: \"1\"}}\n"
+      }
+    },
+    {
+      "chunks": {
+        "t": "list",
+        "v": [
+          {
+            "t": "int",
+            "v": "1"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      },
+      "done": {
+        "t": "bool",
+        "v": false
+      },
+      "errors": {
+        "t": "list",
+        "v": [
+          {
+            "t": "str",
+            "v": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          },
+          {
+            "t": "str",
+            "v": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          },
+          {
+            "t": "str",
+            "v": "third"
+          },
+          {
+            "t": "str",
+            "v": "fourth"
+          },
+          {
+            "t": "str",
+            "v": "fifth"
+          }
+        ]
+      },
+      "expected": [
+        "the planner's own done gate is false (its output never validated within budget)",
+        "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…",
+        "third",
+        "... and 2 more error(s)."
+      ],
+      "max_chunks": 5,
+      "name": "the_planners_errors_are_bounded",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: parse, input: \"1\"}}\n  - {type: tool, name: merge, provider: json, params: {mode: parse, input: \"1\"}}\n"
+      }
+    },
+    {
+      "chunks": {
+        "t": "list",
+        "v": [
+          {
+            "t": "int",
+            "v": "1"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      },
+      "done": {
+        "t": "bool",
+        "v": false
+      },
+      "errors": {
+        "t": "list",
+        "v": [
+          {
+            "t": "str",
+            "v": "Inline orchestration is missing required 'effects' key."
+          }
+        ]
+      },
+      "expected": [
+        "the planner's own done gate is false (its output never validated within budget)",
+        "Inline orchestration is missing required 'effects' key."
+      ],
+      "max_chunks": 5,
+      "name": "an_error_that_both_checks_have_is_said_once",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": "name: x"
+      }
+    },
+    {
+      "chunks": {
+        "t": "list",
+        "v": [
+          {
+            "t": "int",
+            "v": "1"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      },
+      "done": {
+        "t": "bool",
+        "v": false
+      },
+      "errors": {
+        "t": "str",
+        "v": "x"
+      },
+      "expected": [
+        "the planner's own done gate is false (its output never validated within budget)"
+      ],
+      "max_chunks": 5,
+      "name": "the_planners_errors_are_no_list",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: parse, input: \"1\"}}\n  - {type: tool, name: merge, provider: json, params: {mode: parse, input: \"1\"}}\n"
+      }
+    },
+    {
+      "chunks": {
+        "t": "none"
+      },
+      "done": {
+        "t": "bool",
+        "v": false
+      },
+      "errors": {
+        "t": "list",
+        "v": [
+          {
+            "t": "str",
+            "v": "offline"
+          }
+        ]
+      },
+      "expected": [
+        "the planner returned no orchestration YAML",
+        "offline"
+      ],
+      "max_chunks": 5,
+      "name": "no_yaml_with_the_planners_errors",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": ""
+      }
+    },
+    {
+      "chunks": {
+        "t": "list",
+        "v": [
+          {
+            "t": "int",
+            "v": "1"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      },
+      "done": {
+        "t": "bool",
+        "v": true
+      },
+      "errors": {
+        "t": "list",
+        "v": [
+          {
+            "t": "str",
+            "v": "x"
+          }
+        ]
+      },
+      "expected": [],
+      "max_chunks": 5,
+      "name": "errors_of_a_plan_that_is_done",
+      "raises": null,
+      "result_path": "prime.merge.value",
+      "runtime_config": {
+        "t": "dict",
+        "v": []
+      },
+      "third_party_prefix": null,
+      "yaml": {
+        "t": "str",
+        "v": "effects:\n  - {type: tool, name: a, provider: json, params: {mode: parse, input: \"1\"}}\n  - {type: tool, name: merge, provider: json, params: {mode: parse, input: \"1\"}}\n"
+      }
+    },
+    {
+      "chunks": {
+        "t": "list",
+        "v": [
+          {
+            "t": "int",
+            "v": "1"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      },
+      "done": {
+        "t": "none"
+      },
+      "errors": {
         "t": "none"
       },
       "expected": [],
@@ -3712,6 +3994,9 @@
         "t": "int",
         "v": "0"
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [],
       "max_chunks": 5,
       "name": "done_zero_is_not_rejected",
@@ -3734,6 +4019,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "the planner returned no chunk list"
@@ -3761,6 +4049,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "the planner returned no chunk list"
       ],
@@ -3786,6 +4077,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "the planner returned no chunk list"
@@ -3817,6 +4111,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "the plan has 1 chunk(s); a decomposition needs at least 2"
@@ -3869,6 +4166,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "the plan has 6 chunks; the budget is 5"
       ],
@@ -3903,6 +4203,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "result_path 'input.merge.value' does not point into the emitted orchestration's own state (expected 'prime.<effect>...')"
@@ -3939,6 +4242,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "result_path 'prime' does not point into the emitted orchestration's own state (expected 'prime.<effect>...')"
       ],
@@ -3973,6 +4279,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "the emitted orchestration has no top-level effect named 'nope', so nothing writes result_path 'prime.nope.value'"
@@ -4009,6 +4318,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [],
       "max_chunks": 5,
       "name": "sound_plan",
@@ -4041,6 +4353,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "tool 'shell' not in enabled_tools allowlist (enabled: ['json'])",
@@ -4105,6 +4420,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "generated effect 'merge' uses tool provider 'shell', generated by ; it isn't among the tool providers the document it serves already uses, plus the fixed set a generated plan is always allowed (json, regex, math, cel, clock, base64, hex, uuid, validate_yaml)."
       ],
@@ -4139,6 +4457,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "YAML parse error: while parsing a flow sequence\n  in \"<unicode string>\", line 1, column 15:\n    effects: [{a: [1, 2}]\n                  ^\nexpected ',' or ']', but got '}'\n  in \"<unicode string>\", line 1, column 20:\n    effects: [{a: [1, 2}]\n                       ^"
@@ -4175,6 +4496,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [],
       "max_chunks": 5,
       "name": "inline_check_calendar_invalid_timestamp",
@@ -4207,6 +4531,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "Inline orchestration must be a YAML mapping with an 'effects' key."
@@ -4243,6 +4570,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "Inline orchestration is missing required 'effects' key."
       ],
@@ -4278,6 +4608,9 @@
         "t": "bool",
         "v": true
       },
+      "errors": {
+        "t": "none"
+      },
       "expected": [
         "effects[0]: unknown key 'discription' on a 'tool' effect — did you mean 'description'? As written it is ignored."
       ],
@@ -4312,6 +4645,9 @@
       "done": {
         "t": "bool",
         "v": true
+      },
+      "errors": {
+        "t": "none"
       },
       "expected": [
         "YAML parse error: duplicate key 'effects' at line 6, column 1 (first defined at line 1, column 1); YAML would silently keep only the last one"

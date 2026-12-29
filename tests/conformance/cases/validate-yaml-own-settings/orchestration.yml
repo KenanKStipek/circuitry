@@ -1,0 +1,73 @@
+name: validate-yaml-own-settings
+effects:
+  - type: tool
+    name: splitting_of_the_config
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: a, template: x, prompt_type: number}
+
+  - type: tool
+    name: splitting_turned_off
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {complexity: {splitting: {enabled: false}}}
+        effects:
+          - {type: prompt, name: a, template: x, prompt_type: number}
+
+  - type: tool
+    name: group_of_the_config
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: a, template: x, group: gpu}
+
+  - type: tool
+    name: group_of_nobody
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {concurrency_groups: {tts: 1}}
+        effects:
+          - {type: prompt, name: a, template: x, group: gpu}
+          - {type: prompt, name: b, template: x, group: tts}
+
+  - type: tool
+    name: own_library
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: recipes/greet}
+
+  - type: tool
+    name: not_in_the_own_library
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: utilities/critique}
+
+  - type: tool
+    name: own_library_with_a_mistake
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {library: {sources: none}}
+        effects: []
+
+  # A library's document isn't told what is in a folder.
+  - type: use
+    name: librarys_document
+    ref: recipes/nosy
+    outputs:
+      there: {path: prime.there.value.errors}
+      missing: {path: prime.missing.value.errors}
+      claimed_there: {path: prime.claimed_there.value.errors}
+      claimed_missing: {path: prime.claimed_missing.value.errors}
+      sources: {path: prime.sources.value.errors}

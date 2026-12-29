@@ -869,12 +869,7 @@ pub(crate) fn check_document(
         checked.errors = vec![complexity_finding(document, path, &err.0)];
         return checked;
     }
-    let mut errors = concurrency_config_errors(runtime);
-    if errors.is_empty() {
-        errors = electricity_config::prompt_sent_errors(runtime);
-        errors.extend(electricity_config::parsed_stdout_errors(runtime));
-    }
-    checked.errors = errors
+    checked.errors = concurrency_and_state_errors(runtime)
         .into_iter()
         .map(at_top(Code::InvalidConfig))
         .collect();
@@ -898,6 +893,36 @@ pub(crate) fn check_document(
         }
     }
     checked
+}
+
+/// What is wrong with how many steps may run at once, or else with what a run
+/// keeps in its state.
+fn concurrency_and_state_errors(runtime: Option<&Value>) -> Vec<String> {
+    let mut errors = concurrency_config_errors(runtime);
+    if errors.is_empty() {
+        errors = electricity_config::prompt_sent_errors(runtime);
+        errors.extend(electricity_config::parsed_stdout_errors(runtime));
+    }
+    errors
+}
+
+/// What is wrong with the settings in *runtime*, those that *document* would run
+/// with.
+pub(crate) fn setting_errors(document: &Value, runtime: Option<&Value>) -> Vec<String> {
+    match electricity_config::validate_complexity(document, runtime) {
+        Err(err) => vec![err.0],
+        Ok(()) => concurrency_and_state_errors(runtime),
+    }
+}
+
+/// Each `group:` of *document* that *runtime* has no `concurrency_groups` for.
+pub(crate) fn unknown_groups_of(
+    document: &Value,
+    program: &Program,
+    runtime: Option<&Value>,
+) -> Vec<String> {
+    let known = concurrency_group_names(runtime);
+    messages(groups::unknown_group_findings(document, program, &known))
 }
 
 /// [`document_origin`] for a check: a document in the library cache is limited

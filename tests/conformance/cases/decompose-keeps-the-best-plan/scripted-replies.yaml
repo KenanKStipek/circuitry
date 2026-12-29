@@ -1,0 +1,36 @@
+prime.kept.plan:
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}\n"}'
+- text: '{"say": "Second.", "chunks": [{"name": "a", "job": "handle the first half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}\n"}'
+- text: '{"say": "Third.", "chunks": [{"name": "a", "job": "handle the first half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}\n"}'
+- text: '{"say": "Fourth.", "chunks": [{"name": "a", "job": "handle the first half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}\n"}'
+prime.valid_offline.plan:
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}\n"}'
+- error:
+    kind: connection
+    message: no network
+prime.invalid_offline.plan:
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}\n"}'
+- error:
+    kind: connection
+    message: no network
+prime.invalid_offline:
+- text: invalid_offline as it was
+prime.unknown_tool.plan:
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}\n"}'
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}\n"}'
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}\n"}'
+- text: '{"say": "First.", "chunks": [{"name": "a", "job": "handle the first half"}, {"name": "b", "job": "handle the second half"}], "yaml": "effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}\n"}'
+prime.unknown_tool:
+- text: unknown_tool as it was
+prime.kept.a:
+- text: 'kept: a'
+prime.kept.b:
+- text: 'kept: b'
+prime.kept.merge:
+- text: 'kept: merge'
+prime.valid_offline.a:
+- text: 'valid_offline: a'
+prime.valid_offline.b:
+- text: 'valid_offline: b'
+prime.valid_offline.merge:
+- text: 'valid_offline: merge'

@@ -1,0 +1,74 @@
+name: validate-yaml-warnings
+effects:
+  - type: tool
+    name: wrong_path_and_ignored_key
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: first, template: x, colour: red}
+          - {type: yield, name: second, template: "{{=<% %>=}}{{prime.frist.value}}<%={{ }}=%>"}
+
+  - type: tool
+    name: other_branch
+    provider: validate_yaml
+    params:
+      yaml: "{{{input.other_branch}}}"
+
+  - type: tool
+    name: misspelled_adapter
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: a, template: x, provider: olama}
+
+  - type: tool
+    name: split
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: a, template: x, prompt_type: number, split: {budget_tokens: 9}}
+
+  - type: tool
+    name: absorbed_ref
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: use, name: a, ref: recipes/nothing, on_error: skip}
+
+  - type: tool
+    name: refs_that_are_there
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: use, name: a, ref: recipes/greet}
+          - {type: use, name: b, ref: "own:recipes/greet"}
+          - {type: use, name: c, ref: utilities/critique}
+
+  - type: tool
+    name: missing_ref
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: use, name: a, ref: recipes/nothing}
+
+  - type: tool
+    name: unknown_tool
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: tool, name: a, provider: pdf_extrakt, colour: red}
+
+  - type: tool
+    name: unreadable_name
+    provider: validate_yaml
+    params:
+      yaml: |-
+        name: "{{=<% %>=}}{{#x}}<%={{ }}=%>"
+        effects: []

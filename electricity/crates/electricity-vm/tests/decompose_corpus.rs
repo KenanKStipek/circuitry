@@ -254,6 +254,7 @@ struct ValidatePlanCase {
     chunks: TaggedValue,
     yaml: Option<TaggedValue>,
     done: TaggedValue,
+    errors: TaggedValue,
     result_path: String,
     max_chunks: i64,
     runtime_config: TaggedValue,
@@ -291,6 +292,7 @@ fn golden_corpus_validate_plan() {
             yaml,
             done: Value::from(case.done),
             result_path: case.result_path.clone(),
+            errors: Value::from(case.errors),
         };
         let runtime_config = Value::from(case.runtime_config);
         let got = decompose::validate_plan(
@@ -470,6 +472,7 @@ fn golden_corpus_success_result() {
             yaml: Some(case.yaml.clone()),
             done: Value::Bool(true),
             result_path: case.result_path.clone(),
+            errors: Value::None,
         };
         decompose::with_plan(&mut base, &plan);
         let result = decompose::success_result(base, Value::None);

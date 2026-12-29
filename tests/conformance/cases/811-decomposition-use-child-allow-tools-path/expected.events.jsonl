@@ -1,17 +1,24 @@
-{"v":1,"seq":0,"ts":"2026-12-20T03:59:15.506Z","ev":"run_start","run_id":"279e0c1e-ad72-4b59-95b8-d43bf3caf8d6","orchestration":"orchestration.yml","label":"811-decomposition-use-child-allow-tools-path","config":"config.json","engine":"cof 0.1.0","pid":81834}
-{"v":1,"seq":1,"ts":"2026-12-20T03:59:15.507Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-20T03:59:15.508Z","ev":"start","id":1,"path":"prime.outer"}
-{"v":1,"seq":3,"ts":"2026-12-20T03:59:15.511Z","ev":"start","id":2,"path":"prime.outer.x"}
-{"v":1,"seq":4,"ts":"2026-12-20T03:59:15.537Z","ev":"start","id":3,"path":"prime.outer.x.plan"}
-{"v":1,"seq":5,"ts":"2026-12-20T03:59:15.538Z","ev":"end","id":3,"path":"prime.outer.x.plan","ok":true,"ms":1}
-{"v":1,"seq":6,"ts":"2026-12-20T03:59:15.538Z","ev":"start","id":4,"path":"prime.outer.x.check"}
-{"v":1,"seq":7,"ts":"2026-12-20T03:59:15.539Z","ev":"end","id":4,"path":"prime.outer.x.check","ok":true,"ms":1}
-{"v":1,"seq":8,"ts":"2026-12-20T03:59:15.540Z","ev":"decision","path":"prime.outer.x","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with awk"}],"state.input.max_chunks":5}}
-{"v":1,"seq":9,"ts":"2026-12-20T03:59:15.540Z","ev":"start","id":5,"path":"prime.outer.x.result_path"}
-{"v":1,"seq":10,"ts":"2026-12-20T03:59:15.540Z","ev":"end","id":5,"path":"prime.outer.x.result_path","ok":true,"ms":0}
-{"v":1,"seq":11,"ts":"2026-12-20T03:59:15.540Z","ev":"start","id":6,"path":"prime.outer.x.done"}
-{"v":1,"seq":12,"ts":"2026-12-20T03:59:15.540Z","ev":"end","id":6,"path":"prime.outer.x.done","ok":true,"ms":1}
-{"v":1,"seq":13,"ts":"2026-12-20T03:59:15.543Z","ev":"end","id":2,"path":"prime.outer.x","ok":true,"ms":32}
-{"v":1,"seq":14,"ts":"2026-12-20T03:59:15.544Z","ev":"end","id":1,"path":"prime.outer","ok":true,"ms":36}
-{"v":1,"seq":15,"ts":"2026-12-20T03:59:15.544Z","ev":"end","id":0,"path":"prime","ok":true,"ms":36}
-{"v":1,"seq":16,"ts":"2026-12-20T03:59:15.544Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T06:18:00.091Z","ev":"run_start","run_id":"ad14581b-a5bd-4d57-9291-e8f14b67d372","orchestration":"orchestration.yml","label":"811-decomposition-use-child-allow-tools-path","config":"config.json","engine":"cof 0.4.1","pid":83463}
+{"v":1,"seq":1,"ts":"2026-12-29T06:18:00.093Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T06:18:00.093Z","ev":"start","id":1,"path":"prime.outer"}
+{"v":1,"seq":3,"ts":"2026-12-29T06:18:00.103Z","ev":"start","id":2,"path":"prime.outer.x"}
+{"v":1,"seq":4,"ts":"2026-12-29T06:18:00.394Z","ev":"start","id":3,"path":"prime.outer.x.plan"}
+{"v":1,"seq":5,"ts":"2026-12-29T06:18:00.417Z","ev":"end","id":3,"path":"prime.outer.x.plan","ok":true,"ms":23}
+{"v":1,"seq":6,"ts":"2026-12-29T06:18:00.426Z","ev":"start","id":4,"path":"prime.outer.x.check"}
+{"v":1,"seq":7,"ts":"2026-12-29T06:18:00.436Z","ev":"end","id":4,"path":"prime.outer.x.check","ok":true,"ms":10}
+{"v":1,"seq":8,"ts":"2026-12-29T06:18:00.436Z","ev":"start","id":5,"path":"prime.outer.x.fits"}
+{"v":1,"seq":9,"ts":"2026-12-29T06:18:00.437Z","ev":"end","id":5,"path":"prime.outer.x.fits","ok":true,"ms":1}
+{"v":1,"seq":10,"ts":"2026-12-29T06:18:00.437Z","ev":"start","id":6,"path":"prime.outer.x.kept"}
+{"v":1,"seq":11,"ts":"2026-12-29T06:18:00.438Z","ev":"end","id":6,"path":"prime.outer.x.kept","ok":true,"ms":1}
+{"v":1,"seq":12,"ts":"2026-12-29T06:18:00.439Z","ev":"decision","path":"prime.outer.x","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with awk"}],"state.input.max_chunks":5}}
+{"v":1,"seq":13,"ts":"2026-12-29T06:18:00.439Z","ev":"start","id":7,"path":"prime.outer.x.failed_call"}
+{"v":1,"seq":14,"ts":"2026-12-29T06:18:00.440Z","ev":"end","id":7,"path":"prime.outer.x.failed_call","ok":true,"ms":1}
+{"v":1,"seq":15,"ts":"2026-12-29T06:18:00.440Z","ev":"decision","path":"prime.outer.x","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {program: \"{print}\", args: []}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {program: \"{print}\", args: []}"},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":16,"ts":"2026-12-29T06:18:00.440Z","ev":"start","id":8,"path":"prime.outer.x.result_path"}
+{"v":1,"seq":17,"ts":"2026-12-29T06:18:00.440Z","ev":"end","id":8,"path":"prime.outer.x.result_path","ok":true,"ms":0}
+{"v":1,"seq":18,"ts":"2026-12-29T06:18:00.440Z","ev":"start","id":9,"path":"prime.outer.x.done"}
+{"v":1,"seq":19,"ts":"2026-12-29T06:18:00.441Z","ev":"end","id":9,"path":"prime.outer.x.done","ok":true,"ms":0}
+{"v":1,"seq":20,"ts":"2026-12-29T06:18:00.446Z","ev":"end","id":2,"path":"prime.outer.x","ok":true,"ms":343}
+{"v":1,"seq":21,"ts":"2026-12-29T06:18:00.447Z","ev":"end","id":1,"path":"prime.outer","ok":true,"ms":354}
+{"v":1,"seq":22,"ts":"2026-12-29T06:18:00.447Z","ev":"end","id":0,"path":"prime","ok":true,"ms":354}
+{"v":1,"seq":23,"ts":"2026-12-29T06:18:00.448Z","ev":"run_end","ok":true}

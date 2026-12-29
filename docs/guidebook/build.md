@@ -32,10 +32,10 @@ It puts the dedication, the acknowledgements, the preface and the drawing of the
 
 ## The appendices from the code
 
-Two appendices are written from the code: [Commands and options](options.md) and the [Catalog](catalog.md). When a command, an option, a tool, an adapter or a runtime plugin changes, run:
+Two appendices are written from the code: [Commands and options](options.md) and the [Catalog](catalog.md). The same script writes the list of the tools in the rules of the [wizard](../wizard.md) (`src/circuitry/core/primes.py`), and the copies of those rules in `agents/wizard.yml` and `agents/decompose.yml`. When a command, an option, a tool, an adapter, a runtime plugin or a rule of the wizard changes, run:
 
 ```bash
-python scripts/generate-guidebook-appendices.py          # write both
+python scripts/generate-guidebook-appendices.py          # write them all
 python scripts/generate-guidebook-appendices.py --check  # only say what is stale
 ```
 

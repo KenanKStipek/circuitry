@@ -1,0 +1,6 @@
+{
+  "schema_version": "2.0.0",
+  "entries": [
+    {"name": "recipes/nosy", "file": "recipes/nosy.yml", "category": "recipes", "intent": "Look into a folder."}
+  ]
+}

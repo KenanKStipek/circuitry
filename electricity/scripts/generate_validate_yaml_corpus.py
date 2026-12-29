@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from circuitry.plugins.factory import unknown_plugin_message
 from circuitry.plugins.validate_yaml import ValidateYamlPlugin
 
 OUTPUT = (
@@ -124,6 +125,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         "yaml_echo": result.value["yaml"],
         "stderr": result.stderr,
         "errors": result.value["errors"],
+        "warnings": result.value["warnings"],
     }
 
 
@@ -165,6 +167,7 @@ def succeeding_case(
         "stderr": outcome["stderr"],
         "errors": errors_tagged,
         "errors_unordered": unordered,
+        "warnings": outcome["warnings"],
     }
 
 
@@ -182,7 +185,152 @@ def raising_case(name: str, params: dict[str, Any]) -> dict[str, Any]:
         "yaml_echo": None,
         "stderr": None,
         "errors": None,
+        "warnings": None,
     }
+
+
+def warning_case(name: str, document: str, warns: list[str], **params: Any) -> dict[str, Any]:
+    """A valid document with one warning for each of *warns*, a part of its text."""
+    document = document.strip()
+    case = succeeding_case(name, {"yaml": document, **params}, expect_ok=True, errors_tagged=[])
+    found = case["warnings"]
+    assert len(found) == len(warns), f"{name}: {found}"
+    for part, sentence in zip(warns, found, strict=True):
+        assert part in sentence, f"{name}: {part!r} not in {sentence!r}"
+    return case
+
+
+def error_case(name: str, document: str, message: str, **params: Any) -> dict[str, Any]:
+    """A document with this one error."""
+    params = {"yaml": document.strip(), **params}
+    return succeeding_case(name, params, expect_ok=False, errors_tagged=[exact(message)])
+
+
+_UNREAD_PATH = """
+effects:
+  - {type: yield, name: first, template: x}
+  - {type: yield, name: second, template: "{{prime.frist.value}}"}
+"""
+
+
+def warning_cases() -> list[dict[str, Any]]:
+    return [
+        warning_case("warns_of_a_path_that_no_step_writes", _UNREAD_PATH, ["prime.frist"]),
+        warning_case(
+            "warns_of_a_key_that_is_ignored",
+            "effects: []\nwatchers: [x]",
+            ["unknown key 'watchers'"],
+        ),
+        warning_case(
+            "warns_of_an_old_spelling",
+            "flow: cot\neffects: []",
+            ["is a deprecated alias"],
+        ),
+        warning_case(
+            "warns_of_a_step_of_another_branch",
+            """
+flow: tree
+effects:
+  - {type: yield, name: a, template: x}
+  - {type: yield, name: b, template: "{{> a}}"}
+""",
+            ["flow: tree"],
+        ),
+        warning_case(
+            "warns_of_a_misspelled_adapter",
+            """
+adapter: olama
+effects:
+  - {type: prompt, name: a, template: x, provider: "antropic:claude"}
+""",
+            ["did you mean 'ollama'?", "did you mean 'anthropic'?"],
+        ),
+        warning_case(
+            "warns_of_a_split_by_its_own_budget",
+            """
+effects:
+  - type: dynamic
+    name: d
+    effects:
+      - {type: prompt, name: a, template: x, prompt_type: number, split: {budget_tokens: 9}}
+      - {type: prompt, name: b, template: x, split: {budget_tokens: 9}}
+""",
+            ["this prompt's own split.budget_tokens"],
+        ),
+        warning_case(
+            "warns_of_a_split_that_its_runtime_turns_on",
+            """
+runtime:
+  complexity: {splitting: {enabled: true, max_input_tokens: 9}}
+effects:
+  - {type: prompt, name: a, template: x, prompt_type: boolean}
+  - {type: prompt, name: b, template: x, prompt_type: boolean, split: {enabled: false}}
+  - type: prompt
+    name: c
+    template: x
+    prompt_type: boolean
+    split: {merge: {template: "{{parts}}"}}
+""",
+            ["runtime.complexity.splitting is enabled"],
+        ),
+        warning_case(
+            "warns_of_a_missing_ref_that_an_on_error_absorbs",
+            """
+effects:
+  - {type: use, name: u, ref: utilities/nothing, on_error: continue}
+""",
+            ["ref 'utilities/nothing' did not resolve"],
+        ),
+        warning_case(
+            "the_cap_is_for_warnings_too",
+            "a: 1\nb: 1\nc: 1\neffects: []",
+            ["unknown key 'a'", "... and 2 more warning(s)."],
+            max_errors=1,
+        ),
+        warning_case(
+            "says_nothing_of_a_ref_that_is_there_or_a_template",
+            """
+effects:
+  - {type: use, name: a, ref: utilities/critique}
+  - {type: use, name: b, ref: "{{input.which}}"}
+""",
+            [],
+        ),
+        # What it warns about is there beside an error, too.
+        error_case(
+            "a_tool_that_does_not_exist",
+            "watchers: [x]\neffects:\n  - {type: tool, name: a, provider: nothing}",
+            f"effects[0]: {unknown_plugin_message('nothing')}",
+        ),
+        error_case(
+            "a_name_that_does_not_parse",
+            'name: "{{#x}}"\neffects: []',
+            "name: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed "
+            "was opened at line 1",
+        ),
+        error_case(
+            "a_ref_that_no_library_has",
+            """
+effects:
+  - type: dynamic
+    name: d
+    effects:
+      - {type: use, name: u, ref: utilities/nothing}
+""",
+            "Use effect 'u': ref 'utilities/nothing' did not resolve in any configured library "
+            "source (curation). Run `cof list` to see available entries.",
+        ),
+        error_case(
+            "a_setting_that_is_wrong",
+            "runtime: {max_concurrency: 0}\neffects: []",
+            "runtime.max_concurrency must be a positive integer, got 0.",
+        ),
+        error_case(
+            "a_complexity_setting_that_is_wrong",
+            "runtime: {complexity: {splitting: 3}}\neffects: []",
+            "runtime.complexity.splitting must be an object; found a number.",
+        ),
+    ]
 
 
 _NEAR_MISS_NO_SCHEMA = """
@@ -716,7 +864,7 @@ def build_cases() -> list[dict[str, Any]]:
         )
     )
 
-    return cases
+    return [*cases, *warning_cases()]
 
 
 def render(cases: list[dict[str, Any]]) -> str:

@@ -65,8 +65,10 @@ def test_turn_from_state_unpacks_the_contract() -> None:
         "prime": {
             "turn": {
                 "decide": {
-                    "respond": {"value": {"say": "Here you go."}},
-                    "check": {"value": {"yaml": "effects: []", "ok": True, "errors": []}},
+                    "kept": {"value": {"say": "Here you go."}},
+                    "check": {
+                        "value": {"yaml": "effects: []", "ok": True, "errors": [], "warnings": ["w"]}
+                    },
                     "done": {"value": True},
                 }
             }
@@ -74,6 +76,7 @@ def test_turn_from_state_unpacks_the_contract() -> None:
     }
     turn = Turn.from_state(state)
     assert (turn.say, turn.yaml, turn.done, turn.valid) == ("Here you go.", "effects: []", True, True)
+    assert (turn.errors, turn.warnings) == ((), ("w",))
 
 
 def test_turn_from_state_treats_a_question_turn_as_draftless() -> None:
@@ -286,6 +289,33 @@ def test_conversation_revalidates_rather_than_believing_the_wizard() -> None:
     assert not convo.done  # a draft that fails the gate cannot end the session
 
 
+def test_conversation_hands_on_what_the_repairs_left() -> None:
+    """A warning doesn't stop a draft from being finished or saved."""
+    convo = Conversation(SEED)
+    convo.record(Turn(say="Built it.", yaml=VALID_DRAFT, done=True, valid=True, warnings=("w",)))
+    assert convo.status == DraftStatus(True, warnings=("w",))
+    assert convo.done and convo.can_save
+
+
+def test_conversation_believes_the_wizards_check_when_it_rejects() -> None:
+    """It looks for a `ref` in the libraries of the run, and the validator here
+    doesn't."""
+    draft = "effects:\n  - type: use\n    name: a\n    ref: no/such\n"
+    assert validate_draft(draft).ok
+    convo = Conversation(SEED)
+    convo.record(Turn(say="Built it.", yaml=draft, valid=False, errors=("no 'no/such'",)))
+    assert convo.status == DraftStatus(False, ("no 'no/such'",))
+    assert not convo.can_save
+
+
+def test_conversation_says_what_the_wizards_check_says() -> None:
+    """It has more to say of an invalid draft: that the model couldn't be asked."""
+    errors = ("The model couldn't be asked for a repair: no network", "no effects")
+    convo = Conversation(SEED)
+    convo.record(Turn(say="Built it.", yaml="name: x\n", valid=False, errors=errors))
+    assert convo.status == DraftStatus(False, errors)
+
+
 def test_conversation_without_a_draft_cannot_be_saved() -> None:
     convo = Conversation(SEED)
     convo.record(Turn(say="Which language?"))
@@ -448,3 +478,10 @@ def test_default_library_dir_falls_back_when_a_config_is_broken() -> None:
 def test_draft_status_headline_counts_problems() -> None:
     assert DraftStatus(False, ("one",)).headline() == "✗ 1 problem"
     assert DraftStatus(False, ("one", "two")).headline() == "✗ 2 problems"
+
+
+def test_draft_status_headline_counts_the_warnings_of_a_valid_draft() -> None:
+    assert DraftStatus(True).headline() == "✓ Valid"
+    assert DraftStatus(True, warnings=("one",)).headline() == "✓ Valid, 1 warning"
+    assert DraftStatus(True, warnings=("one", "two")).headline() == "✓ Valid, 2 warnings"
+    assert DraftStatus(False, ("one",), ("two",)).headline() == "✗ 1 problem"
