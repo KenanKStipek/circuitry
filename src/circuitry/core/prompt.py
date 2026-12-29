@@ -24,6 +24,7 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
 )
 from ..adapters.base import (
+    CONTEXT_WINDOW_FINISH_REASONS,
     TRUNCATED_FINISH_REASONS,
     ChatMessage,
     GenerateOptions,
@@ -45,6 +46,7 @@ from ..default_models import (
 )
 from ..output import console as _console
 from ..output import live_region as _live_region
+from ..reply_limit import PROMPT_TIMEOUT_SETTING, SetTimeout
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
 from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
@@ -796,7 +798,7 @@ class PromptRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         depth: int = 0,
         cb_start: Callable[[], None] | None = None,
@@ -1768,7 +1770,7 @@ class PromptRuntime:
         run-default lookup also use."""
         return configured_timeout_seconds(adapter_name, self.runtime_config)
 
-    def _attempt_timeout_seconds(self, adapter_name: str, timeout_ms: int | None) -> int:
+    def _attempt_timeout_seconds(self, adapter_name: str, timeout_ms: int | None) -> int | None:
         """One attempt's budget: the effect's ``timeout_ms`` (*timeout_ms*, already
         resolved for this attempt), capped by the timeout of the adapter this
         attempt actually dispatches to.
@@ -1779,14 +1781,17 @@ class PromptRuntime:
         different adapter entirely once a ``provider:``/fallback sends this
         attempt elsewhere; then the run's own default timeout. Adapters take
         whole seconds, so a sub-second ``timeout_ms`` rounds up to one. ``0``
-        or absent ``timeout_ms`` leaves the adapter's timeout alone.
+        or absent ``timeout_ms`` leaves the adapter's timeout alone. ``None``
+        when nobody set any of them: :mod:`circuitry.reply_limit`'s hold.
         """
-        adapter_budget = self._adapter_configured_timeout_seconds(adapter_name)
+        adapter_budget: int | None = self._adapter_configured_timeout_seconds(adapter_name)
         if adapter_budget is None:
             adapter_budget = self.timeout_seconds
         if not timeout_ms:
             return adapter_budget
-        effect_seconds = max(1, math.ceil(timeout_ms / 1000))
+        effect_seconds = SetTimeout(max(1, math.ceil(timeout_ms / 1000)), PROMPT_TIMEOUT_SETTING)
+        if adapter_budget is None:
+            return effect_seconds
         return min(effect_seconds, adapter_budget)
 
     def _generation_options(
@@ -1892,9 +1897,21 @@ class PromptRuntime:
         if finish_reason is not None:
             meta["finish_reason"] = finish_reason
             if finish_reason in TRUNCATED_FINISH_REASONS:
+                advice = "raise params.max_tokens"
+                if finish_reason == "length":
+                    advice += (
+                        ", or, if the model's context window is full, shorten the prompt "
+                        "or use a model with a larger context"
+                    )
                 warnings.append(
                     f"the reply was cut off by the length limit "
-                    f"(finish_reason: {finish_reason}); raise params.max_tokens"
+                    f"(finish_reason: {finish_reason}); {advice}"
+                )
+            elif finish_reason in CONTEXT_WINDOW_FINISH_REASONS:
+                warnings.append(
+                    "the reply was cut off because the model's context window is full "
+                    f"(finish_reason: {finish_reason}); shorten the prompt or use a model "
+                    "with a larger context, a higher params.max_tokens doesn't help"
                 )
         if option_warnings:
             meta["warnings"] = list(option_warnings)

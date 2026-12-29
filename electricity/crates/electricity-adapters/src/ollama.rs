@@ -6,6 +6,7 @@
 
 use crate::config::{cfg_value_or, rstrip_base_url, stream_flag};
 use crate::curl_text::{curl_failure_message, parse_error_body, redact_host_url};
+use crate::reply_limit::reply_limit;
 use crate::transport::{CurlOutcome, TransportFailure, run_curl, run_curl_streaming};
 use async_trait::async_trait;
 use electricity_json::WriteMode;
@@ -164,25 +165,13 @@ pub fn build_request(
 
 /// `adapters/ollama.py::_curl_json`'s own hint selection
 /// (`:112-130`).
-fn ollama_hint(
-    name: &str,
-    returncode: i32,
-    timeout_seconds: u32,
-    model: &str,
-    stdout: &str,
-    base_url: &str,
-) -> String {
+fn ollama_hint(name: &str, returncode: i32, model: &str, stdout: &str, base_url: &str) -> String {
     match returncode {
         7 => format!(
             "Ollama at {} is not reachable. Start it (`ollama serve`), or set \
              `runtime.adapters.{name}.base_url` in your config. Run `cof doctor` to verify \
              connectivity.",
             redact_host_url(base_url)
-        ),
-        28 => format!(
-            "The model didn't finish within {timeout_seconds}s. Raise \
-             `runtime.adapters.{name}.timeout_seconds` in your config (a prompt's \
-             `timeout_ms` can only shorten it), or use a smaller/faster model."
         ),
         22 => {
             let body_message = parse_error_body(stdout).unwrap_or_default();
@@ -321,19 +310,11 @@ fn curl_failure_error(
     name: &str,
     outcome: &CurlOutcome,
     model: &str,
-    timeout_seconds: u32,
     base_url: &str,
     url: &str,
     streaming: bool,
 ) -> AdapterError {
-    let hint = ollama_hint(
-        name,
-        outcome.returncode,
-        timeout_seconds,
-        model,
-        &outcome.stdout,
-        base_url,
-    );
+    let hint = ollama_hint(name, outcome.returncode, model, &outcome.stdout, base_url);
     let stdout_for_message: &str = if outcome.returncode == 22 || !streaming {
         &outcome.stdout
     } else {
@@ -366,19 +347,12 @@ pub fn interpret_outcome(
     name: &str,
     outcome: &CurlOutcome,
     model: &str,
-    timeout_seconds: u32,
     base_url: &str,
     url: &str,
 ) -> Result<GenerateResult, AdapterError> {
     if outcome.returncode != 0 {
         return Err(curl_failure_error(
-            name,
-            outcome,
-            model,
-            timeout_seconds,
-            base_url,
-            url,
-            false,
+            name, outcome, model, base_url, url, false,
         ));
     }
     let raw =
@@ -524,19 +498,12 @@ pub fn interpret_streaming_outcome(
     name: &str,
     outcome: &CurlOutcome,
     model: &str,
-    timeout_seconds: u32,
     base_url: &str,
     url: &str,
 ) -> Result<GenerateResult, AdapterError> {
     if outcome.returncode != 0 {
         return Err(curl_failure_error(
-            name,
-            outcome,
-            model,
-            timeout_seconds,
-            base_url,
-            url,
-            true,
+            name, outcome, model, base_url, url, true,
         ));
     }
 
@@ -672,38 +639,19 @@ impl Adapter for OllamaAdapter {
                     py_class: PyExc::TypeError,
                 }
             })?;
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
         if self.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line(line, on_progress);
-            let outcome = run_curl_streaming(
-                &url,
-                &headers,
-                Some(&body),
-                call.timeout_seconds,
-                &mut on_line,
-            )
-            .await
-            .map_err(transport_failure_error)?;
-            interpret_streaming_outcome(
-                &self.name,
-                &outcome,
-                model,
-                call.timeout_seconds,
-                &raw_base_url,
-                &url,
-            )
-        } else {
-            let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
+            let outcome = run_curl_streaming(&url, &headers, Some(&body), &limit, &mut on_line)
                 .await
                 .map_err(transport_failure_error)?;
-            interpret_outcome(
-                &self.name,
-                &outcome,
-                model,
-                call.timeout_seconds,
-                &raw_base_url,
-                &url,
-            )
+            interpret_streaming_outcome(&self.name, &outcome, model, &raw_base_url, &url)
+        } else {
+            let outcome = run_curl(&url, &headers, Some(&body), &limit)
+                .await
+                .map_err(transport_failure_error)?;
+            interpret_outcome(&self.name, &outcome, model, &raw_base_url, &url)
         }
     }
 
@@ -782,7 +730,7 @@ mod tests {
     fn call_ctx<'a>(path: &'a EffectPath, token: &'a CancellationToken) -> CallContext<'a> {
         CallContext {
             path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token,
             on_progress: None,
         }

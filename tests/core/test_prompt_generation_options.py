@@ -248,7 +248,32 @@ def test_finish_reason_is_recorded_and_truncation_warned() -> None:
     assert node["meta"]["warnings"] == [
         (
             "the reply was cut off by the length limit (finish_reason: length); "
+            "raise params.max_tokens, or, if the model's context window is full, shorten the "
+            "prompt or use a model with a larger context"
+        )
+    ]
+
+
+@pytest.mark.parametrize("reason", ["max_tokens", "max_output_tokens"])
+def test_a_reason_that_only_means_the_cap_has_only_its_advice(reason: str) -> None:
+    node = _run({"template": "hi"}, RecordingAdapter(finish_reason=reason))
+    assert node["meta"]["warnings"] == [
+        (
+            f"the reply was cut off by the length limit (finish_reason: {reason}); "
             "raise params.max_tokens"
+        )
+    ]
+
+
+@pytest.mark.parametrize("reason", ["model_context_window_exceeded", "model_length"])
+def test_a_full_context_window_is_warned_about_with_its_own_advice(reason: str) -> None:
+    node = _run({"template": "hi"}, RecordingAdapter(finish_reason=reason))
+    assert node["meta"]["finish_reason"] == reason
+    assert node["meta"]["warnings"] == [
+        (
+            "the reply was cut off because the model's context window is full "
+            f"(finish_reason: {reason}); shorten the prompt or use a model with a "
+            "larger context, a higher params.max_tokens doesn't help"
         )
     ]
 

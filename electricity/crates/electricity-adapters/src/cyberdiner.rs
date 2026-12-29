@@ -41,6 +41,7 @@
 //!   per-call `CancellationToken` doesn't reproduce.
 
 use crate::config::{cfg_int_or, cfg_value_or, rstrip_base_url, value_is_truthy};
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::transport::{
     ParsedUrl, TransportFailure, cyberdiner_proxy_headers, default_port, parse_url,
 };
@@ -645,7 +646,7 @@ impl CyberdinerAdapter {
         &self,
         model: &str,
         prompt: &str,
-        timeout_seconds: u32,
+        limit: &ReplyLimit,
         call: &CallContext<'_>,
     ) -> Result<GenerateResult, AdapterError> {
         if !value_is_truthy(&self.expo_url) {
@@ -674,13 +675,13 @@ impl CyberdinerAdapter {
         let tier = resolve_tier(&self.name, model, &self.default_tier, &self.valid_tiers)?;
         let base = rstrip_base_url(&self.expo_url)?;
         let token = self.token.py_str();
+        let whole = limit.whole().expect("a job isn't streamed");
         let req_timeout = Duration::from_secs_f64(
             (self.timeout_seconds as f64)
-                .min(f64::from(timeout_seconds))
+                .min(whole.as_secs_f64())
                 .max(0.001),
         );
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(u64::from(timeout_seconds));
+        let deadline = tokio::time::Instant::now() + whole;
 
         let submit_url = format!("{base}/beta/jobs");
         let mut payload = Dict::new();
@@ -726,7 +727,7 @@ impl CyberdinerAdapter {
 
         while !is_terminal(&normalize_status(&status)) {
             if tokio::time::Instant::now() >= deadline {
-                return Err(timed_out_error(&job_id, timeout_seconds, &status));
+                return Err(timed_out_error(&job_id, limit, &status));
             }
             tokio::select! {
                 biased;
@@ -734,7 +735,7 @@ impl CyberdinerAdapter {
                 () = tokio::time::sleep(poll_interval) => {},
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(timed_out_error(&job_id, timeout_seconds, &status));
+                return Err(timed_out_error(&job_id, limit, &status));
             }
             job = unwrap_envelope(
                 &Value::Dict(request_json("GET", &poll_url, &token, None, req_timeout).await?),
@@ -814,13 +815,13 @@ impl CyberdinerAdapter {
     }
 }
 
-fn timed_out_error(job_id: &Value, timeout_seconds: u32, status: &Value) -> AdapterError {
+fn timed_out_error(job_id: &Value, limit: &ReplyLimit, status: &Value) -> AdapterError {
     AdapterError {
         message: format!(
-            "cyberdiner: timed out after {timeout_seconds}s waiting for job {} to complete \
-             (last status={}).",
+            "cyberdiner: job {} wasn't complete in time (last status={}): {}",
             job_id.py_str(),
-            status.py_repr()
+            status.py_repr(),
+            limit.words(false)
         ),
         retry: RetryInfo::not_retryable(),
         py_class: PyExc::RuntimeError,
@@ -863,9 +864,8 @@ impl Adapter for CyberdinerAdapter {
             }
             None => None,
         };
-        let mut result = self
-            .generate_inner(model, prompt, call.timeout_seconds, call)
-            .await?;
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let mut result = self.generate_inner(model, prompt, &limit, call).await?;
         // A job carries only a prompt and a tier -- everything else in
         // `options` is ignored, the same as Python's own `generate()`.
         result.warnings = crate::ignored_options_warning(&self.name, options, &[]);
@@ -1048,7 +1048,7 @@ mod tests {
     fn call_ctx<'a>(path: &'a EffectPath, token: &'a CancellationToken) -> CallContext<'a> {
         CallContext {
             path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token,
             on_progress: None,
         }

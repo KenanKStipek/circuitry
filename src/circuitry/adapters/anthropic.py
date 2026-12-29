@@ -19,6 +19,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
 from .base import (
@@ -373,7 +374,7 @@ class AnthropicAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         asked_for = model
@@ -406,6 +407,7 @@ class AnthropicAdapter:
             "anthropic-version": "2023-06-01",
         }
         assembly = _AnthropicStream(options.on_progress) if self.streams else None
+        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
         try:
             if self.streams:
                 assert assembly is not None
@@ -413,7 +415,7 @@ class AnthropicAdapter:
                     url=url,
                     headers=headers,
                     data=json.dumps(payload),
-                    timeout_seconds=timeout_seconds,
+                    limit=limit,
                     on_line=assembly.on_line,
                 )
             else:
@@ -421,7 +423,7 @@ class AnthropicAdapter:
                     url=url,
                     headers=headers,
                     data=json.dumps(payload),
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=limit,
                 )
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e
