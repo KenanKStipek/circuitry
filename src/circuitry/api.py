@@ -124,7 +124,7 @@ def run_orchestration(
 
     *allow_capabilities* pre-approves capabilities (``"shell"``,
     ``"python_eval"``, ``"fs-write"``, ``"fs-read"``, ``"network"``,
-    ``"env"``) a document that is not the user's own may need — a
+    ``"env"``, ``"ask"``) a document that is not the user's own may need — a
     ``use: ref:`` child, reached regardless of
     *trust_document* (#275, #334). Embedding code is the host, so this is the
     SDK's own consent, never persisted to ``cof trust``'s store and never
@@ -189,7 +189,7 @@ def run_shared_orchestration(
     the capability consent gate (#275, #334): refused unless its digest was
     already consented via ``cof trust``, or pre-approved here with
     *allow_capabilities* (``"shell"``, ``"python_eval"``, ``"fs-write"``,
-    ``"fs-read"``, ``"network"``, ``"env"``) — the embedding host's own
+    ``"fs-read"``, ``"network"``, ``"env"``, ``"ask"``) — the embedding host's own
     consent for this one call,
     never persisted and never read from the asset or its input.
 

@@ -8,7 +8,7 @@ electricity run [orchestration.yml] [-e key=value]... [--config config.json]
 [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
 [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
 [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
-[--as PATH]
+[--as PATH] [--answers FILE] [--no-ask]
 .fi
 .SH DESCRIPTION
 electricity is a preview: it runs
@@ -114,6 +114,15 @@ Repeatable with --from.
 right after it. That is a success. --resume goes on from there by its own
 rules, and can run some finished steps again: see 'From a step, and up to a
 step' in the orchestration reference.
+.TP
+.B --answers
+\fIfile\fR Answers to the questions of 'ask' steps, as YAML or JSON: the path
+of a step and its answer (prime.approve: publish). A list has one answer for
+each time that the question is asked.
+.TP
+.B --no-ask
+Ask nobody: the questions of 'ask' steps take their defaults. The run doesn't
+start if one has neither a default nor an answer in --answers.
 .TP
 .B --force
 With --resume, --from or --set, continue even though the orchestration's

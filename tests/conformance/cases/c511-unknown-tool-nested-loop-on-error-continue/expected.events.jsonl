@@ -1,12 +1,12 @@
-{"v":1,"seq":0,"ts":"2026-12-14T22:31:29.916Z","ev":"run_start","run_id":"cf4a2225-c081-4547-aef6-58d43326896c","orchestration":"orchestration.yml","label":"c511-unknown-tool-nested-loop-on-error-continue","config":"config.json","engine":"cof 0.1.0","pid":76253}
-{"v":1,"seq":1,"ts":"2026-12-14T22:31:29.917Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-14T22:31:29.918Z","ev":"start","id":1,"path":"prime.u"}
-{"v":1,"seq":3,"ts":"2026-12-14T22:31:29.922Z","ev":"start","id":2,"path":"prime.u.seed"}
-{"v":1,"seq":4,"ts":"2026-12-14T22:31:29.922Z","ev":"end","id":2,"path":"prime.u.seed","ok":true,"ms":0}
-{"v":1,"seq":5,"ts":"2026-12-14T22:31:29.922Z","ev":"start","id":3,"path":"prime.u.lp"}
-{"v":1,"seq":6,"ts":"2026-12-14T22:31:29.922Z","ev":"start","id":4,"path":"prime.u.lp.iter_0.x"}
-{"v":1,"seq":7,"ts":"2026-12-14T22:31:29.922Z","ev":"end","id":4,"path":"prime.u.lp.iter_0.x","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
-{"v":1,"seq":8,"ts":"2026-12-14T22:31:29.922Z","ev":"end","id":3,"path":"prime.u.lp","ok":true,"ms":0}
-{"v":1,"seq":9,"ts":"2026-12-14T22:31:29.922Z","ev":"end","id":1,"path":"prime.u","ok":true,"ms":5}
-{"v":1,"seq":10,"ts":"2026-12-14T22:31:29.922Z","ev":"end","id":0,"path":"prime","ok":true,"ms":5}
-{"v":1,"seq":11,"ts":"2026-12-14T22:31:29.922Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T04:06:09.988Z","ev":"run_start","run_id":"27f31f1c-be78-45ab-b577-20df37665c1a","orchestration":"orchestration.yml","label":"c511-unknown-tool-nested-loop-on-error-continue","config":"config.json","engine":"cof 0.4.1","pid":98424}
+{"v":1,"seq":1,"ts":"2026-12-29T04:06:09.990Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T04:06:09.990Z","ev":"start","id":1,"path":"prime.u"}
+{"v":1,"seq":3,"ts":"2026-12-29T04:06:09.993Z","ev":"start","id":2,"path":"prime.u.seed"}
+{"v":1,"seq":4,"ts":"2026-12-29T04:06:09.993Z","ev":"end","id":2,"path":"prime.u.seed","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-29T04:06:09.993Z","ev":"start","id":3,"path":"prime.u.lp"}
+{"v":1,"seq":6,"ts":"2026-12-29T04:06:09.993Z","ev":"start","id":4,"path":"prime.u.lp.iter_0.x"}
+{"v":1,"seq":7,"ts":"2026-12-29T04:06:09.993Z","ev":"end","id":4,"path":"prime.u.lp.iter_0.x","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, s"}
+{"v":1,"seq":8,"ts":"2026-12-29T04:06:09.993Z","ev":"end","id":3,"path":"prime.u.lp","ok":true,"ms":0}
+{"v":1,"seq":9,"ts":"2026-12-29T04:06:09.993Z","ev":"end","id":1,"path":"prime.u","ok":true,"ms":3}
+{"v":1,"seq":10,"ts":"2026-12-29T04:06:09.993Z","ev":"end","id":0,"path":"prime","ok":true,"ms":4}
+{"v":1,"seq":11,"ts":"2026-12-29T04:06:09.993Z","ev":"run_end","ok":true}

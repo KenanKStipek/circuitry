@@ -8,6 +8,7 @@ on:
     paths:
       - "electricity/**"
       - "tests/conformance/**"
+      - "tests/ask/forms.json"
       - ".gitattributes"
       - "scripts/install.ps1"
       # electricity-compiler's snapshots are of the bundled documents.
@@ -23,6 +24,7 @@ on:
     paths:
       - "electricity/**"
       - "tests/conformance/**"
+      - "tests/ask/forms.json"
       - ".gitattributes"
       - "scripts/install.ps1"
       - "src/circuitry/curation/**"
