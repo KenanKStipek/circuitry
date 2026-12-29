@@ -527,7 +527,7 @@ NOT_WRONG = [
     ("fs", "'{{input.key}}': a"),
     ("fs", "mode: {from: input.mode}, path: {from: input.path}, recursive: true"),
     ("rss", "url: '{{input.url}}', limit: '{{input.limit}}', max_output_mb: 3"),
-    ("http", "url: x, headers: {a: {secret: k}}, save_to: a, within: /a, max_bytes: 5"),
+    ("http", "url: x, headers: {a: {secret: k}}, save_to: a, within: {from: input.within}, max_bytes: 5"),
     ("http", "url: x, headers: [[a, b]], params: {}, body: 5"),
     ("shell", "command: ls, args: [-n, 5, true], cwd: null, allow_nonzero: 'no'"),
     ("web_search", "query: x, recency: week, query_param: q"),
@@ -624,6 +624,10 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
     "parameters that tools refuse, or leave out": ({"a.yml": steps(REFUSED)}, "a.yml"),
     "parameters that tools leave out": ({"a.yml": steps(LEFT_OUT)}, "a.yml"),
     "parameters that are right, or not known yet": ({"a.yml": steps(NOT_WRONG)}, "a.yml"),
+    # (`/srv` is no whole path on Windows: electricity's test leaves this one out there.)
+    "a download that has to stay in a folder": (
+        {"a.yml": steps([("http", "url: x, save_to: a, within: /srv/a, overwrit: true")])}, "a.yml",
+    ),
     "wrong parameters where the run goes on": ({"a.yml": ABSORBED}, "a.yml"),
     "a used document with a group that isn't there": (
         {"a.yml": GROUPS + using("b.yml"),
