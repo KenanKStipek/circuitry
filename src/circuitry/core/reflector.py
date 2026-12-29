@@ -195,8 +195,8 @@ class ReflectorRuntime:
                     f"max_iterations is {iterations} now."
                 )
             until = stop_after(self.runtime_config)
+            own = call_path(store, self.defn.name)
             for i in range(first, iterations):
-                own = call_path(store, self.defn.name)
                 self.runtime_config.get(INNER_DOCUMENTS_KEY, set()).update(
                     (f"{own}.{self.defn.inner.name}", f"{own}.{self.defn.generated_key}.iter_{i}")
                 )
