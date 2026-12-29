@@ -1139,11 +1139,11 @@ class LoopRuntime:
                             termination_reason = "collection_exhausted"
 
             elif self.defn.while_def:
-                if placed:
-                    self._has_pass(placed.level["pass"], None, None, store)
                 # Condition-based iteration mode
                 if meta:
                     meta["mode"] = self.defn.while_def.mode
+                if placed:
+                    self._has_pass(placed.level["pass"], None, None, store)
 
                 # What the pass that just finished wrote. The condition is
                 # checked *between* passes, so it reads the previous

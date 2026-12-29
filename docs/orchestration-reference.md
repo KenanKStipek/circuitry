@@ -3522,9 +3522,9 @@ runs from its start, condition first.
 An `if` or a loop that runs again says nothing about the question that it
 asked in the earlier run, with `--state` alone as well. If a condition gets no
 answer this time, its `meta` has the error, and no `condition_result`,
-`answer` or `probability`. A `while` loop that goes on in a pass has none of
-them until it asks its next question. Only an `if` that `--from` starts inside
-keeps them, because it goes on after that decision.
+`answer` or `probability` of an earlier run. A `while` loop that goes on in a
+pass has none of them until it asks its next question. Only an `if` that
+`--from` starts inside keeps them, because it goes on after that decision.
 
 A **tree**-flow `each` loop finishes its passes out of order, and an
 **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the

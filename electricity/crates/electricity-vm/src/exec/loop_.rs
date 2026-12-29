@@ -2072,7 +2072,8 @@ async fn run_each_tree<'a>(
 
     state.iterations_effects.clear();
     state.completed_indices.clear();
-    state.failed_passes.clear();
+    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
+    state.failed_passes.sort_unstable();
     state.iteration_count = 0;
     state.last_completed = None;
     for idx in 0..total {
@@ -2095,8 +2096,6 @@ async fn run_each_tree<'a>(
         state.termination_reason = "collection_exhausted".to_string();
     }
 
-    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
-    state.failed_passes.sort_unstable();
     if let (true, Some(stop)) = (until, stop) {
         if unfinished && !(on_error == OnError::Fail && !errors.is_empty()) {
             return Err(VmError::Stopped);

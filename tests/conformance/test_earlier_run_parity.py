@@ -343,6 +343,7 @@ def test_a_condition_of_another_kind_leaves_nothing_of_the_one_before(
             goes_on = engines.both(new[now]["state"], from_path=inside)["prime"]["s"]["meta"]
             for field in ("condition_result", "answer", "probability"):
                 assert goes_on.get(field) == new[now]["prime"]["s"]["meta"].get(field)
+            assert list(goes_on) == [field for field in fields if field in goes_on]
         for before in kinds.keys() - {now}:
             state = new[before]["state"]
             again = engines.both(state)
@@ -357,6 +358,21 @@ def test_a_condition_of_another_kind_leaves_nothing_of_the_one_before(
                 assert run["error"] is None
                 # A run that goes on in it may have no question to ask any more.
                 assert run["prime"]["s"]["meta"].keys() <= fields, (before, now)
+
+
+@pytest.mark.parametrize("now", _CONDITIONS)
+def test_a_while_that_was_an_each_and_has_no_such_pass_any_more_says_that_it_is_a_while(
+    tmp_path: Path, electricity_binary: Path, server: str, now: str
+) -> None:
+    each = f"effects:\n  - {{name: s, {_KINDS['loop']['each']}}}\n"
+    engines = _Engines(tmp_path, electricity_binary, server, each)
+    first = engines.both({"input": INPUT})
+    engines.now(f"effects:\n  - {{name: s, {_loop(f'max_iterations: 1, while: {_CONDITIONS[now]}')}}}\n")
+    refused = engines.both(first["state"], "--force", from_path="prime.s.iter_1.x")
+    assert "There is no pass 1 of prime.s any more" in refused["error"]
+    meta = refused["prime"]["s"]["meta"]
+    assert meta["mode"] == now
+    assert not {"each_in_path", "each_as"} & meta.keys()
 
 
 def _pass_numbers(run: Any) -> tuple[Any, Any]:
