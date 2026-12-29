@@ -1,8 +1,8 @@
 import { createEffect, createMemo, For, onSettled, Show, untrack } from "solid-js";
-import { Button } from "../kit/button";
 import { visible } from "../kit/quoted";
 import { Field, newFormId } from "./Fields";
 import { answerText, FEW, type FormState } from "./form-state";
+import { FormButton } from "./FormButton";
 import { LongText } from "./LongText";
 
 export type FormViewProps = {
@@ -110,9 +110,9 @@ export function FormView(props: FormViewProps) {
 function PageButton(props: { state: FormState; at: number; name: string }) {
   const isHere = () => props.state.page() === props.at;
   return (
-    <Button class="form-page" aria-current={isHere() ? "step" : undefined} onClick={() => props.state.showPage(props.at)}>
+    <FormButton class="form-page" aria-current={isHere() ? "step" : undefined} onClick={() => props.state.showPage(props.at)}>
       {props.name}
-    </Button>
+    </FormButton>
   );
 }
 

@@ -1,8 +1,8 @@
 import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import type { FormOption } from "../core/core";
-import { Button } from "../kit/button";
 import { visible } from "../kit/quoted";
 import type { Control, FieldProps } from "./Fields";
+import { FormButton } from "./FormButton";
 
 type OrderedProps = Control & FieldProps & { options: FormOption[]; isMany: boolean };
 
@@ -80,22 +80,22 @@ export function OrderedOptions(props: OrderedProps) {
                 </label>
                 <Show when={number() > 0}>
                   <span class="order-buttons">
-                    <Button
+                    <FormButton
                       class="btn btn-ghost btn-sm"
                       aria-label={`Move ${visible(label)} Up`}
                       disabled={number() === 1}
                       onClick={() => move(place, -1)}
                     >
                       ↑
-                    </Button>
-                    <Button
+                    </FormButton>
+                    <FormButton
                       class="btn btn-ghost btn-sm"
                       aria-label={`Move ${visible(label)} Down`}
                       disabled={number() === chosen().length}
                       onClick={() => move(place, 1)}
                     >
                       ↓
-                    </Button>
+                    </FormButton>
                     <span
                       class="order-handle"
                       title="Drag it to its place"

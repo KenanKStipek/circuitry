@@ -1,11 +1,11 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { FieldDraft, FormField, FormOption } from "../core/core";
-import { Button } from "../kit/button";
 import { visible } from "../kit/quoted";
 import { Switch } from "../kit/switch";
 import { dayWords } from "./day-words";
 import { FEW, type FormState } from "./form-state";
+import { FormButton } from "./FormButton";
 import { LongText } from "./LongText";
 import { OptionList } from "./OptionList";
 import { OrderedOptions } from "./OrderedOptions";
@@ -162,6 +162,7 @@ function Written(props: Control & FieldProps) {
           <input
             type="range"
             class="field-range"
+            tabindex="0"
             aria-label={`${visible(field.question)}, by a slider`}
             min={field.min!}
             max={field.max!}
@@ -177,16 +178,17 @@ function Written(props: Control & FieldProps) {
       <span class="field-path">
         {input({ spellcheck: "false" })}
         <Show when={choosePath}>
-          <Button class="btn btn-outline" aria-label={isFolder ? "Choose a Folder…" : "Choose a File…"} onClick={ask}>
+          <FormButton class="btn btn-outline" aria-label={isFolder ? "Choose a Folder…" : "Choose a File…"} onClick={ask}>
             Choose…
-          </Button>
+          </FormButton>
         </Show>
       </span>
     ),
     day: () => (
       <span class="field-day">
         {input()}
-        <span class="muted">{dayWords(props.draft().text, new Date())}</span>
+        {/* WebKit shows the time that it is now in an empty field, which looks like an answer. */}
+        <span class="muted">{props.draft().text ? dayWords(props.draft().text, new Date()) : "nothing yet"}</span>
       </span>
     ),
   };
@@ -308,9 +310,9 @@ function Options(props: Control & FieldProps & { options: FormOption[] }) {
         <OwnAnswer {...props} />
       </Show>
       <Show when={!isList && !field.is_required && (chosen().length > 0 || props.draft().own !== null)}>
-        <Button class="field-clear" onClick={() => state.change(at, { chosen: [], own: null })}>
+        <FormButton class="field-clear" onClick={() => state.change(at, { chosen: [], own: null })}>
           Choose Nothing
-        </Button>
+        </FormButton>
       </Show>
       <Show when={preview()}>
         {(preview) => (

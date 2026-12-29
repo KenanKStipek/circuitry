@@ -78,7 +78,7 @@
     .top:has(.run-engine, .run-from) :is(.name, .faint, .screen-tab kbd),
     .top .questions-words,
     .top:has(.run-state) .faint,
-    .top:has(.questions-button) :is(.run-engine, .run-from),
+    .top:has(.questions-button, .is-waiting) :is(.run-engine, .run-from),
     .top .run-state:not(.is-waiting) .count-word {
       display: none;
     }

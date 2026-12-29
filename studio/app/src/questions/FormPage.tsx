@@ -3,9 +3,9 @@ import { matchesKeys } from "../commands/keys";
 import type { FieldDraft } from "../core/core";
 import { bigForm, lookLikeTheCore, recordedForms } from "../core/stand-in-questions";
 import { Pane } from "../frame/Pane";
-import { Button } from "../kit/button";
 import { useStudio } from "../studio";
 import { createFormState } from "./form-state";
+import { FormButton } from "./FormButton";
 import { FormView } from "./FormView";
 
 /** A form for `pnpm dev` and the browser tests: `?form=every_kind`, any of the recorded ones, or `?form=big`. */
@@ -34,9 +34,9 @@ export async function formPage(address: URLSearchParams) {
             </div>
             <footer class="question-foot">
               <Show when={sent()}>{(sent) => <output class="form-sent">{JSON.stringify(sent())}</output>}</Show>
-              <Button class="btn btn-primary" onClick={answer}>
+              <FormButton class="btn btn-primary" onClick={answer}>
                 {state.isLast() ? "Answer" : "Next"}
-              </Button>
+              </FormButton>
             </footer>
           </div>
         </Pane>

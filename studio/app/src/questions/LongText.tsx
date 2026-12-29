@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
-import { Button } from "../kit/button";
 import { Markdown } from "../kit/Markdown";
+import { FormButton } from "./FormButton";
 import { beginningOf, isPlain } from "./long-text";
 
 /** What there is to read before one answers: the beginning of it, and all of it when somebody wants to. */
@@ -20,9 +20,9 @@ export function LongText(props: { text: string }) {
         {(said) => (
           <p class="long-text-foot">
             <Show when={!isWhole()}>{said()} · </Show>
-            <Button class="leads" aria-expanded={isWhole() ? "true" : "false"} onClick={() => setWhole((whole) => !whole)}>
+            <FormButton class="leads" aria-expanded={isWhole() ? "true" : "false"} onClick={() => setWhole((whole) => !whole)}>
               {isWhole() ? "Show Less" : "Show All"}
-            </Button>
+            </FormButton>
           </p>
         )}
       </Show>

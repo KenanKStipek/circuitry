@@ -1,11 +1,11 @@
 import { createEffect, onSettled, Show, untrack } from "solid-js";
 import { matchesKeys, showKeys } from "../commands/keys";
 import { Pane } from "../frame/Pane";
-import { Button } from "../kit/button";
 import { Quoted } from "../kit/quoted";
 import { clockText } from "../runs/clock";
 import { useStudio } from "../studio";
 import { goneText, type Answering } from "./answering";
+import { FormButton } from "./FormButton";
 import { FormView } from "./FormView";
 import { waitText } from "./wait-text";
 
@@ -50,12 +50,12 @@ function Others(props: { id: string }) {
         <span class="muted">
           {at() + 1} of {all().length}
         </span>
-        <Button aria-label="The Question Before" onClick={() => go(-1)}>
+        <FormButton aria-label="The Question Before" onClick={() => go(-1)}>
           ‹
-        </Button>
-        <Button aria-label="The Next Question" onClick={() => go(1)}>
+        </FormButton>
+        <FormButton aria-label="The Next Question" onClick={() => go(1)}>
           ›
-        </Button>
+        </FormButton>
       </span>
     </Show>
   );
@@ -114,7 +114,7 @@ function Opened(props: { one: Answering }) {
               <p role="status">Your answer is sent. The run hasn’t looked at it yet.</p>
             </Show>
             <div class="question-buttons">
-              <Button
+              <FormButton
                 class="btn btn-primary"
                 data-press="off"
                 disabled={isSending()}
@@ -122,15 +122,15 @@ function Opened(props: { one: Answering }) {
                 onClick={() => answering.send()}
               >
                 {one.state.isLast() ? "Answer" : "Next"} <kbd aria-hidden="true">{showKeys("mod+enter", platform)}</kbd>
-              </Button>
+              </FormButton>
               <Show when={one.state.page() > 0}>
-                <Button class="btn btn-outline" onClick={() => one.state.back()}>
+                <FormButton class="btn btn-outline" onClick={() => one.state.back()}>
                   Back
-                </Button>
+                </FormButton>
               </Show>
-              <Button class="btn btn-outline" aria-keyshortcuts="Escape" onClick={later}>
+              <FormButton class="btn btn-outline" aria-keyshortcuts="Escape" onClick={later}>
                 Later <kbd aria-hidden="true">esc</kbd>
-              </Button>
+              </FormButton>
               <span class="muted question-asked">asked at {clockText(Date.parse(one.line().asked_at))}</span>
             </div>
           </footer>
@@ -142,9 +142,9 @@ function Opened(props: { one: Answering }) {
               <b>{goneText(gone())}.</b> What you wrote isn’t sent. It stays here until you close it.
             </p>
             <div class="question-buttons">
-              <Button class="btn btn-primary" onClick={() => answering.close(one.id)}>
+              <FormButton class="btn btn-primary" onClick={() => answering.close(one.id)}>
                 Close
-              </Button>
+              </FormButton>
             </div>
           </footer>
         )}
