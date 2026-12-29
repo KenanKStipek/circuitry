@@ -31,6 +31,21 @@ def _client(persist_path: str) -> Any:
     return chromadb.PersistentClient(path=str(persist_dir))
 
 
+def _given(params: dict[str, Any], name: str, kind: type, *, mode: str) -> Any:
+    """``params[name]``, a list or a mapping as *kind* says, or ``None`` where it
+    isn't there. One of another kind is an error: without a filter, more would be
+    found or deleted than was meant."""
+    value = params.get(name)
+    if value is not None and not isinstance(value, kind):
+        wanted = "list" if kind is list else "mapping"
+        raise ValueError(
+            f"vector_search {mode}: params[{name!r}] must be a {wanted}, got "
+            f"{type(value).__name__}. A template gives a text; "
+            f"{{from: <path>}} passes a {wanted} as it is."
+        )
+    return value
+
+
 def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
     """What to give the collection's method of the same name as *mode*."""
     if mode == "add":
@@ -39,15 +54,9 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("vector_search add: params['documents'] must be list[str].")
         request: dict[str, Any] = {"documents": list(documents)}
         for name in ("ids", "embeddings", "metadatas"):
-            entries = params.get(name)
+            entries = _given(params, name, list, mode=mode)
             if entries is None:
                 continue
-            if not isinstance(entries, list):
-                raise ValueError(
-                    f"vector_search add: params[{name!r}] must be a list, got "
-                    f"{type(entries).__name__}. A template gives a text; "
-                    "{from: <path>} passes a list as it is."
-                )
             if name == "embeddings" and entries and not isinstance(entries[0], list):
                 entries = [entries]  # The vector of the one document.
             if len(entries) != len(documents):
@@ -62,8 +71,9 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
     if mode == "query":
         top_k = _as_int(params.get("top_k"), param="vector_search: params['top_k']")
         request = {"n_results": top_k or 5}
-        if isinstance(params.get("where"), dict):
-            request["where"] = params["where"]
+        where = _given(params, "where", dict, mode=mode)
+        if where is not None:
+            request["where"] = where
         if isinstance(params.get("query_text"), str):
             request["query_texts"] = [params["query_text"]]
         elif isinstance(params.get("query_embedding"), list):
@@ -77,10 +87,12 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
 
     if mode == "delete":
         request = {}
-        if isinstance(params.get("ids_to_delete"), list):
-            request["ids"] = [str(i) for i in params["ids_to_delete"]]
-        if isinstance(params.get("where"), dict):
-            request["where"] = params["where"]
+        ids = _given(params, "ids_to_delete", list, mode=mode)
+        where = _given(params, "where", dict, mode=mode)
+        if ids is not None:
+            request["ids"] = [str(i) for i in ids]
+        if where is not None:
+            request["where"] = where
         if not request:
             raise ValueError(
                 "vector_search delete: provide params['ids_to_delete'] or ['where']."
@@ -112,7 +124,7 @@ PARAMS = ToolParams(
         Param("query_text", "text", "What to look for.", modes=("query",)),
         Param("query_embedding", "list[number]", "What to look for, as a vector.", modes=("query",), any_entries=True),
         Param("top_k", "int", "How many to give at most, the closest first.", modes=("query",), default=5),
-        Param("where", "mapping", "Only texts with these facts, such as `{year: 2026}`.", modes=("query", "delete"), default_about="all of them", leaves_out=True),
+        Param("where", "mapping", "Only texts with these facts, such as `{year: 2026}`.", modes=("query", "delete"), default_about="all of them"),
         Param("ids_to_delete", "list[text]", "The names of the texts to take out.", modes=("delete",), any_entries=True),
     ),
     one_of=(

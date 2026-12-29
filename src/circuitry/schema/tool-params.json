@@ -3295,8 +3295,7 @@
           ],
           "about": "What to add to the address after the `?`, by name.",
           "needed": false,
-          "default_about": "nothing",
-          "leaves_out": true
+          "default_about": "nothing"
         },
         {
           "name": "json",
@@ -6713,8 +6712,7 @@
             "query",
             "delete"
           ],
-          "default_about": "all of them",
-          "leaves_out": true
+          "default_about": "all of them"
         },
         {
           "name": "ids_to_delete",

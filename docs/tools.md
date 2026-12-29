@@ -22,6 +22,7 @@ How to read the tables:
 - Some tools can do several things. The parameter `mode` chooses one of them. The column "Mode" says where a parameter counts; elsewhere the tool doesn't look at it.
 - "Without it" is what you get when you leave the parameter out: **an error**, or the value that the tool then takes.
 - A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters of `cel` and `ask` can't be a text: their row says so, and a text there is an error.
+- A template always gives a text. To pass a list or a mapping from another step, write `{from: <path>}`, such as `ids: {from: prime.names.value}`: [Params by reference](orchestration-reference.md#params-by-reference).
 - `cof check` compares every step with these tables, and a run does it before its first step: [what it says, and when](orchestration-reference.md#tool-params-checked).
 - A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
 

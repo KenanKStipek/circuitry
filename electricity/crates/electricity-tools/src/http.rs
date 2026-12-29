@@ -961,6 +961,18 @@ fn parse_params(
 
     let mut header_pairs = coerce_headers_param(get(params, "headers"))?;
 
+    // Nothing, as a template can give it, is no parameters.
+    let query = match get(params, "params") {
+        Some(Value::Dict(query)) if !query.is_empty() => Some(query),
+        Some(other) if crate::subprocess_tool::is_truthy(other) => {
+            return Err(value_error(format!(
+                "HttpPlugin: params['params'] must be a mapping, got {}.",
+                other.type_name()
+            )));
+        }
+        _ => None,
+    };
+
     let parse_mode = parse_mode(get(params, "parse"))?;
 
     let fail_on_error = crate::fs::as_bool(get(params, "fail_on_error"), true);
@@ -988,15 +1000,13 @@ fn parse_params(
     let save = save_target(params)?;
 
     let mut url = url;
-    if let Some(Value::Dict(query)) = get(params, "params") {
-        if !query.is_empty() {
-            let pairs: Vec<(String, Value)> =
-                query.iter().map(|(k, v)| (k.py_str(), v.clone())).collect();
-            let query_string =
-                electricity_value::pycompat::urlencode(&pairs, true).map_err(value_error)?;
-            let sep = if url.contains('?') { "&" } else { "?" };
-            url = format!("{url}{sep}{query_string}");
-        }
+    if let Some(query) = query {
+        let pairs: Vec<(String, Value)> =
+            query.iter().map(|(k, v)| (k.py_str(), v.clone())).collect();
+        let query_string =
+            electricity_value::pycompat::urlencode(&pairs, true).map_err(value_error)?;
+        let sep = if url.contains('?') { "&" } else { "?" };
+        url = format!("{url}{sep}{query_string}");
     }
 
     let body = if let Some(json_value) = json_body {

@@ -1372,6 +1372,8 @@ MISTAKES: list[tuple[str, dict[str, Any], str]] = [
     ("html_extract", {"input": "<a>", "selector": "a", "limit": "many"}, r"params\['limit'\] must be a whole number"),
     ("http", {"parse": "yaml"}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 'yaml'"),
     ("http", {"parse": 5}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 5"),
+    ("http", {"params": "id=5"}, r"params\['params'\] must be a mapping, got str"),
+    ("http", {"method": "DELETE", "params": [["id", 5]]}, r"params\['params'\] must be a mapping, got list"),
     ("linear", {"mode": "list_issues", "limit": "many"}, r"params\['limit'\] must be a whole number"),
     ("playwright", {"mode": "steps"}, "a list with at least one step"),
     ("playwright", {"mode": "steps", "steps": []}, "a list with at least one step"),
@@ -1394,6 +1396,12 @@ MISTAKES: list[tuple[str, dict[str, Any], str]] = [
     ("vector_search", {"mode": "add", "documents": ["a"], "ids": ""}, r"params\['ids'\] must be a list, got str"),
     ("vector_search", {"mode": "add", "documents": ["a"], "embeddings": "[[1]]"}, r"params\['embeddings'\] must be a list, got str"),
     ("vector_search", {"mode": "add", "documents": ["a"], "metadatas": {"year": 2026}}, r"params\['metadatas'\] must be a list, got dict"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": '["1"]', "where": {"year": 2026}}, r"params\['ids_to_delete'\] must be a list, got str\. A template"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": "", "where": {"year": 2026}}, r"params\['ids_to_delete'\] must be a list, got str"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": ["1"], "where": "year"}, r"delete: params\['where'\] must be a mapping, got str\. .* passes a mapping"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": ["1"], "where": []}, r"params\['where'\] must be a mapping, got list"),
+    ("vector_search", {"mode": "query", "query_text": "a", "where": "year"}, r"query: params\['where'\] must be a mapping, got str"),
+    ("vector_search", {"mode": "query", "query_embedding": [1], "where": ""}, r"params\['where'\] must be a mapping, got str"),
     ("vector_search", {"mode": "query"}, r"provide params\['query_text'\]"),
     ("vector_search", {"mode": "query", "query_text": "a", "top_k": "many"}, r"params\['top_k'\] must be"),
     ("vector_search", {"mode": "delete"}, r"provide params\['ids_to_delete'\]"),
@@ -1470,6 +1478,26 @@ def test_http_takes_a_parse_that_a_template_leaves_empty(parse: Any, outside: Ou
     params = _needed("http", None) | {"parse": parse}
     result = build_plugin(plugin_name="http", runtime={}).execute(params=params, timeout_seconds=5)
     assert isinstance(result.value, dict)
+
+
+@pytest.mark.parametrize("nothing", [None, "", [], {}])
+def test_http_takes_params_that_a_template_leaves_empty(nothing: Any, outside: Outside) -> None:
+    needed = _needed("http", None)
+    assert _run("http", needed | {"params": nothing}, outside).error is None
+    assert outside.given[0][0] == needed["url"]
+
+
+def test_vector_search_deletes_only_what_both_match(outside: Outside) -> None:
+    delete = {"mode": "delete", "collection": "a"}
+    ids, where = {"ids_to_delete": [7]}, {"where": {"year": 2026}}
+    for given, expected in (
+        (ids | where, {"ids": ["7"], "where": {"year": 2026}}),
+        (ids | {"where": None}, {"ids": ["7"]}),
+        (where | {"ids_to_delete": None}, where),
+    ):
+        assert _run("vector_search", delete | given, outside).error is None
+        collection = outside.library("chromadb").PersistentClient().get_or_create_collection()
+        collection.delete.assert_called_once_with(**expected)
 
 
 def test_vector_search_takes_the_vector_of_one_document(outside: Outside) -> None:

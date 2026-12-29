@@ -62,7 +62,12 @@ effects:
   - type: tool
     name: empty_parse
     provider: http
-    params: {url: "{{{input.base_url}}}/answer", parse: "{{{input.nothing}}}"}
+    params: {url: "{{{input.base_url}}}/answer", parse: "{{{input.nothing}}}", params: "{{{input.nothing}}}"}
+  - type: tool
+    name: params_are_a_text
+    provider: http
+    on_error: continue
+    params: {url: "{{{input.base_url}}}/answer", params: "id={{{input.parse}}}"}
   - type: tool
     name: spaces_around_parse
     provider: http

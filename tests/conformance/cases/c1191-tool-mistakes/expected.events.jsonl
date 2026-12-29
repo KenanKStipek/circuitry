@@ -1,32 +1,34 @@
-{"v":1,"seq":0,"ts":"2026-12-29T20:25:06.703Z","ev":"run_start","run_id":"2a04eb9b-9b62-4b2c-80c0-caf6667b2a3a","orchestration":"orchestration.yml","label":"c1191-tool-mistakes","config":null,"engine":"cof 0.4.1","pid":49659}
-{"v":1,"seq":1,"ts":"2026-12-29T20:25:06.707Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-29T20:25:06.708Z","ev":"start","id":1,"path":"prime.flags_and_graph"}
-{"v":1,"seq":3,"ts":"2026-12-29T20:25:06.743Z","ev":"end","id":1,"path":"prime.flags_and_graph","ok":true,"ms":35}
-{"v":1,"seq":4,"ts":"2026-12-29T20:25:06.743Z","ev":"start","id":2,"path":"prime.flags_and_drawtext"}
-{"v":1,"seq":5,"ts":"2026-12-29T20:25:06.774Z","ev":"end","id":2,"path":"prime.flags_and_drawtext","ok":true,"ms":31}
-{"v":1,"seq":6,"ts":"2026-12-29T20:25:06.775Z","ev":"start","id":3,"path":"prime.null_flags_and_graph"}
-{"v":1,"seq":7,"ts":"2026-12-29T20:25:06.807Z","ev":"end","id":3,"path":"prime.null_flags_and_graph","ok":true,"ms":32}
-{"v":1,"seq":8,"ts":"2026-12-29T20:25:06.807Z","ev":"start","id":4,"path":"prime.no_flags_and_drawtext"}
-{"v":1,"seq":9,"ts":"2026-12-29T20:25:06.845Z","ev":"end","id":4,"path":"prime.no_flags_and_drawtext","ok":true,"ms":38}
-{"v":1,"seq":10,"ts":"2026-12-29T20:25:06.846Z","ev":"start","id":5,"path":"prime.filter_twice"}
-{"v":1,"seq":11,"ts":"2026-12-29T20:25:06.846Z","ev":"end","id":5,"path":"prime.filter_twice","ok":false,"ms":0,"error":"ffmpeg params['flags'] has a filter of its own, '-filter:v', beside params['filter_complex']. Write both in params['filter_complex']."}
-{"v":1,"seq":12,"ts":"2026-12-29T20:25:06.846Z","ev":"start","id":6,"path":"prime.no_input"}
-{"v":1,"seq":13,"ts":"2026-12-29T20:25:06.846Z","ev":"end","id":6,"path":"prime.no_input","ok":false,"ms":0,"error":"gpg encrypt: params['input'] required. An empty text has to be written: input: \"\"."}
-{"v":1,"seq":14,"ts":"2026-12-29T20:25:06.846Z","ev":"start","id":7,"path":"prime.nothing_to_verify"}
-{"v":1,"seq":15,"ts":"2026-12-29T20:25:06.846Z","ev":"end","id":7,"path":"prime.nothing_to_verify","ok":false,"ms":0,"error":"gpg verify: params['input'] required. An empty text has to be written: input: \"\"."}
-{"v":1,"seq":16,"ts":"2026-12-29T20:25:06.847Z","ev":"start","id":8,"path":"prime.empty_text"}
-{"v":1,"seq":17,"ts":"2026-12-29T20:25:06.878Z","ev":"end","id":8,"path":"prime.empty_text","ok":true,"ms":31}
-{"v":1,"seq":18,"ts":"2026-12-29T20:25:06.878Z","ev":"start","id":9,"path":"prime.file_beside"}
-{"v":1,"seq":19,"ts":"2026-12-29T20:25:06.910Z","ev":"end","id":9,"path":"prime.file_beside","ok":true,"ms":32}
-{"v":1,"seq":20,"ts":"2026-12-29T20:25:06.910Z","ev":"start","id":10,"path":"prime.file_is_there"}
-{"v":1,"seq":21,"ts":"2026-12-29T20:25:06.911Z","ev":"end","id":10,"path":"prime.file_is_there","ok":false,"ms":0,"error":"gpg: the result would replace 'there.txt.asc', which is already there. Say in params['output'] where to write it."}
-{"v":1,"seq":22,"ts":"2026-12-29T20:25:06.911Z","ev":"start","id":11,"path":"prime.file_is_named"}
-{"v":1,"seq":23,"ts":"2026-12-29T20:25:06.942Z","ev":"end","id":11,"path":"prime.file_is_named","ok":true,"ms":31}
-{"v":1,"seq":24,"ts":"2026-12-29T20:25:06.942Z","ev":"start","id":12,"path":"prime.unknown_parse"}
-{"v":1,"seq":25,"ts":"2026-12-29T20:25:06.943Z","ev":"end","id":12,"path":"prime.unknown_parse","ok":false,"ms":1,"error":"HttpPlugin: params['parse'] must be one of 'auto', 'json', 'text', got 'yaml'."}
-{"v":1,"seq":26,"ts":"2026-12-29T20:25:06.943Z","ev":"start","id":13,"path":"prime.empty_parse"}
-{"v":1,"seq":27,"ts":"2026-12-29T20:25:06.947Z","ev":"end","id":13,"path":"prime.empty_parse","ok":true,"ms":4}
-{"v":1,"seq":28,"ts":"2026-12-29T20:25:06.947Z","ev":"start","id":14,"path":"prime.spaces_around_parse"}
-{"v":1,"seq":29,"ts":"2026-12-29T20:25:06.948Z","ev":"end","id":14,"path":"prime.spaces_around_parse","ok":true,"ms":1}
-{"v":1,"seq":30,"ts":"2026-12-29T20:25:06.948Z","ev":"end","id":0,"path":"prime","ok":true,"ms":242}
-{"v":1,"seq":31,"ts":"2026-12-29T20:25:06.949Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T20:55:59.965Z","ev":"run_start","run_id":"9e03e014-b0ac-46ba-85a1-51e2c6b4c958","orchestration":"orchestration.yml","label":"c1191-tool-mistakes","config":null,"engine":"cof 0.4.1","pid":33812}
+{"v":1,"seq":1,"ts":"2026-12-29T20:55:59.970Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T20:55:59.971Z","ev":"start","id":1,"path":"prime.flags_and_graph"}
+{"v":1,"seq":3,"ts":"2026-12-29T20:56:00.030Z","ev":"end","id":1,"path":"prime.flags_and_graph","ok":true,"ms":59}
+{"v":1,"seq":4,"ts":"2026-12-29T20:56:00.031Z","ev":"start","id":2,"path":"prime.flags_and_drawtext"}
+{"v":1,"seq":5,"ts":"2026-12-29T20:56:00.094Z","ev":"end","id":2,"path":"prime.flags_and_drawtext","ok":true,"ms":63}
+{"v":1,"seq":6,"ts":"2026-12-29T20:56:00.094Z","ev":"start","id":3,"path":"prime.null_flags_and_graph"}
+{"v":1,"seq":7,"ts":"2026-12-29T20:56:00.145Z","ev":"end","id":3,"path":"prime.null_flags_and_graph","ok":true,"ms":51}
+{"v":1,"seq":8,"ts":"2026-12-29T20:56:00.146Z","ev":"start","id":4,"path":"prime.no_flags_and_drawtext"}
+{"v":1,"seq":9,"ts":"2026-12-29T20:56:00.190Z","ev":"end","id":4,"path":"prime.no_flags_and_drawtext","ok":true,"ms":43}
+{"v":1,"seq":10,"ts":"2026-12-29T20:56:00.190Z","ev":"start","id":5,"path":"prime.filter_twice"}
+{"v":1,"seq":11,"ts":"2026-12-29T20:56:00.191Z","ev":"end","id":5,"path":"prime.filter_twice","ok":false,"ms":1,"error":"ffmpeg params['flags'] has a filter of its own, '-filter:v', beside params['filter_complex']. Write both in params['filter_complex']."}
+{"v":1,"seq":12,"ts":"2026-12-29T20:56:00.191Z","ev":"start","id":6,"path":"prime.no_input"}
+{"v":1,"seq":13,"ts":"2026-12-29T20:56:00.192Z","ev":"end","id":6,"path":"prime.no_input","ok":false,"ms":1,"error":"gpg encrypt: params['input'] required. An empty text has to be written: input: \"\"."}
+{"v":1,"seq":14,"ts":"2026-12-29T20:56:00.192Z","ev":"start","id":7,"path":"prime.nothing_to_verify"}
+{"v":1,"seq":15,"ts":"2026-12-29T20:56:00.193Z","ev":"end","id":7,"path":"prime.nothing_to_verify","ok":false,"ms":1,"error":"gpg verify: params['input'] required. An empty text has to be written: input: \"\"."}
+{"v":1,"seq":16,"ts":"2026-12-29T20:56:00.193Z","ev":"start","id":8,"path":"prime.empty_text"}
+{"v":1,"seq":17,"ts":"2026-12-29T20:56:00.247Z","ev":"end","id":8,"path":"prime.empty_text","ok":true,"ms":53}
+{"v":1,"seq":18,"ts":"2026-12-29T20:56:00.247Z","ev":"start","id":9,"path":"prime.file_beside"}
+{"v":1,"seq":19,"ts":"2026-12-29T20:56:00.306Z","ev":"end","id":9,"path":"prime.file_beside","ok":true,"ms":59}
+{"v":1,"seq":20,"ts":"2026-12-29T20:56:00.307Z","ev":"start","id":10,"path":"prime.file_is_there"}
+{"v":1,"seq":21,"ts":"2026-12-29T20:56:00.308Z","ev":"end","id":10,"path":"prime.file_is_there","ok":false,"ms":1,"error":"gpg: the result would replace 'there.txt.asc', which is already there. Say in params['output'] where to write it."}
+{"v":1,"seq":22,"ts":"2026-12-29T20:56:00.308Z","ev":"start","id":11,"path":"prime.file_is_named"}
+{"v":1,"seq":23,"ts":"2026-12-29T20:56:00.359Z","ev":"end","id":11,"path":"prime.file_is_named","ok":true,"ms":51}
+{"v":1,"seq":24,"ts":"2026-12-29T20:56:00.359Z","ev":"start","id":12,"path":"prime.unknown_parse"}
+{"v":1,"seq":25,"ts":"2026-12-29T20:56:00.360Z","ev":"end","id":12,"path":"prime.unknown_parse","ok":false,"ms":1,"error":"HttpPlugin: params['parse'] must be one of 'auto', 'json', 'text', got 'yaml'."}
+{"v":1,"seq":26,"ts":"2026-12-29T20:56:00.361Z","ev":"start","id":13,"path":"prime.empty_parse"}
+{"v":1,"seq":27,"ts":"2026-12-29T20:56:00.367Z","ev":"end","id":13,"path":"prime.empty_parse","ok":true,"ms":6}
+{"v":1,"seq":28,"ts":"2026-12-29T20:56:00.367Z","ev":"start","id":14,"path":"prime.params_are_a_text"}
+{"v":1,"seq":29,"ts":"2026-12-29T20:56:00.367Z","ev":"end","id":14,"path":"prime.params_are_a_text","ok":false,"ms":0,"error":"HttpPlugin: params['params'] must be a mapping, got str."}
+{"v":1,"seq":30,"ts":"2026-12-29T20:56:00.367Z","ev":"start","id":15,"path":"prime.spaces_around_parse"}
+{"v":1,"seq":31,"ts":"2026-12-29T20:56:00.370Z","ev":"end","id":15,"path":"prime.spaces_around_parse","ok":true,"ms":2}
+{"v":1,"seq":32,"ts":"2026-12-29T20:56:00.370Z","ev":"end","id":0,"path":"prime","ok":true,"ms":400}
+{"v":1,"seq":33,"ts":"2026-12-29T20:56:00.370Z","ev":"run_end","ok":true}

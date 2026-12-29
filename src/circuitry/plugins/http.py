@@ -513,7 +513,7 @@ PARAMS = ToolParams(
         Param("url", "text", "The address, with `http://` or `https://`.", needed=True),
         Param("method", "text", "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.", default="GET", takes_too=("any",)),
         Param("headers", "mapping", "Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document.", default_about="none", trusted_only="A document from a library, and a plan that a model makes during a run, can't name a secret.", takes_too=("list",)),
-        Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing", leaves_out=True),
+        Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing"),
         Param("json", "any", "What to send, as JSON."),
         Param("body", "text", "What to send, as it is.", takes_too=("number", "bool", "list")),
         Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.", values=PARSE_MODES, any_case=True, default="auto"),
@@ -567,6 +567,12 @@ class HttpPlugin:
         query_params = params.get("params")
         json_body = params.get("json")
         raw_body = params.get("body")
+        # Nothing, as a template can give it, is no parameters.
+        if query_params and not isinstance(query_params, dict):
+            raise ValueError(
+                "HttpPlugin: params['params'] must be a mapping, got "
+                f"{type(query_params).__name__}."
+            )
         parse = _parse_mode(params.get("parse"))
         fail_on_error = _as_bool(params.get("fail_on_error"), default=True)
         redirects = params.get("redirects")
@@ -589,7 +595,7 @@ class HttpPlugin:
                 "the body is saved as bytes, never parsed."
             )
 
-        if isinstance(query_params, dict) and query_params:
+        if query_params:
             sep = "&" if "?" in url else "?"
             url = url + sep + urllib.parse.urlencode(query_params, doseq=True)
 
