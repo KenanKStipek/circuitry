@@ -94,6 +94,7 @@ from .use import (
     _resolve_dot_path,
     _validate_inline_yaml,
 )
+from .yaml_load import read_yaml
 
 if TYPE_CHECKING:
     from ..adapters import Adapter
@@ -727,7 +728,7 @@ def _check_allowlists(yaml_text: str, runtime_config: Mapping[str, Any]) -> list
     from ..cli.allowlist import orchestration_denials
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -751,7 +752,7 @@ def _check_capability_ceiling(yaml_text: str, runtime_config: Mapping[str, Any])
     from ..cli.allowlist import document_capabilities
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -791,7 +792,7 @@ def _check_generated_tool_ceiling(
     from ..generated_doc import current_shell_allowlist, generated_document_errors
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -870,7 +871,7 @@ def _check_merge_contract(yaml_text: str, result_path: str) -> list[str]:
     import yaml as _yaml
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError as exc:
         return [f"YAML parse error: {exc}"]
     if not isinstance(parsed, dict):
@@ -921,10 +922,8 @@ def _execute_plan(
     verbose: bool,
     display_depth: int,
 ) -> Any:
-    import yaml as _yaml
-
     text = plan.yaml or ""
-    parsed = _yaml.safe_load(text)
+    parsed = read_yaml(text)
     if not isinstance(parsed, dict):
         raise ValueError("the emitted orchestration is not a YAML mapping")
 
