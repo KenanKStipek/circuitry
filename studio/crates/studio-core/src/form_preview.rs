@@ -9,7 +9,7 @@ use electricity_value::{Dict, Value};
 use serde::Serialize;
 use specta::Type;
 
-use crate::answer_form::{self, FieldDraft, Form, LookedAt, as_typed};
+use crate::answer_form::{self, FieldDraft, Form, LookedAt};
 use crate::questions::AnswerPlaces;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -123,7 +123,7 @@ fn with_stand_ins(params: &Dict) -> Dict {
             let from = other.as_dict().and_then(|it| it.get(&Value::from("from")));
             Value::from(format!(
                 "{{{{{}}}}}",
-                from.map(as_typed).unwrap_or_default()
+                from.map(electricity_ask::as_typed).unwrap_or_default()
             ))
         }
     };

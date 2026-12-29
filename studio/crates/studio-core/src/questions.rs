@@ -153,7 +153,7 @@ fn source_of(run: &WaitingRun, places: &Places) -> Source {
     }
     let id = run_id_of(run);
     let pid = run.data.get(&Value::from("pid"));
-    let pid = pid.and_then(|pid| answer_form::as_typed(pid).parse().ok());
+    let pid = pid.and_then(|pid| electricity_ask::as_typed(pid).parse().ok());
     Source {
         run_id: Some(id.clone()),
         id,

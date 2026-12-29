@@ -321,7 +321,11 @@ fn get<'a>(file: &'a Dict, key: &str) -> Option<&'a Value> {
 }
 
 pub(crate) fn int_of(file: &Dict, key: &str) -> Option<i64> {
-    match get(file, key)?.as_int()? {
+    small_int(get(file, key)?)
+}
+
+pub(crate) fn small_int(value: &Value) -> Option<i64> {
+    match value.as_int()? {
         IntValue::Small(number) => Some(*number),
         IntValue::Big(_) => None,
     }

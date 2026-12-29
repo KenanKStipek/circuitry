@@ -15,7 +15,17 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from .cells import clusters, cut, cut_before, one_line_as_it_is, rows, width, wrapped
+from .cells import (
+    clusters,
+    cut,
+    cut_before,
+    first_in,
+    last_in,
+    one_line_as_it_is,
+    rows,
+    width,
+    wrapped,
+)
 from .draft import Draft, first_drafts, is_switch, look_at_drafts
 from .form import (
     NEEDS_AN_ANSWER,
@@ -857,20 +867,15 @@ class DrawnForm:
         """*text* in a box of one line, as far to the left as the caret needs."""
         if not has_keys:
             return [(cut(text, room), "")] if text else [("–", "dim")]
-        before = clusters(text[:caret])
-        after = clusters(text[caret:])
-        at_caret = after[0] if after else " "
+        at_caret = next(iter(clusters(text[caret:])), "")
+        behind = text[caret + len(at_caret) :]
+        at_caret = at_caret or " "
         most = room - 2 - max(1, width(at_caret))
-        while before and width("".join(before)) > most:
-            del before[0]
-        left = most - width("".join(before))
-        kept = ""
-        for cluster in after[1:]:
-            if width(kept + cluster) > left:
-                break
-            kept += cluster
-        filled = " " * (left - width(kept) + 1)
-        return [(f" {''.join(before)}", "field"), (at_caret, "caret"), (kept + filled, "field")]
+        before = last_in(text[:caret], most)
+        left = most - width(before)
+        behind = first_in(behind, left)
+        filled = " " * (left - width(behind) + 1)
+        return [(f" {before}", "field"), (at_caret, "caret"), (behind + filled, "field")]
 
     def _value_line(self, at: int, room: int) -> Line:
         entry, draft, view = self._fields[at], self._drafts[at], self._views[at]

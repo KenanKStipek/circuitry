@@ -8,6 +8,7 @@ in ``electricity-ask/src/cells.rs``.
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Iterable
 
 from .cell_table import NONE, TWO
 from .form import one_line
@@ -65,27 +66,33 @@ def cut(text: str, most: int) -> str:
     """The beginning of *text* in at most *most* cells, with … if that isn't all."""
     if width(text) <= most:
         return text
-    return _first(clusters(text), most - 1) + "…" if most > 0 else ""
+    return first_in(text, most - 1) + "…" if most > 0 else ""
 
 
 def cut_before(text: str, most: int) -> str:
     """The end of *text*, as :func:`cut`."""
     if width(text) <= most:
         return text
-    if most <= 0:
-        return ""
-    last = _first(list(reversed(clusters(text))), most - 1, backwards=True)
-    return f"…{last}"
+    return "…" + last_in(text, most - 1) if most > 0 else ""
 
 
-def _first(parts: list[str], most: int, *, backwards: bool = False) -> str:
+def first_in(text: str, most: int) -> str:
+    """As much of the beginning of *text* as there is room for."""
+    return "".join(_fitting(clusters(text), most))
+
+
+def last_in(text: str, most: int) -> str:
+    return "".join(reversed(_fitting(reversed(clusters(text)), most)))
+
+
+def _fitting(parts: Iterable[str], most: int) -> list[str]:
     kept, used = [], 0
     for cluster in parts:
         used += _cells_of(cluster)
         if used > most:
             break
         kept.append(cluster)
-    return "".join(reversed(kept) if backwards else kept)
+    return kept
 
 
 def rows(text: str, most: int) -> list[tuple[int, int]]:

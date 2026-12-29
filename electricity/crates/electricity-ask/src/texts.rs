@@ -14,14 +14,16 @@ pub(crate) const YES_AND_NO: &str = "YAML reads yes, no, on and off as true and 
 
 /// *text* as it may be shown on one line.
 pub fn one_line(text: &str) -> String {
-    let shown: String = text
-        .chars()
-        .filter_map(|ch| match ch {
-            '\r' | '\n' | '\t' | '\u{2028}' | '\u{2029}' => Some(' '),
-            _ => (!is_hidden_control(ch)).then_some(ch),
-        })
-        .collect();
-    shown.trim_matches(' ').to_string()
+    one_line_as_it_is(text).trim_matches(' ').to_string()
+}
+
+/// [`one_line`], with the spaces around it.
+pub(crate) fn one_line_as_it_is(text: &str) -> String {
+    let shown = text.chars().filter_map(|ch| match ch {
+        '\r' | '\n' | '\t' | '\u{2028}' | '\u{2029}' => Some(' '),
+        _ => (!is_hidden_control(ch)).then_some(ch),
+    });
+    shown.collect()
 }
 
 /// *text* as it may be shown over several lines, and not too long.
