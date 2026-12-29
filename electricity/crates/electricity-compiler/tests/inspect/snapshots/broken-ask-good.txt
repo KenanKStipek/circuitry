@@ -14,5 +14,3 @@ tool more 12:11-12:15 [effects[1]] 12:5-16:41
     field params 15:5-15:11 = 15:13-15:26
     field params_json 16:5-16:16 = 16:18-16:41
 input choices array required 3:5-3:12
-unsupported Tool "ask" [effects[0].provider] 7:15-7:18 electricity <version> is a preview and can't run this orchestration: prime.go is a tool effect with provider "ask"; use `cof run` instead
-unsupported Tool "ask" [effects[1].provider] 14:15-14:18 electricity <version> is a preview and can't run this orchestration: prime.more is a tool effect with provider "ask"; use `cof run` instead

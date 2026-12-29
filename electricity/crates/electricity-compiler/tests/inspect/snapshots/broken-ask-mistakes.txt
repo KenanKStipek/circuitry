@@ -21,4 +21,3 @@ Error UnknownKey [effects[0].params.fields.other.options[1].lable] 17:26-17:31 T
 Error InvalidParams [effects[0].params.fields.when.when] 19:17-19:29 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.when.when: can't be read as an expression, such as "what == 'change'"
 Error InvalidParams [effects[0].params.fields.why.lines] 22:18-22:20 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.lines: must be 1 to 50, not 60
 Error InvalidParams [effects[0].params.fields.why.format] 21:19-21:27 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.format: there is no 'password', because answers are saved with the run: put a secret in runtime.secrets
-unsupported Tool "ask" [effects[0].provider] 4:15-4:18 electricity <version> is a preview and can't run this orchestration: prime.go is a tool effect with provider "ask"; use `cof run` instead
