@@ -14,8 +14,9 @@ import type {
   Values,
 } from "./core";
 import { applyRunChange } from "./run-changes";
+import { recordedTries, standInTries, WENT_ON } from "./stand-in-tries";
 
-interface RecordedRun {
+export interface RecordedRun {
   outline: Outline;
   /** What each step did. */
   did: LastRun["steps"];
@@ -70,7 +71,8 @@ type Runs = Pick<
   | "runValue"
   | "runImage"
   | "onRunNews"
->;
+> &
+  ReturnType<typeof standInTries>;
 
 const LONG = `${"hub:part/".repeat(222)}end`;
 
@@ -97,7 +99,11 @@ const SETTINGS = [
  * (`many` and `long` are for the size of the question, and a run of the second is refused),
  * and with `?unsupported=yes` electricity can't run it. With `?picture=yes` every value names a picture.
  */
-export function standInRuns(address: URLSearchParams, inputsOf: (document: string) => Promise<BeforeRun["inputs"]>): Runs {
+export function standInRuns(
+  address: URLSearchParams,
+  inputsOf: (document: string) => Promise<BeforeRun["inputs"]>,
+  readFile: (path: string) => Promise<string>,
+): Runs {
   const speed = Number(address.get("speed") ?? 1);
   const listeners: ((news: RunNews) => void)[] = [];
   /** The runs that were started here, with how each one is now. */
@@ -124,10 +130,11 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
 
   const list = async (): Promise<RunList> => {
     const recorded = await recordedRuns();
+    const wentOn = started.has(WENT_ON) ? (await recordedTries()).line : null;
     const going = [...started.keys()].filter(isGoing);
     const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id));
     const lines = going.map((id) => ({
-      ...recorded.running,
+      ...(id === WENT_ON && wentOn ? wentOn : recorded.running),
       id,
       started: started.get(id)!.view.run.started,
       name: started.get(id)!.view.run.name,
@@ -154,13 +161,27 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
     );
   };
 
+  const begin = async (id: string, recorded: RecordedRun) => {
+    clearTimeout(started.get(id)?.timer);
+    dismissed.delete(id);
+    const begun = new Date().toISOString();
+    started.set(id, { view: { ...recorded.first, run: begunNow(recorded.first.run, begun) }, at: 0 });
+    play(id, recorded, 0, 0);
+    await tellList();
+  };
+
+  /** The one that goes on is there once it was started. */
+  const recordedRun = async (id: string) =>
+    id === WENT_ON && started.has(id) ? (await recordedTries()).go_on : (await recordedRuns()).runs[id];
+
   const opened = async (run: string) => {
-    const recorded = (await recordedRuns()).runs[run];
+    const recorded = await recordedRun(run);
     if (!recorded || open !== run) throw new Error("This run isn't open");
     return recorded;
   };
 
   return {
+    ...standInTries({ address, speed, tell, begin, readFile }),
     engines: async () => ({
       electricity: { version: "0.3.0", new_enough: true, place: "~/.local/bin/electricity" },
       cof: { version: "0.3.0", new_enough: true, place: "/usr/local/bin/cof" },
@@ -196,13 +217,7 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
       lastInputs.set(document, Object.fromEntries(inputs.map(({ name, value }) => [name, value])));
       const { runs } = await recordedRuns();
       const [id] = Object.entries(runs).find(([, run]) => run.first.run.document === document) ?? ["issue"];
-      const recorded = runs[id]!;
-      clearTimeout(started.get(id)?.timer);
-      dismissed.delete(id);
-      const begun = new Date().toISOString();
-      started.set(id, { view: { ...recorded.first, run: begunNow(recorded.first.run, begun) }, at: 0 });
-      play(id, recorded, 0, 0);
-      await tellList();
+      await begin(id, runs[id]!);
       return id;
     },
     async stopRun(id) {
@@ -238,8 +253,7 @@ export function standInRuns(address: URLSearchParams, inputsOf: (document: strin
       await tellList();
     },
     async openRun(id) {
-      const { runs } = await recordedRuns();
-      const view = started.get(id)?.view ?? runs[id]?.last;
+      const view = started.get(id)?.view ?? (await recordedRun(id))?.last;
       if (!view) throw new Error("This run isn't there any more");
       open = id;
       tell({ run: view });

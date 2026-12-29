@@ -109,7 +109,8 @@ const electricityThere: Record<string, Engines["electricity"]> = {
 export function standInCore(address = new URLSearchParams(location.search)): Core {
   const platform = (address.get("platform") ?? "macos") as Platform;
   const folder = standInFolder(recordedDocuments);
-  const runs = standInRuns(address, async (path) => (await inspectLikeRecorded((await folder.readFile(path)).text)).inputs);
+  const textOf = async (path: string) => (await folder.readFile(path)).text;
+  const runs = standInRuns(address, async (path) => (await inspectLikeRecorded(await textOf(path))).inputs, textOf);
   let electricity = address.get("electricity") ?? "none";
   return {
     ...folder,

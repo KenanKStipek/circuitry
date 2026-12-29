@@ -2370,7 +2370,7 @@ export type TryView_Deserialize = {
 	/**  As it was tried. */
 	prompt?: string | null,
 	status: TryStatus,
-	/**  `waits`, `thinking`, `writing`, while it goes. */
+	/**  `waits`, `thinking`, `writing`, `deciding`, while it goes. */
 	doing?: string | null,
 	/**  As ISO 8601: when the step began, for a clock while it goes. */
 	started?: string | null,
@@ -2384,7 +2384,7 @@ export type TryView_Serialize = {
 	/**  As it was tried. */
 	prompt: string | null,
 	status: TryStatus,
-	/**  `waits`, `thinking`, `writing`, while it goes. */
+	/**  `waits`, `thinking`, `writing`, `deciding`, while it goes. */
 	doing: string | null,
 	/**  As ISO 8601: when the step began, for a clock while it goes. */
 	started: string | null,

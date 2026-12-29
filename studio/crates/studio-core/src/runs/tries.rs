@@ -110,7 +110,7 @@ pub struct TryView {
     /// As it was tried.
     pub prompt: Option<String>,
     pub status: TryStatus,
-    /// `waits`, `thinking`, `writing`, while it goes.
+    /// `waits`, `thinking`, `writing`, `deciding`, while it goes.
     pub doing: Option<String>,
     /// As ISO 8601: when the step began, for a clock while it goes.
     pub started: Option<String>,
@@ -196,7 +196,13 @@ fn view_of(run: &mut Watched, zone: &dyn ClockZone) -> Option<TryView> {
         step_status,
         Some(StepStatus::Failed | StepStatus::Handled | StepStatus::Cancelled)
     );
-    let doing = row.as_ref().and_then(|row| row.line.clone());
+    let is_asked = came.question.as_ref();
+    let is_asked = is_asked.is_some_and(|question| question.answer.is_none());
+    let doing = row.as_ref().and_then(|row| match row.ended {
+        // The step is done, and its question is what still goes.
+        Some(_) => is_asked.then(|| "deciding".to_string()),
+        None => row.line.clone(),
+    });
     let has_more = || came.reply.is_some() || doing.is_some();
     let status = match status {
         RunStatus::Stopping => TryStatus::Stopping,

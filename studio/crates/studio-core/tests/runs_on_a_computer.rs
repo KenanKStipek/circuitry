@@ -1758,6 +1758,25 @@ effects:
     assert_eq!(after["prime"]["said"]["value"], "It is 5");
 }
 
+#[test]
+fn a_try_whose_step_fails_has_failed_also_where_the_run_goes_on() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = "effects:\n  - {type: prompt, name: a, template: Say one, on_error: continue}\n";
+    let document = desk.scripted("may.yml", &with_replies(text), "prime.a: [{text: one}]\n");
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let broken = "prime.a: [{error: {kind: invalid_request, message: No such model}}]\n";
+    std::fs::write(document.with_file_name("replies.yaml"), broken).unwrap();
+    let id = page.try_step(&first, "prime.a", &TryWith::default());
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Failed, "{tried:?}");
+    assert!(tried.came.error.unwrap().contains("No such model"));
+}
+
 /// `cof` is only there where `STUDIO_TEST_COF` names it.
 #[test]
 fn a_run_goes_on_and_a_step_is_tried_with_cof() {
@@ -2004,7 +2023,7 @@ fn a_prompt_from_a_file_is_kept_there_and_one_of_a_used_document_is_not() {
             file("prompts/ask.md", "Say three.\n")
         ]
     );
-    let rows = page
+    let mut rows = page
         .view
         .as_ref()
         .unwrap()
@@ -2012,8 +2031,7 @@ fn a_prompt_from_a_file_is_kept_there_and_one_of_a_used_document_is_not() {
         .iter()
         .map(|step| &*step.id);
     let inside = rows
-        .filter(|row| row.starts_with("prime.child."))
-        .last()
+        .rfind(|row| row.starts_with("prime.child."))
         .unwrap()
         .to_string();
     let refused = page

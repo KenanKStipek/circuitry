@@ -810,14 +810,14 @@ impl Runs {
         earlier.read(None);
         let (known, now) = (earlier.known(None), now_rfc3339());
         let view = earlier.moment(&known, &LocalZone, &now).view();
+        // At the end of its last bar, or, for a step that runs again, at its start.
+        let mut bars = view.timeline.iter().filter(|bar| bar.row == from.step);
+        let bar = bars.next_back().map(|bar| (Some(bar.start), bar.end));
         let step = view.steps.iter().find(|step| step.id == from.step);
-        let parts_at = step.and_then(|step| {
-            if from.is_edited {
-                step.ended
-            } else {
-                step.started
-            }
-        });
+        let (started, ended) = bar
+            .or(step.map(|step| (step.started, step.ended)))
+            .unwrap_or_default();
+        let parts_at = if from.is_edited { ended } else { started };
         Ok(Some(EarlierLine {
             id: view.run.id,
             name: view.run.name,
