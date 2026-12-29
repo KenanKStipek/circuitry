@@ -493,7 +493,7 @@ impl Runs {
             note.key = format!("{}:{digest}", note.key);
             notes.insert(0, note);
         }
-        Ok((earlier.reused(&rewound), notes))
+        Ok((earlier.reused(&rewound, begins), notes))
     }
 
     /// Starts a new run from *step*, a row of *run*, whose files stay as they are. Answers with the

@@ -255,10 +255,19 @@ impl Earlier {
     }
 
     /// What of it is reused, by the engine's own sum and by the steps it names.
-    pub fn reused(&self, rewound: &Rewound) -> Reused {
-        let sums: Json = serde_json::from_str(&json_text(&rewound.reused)).unwrap_or_default();
-        let steps = rewound.steps.iter().filter_map(|path| self.node(path));
-        Reused::of(&sums, steps.any_unpriced())
+    pub fn reused(&self, rewound: &Rewound, begins: Beginning<'_>) -> Reused {
+        let json = |value: &Value| serde_json::from_str::<Json>(&json_text(value));
+        let edited = begins.value.and_then(|_| {
+            // The state that the new run begins with, from the step's group on.
+            let prime = json(&rewound.prime).ok()?;
+            let (_, path) = begins.step.split_once('.')?;
+            node_in(&prime, path).cloned()
+        });
+        let sums = json(&rewound.reused).unwrap_or_default();
+        let steps = rewound.steps.iter().filter(|path| *path != begins.step);
+        let steps = steps.filter_map(|path| self.node(path));
+        let least = steps.any_unpriced();
+        Reused::of(&without(&sums, edited.as_ref().as_slice()), least)
     }
 
     /// The paths of the tools that ran, and that a run after *rewound* starts once more.
@@ -521,6 +530,22 @@ fn leaves_in<'a>(node: &'a Json, leaves: &mut Vec<&'a Json>) {
         leaves.push(node);
     }
     inside.for_each(|(_, node)| leaves_in(node, leaves));
+}
+
+/// *sums* without the *edited* steps. The engine counts those too, but nobody uses what they said.
+pub fn without(sums: &Json, edited: &[&Json]) -> Json {
+    let theirs = sum_of(edited);
+    let number = |sums: &Json, name: &str| sums[name].as_u64().unwrap_or(0);
+    let left = |name: &str| number(sums, name).saturating_sub(number(&theirs, name));
+    let usd = |sums: &Json| sums["cost_usd"].as_f64().unwrap_or(0.0);
+    let cost = usd(sums) - usd(&theirs);
+    let tokens = number(sums, "tokens_sent") + number(sums, "tokens_received");
+    serde_json::json!({
+        "effects": left("effects"), "ms": left("ms"),
+        "tokens_sent": tokens.saturating_sub(number(&theirs, "tokens_sent")),
+        // Two sums of the same prices can differ in their last digits.
+        "cost_usd": if cost < 1e-9 { 0.0 } else { cost },
+    })
 }
 
 fn sum_of(leaves: &[&Json]) -> Json {

@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
 use playback::Recording;
 use serde_json::{Value, json};
+use studio_core::engine::EngineName;
 use studio_core::places::Places;
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{
-    GoOnWith, News, RunInput, RunOptions, Runs, StartNoteKind, TryModel, TryStatus, TryView,
-    TryWith,
+    GoOnWith, KeptFile, News, OpenText, RunInput, RunOptions, Runs, StartNoteKind, TryModel,
+    TryStatus, TryView, TryWith,
 };
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
@@ -54,6 +55,11 @@ impl Desk {
     }
 
     fn open(&self) -> Page {
+        self.open_with(&[])
+    }
+
+    /// With these variables, too.
+    fn open_with(&self, variables: &[(&str, &str)]) -> Page {
         let home = &self.places.home;
         let mut environment = Environment::default();
         for (name, value) in [
@@ -65,6 +71,9 @@ impl Desk {
         }
         let path = std::env::var_os("PATH").unwrap();
         environment.0.insert("PATH".into(), path);
+        for (name, value) in variables {
+            environment.0.insert(name.into(), value.into());
+        }
         let settings = SettingsFile::in_home(home);
         if let Some(electricity) = electricity() {
             settings.save_electricity(&electricity).unwrap();
@@ -1128,7 +1137,7 @@ fn a_run_goes_on_from_a_step_with_what_a_person_wrote() {
     // The yes to the document's commands was for the first run.
     assert!(asked.run.asks.is_empty(), "{:?}", asked.run.asks);
     let reused = asked.reused.unwrap();
-    assert_eq!((reused.steps, reused.tokens.as_str()), (5, "660 t"));
+    assert_eq!((reused.steps, reused.tokens.as_str()), (4, "440 t"));
     let told: Vec<_> = asked.notes.iter().map(|note| note.kind).collect();
     assert_eq!(told, [StartNoteKind::Cleaned, StartNoteKind::WritesOver]);
     let texts: Vec<_> = asked.notes.iter().map(|note| &note.text[..]).collect();
@@ -1479,4 +1488,584 @@ fn a_step_of_a_run_that_somebody_else_started_is_tried_only_with_the_text_that_r
     drop(page);
     drop(desk.open());
     assert!(!kept.exists());
+}
+
+/// A group that can only start as a whole, and what comes after it.
+const ROOM: &str = "\
+effects:
+  - {type: prompt, name: plan, template: Plan it}
+  - type: dynamic
+    name: room
+    resume: restart
+    effects:
+      - {type: prompt, name: open, template: Open it}
+      - {type: prompt, name: work, template: '{{prime.open.value}}'}
+      - {type: prompt, name: leave, template: Leave it}
+  - {type: prompt, name: sum, template: '{{prime.room.work.value}}'}
+";
+
+const ROOM_REPLIES: &str = "\
+prime.plan: [{text: a plan, tokens_sent: 100, tokens_received: 10}]
+prime.room.open: [{text: it is open, tokens_sent: 200, tokens_received: 20}]
+prime.room.work: [{text: it is done, tokens_sent: 300, tokens_received: 30}]
+prime.room.leave: [{text: it is left, tokens_sent: 400, tokens_received: 40}]
+prime.sum: [{text: all, tokens_sent: 500, tokens_received: 50}]
+";
+
+#[test]
+fn a_step_in_a_group_that_starts_as_a_whole_says_what_runs_again_and_what_that_took() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("room.yml", &with_replies(ROOM), ROOM_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let work = "prime.room.work";
+    // Going on, all of it runs, and in a try what comes before the step.
+    let nothing = GoOnWith::Nothing;
+    let asked = page.runs.before_go_on(&first, work, &nothing).unwrap();
+    let again = &asked.notes[0];
+    assert_eq!(again.kind, StartNoteKind::Again);
+    let start = "room starts again from its first step, because ";
+    assert!(again.text.starts_with(start), "{again:?}");
+    let took = |text: &str| {
+        text.split(". The last time that took ")
+            .nth(1)
+            .map(str::to_string)
+    };
+    let all = took(&again.text).unwrap();
+    assert!(
+        all.starts_with("3 steps · ") && all.ends_with(" · 990 t"),
+        "{all}"
+    );
+    let asked = page
+        .runs
+        .before_try(&first, work, &TryWith::default())
+        .unwrap();
+    let until = took(&asked.notes[0].text).unwrap();
+    assert!(
+        until.starts_with("2 steps · ") && until.ends_with(" · 550 t"),
+        "{until}"
+    );
+    let refused = page
+        .runs
+        .try_step(&first, work, &TryWith::default(), &RunOptions::default());
+    assert_eq!(refused.unwrap_err(), asked.notes[0].text);
+    let id = page.try_step(&first, work, &TryWith::default());
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+    assert_eq!(tried.came.reply.unwrap().text, "it is done");
+    // The group itself, which the engine has nothing to say of.
+    let asked = page
+        .runs
+        .before_try(&first, "prime.room", &TryWith::default());
+    let asked = asked.unwrap();
+    assert!(
+        asked.notes[0]
+            .text
+            .starts_with("room runs again as a whole"),
+        "{asked:?}"
+    );
+    let id = page.try_step(&first, "prime.room", &TryWith::default());
+    assert_eq!(page.end_of_try(&id).status, TryStatus::Done);
+}
+
+/// Without what an engine before 0.4.0 didn't note.
+fn as_from_an_older_engine(state: &mut Value) {
+    match state {
+        Value::Object(items) => {
+            items.remove("writes");
+            items.values_mut().for_each(as_from_an_older_engine);
+        }
+        Value::Array(items) => items.iter_mut().for_each(as_from_an_older_engine),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_run_of_an_older_engine_says_where_it_can_start() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let twice = "
+effects:
+  - type: dynamic
+    name: words
+    effects:
+      - type: loop
+        max_iterations: 2
+        while: {mode: cel, expr: 'true'}
+        body:
+          - {type: yield, name: word, template: '{{prime.ask.value}} and'}
+          - {type: prompt, name: ask, template: '{{prime.word.value}}'}
+";
+    let replies = "prime.words.ask: [{text: hello}, {text: again}]\n";
+    let document = desk.scripted("twice.yml", &with_replies(twice), replies);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let nothing = TryWith::default();
+    let asked = page.runs.before_try(&first, "prime.words.ask", &nothing);
+    assert_eq!(asked.unwrap().cannot, None);
+    let folder = desk.places.studio_state.join("runs").join(&first);
+    let mut state = desk.saved(&first);
+    as_from_an_older_engine(&mut state);
+    std::fs::write(folder.join("state.json"), state.to_string()).unwrap();
+    let asked = page.runs.before_try(&first, "prime.words.ask", &nothing);
+    let cannot = asked.unwrap().cannot.unwrap();
+    let expected = "This run is from an older version of the engine, which didn't note what its \
+                    steps wrote over. Run the document once more, or start before this group";
+    assert_eq!(cannot.text, expected);
+    assert_eq!(cannot.start_at.as_deref(), Some("prime.words"));
+    let options = RunOptions::default();
+    let refused = page
+        .runs
+        .try_step(&first, "prime.words.ask", &nothing, &options);
+    assert_eq!(refused.unwrap_err(), expected);
+    let other = page
+        .runs
+        .before_go_on(&first, "prime.words", &GoOnWith::Nothing);
+    assert_eq!(other.unwrap().cannot, None);
+}
+
+#[test]
+fn a_try_that_fails_says_why_and_a_decision_and_a_loop_can_be_tried() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    for (row, kind) in [("prime.bug", "if"), ("prime.bug.fix", "loop")] {
+        let step = page.runs.try_step_of(&first, row).unwrap();
+        assert_eq!((&*step.kind, step.prompt), (kind, None));
+        let asked = page.runs.before_try(&first, row, &TryWith::default());
+        let notes = asked.unwrap().notes;
+        let whole = notes.iter().find(|note| note.kind == StartNoteKind::Again);
+        let whole = &whole.unwrap().text;
+        assert!(whole.contains("runs again as a whole"), "{whole}");
+        let id = page.try_step(&first, row, &TryWith::default());
+        let tried = page.end_of_try(&id);
+        assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+    }
+    let broken = "prime.bug.fix.iter_1.review: [{error: {kind: invalid_request, message: No \
+                  model with this name}}]\n";
+    std::fs::write(document.with_file_name("replies.yaml"), broken).unwrap();
+    let id = page.try_step(&first, REVIEW, &with(None, Some("small")));
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Failed);
+    let error = tried.came.error.unwrap();
+    assert!(error.contains("No model with this name"), "{error}");
+    assert_eq!(tried.came.question.unwrap().answer, None);
+    // There is no reply to go on with.
+    let with = GoOnWith::Try(id);
+    let refused = page.runs.before_go_on(&first, REVIEW, &with);
+    assert_eq!(refused.unwrap_err(), "This try has no reply to go on with");
+}
+
+#[test]
+fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = with_replies(
+        "effects:\n  - {type: prompt, name: a, template: Say one}\n  - type: tool\n    name: b\n    \
+         provider: shell\n    params: {command: sleep, args: ['20'], allowed_commands: [sleep]}\n",
+    );
+    // A name of its own: the run of an earlier time can still go.
+    let name = format!("tried-while-it-goes-{}.yml", std::process::id());
+    let document = desk.scripted(&name, &text, "prime.a: [{text: one}]\n");
+    // This time osi's own look at the processes is on, too.
+    let mut page = desk.open_with(&[("OSI_PROCESS_SCAN", "1")]);
+    let first = page.start(&document);
+    page.runs.open(&first).unwrap();
+    page.wait("reply", |page| {
+        let steps = page.view.iter().flat_map(|view| &view.steps);
+        let ended = steps.filter(|step| step.ended.is_some());
+        ended.count() > 0
+    });
+    let two = with(Some("Say two"), None);
+    // The engine writes its state a moment after it has told of the step.
+    let started = Instant::now();
+    let cannot = || {
+        page.runs
+            .before_try(&first, "prime.a", &two)
+            .unwrap()
+            .cannot
+    };
+    while let Some(cannot) = cannot() {
+        assert!(started.elapsed() < PATIENCE, "{cannot:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = page.try_step(&first, "prime.a", &two);
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+    let slow = page.try_step(&first, "prime.b", &TryWith::default());
+    page.wait("a try that goes", |page| page.tries.contains_key(&slow));
+    let running = || {
+        let folder = desk.places.studio_state.join("runs").join(&first);
+        folder
+            .join("tries")
+            .join(&slow)
+            .join("state.live.json")
+            .exists()
+    };
+    let started = Instant::now();
+    while !running() {
+        assert!(started.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    page.runs.show_list(true);
+    page.wait("line", |page| page.line(&first).is_some());
+    // The list has this computer's other runs, too.
+    let of_it = page.list.lines.iter().filter(|line| line.document == name);
+    let of_it: Vec<_> = of_it.map(|line| &line.id).collect();
+    assert_eq!(of_it, [&first]);
+    assert_eq!(page.runs.going(), [&*first]);
+    page.runs.stop_try(&slow).unwrap();
+    assert_eq!(page.end_of_try(&slow).status, TryStatus::Stopped);
+    page.runs.stop(&first).unwrap();
+    page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
+}
+
+#[test]
+fn a_run_goes_on_with_a_value_that_is_not_a_text() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let sums = "
+effects:
+  - {type: tool, name: all, provider: cel, params: {expr: '{\"sum\": 1 + 1, \"of\": [1, 1]}'}}
+  - {type: yield, name: said, template: 'It is {{prime.all.value.sum}}'}
+";
+    let document = desk.document("sums.yml", sums);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(desk.saved(&first)["prime"]["said"]["value"], "It is 2");
+    let value = GoOnWith::Value("{\"sum\": 5, \"of\": []}\n".to_string());
+    let second = page.go_on(&first, "prime.all", &value);
+    page.run_to_its_end(&second);
+    let after = desk.saved(&second);
+    assert_eq!(after["prime"]["all"]["value"], json!({"sum": 5, "of": []}));
+    assert_eq!(after["prime"]["said"]["value"], "It is 5");
+}
+
+/// `cof` is only there where `STUDIO_TEST_COF` names it.
+#[test]
+fn a_run_goes_on_and_a_step_is_tried_with_cof() {
+    let Some(cof) = std::env::var_os("STUDIO_TEST_COF").map(PathBuf::from) else {
+        return;
+    };
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let path = std::env::var_os("PATH").unwrap();
+    let folders = std::iter::once(cof.parent().unwrap().to_path_buf());
+    let path = std::env::join_paths(folders.chain(std::env::split_paths(&path))).unwrap();
+    let mut page = desk.open_with(&[("PATH", path.to_str().unwrap())]);
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let options = |allow: Vec<String>| RunOptions {
+        engine: Some(EngineName::Cof),
+        allow,
+        ..RunOptions::default()
+    };
+    let new = with(Some("Another\n{{prime.patch.value}}"), Some("small"));
+    let asked = page.runs.before_try(&first, REVIEW, &new).unwrap().asks;
+    let id = page
+        .runs
+        .try_step(&first, REVIEW, &new, &options(asked))
+        .unwrap();
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+    assert_eq!(tried.came.model.as_deref(), Some("small"));
+    let reply = GoOnWith::Value("Approved".to_string());
+    let asked = page.runs.before_go_on(&first, REVIEW, &reply).unwrap().asks;
+    let second = page
+        .runs
+        .go_on(&first, REVIEW, &reply, &options(asked))
+        .unwrap();
+    page.run_to_its_end(&second);
+    let run = &page.view.as_ref().unwrap().run;
+    assert_eq!((&*run.engine, run.status), ("cof", RunStatus::Ended));
+    let from = run.from.as_ref().unwrap();
+    assert!(from.is_edited);
+    assert!(from.reused.line.starts_with("4 steps · "), "{from:?}");
+    let fix = &desk.saved(&second)["prime"]["bug"]["fix"];
+    assert_eq!(
+        (&fix["iter_1"]["review"]["value"], &fix["iter_2"]),
+        (&json!("Approved"), &Value::Null)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_cannot_start_from_a_step_is_named_with_its_version() {
+    use std::os::unix::fs::PermissionsExt;
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let old = desk.places.home.join("electricity");
+    std::fs::write(&old, "#!/bin/sh\necho 'electricity 0.3.0 (preview)'\n").unwrap();
+    std::fs::set_permissions(&old, PermissionsExt::from_mode(0o755)).unwrap();
+    let settings = SettingsFile::in_home(&desk.places.home);
+    settings.save_electricity(&old).unwrap();
+    let asked = page.runs.before_try(&first, REVIEW, &TryWith::default());
+    let options = RunOptions {
+        allow: asked.unwrap().asks,
+        ..RunOptions::default()
+    };
+    let refused = page
+        .runs
+        .try_step(&first, REVIEW, &TryWith::default(), &options);
+    let expected = "electricity 0.3.0 can't start from a step of an earlier run: that needs 0.4.0";
+    assert_eq!(refused.unwrap_err(), expected);
+}
+
+#[test]
+fn a_run_is_kept_as_long_as_a_try_of_it_goes() {
+    if electricity().is_none() {
+        return;
+    }
+    let text = "
+effects:
+  - type: tool
+    name: work
+    provider: shell
+    params: {command: sleep, args: ['{{input.seconds}}'], allowed_commands: [sleep]}
+interface: {inputs: {seconds: {type: string, default: '0'}}}
+";
+    let desk = Desk::new();
+    let (slow, quick) = (
+        desk.document("slow.yml", text),
+        desk.document("quick.yml", QUICK),
+    );
+    let mut page = desk.open();
+    let settings = Settings {
+        keep_runs: 1,
+        ..Settings::default()
+    };
+    let file = SettingsFile::in_home(&desk.places.home);
+    file.save_settings(settings).unwrap();
+    let first = page.start(&slow);
+    page.run_to_its_end(&first);
+    let state = desk
+        .places
+        .studio_state
+        .join("runs")
+        .join(&first)
+        .join("state.json");
+    let longer = std::fs::read_to_string(&state).unwrap();
+    let longer = longer.replace("\"seconds\": \"0\"", "\"seconds\": \"20\"");
+    std::fs::write(&state, longer).unwrap();
+    let id = page.try_step(&first, "prime.work", &TryWith::default());
+    let one_more = |page: &mut Page| {
+        // The names of the folders go by the second.
+        std::thread::sleep(Duration::from_millis(1100));
+        let run = page.start(&quick);
+        page.run_to_its_end(&run);
+    };
+    one_more(&mut page);
+    one_more(&mut page);
+    assert!(desk.kept().contains(&first), "{:?}", desk.kept());
+    page.runs.stop_try(&id).unwrap();
+    assert_eq!(page.end_of_try(&id).status, TryStatus::Stopped);
+    one_more(&mut page);
+    let started = Instant::now();
+    while desk.kept().contains(&first) {
+        assert!(started.elapsed() < PATIENCE, "{:?}", desk.kept());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn what_was_tried_is_kept_in_the_text_that_is_open() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let folder = document.parent().unwrap().to_path_buf();
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let old = "Ask for one change, or approve it.";
+    let new = "Ask for one change: # or\n  approve it.";
+    let prompt = format!("{new}\n{{{{prime.patch.value}}}}\n");
+    let prompt = with(Some(&prompt), None);
+    let keep =
+        |with: &TryWith, open: &[OpenText]| page.runs.keep(&first, REVIEW, with, &folder, open);
+    let written = |text: &str| text.replace(old, &new.replace('\n', "\n              "));
+    let file = |text: String| KeptFile {
+        path: "fix.yml".to_string(),
+        text,
+    };
+    let there = with_replies(FIX);
+    let kept = keep(&prompt, &[]).unwrap();
+    assert_eq!(
+        (kept.files, kept.notes),
+        (vec![file(written(&there))], vec![])
+    );
+    // The editor has a newer text, in which the step is at another place.
+    let newer = there.replace(
+        "effects:\n  -",
+        "effects:\n  # First.\n  - {type: yield, name: z, template: z}\n  -",
+    );
+    let open = |text: &str| {
+        [OpenText {
+            path: "fix.yml".to_string(),
+            text: text.to_string(),
+        }]
+    };
+    let kept = keep(&prompt, &open(&newer)).unwrap();
+    assert_eq!(
+        (kept.files, kept.notes),
+        (vec![file(written(&newer))], vec![])
+    );
+    // Its prompt isn't the one that ran: the person decides.
+    let other = there.replace(old, "Look at it.");
+    let kept = keep(&prompt, &open(&other)).unwrap();
+    assert_eq!(kept.files, [file(written(&there))]);
+    let expected = "The prompt of bug › fix › pass 2 › review in fix.yml has changed since this \
+                    run. Yours takes its place";
+    assert_eq!(kept.notes, [expected]);
+    // It says the new one already.
+    let kept = keep(&prompt, &open(&written(&there))).unwrap();
+    assert_eq!((kept.files.len(), kept.notes.len()), (0, 0));
+    let gone = there.replace("name: review", "name: look");
+    let gone = keep(&prompt, &open(&gone)).unwrap_err();
+    assert_eq!(
+        gone,
+        "fix.yml doesn't have the step bug › fix › pass 2 › review any more"
+    );
+    // The model, too, and only that.
+    let kept = keep(&with(None, Some("small")), &[]).unwrap();
+    let model = "name: review\n            provider: scripted\n            model: small\n";
+    assert_eq!(kept.files, [file(there.replace("name: review\n", model))]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let refused = page
+        .runs
+        .keep(&first, REVIEW, &prompt, elsewhere.path(), &[]);
+    let expected = "fix.yml isn't in the open folder. Open the folder it is in";
+    assert_eq!(refused.unwrap_err(), expected);
+    assert_eq!(std::fs::read_to_string(&document).unwrap(), there);
+}
+
+#[test]
+fn a_prompt_from_a_file_is_kept_there_and_one_of_a_used_document_is_not() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = with_replies(
+        "effects:\n  - {type: prompt, name: a, template: {file: prompts/ask.md}}\n  - {type: use, \
+         name: child, path: child.yml}\n",
+    );
+    let replies = "prime.a: [{text: one}]\nprime.child.b: [{text: two}]\n";
+    let document = desk.scripted("ask.yml", &text, replies);
+    let folder = document.parent().unwrap().to_path_buf();
+    std::fs::create_dir(folder.join("prompts")).unwrap();
+    std::fs::write(folder.join("prompts/ask.md"), "Say one.\r\n").unwrap();
+    let child = "effects:\n  - {type: prompt, name: b, template: Say two}\n";
+    std::fs::write(folder.join("child.yml"), child).unwrap();
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let new = with(Some("Say three.\r\n"), Some("small"));
+    let kept = page
+        .runs
+        .keep(&first, "prime.a", &new, &folder, &[])
+        .unwrap();
+    let model = text.replace("name: a, ", "name: a, provider: scripted, model: small, ");
+    let file = |path: &str, text: &str| KeptFile {
+        path: path.to_string(),
+        text: text.to_string(),
+    };
+    assert_eq!(
+        kept.files,
+        [
+            file("ask.yml", &model),
+            file("prompts/ask.md", "Say three.\n")
+        ]
+    );
+    let rows = page
+        .view
+        .as_ref()
+        .unwrap()
+        .steps
+        .iter()
+        .map(|step| &*step.id);
+    let inside = rows
+        .filter(|row| row.starts_with("prime.child."))
+        .last()
+        .unwrap()
+        .to_string();
+    let refused = page
+        .runs
+        .keep(&first, &inside, &new, &folder, &[])
+        .unwrap_err();
+    let expected = "This step is in child.yml, which the document uses. Change it there";
+    assert_eq!(refused, expected);
+    let step = page.runs.try_step_of(&first, &inside).unwrap();
+    assert_eq!(step.no_prompt.as_deref(), Some(expected));
+}
+
+#[test]
+fn a_changed_text_of_a_library_document_is_the_persons_own_and_is_never_kept_there() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let folder = desk.has_libraries();
+    std::fs::write(folder.join("replies.yaml"), "prime.a: [{text: one}]\n").unwrap();
+    let text = "effects:\n  - {type: prompt, name: a, template: Say one}\n  - {type: tool, name: \
+                ls, provider: shell, params: {command: ls}}\n";
+    let library = desk
+        .places
+        .home
+        .join(".cache/circuitry/library/hub/abc/said.yml");
+    std::fs::write(&library, with_replies(text)).unwrap();
+    let mut page = desk.open();
+    let first = page.start(&library);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    // The yes to the library's document is for its bytes. This text isn't in any library.
+    let new = with(Some("Say two"), None);
+    let asked = page.runs.before_try(&first, "prime.a", &new).unwrap();
+    assert_eq!(asked.asks, ["shell:shell"]);
+    assert!(asked.run.library.is_empty() && asked.run.allowed.is_empty());
+    let refused = page
+        .runs
+        .try_step(&first, "prime.a", &new, &RunOptions::default());
+    assert_eq!(
+        refused.unwrap_err(),
+        "Nobody has allowed it yet to use shell"
+    );
+    let refused = page
+        .runs
+        .keep(&first, "prime.a", &new, &folder, &[])
+        .unwrap_err();
+    assert!(
+        refused.contains("is from a library") && refused.contains("cof eject"),
+        "{refused}"
+    );
+    // Not even where that folder is open.
+    let hub = library.parent().unwrap();
+    assert!(page.runs.keep(&first, "prime.a", &new, hub, &[]).is_err());
 }

@@ -28,6 +28,11 @@ pub fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runs")
 }
 
+/// The ones that started from a step of `issue`, as new runs or as tries.
+pub fn from_a_step() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-a-step")
+}
+
 /// As the events have it: in whole milliseconds.
 fn instant(value: &Value) -> Option<Instant> {
     let at = DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
@@ -50,7 +55,8 @@ pub fn all() -> Vec<String> {
 
 impl Recording {
     pub fn open(name: &str) -> Self {
-        let folder = recordings().join(name);
+        let folders = [recordings(), from_a_step()].map(|folder| folder.join(name));
+        let folder = folders.into_iter().find(|folder| folder.is_dir()).unwrap();
         let state = std::fs::read(folder.join("state.json")).unwrap();
         let events = std::fs::read_to_string(folder.join("events.jsonl")).unwrap();
         let events = events.lines().map(|line| {
@@ -209,10 +215,13 @@ impl Recording {
 
     fn meta_at_work(&self, meta: &mut Value, node: &Value, path: &str, now: Instant) {
         let meta = meta.as_object_mut().unwrap();
-        let decided = self
+        let mut asked = self
             .events
             .iter()
-            .any(|(at, event)| *at <= now && event["path"] == path && event["ev"] == "decision");
+            .filter(|(_, event)| event["path"] == path && event["ev"] == "decision")
+            .peekable();
+        // The run that it goes on in had decided it.
+        let decided = asked.peek().is_none() || asked.any(|(at, _)| *at <= now);
         meta.insert("completed_at".into(), Value::Null);
         let known_later = [
             "error",
