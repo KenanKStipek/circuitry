@@ -583,7 +583,7 @@ class ProfileScreen(ViewScreen):
         if value == CUSTOM:
             box.display = True
             # The list takes the focus back when it closes, which is after this.
-            self.call_later(self._focus_shown, box)
+            self.call_later(self.call_after_refresh, self._focus_shown, box)
             return box.value.strip() or None
         _hide(box)
         return None if value == NO_OVERRIDE else str(value)

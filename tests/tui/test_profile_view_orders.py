@@ -84,6 +84,8 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     # `mongo` is a name that a run knows, and that the editor doesn't list.
     "two/alias": {"persistence": {"backend": "mongo", "uri": "mongodb://host"}},
+    # Not a profile: it doesn't open.
+    "two/slow": {"model": ["a", "list"]},
 }
 
 CONFIG = CircuitryConfig(

@@ -750,16 +750,15 @@ class LibraryScreen(ViewScreen):
         """Fill the tree, with the cursor on the root: its callers show everything."""
         tree = self._categories
         scoped = self._source_entries()
-        with tree.prevent(Tree.NodeHighlighted):
-            tree.clear()
-            tree.show_root = True
-            tree.root.data = ""
-            tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
-            for name, count in categories(scoped):
-                tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
-            tree.root.expand()
-            tree.get_node_at_line(0)  # The lines are built when one is asked for.
-            tree.move_cursor(tree.root)
+        tree.clear()
+        tree.show_root = True
+        tree.root.data = ""
+        tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
+        for name, count in categories(scoped):
+            tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
+        tree.root.expand()
+        tree.get_node_at_line(0)  # The lines are built when one is asked for.
+        tree.move_cursor(tree.root)
 
     def _refresh_list(self) -> None:
         """Re-run the filter and repaint the list, detail pane and status."""

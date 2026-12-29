@@ -190,6 +190,54 @@ def test_the_cursor_stays_put_across_a_live_repaint(run_app: Any) -> None:
     assert before == after == "prime.draft.value"
 
 
+@pytest.mark.parametrize("heard", [True, False])
+def test_a_row_chosen_with_the_keyboard_stays_across_live_repaints(
+    run_app: Any, heard: bool
+) -> None:
+    """Also when the next snapshot comes before the view has heard of the choice."""
+    store = StateStore()
+    store.begin(label="demo.yml")
+    state: dict[str, Any] = {"prime": {"a": {"value": "1"}, "b": {"value": "2"}}}
+    store.publish(state)
+
+    async def scenario(pilot: Pilot[Any]) -> list[Any]:
+        screen = await _open(pilot, _screen(store=store))
+        tree = screen.query_one("#runs-tree", Tree)
+        tree.action_cursor_down()
+        if heard:
+            await pilot.pause()
+        seen = []
+        for name in ("c", "d"):
+            state["prime"][name] = {"value": "new"}
+            store.publish(state)
+            screen._poll()
+            await pilot.pause()
+            assert tree.cursor_node is not None
+            seen += [tree.cursor_node.data, screen.selected_node and screen.selected_node.path]
+        return seen
+
+    assert run_app(scenario) == ["prime.a"] * 4
+
+
+def test_a_row_chosen_right_before_another_file_opens_is_gone_with_it(
+    run_app: Any, tmp_path: Path
+) -> None:
+    for name in ("first", "second"):
+        text = json.dumps({"prime": {name: {"value": "1"}}})
+        (tmp_path / f"{name}.json").write_text(text, encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> str:
+        screen = await _open(pilot, _screen())
+        screen.open_file(tmp_path / "first.json")
+        await pilot.pause()
+        screen.query_one("#runs-tree", Tree).action_cursor_down()
+        screen.open_file(tmp_path / "second.json")
+        await pilot.pause()
+        return screen.selected_node.path if screen.selected_node else ""
+
+    assert run_app(scenario) == "prime"
+
+
 def test_an_expanded_node_stays_expanded_across_a_live_repaint(run_app: Any) -> None:
     """Reading down into a value mid-run must not be undone by the next snapshot."""
     store = StateStore()

@@ -288,6 +288,48 @@ def test_escape_clears_the_search_and_keeps_the_view(run_app: Any) -> None:
     assert run_app(scenario) == ("", len(MANIFEST_NAMES), LibraryScreen.__name__)
 
 
+@pytest.mark.parametrize("before", ["a search", "escape"])
+def test_a_row_chosen_right_after_the_list_was_filled_stays(run_app: Any, before: str) -> None:
+    """The box and the tree still had to say what the view itself had put there, and
+    the list was filled once more, with its cursor back on the first row."""
+
+    async def scenario(pilot: Pilot[Any]) -> int | None:
+        screen = await open_library(pilot)
+        rows = screen.query_one("#library-list", OptionList)
+        if before == "a search":
+            screen.query_one("#library-tree", Tree).cursor_line = 1
+            await pilot.pause()
+            screen.set_query("a")
+        else:
+            await type_search(pilot, "a")
+            screen.action_clear_or_back()
+        rows.highlighted = 2
+        await pilot.pause()
+        await pilot.pause()
+        return rows.highlighted
+
+    assert run_app(scenario) == 2
+
+
+@pytest.mark.parametrize("heard", [True, False])
+def test_the_tree_goes_to_the_root_when_everything_is_shown_again(
+    run_app: Any, heard: bool
+) -> None:
+    """Also when the view hasn't heard yet of the category that was just chosen."""
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str | None, int]:
+        screen = await open_library(pilot)
+        tree = screen.query_one("#library-tree", Tree)
+        tree.cursor_line = 2
+        if heard:
+            await pilot.pause()
+        screen._refresh_finished([], [])
+        await pilot.pause()
+        return screen.category, tree.cursor_line
+
+    assert run_app(scenario) == (None, 0)
+
+
 def test_escape_on_a_clean_view_still_goes_home(run_app: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await open_library(pilot)

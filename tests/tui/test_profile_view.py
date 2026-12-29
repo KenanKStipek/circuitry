@@ -577,6 +577,129 @@ def test_another_document_brings_its_own_profile_of_that_name(
     assert run_app(scenario) == ["one", "two", "fast"]
 
 
+def test_a_draft_named_like_another_documents_profile_doesnt_go_into_it(
+    run_app: Any, tmp_path: Path
+) -> None:
+    """It was never saved, and no list says that it is that profile."""
+    documents = []
+    for name in ("one", "two"):
+        (tmp_path / name / "profiles").mkdir(parents=True)
+        documents.append(_write(tmp_path / name, FIXTURE))
+    theirs = tmp_path / "two" / "profiles" / "fast.yml"
+    theirs.write_text("model: two\n", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = _screen(documents[0], cwd=tmp_path)
+        screen._choices.append(_choice(documents[1]))
+        await _open(pilot, screen)
+        screen.query_one("#profile-name", Input).value = "fast"
+        screen.query_one("#profile-model", Select).value = "echo-1"
+        screen.query_one("#profile-orchestration", Select).value = screen._choices[1].key
+        saved = screen.action_save()
+        return saved, screen.query_one("#profile-picker", Select).value
+
+    assert run_app(scenario) == (theirs, "fast")
+    assert theirs.read_text(encoding="utf-8") == "model: two\n"
+
+
+def test_a_draft_doesnt_go_into_another_documents_profile_that_wont_open(
+    run_app: Any, tmp_path: Path
+) -> None:
+    documents = []
+    for name, text in (("one", "model: one"), ("two", "model: [")):
+        (tmp_path / name / "profiles").mkdir(parents=True)
+        (tmp_path / name / "profiles" / "fast.yml").write_text(text, encoding="utf-8")
+        documents.append(_write(tmp_path / name, FIXTURE))
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = _screen(documents[0], cwd=tmp_path)
+        screen._choices.append(_choice(documents[1]))
+        await _open(pilot, screen)
+        picker = screen.query_one("#profile-picker", Select)
+        await _set(pilot, picker, "fast")
+        opened = screen.draft.model
+        await _set(
+            pilot, screen.query_one("#profile-orchestration", Select), screen._choices[1].key
+        )
+        screen.action_save()
+        return opened, screen.draft.model
+
+    assert run_app(scenario) == ("one", None)
+    theirs = tmp_path / "two" / "profiles" / "fast.yml"
+    assert theirs.read_text(encoding="utf-8") == "model: ["
+
+
+def test_a_save_has_the_choices_made_right_before_it(run_app: Any, tmp_path: Path) -> None:
+    async def scenario(pilot: Pilot[Any]) -> Path | None:
+        screen = await _open(pilot, _screen(_write(tmp_path, FIXTURE)))
+        index = _row_index(screen, "summarize")
+        screen.query_one("#profile-name", Input).value = "fast"
+        screen.query_one("#profile-model", Select).value = "echo-1"
+        screen.query_one("#pin-0", Input).value = "circuits"
+        screen.query_one(f"#fx-enabled-{index}", Switch).toggle()
+        return screen.action_save()
+
+    saved = run_app(scenario)
+    assert saved == tmp_path / "profiles" / "fast.yml"
+    assert yaml.safe_load(saved.read_text(encoding="utf-8")) == {
+        "model": "echo-1",
+        "inputs": {"topic": "circuits"},
+        "effects": {"summarize": {"enabled": False}},
+    }
+
+
+def test_custom_puts_the_keyboard_into_the_box_beside_it(run_app: Any, tmp_path: Path) -> None:
+    async def scenario(pilot: Pilot[Any]) -> str | None:
+        screen = await _open(pilot, _screen(_write(tmp_path, FIXTURE)))
+        screen.query_one("#profile-model", Select).focus()
+        await pilot.pause()
+        for key in ("enter", "end", "enter"):  # `custom…` is the last entry.
+            await pilot.press(key)
+        await pilot.pause()
+        await pilot.press("m", "1")
+        return screen.draft.model
+
+    assert run_app(scenario) == "m1"
+
+
+def test_a_backend_that_the_list_doesnt_have_opens(run_app: Any, tmp_path: Path) -> None:
+    """A run knows `mongo` as well, and a list ends the program for a value it hasn't."""
+    orchestration = _write(tmp_path, FIXTURE)
+    (tmp_path / "profiles").mkdir()
+    text = "persistence:\n  backend: mongo\n  uri: mongodb://host\n"
+    (tmp_path / "profiles" / "far.yml").write_text(text, encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = await _open(pilot, _screen(orchestration))
+        await _set(pilot, screen.query_one("#profile-picker", Select), "far")
+        backend = screen.query_one("#persistence-backend", Select).value
+        return backend, screen.query_one("#pers-uri", Input).value, screen.action_save()
+
+    path = tmp_path / "profiles" / "far.yml"
+    assert run_app(scenario) == ("mongo", "mongodb://host", path)
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_profile_that_doesnt_open_leaves_the_list_on_the_open_one(
+    run_app: Any, tmp_path: Path
+) -> None:
+    orchestration = _write(tmp_path, FIXTURE)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "fast.yml").write_text("model: fast", encoding="utf-8")
+    (tmp_path / "profiles" / "bad.yml").write_text("model: [", encoding="utf-8")
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = await _open(pilot, _screen(orchestration))
+        picker = screen.query_one("#profile-picker", Select)
+        await _set(pilot, picker, "fast")
+        await _set(pilot, picker, "bad")
+        return picker.value, screen.draft.model, screen.status_text
+
+    value, model, status = run_app(scenario)
+    assert (value, model) == ("fast", "fast")
+    assert status.startswith("Could not open profile 'bad'")
+
+
 def test_nothing_is_saved_into_a_library(
     run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
