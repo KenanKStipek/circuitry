@@ -1,15 +1,15 @@
-{"v":1,"seq":0,"ts":"2026-12-20T03:59:19.148Z","ev":"run_start","run_id":"7850330b-3e7e-4089-98a2-ebc481cfd533","orchestration":"orchestration.yml","label":"decompose-fail-continue","config":"config.json","engine":"cof 0.1.0","pid":81873}
-{"v":1,"seq":1,"ts":"2026-12-20T03:59:19.150Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-20T03:59:19.151Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-20T03:59:19.174Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-20T03:59:19.175Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
-{"v":1,"seq":5,"ts":"2026-12-20T03:59:19.175Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-20T03:59:19.176Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
-{"v":1,"seq":7,"ts":"2026-12-20T03:59:19.176Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":8,"ts":"2026-12-20T03:59:19.176Z","ev":"start","id":4,"path":"prime.big.result_path"}
-{"v":1,"seq":9,"ts":"2026-12-20T03:59:19.176Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":10,"ts":"2026-12-20T03:59:19.177Z","ev":"start","id":5,"path":"prime.big.done"}
-{"v":1,"seq":11,"ts":"2026-12-20T03:59:19.177Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":12,"ts":"2026-12-20T03:59:19.179Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":28,"error":"decomposition of 'big' failed (invalid_plan): the emitted orchestration has no top-level effect named 'merge', so nothing writes result_path 'prime.merge.value'"}
-{"v":1,"seq":13,"ts":"2026-12-20T03:59:19.179Z","ev":"end","id":0,"path":"prime","ok":true,"ms":29}
-{"v":1,"seq":14,"ts":"2026-12-20T03:59:19.179Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T04:40:06.002Z","ev":"run_start","run_id":"419733cb-14db-4bcf-a5c7-ea2b54347d36","orchestration":"orchestration.yml","label":"decompose-fail-continue","config":"config.json","engine":"cof 0.4.1","pid":20399}
+{"v":1,"seq":1,"ts":"2026-12-29T04:40:06.005Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T04:40:06.008Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-29T04:40:06.055Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T04:40:06.073Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":18}
+{"v":1,"seq":5,"ts":"2026-12-29T04:40:06.073Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T04:40:06.082Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":9}
+{"v":1,"seq":7,"ts":"2026-12-29T04:40:06.084Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":8,"ts":"2026-12-29T04:40:06.084Z","ev":"start","id":4,"path":"prime.big.result_path"}
+{"v":1,"seq":9,"ts":"2026-12-29T04:40:06.084Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-29T04:40:06.084Z","ev":"start","id":5,"path":"prime.big.done"}
+{"v":1,"seq":11,"ts":"2026-12-29T04:40:06.084Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-29T04:40:06.087Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":79,"error":"decomposition of 'big' failed (invalid_plan): the emitted orchestration has no top-level effect named 'merge', so nothing writes result_path 'prime.merge.value'"}
+{"v":1,"seq":13,"ts":"2026-12-29T04:40:06.087Z","ev":"end","id":0,"path":"prime","ok":true,"ms":81}
+{"v":1,"seq":14,"ts":"2026-12-29T04:40:06.087Z","ev":"run_end","ok":true}

@@ -1,19 +1,29 @@
-{"v":1,"seq":0,"ts":"2026-12-20T03:59:16.703Z","ev":"run_start","run_id":"d157f7ca-7031-463e-9b7b-595eb8b1d482","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.1.0","pid":81851}
-{"v":1,"seq":1,"ts":"2026-12-20T03:59:16.705Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-20T03:59:16.706Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-20T03:59:16.730Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-20T03:59:16.732Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
-{"v":1,"seq":5,"ts":"2026-12-20T03:59:16.732Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-20T03:59:16.733Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
-{"v":1,"seq":7,"ts":"2026-12-20T03:59:16.734Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":8,"ts":"2026-12-20T03:59:16.734Z","ev":"start","id":4,"path":"prime.big.result_path"}
-{"v":1,"seq":9,"ts":"2026-12-20T03:59:16.734Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":10,"ts":"2026-12-20T03:59:16.734Z","ev":"start","id":5,"path":"prime.big.done"}
-{"v":1,"seq":11,"ts":"2026-12-20T03:59:16.734Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":12,"ts":"2026-12-20T03:59:16.737Z","ev":"start","id":6,"path":"prime.big.a"}
-{"v":1,"seq":13,"ts":"2026-12-20T03:59:16.738Z","ev":"end","id":6,"path":"prime.big.a","ok":true,"ms":0,"tokens_sent":11,"tokens_received":13}
-{"v":1,"seq":14,"ts":"2026-12-20T03:59:16.738Z","ev":"start","id":7,"path":"prime.big.b"}
-{"v":1,"seq":15,"ts":"2026-12-20T03:59:16.738Z","ev":"end","id":7,"path":"prime.big.b","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
-{"v":1,"seq":16,"ts":"2026-12-20T03:59:16.740Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":33,"error":"decomposition of 'big' failed (execution_failed): prime.b: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, p"}
-{"v":1,"seq":17,"ts":"2026-12-20T03:59:16.740Z","ev":"end","id":0,"path":"prime","ok":true,"ms":35}
-{"v":1,"seq":18,"ts":"2026-12-20T03:59:16.740Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T04:40:19.277Z","ev":"run_start","run_id":"c3f8d402-e5e7-457a-aa70-445693a090f0","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.4.1","pid":20629}
+{"v":1,"seq":1,"ts":"2026-12-29T04:40:19.279Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T04:40:19.281Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-29T04:40:19.308Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T04:40:19.309Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
+{"v":1,"seq":5,"ts":"2026-12-29T04:40:19.309Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T04:40:19.312Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":3}
+{"v":1,"seq":7,"ts":"2026-12-29T04:40:19.313Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":8,"ts":"2026-12-29T04:40:19.318Z","ev":"start","id":4,"path":"prime.big.plan"}
+{"v":1,"seq":9,"ts":"2026-12-29T04:40:19.322Z","ev":"end","id":4,"path":"prime.big.plan","ok":true,"ms":4}
+{"v":1,"seq":10,"ts":"2026-12-29T04:40:19.322Z","ev":"start","id":5,"path":"prime.big.check"}
+{"v":1,"seq":11,"ts":"2026-12-29T04:40:19.324Z","ev":"end","id":5,"path":"prime.big.check","ok":true,"ms":2}
+{"v":1,"seq":12,"ts":"2026-12-29T04:40:19.325Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":13,"ts":"2026-12-29T04:40:19.329Z","ev":"start","id":6,"path":"prime.big.plan"}
+{"v":1,"seq":14,"ts":"2026-12-29T04:40:19.332Z","ev":"end","id":6,"path":"prime.big.plan","ok":true,"ms":2}
+{"v":1,"seq":15,"ts":"2026-12-29T04:40:19.332Z","ev":"start","id":7,"path":"prime.big.check"}
+{"v":1,"seq":16,"ts":"2026-12-29T04:40:19.333Z","ev":"end","id":7,"path":"prime.big.check","ok":true,"ms":2}
+{"v":1,"seq":17,"ts":"2026-12-29T04:40:19.334Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":18,"ts":"2026-12-29T04:40:19.341Z","ev":"start","id":8,"path":"prime.big.plan"}
+{"v":1,"seq":19,"ts":"2026-12-29T04:40:19.345Z","ev":"end","id":8,"path":"prime.big.plan","ok":true,"ms":4}
+{"v":1,"seq":20,"ts":"2026-12-29T04:40:19.345Z","ev":"start","id":9,"path":"prime.big.check"}
+{"v":1,"seq":21,"ts":"2026-12-29T04:40:19.347Z","ev":"end","id":9,"path":"prime.big.check","ok":true,"ms":2}
+{"v":1,"seq":22,"ts":"2026-12-29T04:40:19.347Z","ev":"start","id":10,"path":"prime.big.result_path"}
+{"v":1,"seq":23,"ts":"2026-12-29T04:40:19.347Z","ev":"end","id":10,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":24,"ts":"2026-12-29T04:40:19.347Z","ev":"start","id":11,"path":"prime.big.done"}
+{"v":1,"seq":25,"ts":"2026-12-29T04:40:19.348Z","ev":"end","id":11,"path":"prime.big.done","ok":true,"ms":1}
+{"v":1,"seq":26,"ts":"2026-12-29T04:40:19.354Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":73,"error":"decomposition of 'big' failed (invalid_plan): the planner's own done gate is false (its output never validated within budget)"}
+{"v":1,"seq":27,"ts":"2026-12-29T04:40:19.354Z","ev":"end","id":0,"path":"prime","ok":true,"ms":75}
+{"v":1,"seq":28,"ts":"2026-12-29T04:40:19.354Z","ev":"run_end","ok":true}
