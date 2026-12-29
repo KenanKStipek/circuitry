@@ -7,6 +7,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 - [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
 - [The first start](#the-first-start)
 - [Running a document](#running-a-document)
+- [Trying one step, and going on from it](#trying-one-step-and-going-on-from-it)
 - [`electricity` in a terminal](#electricity-in-a-terminal)
 - [Where things are](#where-things-are)
 - [Removing it](#removing-it)
@@ -105,6 +106,21 @@ Before a document runs, the Studio asks what there is to ask:
 - **`electricity` can't run it yet.** The Studio says why, and offers to run it with `cof` if you have that installed.
 
 It runs with the config, the keys and the models that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+
+## Trying one step, and going on from it
+
+A step that didn't do what you want can be tried again without the rest of the document. Both keys below act on the step that is selected, and `⌘` is `Ctrl` on Windows and Linux.
+
+**`r`, Try Step**, on the Flow, in the Store, or in the Write screen for a step that has run. On the left is the step's prompt, which you can change, and what the step read in the run. On the right are the replies side by side, the run's own first, each with its time, tokens and cost, and with what the question right after it answers.
+
+- `⌘↵` tries the step with the prompt as it is now, and with the model of the selected reply. `m` lists the models that you can try it with, those on your computer first. Up to four tries go at once.
+- `⌘S`, **Keep This Prompt**, puts your prompt into the document, or into the file that has it. Nothing else in that file changes. It is one step to undo in the Write screen, and it isn't saved until you save it. The prompt of a library document can't be kept.
+- `g`, **Go On with This Reply**, starts a new run that has this reply in place of the old one.
+- `s` stops a try, and `x` closes it, which deletes it. The others stay with the run until you close them.
+
+**`g`, Go On from Here**, on the Flow, starts a new run at the selected step: it runs again, or it gets a value that you write. What came before it is reused and isn't paid again. The earlier run stays as it is. The new one says which run it comes from, and its timeline shows both from the point where they part.
+
+If there is something to know before either starts, the Studio says so and waits for a yes: a command that would run again, something that the earlier run has cleaned up since, a file that can be written over, or a change of the document since that run.
 
 ## `electricity` in a terminal
 

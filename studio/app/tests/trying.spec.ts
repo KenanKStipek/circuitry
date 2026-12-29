@@ -155,7 +155,7 @@ test("a step is tried from the Store and from the Write screen, and one comes ba
   await page.keyboard.press("1");
   await page.locator(".tree-row", { hasText: "review" }).first().click();
   // What the step did in the latest run is looked up first.
-  await expect(page.getByRole("button", { name: "Try Step" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try This Step" })).toBeVisible();
   await page.keyboard.press("r");
   await expect(page.getByRole("banner")).toContainText("review, as in parse_duration, pass 3");
   await page.getByRole("button", { name: "Back" }).click();
