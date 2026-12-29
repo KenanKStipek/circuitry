@@ -505,7 +505,7 @@ PARAMS = ToolParams(
         Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
         Param("redirects", "text", "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.", values=REDIRECT_MODES, default_about="`strip_auth` when a header has a secret, otherwise `follow`"),
         Param("save_to", "text", "The file to save the answer in, as a path inside the working folder (or inside `within`).", trusted_only="A document from a library, and one that a model wrote, can't save a file with this tool."),
-        Param("within", "text", "The full path of the folder that `save_to` is in.", only_with=When("save_to"), default_about="the working folder", trusted_only="The same is true here, and `params_json` can't set it either."),
+        Param("within", "text", "The full path of the folder that `save_to` is in.", only_with=When("save_to"), default_about="the working folder", trusted_only="A document from a library, and one that a model wrote, can't set it, and neither can `params_json`."),
         Param("overwrite", "bool", "Replaces the file when it is already there. Without it, the step fails then.", only_with=When("save_to"), default=False),
         Param("max_bytes", "int", "The largest answer to save, in bytes. A larger one fails the step.", only_with=When("save_to"), default=DEFAULT_SAVE_TO_MAX_BYTES),
     ),

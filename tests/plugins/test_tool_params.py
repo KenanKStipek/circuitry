@@ -391,6 +391,7 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     # What is another one each time, so that two runs can be compared.
     monkeypatch.setattr(time, "sleep", lambda _: None)
     monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
+    monkeypatch.setattr(uuid, "uuid1", lambda: uuid.UUID(int=1, version=1))
     monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=4, version=4))
     for module in ("clock", "comfyui"):
         monkeypatch.setattr(f"circuitry.plugins.{module}.datetime", OneMoment)
@@ -804,6 +805,39 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         assert _did_its_work(run(written)), written
     if (tool, name) not in TAKES_ANY_VALUE:
         assert _refused(tool, run("no-such-value" if isinstance(value, str) else 99))
+
+
+#: Takes a real number only: the same as a text is left out without a word. A
+#: mistake of the tool, so this may only get shorter; ``docs/tools.md`` says it.
+ONLY_A_REAL_NUMBER = {
+    ("comfyui", "seed"),
+    ("html_extract", "limit"),
+    ("process_list", "limit"),
+    ("rerank", "top_k"),
+    ("rss", "limit"),
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in TOOLS_AND_MODES
+        for param in TABLES[tool].takes
+        if param.counts_in(mode) and param.kind in ("int", "number", "ms", "bool")
+    ],
+)
+def test_a_number_or_a_yes_or_no_can_be_a_text(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+    value = _another(tool, mode, param)
+    given = _with(tool, mode, param) | IN_WHICH_IT_SHOWS.get((tool, name), {}) | {name: value}
+    files = outside.files()
+    real = _run(tool, given, outside)
+    outside.put_back(files)
+    text = _run(tool, given | {name: str(value)}, outside)
+    assert (text.seen == real.seen) is ((tool, name) not in ONLY_A_REAL_NUMBER)
 
 
 def _names_in(source: str) -> set[str]:
