@@ -241,7 +241,7 @@ behaviour and failure semantics.
 |---|---|---|---|
 | `params.temperature` | `options.temperature` | `temperature` | `temperature` |
 | `deterministic: true` temperature | `options.temperature: 0` | `temperature: 0`, left out for a model that refuses it | `temperature: 0`, left out for a model that refuses it |
-| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`) |
+| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`, else 64000) |
 | `params.stop` (string or list) | `options.stop` | `stop` | `stop_sequences` |
 | any other `params` key | `options.<key>`; `format`, `keep_alive` and `think` go top level | request body | request body |
 | `deterministic: true` seed | `options.seed: 0` | `openai` only: `seed: 0` | — |
@@ -250,6 +250,8 @@ behaviour and failure semantics.
 | a failed response's `meta.error_code` | none for Ollama's flat `{"error": "..."}` body | the body's `error.code`, else `error.type`, each only when a non-empty string | `error.type` (no `code` field at all) |
 | `meta.tokens_sent` | `prompt_eval_count`, no cache field | `usage.prompt_tokens`, which already includes the cache | `usage.input_tokens` plus `cache_read_input_tokens`/`cache_creation_input_tokens` when the response carries them |
 | `meta.tokens_cached_in` / `tokens_cache_write` | not reported | `usage.prompt_tokens_details.cached_tokens` / not reported | `usage.cache_read_input_tokens` / `usage.cache_creation_input_tokens`, each only when present |
+
+The Anthropic API wants a limit on every reply, so `anthropic` always sends one: `params.max_tokens`, else `runtime.adapters.anthropic.max_tokens` in config, else 64000. What a model thinks before it answers counts too. Every model that Anthropic's own API serves takes 64000. A retired model that only other clouds still have can take less (Claude Opus 4.1: 32000), and so can another server behind `base_url`. Such a server refuses the request, and the prompt's error shows its answer; set `max_tokens` in the config to what it takes. A reply of many thousand tokens can take longer than the two minutes a call gets by default: raise `runtime.adapters.anthropic.timeout_seconds` for it, and leave `stream` on, because some networks drop a connection on which nothing comes for minutes.
 
 A `tool` turn has no standalone form in the OpenAI-compatible or Anthropic APIs, so those adapters send it as a user turn prefixed `tool:`. Images go with the last user turn. Every other adapter (`litellm`, `replicate`, `watsonx`, `cyberdiner`, `pi`, `claude_code`, `host_claude`, and an out-of-tree adapter whose `generate()` has no `options` keyword) runs the prompt as before, with `messages` flattened into one `role: content` string, and records one warning naming what it ignored. `cof check` and run preflight warn when a prompt's image assets go to an adapter that cannot send images.
 

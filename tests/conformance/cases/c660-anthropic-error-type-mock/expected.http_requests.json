@@ -14,7 +14,7 @@
       ],
       [
         "content-length",
-        "90"
+        "91"
       ],
       [
         "content-type",
@@ -29,6 +29,6 @@
         "circuitry-test-fake-anthropic-key"
       ]
     ],
-    "body": "{\"model\": \"m\", \"max_tokens\": 4096, \"messages\": [{\"role\": \"user\", \"content\": \"say hello\"}]}"
+    "body": "{\"model\": \"m\", \"max_tokens\": 64000, \"messages\": [{\"role\": \"user\", \"content\": \"say hello\"}]}"
   }
 ]

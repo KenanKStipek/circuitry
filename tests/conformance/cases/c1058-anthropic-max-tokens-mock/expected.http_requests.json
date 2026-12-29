@@ -1,0 +1,226 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 64000, \"messages\": [{\"role\": \"user\", \"content\": \"one\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 64000, \"messages\": [{\"role\": \"user\", \"content\": \"two\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "86"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 2048, \"messages\": [{\"role\": \"user\", \"content\": \"three\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 8192, \"messages\": [{\"role\": \"user\", \"content\": \"four\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "85"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 3000, \"messages\": [{\"role\": \"user\", \"content\": \"five\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "86"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 100000, \"messages\": [{\"role\": \"user\", \"content\": \"six\"}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/other/v1/messages",
+    "query": [],
+    "headers": [
+      [
+        "accept",
+        "*/*"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "content-length",
+        "103"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "host",
+        "127.0.0.1:<MOCK_PORT>"
+      ],
+      [
+        "x-api-key",
+        "circuitry-test-fake-anthropic-key"
+      ]
+    ],
+    "body": "{\"model\": \"m\", \"max_tokens\": 64000, \"messages\": [{\"role\": \"user\", \"content\": \"seven\"}], \"stream\": true}"
+  }
+]

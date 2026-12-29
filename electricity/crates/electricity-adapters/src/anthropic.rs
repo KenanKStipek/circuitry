@@ -952,22 +952,27 @@ impl Adapter for AnthropicAdapter {
     }
 }
 
+/// `AnthropicAdapter.max_tokens`'s own default.
+const DEFAULT_MAX_TOKENS: i64 = 64_000;
+
+/// `int(cfg.get("max_tokens") or AnthropicAdapter.max_tokens)`.
+fn configured_max_tokens(cfg: &Value) -> Result<i64, AdapterError> {
+    let max_tokens = match crate::config::cfg_get(cfg, "max_tokens") {
+        Some(value) if crate::config::value_is_truthy(value) => value.clone(),
+        _ => Value::from(DEFAULT_MAX_TOKENS),
+    };
+    py_int(&max_tokens).map_err(|e| AdapterError {
+        message: e.message,
+        retry: RetryInfo::not_retryable(),
+        py_class: e.py_class,
+    })
+}
+
 /// `adapters/factory.py::_build_anthropic`. `max_tokens`'s own
 /// `int()` failure is raised **at build time** (CPython's own
 /// `ValueError`/`TypeError` text/class).
 pub fn build_anthropic(name: &str, cfg: &Value) -> Result<Box<dyn Adapter>, AdapterError> {
-    let raw_max_tokens = crate::config::cfg_get(cfg, "max_tokens");
-    let truthy = raw_max_tokens.is_some_and(crate::config::value_is_truthy);
-    let max_tokens_value = if truthy {
-        raw_max_tokens.unwrap().clone()
-    } else {
-        Value::from(4096i64)
-    };
-    let max_tokens = py_int(&max_tokens_value).map_err(|e| AdapterError {
-        message: e.message,
-        retry: RetryInfo::not_retryable(),
-        py_class: e.py_class,
-    })?;
+    let max_tokens = configured_max_tokens(cfg)?;
     Ok(Box::new(AnthropicAdapter {
         name: name.to_string(),
         base_url: cfg_value_or(cfg, "base_url", "https://api.anthropic.com"),
@@ -1097,9 +1102,16 @@ mod tests {
     }
 
     #[test]
-    fn build_anthropic_defaults_max_tokens_to_4096() {
-        let adapter = build_anthropic("anthropic", &Value::None).unwrap();
-        assert_eq!(adapter.name(), "anthropic");
+    fn max_tokens_is_the_configs_and_64000_without_one() {
+        let configured = |value: Value| {
+            let mut cfg = Dict::new();
+            cfg.insert(Value::Str("max_tokens".to_string()), value);
+            configured_max_tokens(&Value::Dict(cfg)).unwrap()
+        };
+        assert_eq!(configured_max_tokens(&Value::None).unwrap(), 64_000);
+        assert_eq!(configured(Value::from(0i64)), 64_000);
+        assert_eq!(configured(Value::from(2048i64)), 2048);
+        assert_eq!(configured(Value::Str("8192".to_string())), 8192);
     }
 
     #[tokio::test]
