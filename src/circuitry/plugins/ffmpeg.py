@@ -25,6 +25,12 @@ _SHELL_METACHARACTERS = ("&&", "||", "|", ";", ">", "<", "`", "$(", "\n")
 _FILTER_METACHARACTERS = ("&&", ">", "<", "`", "$(", "\n")
 
 
+#: ffmpeg's options that take a filter for the picture.
+_FILTER_OPTIONS = frozenset(
+    {"vf", "filter", "filter_script", "filter_complex", "filter_complex_script", "lavfi"}
+)
+
+
 def _check_safe(value: str, field: str) -> None:
     for meta in _SHELL_METACHARACTERS:
         if meta in value:
@@ -42,6 +48,17 @@ def _check_filter_safe(value: str, field: str) -> None:
                 f"ffmpeg params['{field}'] contains unsafe characters: {meta!r}. "
                 "Only ffmpeg filter graph expressions are allowed."
             )
+
+
+def _own_filter(args: list[str]) -> str | None:
+    """The option in *args* that brings a filter for the picture, if one does.
+    One for the sound alone goes together with a filter for the picture."""
+    for arg in args:
+        # `-/vf` reads the filter from a file, `-filter:a` is for the sound.
+        name, _, stream = arg.removeprefix("-").removeprefix("/").partition(":")
+        if arg.startswith("-") and name in _FILTER_OPTIONS and not stream.startswith("a"):
+            return arg
+    return None
 
 
 def _escape_drawtext_text(text: str) -> str:
@@ -100,13 +117,13 @@ PARAMS = ToolParams(
     takes=(
         Param("input", "text", "The path of the file to convert.", needed=True),
         Param("output", "text", "The path of the new file. Its ending says what kind. One that is there is replaced.", needed=True),
-        Param("flags", "text", "Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`.", default="", takes_too=("any",)),
+        Param("flags", "text", "Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`.", default="", takes_too=("any",)),
         Param("extra_inputs", "list[text]", "The paths of more files to use, for instance a sound track.", default_about="none", takes_too=("text", "mapping"), any_entries=True),
         Param("filter_complex", "text", "A filter graph, in ffmpeg's own language."),
         Param("vf_drawtext", "mapping", "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.", leaves_out=True),
         Param("map", "text", "Which picture or sound goes into the new file, such as `0:v`.", default_about="ffmpeg's own choice", takes_too=("any",)),
     ),
-    one_of=(OneOf(("filter_complex", "vf_drawtext", "flags"), needed=False, more="first"),),
+    one_of=(OneOf(("filter_complex", "vf_drawtext"), needed=False, more="first"),),
     programs=("ffmpeg",),
     electricity=True,
     example="""
@@ -165,17 +182,25 @@ class FfmpegPlugin:
                 raise ValueError("FfmpegPlugin: params['filter_complex'] must be a string.")
             _check_filter_safe(filter_complex, "filter_complex")
 
-        # Build command: ffmpeg -y -i <input> [-i <extra>...] [filter/flags...] [-map ...] <output>
+        # Build command: ffmpeg -y -i <input> [-i <extra>...] [filter] [flags...] [-map ...] <output>
         cmd = ["ffmpeg", "-y", "-i", input_path]
         for extra in extra_inputs:
             cmd += ["-i", str(extra)]
 
+        args = shlex.split(flags)
+        filter_param: str | None = None
         if filter_complex is not None:
+            filter_param = "filter_complex"
             cmd += ["-filter_complex", filter_complex]
         elif vf_drawtext and isinstance(vf_drawtext, dict):
+            filter_param = "vf_drawtext"
             cmd += ["-vf", _build_drawtext_filter(vf_drawtext)]
-        elif flags:
-            cmd += shlex.split(flags)
+        if filter_param is not None and (own := _own_filter(args)) is not None:
+            raise ValueError(
+                f"ffmpeg params['flags'] has a filter of its own, {own!r}, beside "
+                f"params[{filter_param!r}]. Write both in params['filter_complex']."
+            )
+        cmd += args
 
         if map_out:
             cmd += ["-map", str(map_out)]

@@ -18,6 +18,16 @@ const SHELL_METACHARACTERS: [&str; 9] = ["&&", "||", "|", ";", ">", "<", "`", "$
 /// but still blocks shell injection.
 const FILTER_METACHARACTERS: [&str; 6] = ["&&", ">", "<", "`", "$(", "\n"];
 
+/// ffmpeg's options that take a filter for the picture.
+const FILTER_OPTIONS: [&str; 6] = [
+    "vf",
+    "filter",
+    "filter_script",
+    "filter_complex",
+    "filter_complex_script",
+    "lavfi",
+];
+
 const DRAWTEXT_OPTION_KEYS: [&str; 13] = [
     "x",
     "y",
@@ -58,6 +68,19 @@ fn check_filter_safe(value: &str, field: &str) -> Result<(), ToolError> {
         }
     }
     Ok(())
+}
+
+/// `plugins/ffmpeg.py::_own_filter`: the option in *args* that brings a filter
+/// for the picture, if one does.
+fn own_filter(args: &[String]) -> Option<&String> {
+    args.iter().find(|arg| {
+        let Some(option) = arg.strip_prefix('-') else {
+            return false;
+        };
+        let option = option.strip_prefix('/').unwrap_or(option);
+        let (name, stream) = option.split_once(':').unwrap_or((option, ""));
+        FILTER_OPTIONS.contains(&name) && !stream.starts_with('a')
+    })
 }
 
 /// `plugins/ffmpeg.py::_escape_drawtext_text`.
@@ -213,16 +236,24 @@ impl ToolPlugin for FfmpegPlugin {
             cmd.push(extra.clone());
         }
 
-        if let Some(fc) = &filter_complex {
-            cmd.push("-filter_complex".to_string());
-            cmd.push(fc.clone());
-        } else if let Some(vfd) = vf_drawtext_dict {
-            cmd.push("-vf".to_string());
-            cmd.push(build_drawtext_filter(vfd));
-        } else if !flags.is_empty() {
-            let parts = shlex_split(&flags).map_err(value_error)?;
-            cmd.extend(parts);
+        let args = shlex_split(&flags).map_err(value_error)?;
+        let filter = match (&filter_complex, vf_drawtext_dict) {
+            (Some(graph), _) => Some(("filter_complex", "-filter_complex", graph.clone())),
+            (None, Some(cfg)) => Some(("vf_drawtext", "-vf", build_drawtext_filter(cfg))),
+            (None, None) => None,
+        };
+        if let Some((param, option, graph)) = filter {
+            if let Some(own) = own_filter(&args) {
+                return Err(value_error(format!(
+                    "ffmpeg params['flags'] has a filter of its own, {}, beside \
+                     params['{param}']. Write both in params['filter_complex'].",
+                    Value::from(own.as_str()).py_repr()
+                )));
+            }
+            cmd.push(option.to_string());
+            cmd.push(graph);
         }
+        cmd.extend(args);
 
         if let Some(map_val) = get("map") {
             if crate::subprocess_tool::is_truthy(map_val) {
@@ -466,7 +497,14 @@ mod tests {
     }
 
     #[derive(serde::Deserialize)]
+    struct OwnFilterCase {
+        args: Vec<String>,
+        expected: Option<String>,
+    }
+
+    #[derive(serde::Deserialize)]
     struct ProcessToolsCorpus {
+        own_filter_cases: Vec<OwnFilterCase>,
         drawtext_escape_cases: Vec<DrawtextEscapeCase>,
         drawtext_filter_cases: Vec<DrawtextFilterCase>,
         check_safe_cases: Vec<CheckSafeCase>,
@@ -532,6 +570,14 @@ mod tests {
                     )
                 }
             }
+        }
+    }
+
+    #[test]
+    fn own_filter_matches_circuitrys_own_function() {
+        for case in corpus().own_filter_cases {
+            let found = own_filter(&case.args);
+            assert_eq!(found, case.expected.as_ref(), "{:?}", case.args);
         }
     }
 

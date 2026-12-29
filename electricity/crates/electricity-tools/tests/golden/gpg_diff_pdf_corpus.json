@@ -14,7 +14,8 @@
  },
  "files": {
   "lines.txt": "620d0a630d640a",
-  "latin.txt": "636166e90a"
+  "latin.txt": "636166e90a",
+  "there.txt.asc": "616e206561726c696572206f6e65"
  },
  "cases": [
   {
@@ -91,22 +92,9 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
-    "raw": {
-     "mode": "encrypt",
-     "args": [
-      "--batch",
-      "--yes",
-      "--quiet",
-      "--armor",
-      "--recipient",
-      "stdin@x",
-      "--encrypt"
-     ]
-    },
-    "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
-    "stderr": "note: PLACEHOLDER-ONE\n",
-    "exit_code": 0
+    "error": "ValueError",
+    "message": "gpg encrypt: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
    }
   },
   {
@@ -213,6 +201,75 @@
   {
    "provider": "gpg",
    "params": {
+    "mode": null,
+    "recipient": "stdin@x",
+    "input": ""
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
+    "raw": {
+     "mode": "encrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--armor",
+      "--recipient",
+      "stdin@x",
+      "--encrypt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "input": null
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg encrypt: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg decrypt: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "output": "a.sig"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg sign: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
     "recipient": "a@x",
     "from_path": true
    },
@@ -228,6 +285,278 @@
    "provider": "gpg",
    "params": {
     "recipient": "a@x",
+    "from_path": true,
+    "input": "b//c.txt"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "b/c.txt.asc",
+    "raw": {
+     "mode": "encrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--armor",
+      "--recipient",
+      "a@x",
+      "--encrypt",
+      "--output",
+      "b/c.txt.asc",
+      "b/c.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n--output\nb/c.txt.asc\nb/c.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "from_path": true,
+    "input": "b.txt",
+    "armor": false
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "b.txt.gpg",
+    "raw": {
+     "mode": "encrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--recipient",
+      "a@x",
+      "--encrypt",
+      "--output",
+      "b.txt.gpg",
+      "b.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--recipient\na@x\n--encrypt\n--output\nb.txt.gpg\nb.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "from_path": true,
+    "input": "<root>/there.txt"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: the result would replace '<root>/there.txt.asc', which is already there. Say in params['output'] where to write it.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "from_path": true,
+    "input": "<root>/there.txt",
+    "armor": false
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "<root>/there.txt.gpg",
+    "raw": {
+     "mode": "encrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--recipient",
+      "a@x",
+      "--encrypt",
+      "--output",
+      "<root>/there.txt.gpg",
+      "<root>/there.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--recipient\na@x\n--encrypt\n--output\n<root>/there.txt.gpg\n<root>/there.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "from_path": true,
+    "input": "<root>/there.txt",
+    "output": 7
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: the result would replace '<root>/there.txt.asc', which is already there. Say in params['output'] where to write it.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
+    "from_path": true,
+    "input": "<root>/there.txt",
+    "output": "o.asc"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "o.asc",
+    "raw": {
+     "mode": "encrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--armor",
+      "--recipient",
+      "a@x",
+      "--encrypt",
+      "--output",
+      "o.asc",
+      "<root>/there.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n--output\no.asc\n<root>/there.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "from_path": true,
+    "input": "<root>/there.txt"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: the result would replace '<root>/there.txt.asc', which is already there. Say in params['output'] where to write it.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "from_path": true,
+    "input": "b.txt",
+    "armor": false
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "b.txt.gpg",
+    "raw": {
+     "mode": "sign",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--sign",
+      "--output",
+      "b.txt.gpg",
+      "b.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--sign\n--output\nb.txt.gpg\nb.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "from_path": true,
+    "input": "b.txt",
+    "armor": false,
+    "detached": true
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "b.txt.sig",
+    "raw": {
+     "mode": "sign",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--detach-sign",
+      "--output",
+      "b.txt.sig",
+      "b.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--detach-sign\n--output\nb.txt.sig\nb.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "from_path": true,
+    "input": "<root>/there.txt",
+    "detached": true
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: the result would replace '<root>/there.txt.asc', which is already there. Say in params['output'] where to write it.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "from_path": true,
+    "input": "<root>/there.txt"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "--batch\n--yes\n--quiet\n--decrypt\n<root>/there.txt\n",
+    "raw": {
+     "mode": "decrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--decrypt",
+      "<root>/there.txt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--decrypt\n<root>/there.txt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "recipient": "a@x",
     "from_path": "yes",
     "input": "~/plain.txt",
     "passphrase": "PLACEHOLDER-ONE"
@@ -235,7 +564,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "value": "<root>/home/plain.txt.asc",
     "raw": {
      "mode": "encrypt",
      "args": [
@@ -250,10 +579,12 @@
       "--recipient",
       "a@x",
       "--encrypt",
+      "--output",
+      "<root>/home/plain.txt.asc",
       "<root>/home/plain.txt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--recipient\na@x\n--encrypt\n--output\n<root>/home/plain.txt.asc\n<root>/home/plain.txt\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -664,21 +995,9 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": true,
-    "raw": {
-     "args": [
-      "--batch",
-      "--yes",
-      "--quiet",
-      "--verify",
-      "<temp>/sig.asc",
-      "<temp>/data.txt"
-     ],
-     "binary": "<root>/first/gpg"
-    },
-    "stdout": "--batch\n--yes\n--quiet\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[]\n",
-    "stderr": "note: PLACEHOLDER-ONE\n",
-    "exit_code": 0
+    "error": "ValueError",
+    "message": "gpg verify: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
    }
   },
   {

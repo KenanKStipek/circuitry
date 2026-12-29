@@ -269,24 +269,6 @@ CONFIG: dict[str, dict[str, Any]] = {
 }
 
 
-#: What each of these has done when it refuses a step without a parameter that
-#: it needs, or with a mode that isn't there. It is to be nothing, so this may only get shorter.
-DONE_BEFORE_THE_REFUSAL: dict[str, set[str]] = {
-    "github": {"github.Github().get_repo"},
-    "wikipedia": {
-        "wikipediaapi.Wikipedia",
-        "wikipediaapi.Wikipedia().page",
-        "wikipediaapi.Wikipedia().page().exists",
-        "wikipediaapi.Wikipedia().page().exists().__bool__",
-    },
-    "vector_search": {
-        "chromadb.PersistentClient",
-        "chromadb.PersistentClient().get_or_create_collection",
-        ".chromadb",
-    },
-}
-
-
 #: Read before the tool looks at its mode, and then not used in every one.
 READ_IN_EVERY_MODE: dict[str, set[str]] = {
     "fs": {"encoding"},
@@ -295,15 +277,6 @@ READ_IN_EVERY_MODE: dict[str, set[str]] = {
     "mcp": {"arguments", "fail_on_error", "parse", "tool"},
 }
 
-
-#: Any value is taken without a word: what isn't in the table is left out, or
-#: works like the default. A mistake of the tool, so this may only get shorter.
-TAKES_ANY_VALUE: set[tuple[str, str]] = {
-    ("comfyui", "image_output"),
-    ("http", "parse"),
-    ("system_info", "sections"),
-    ("github", "state"),  # it goes to GitHub, who refuses it
-}
 
 class Reached(BaseException):
     """The tool is about to start something that a test can't stand in for."""
@@ -565,11 +538,18 @@ def _value(tool: str, mode: str | None, param: Param) -> Any:
     }[param.kinds[0]]
 
 
+def _is_needed(table: ToolParams, param: Param, mode: str | None) -> bool:
+    """Whether a step in *mode* with nothing else needs *param*."""
+    when = param.needed_with
+    by_default = when is not None and table.param(when.param).default in when.values
+    return param.needed_in(mode) or by_default
+
+
 def _needed(tool: str, mode: str | None) -> dict[str, Any]:
     """A step with nothing but what *tool* needs in *mode*."""
     table = TABLES[tool]
     params = {table.mode_param: mode} if mode is not None else {}
-    params |= {p.name: _value(tool, mode, p) for p in table.takes if p.needed_in(mode)}
+    params |= {p.name: _value(tool, mode, p) for p in table.takes if _is_needed(table, p, mode)}
     for group in table.one_of:
         if group.needed and group.counts_in(mode) and not set(group.names) & set(params):
             params[group.names[0]] = _value(tool, mode, table.param(group.names[0]))
@@ -675,19 +655,6 @@ def test_a_run_finds_a_parameter_that_the_table_lacks(
         _run("clock", {}, outside)
 
 
-@pytest.mark.parametrize("tool", DONE_BEFORE_THE_REFUSAL)
-def test_the_list_of_late_refusals_has_none_too_many(tool: str, outside: Outside) -> None:
-    table = TABLES[tool]
-    did: set[str] = set()
-    for mode in table.mode_names:
-        for names in _needed_ones(tool, mode):
-            params = {k: v for k, v in _needed(tool, mode).items() if k not in names}
-            did |= set(_run(tool, params, outside).did)
-    params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
-    did |= set(_run(tool, params, outside).did)
-    assert did == DONE_BEFORE_THE_REFUSAL[tool]
-
-
 def _said(tool: str, params: dict[str, Any]) -> list[ParamProblem]:
     """What a check says of a step with these *params*, which are all known."""
     known = {name: "/a" if value == FOLDER else value for name, value in params.items()}
@@ -751,7 +718,7 @@ def test_the_check_says_what_the_tool_does_with_one_that_goes_with_another(
         outcome = _run(tool, given, outside)
         outside.put_back(files)
         if problem.is_error:
-            assert _refused(tool, outcome), value
+            assert _refused(outcome), value
         else:
             assert outcome.seen == _run(tool, without, outside).seen, value
 
@@ -837,7 +804,7 @@ def test_a_step_with_what_is_needed_runs(tool: str, mode: str | None, outside: O
 
 def _needed_ones(tool: str, mode: str | None) -> list[tuple[str, ...]]:
     table = TABLES[tool]
-    single = [(p.name,) for p in table.params if p.needed_in(mode)]
+    single = [(p.name,) for p in table.params if _is_needed(table, p, mode)]
     groups = [group.names for group in table.one_of if group.needed and group.counts_in(mode)]
     return single + groups
 
@@ -853,8 +820,7 @@ def test_without_one_that_is_needed_nothing_happens(
     outcome = _run(tool, params, outside)
     assert outcome.error is not None, "it isn't needed: the step ran without it"
     assert not isinstance(outcome.error, Reached)
-    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
-    assert not did, f"refused only after {did}: {outcome.error!r}"
+    assert not outcome.did, f"refused only after {outcome.did}: {outcome.error!r}"
     if (tool, mode) in CHECKED_BY_THE_TABLE:
         [problem] = _said(tool, params)
         assert (problem.is_error, problem.code) == (True, "missing-key")
@@ -928,7 +894,6 @@ NOT_SEEN_HERE = {
 #: one with what is needed.
 IN_WHICH_IT_SHOWS: dict[tuple[str, str], dict[str, Any]] = {
     ("cel", "strict"): {"expr": "state.nothing"},
-    ("gpg", "input"): {"input": "the text"},
     ("http", "within"): {"save_to": "../made.bin"},
     ("validate_yaml", "compile"): {"yaml": SAME_NAME_TWICE},
 }
@@ -971,7 +936,7 @@ def _another(tool: str, mode: str | None, param: Param) -> Any:
         (tool, mode, param.name)
         for tool, mode in TOOLS_AND_MODES
         for param in TABLES[tool].takes
-        if param.counts_in(mode) and not param.needed_in(mode)
+        if param.counts_in(mode) and not _is_needed(TABLES[tool], param, mode)
         if (tool, param.name) not in NOT_SEEN_HERE
     ],
 )
@@ -994,10 +959,9 @@ def _did_its_work(outcome: Outcome) -> bool:
     return outcome.error is None or isinstance(outcome.error, Reached)
 
 
-def _refused(tool: str, outcome: Outcome) -> bool:
+def _refused(outcome: Outcome) -> bool:
     """The tool said no before it did anything."""
-    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
-    return not _did_its_work(outcome) and not did
+    return not _did_its_work(outcome) and not outcome.did
 
 
 @pytest.mark.parametrize(("tool", "mode"), [(t, m) for t, m in TOOLS_AND_MODES if m is not None])
@@ -1011,7 +975,7 @@ def test_a_mode_that_isnt_there_is_refused(tool: str, outside: Outside) -> None:
     table = TABLES[tool]
     params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
     outcome = _run(tool, params, outside)
-    assert _refused(tool, outcome), (outcome.error, outcome.did)
+    assert _refused(outcome), (outcome.error, outcome.did)
     assert [(p.key, p.is_error) for p in _said(tool, params)] == [(table.mode_param, True)]
 
 
@@ -1046,14 +1010,12 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         written = value.upper() if param.any_case else value
         assert _did_its_work(run(written)), written
     no_such = "no-such-value" if isinstance(value, str) else 99
-    if (tool, name) not in TAKES_ANY_VALUE:
-        assert _refused(tool, run(no_such))
-    assert param.any_value is ((tool, name) in TAKES_ANY_VALUE)
+    assert _refused(run(no_such))
     if (tool, mode) in CHECKED_BY_THE_TABLE:
         params = _with(tool, mode, param)
         params |= {name: [no_such] if param.kind.startswith("list") else no_such}
         [problem] = [problem for problem in _said(tool, params) if problem.key == name]
-        assert problem.is_error is not param.any_value
+        assert problem.is_error
 
 
 @pytest.mark.parametrize(
@@ -1121,7 +1083,7 @@ def test_two_that_belong_together_do_what_the_table_says(
             "refused": [True], "first": [False], "all": []
         }[group.more]
     if group.more == "refused":
-        assert _refused(tool, outcome), (outcome.error, outcome.did)
+        assert _refused(outcome), (outcome.error, outcome.did)
     else:
         assert _did_its_work(outcome), outcome.error
         assert outcome.seen != other.seen

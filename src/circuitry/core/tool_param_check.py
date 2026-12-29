@@ -310,7 +310,7 @@ class _Step:
             when = param.needed_with
             where = (
                 self._with(when)
-                if when is not None and self._holds(when)
+                if when is not None and self._holds(when) and not param.needed_in(mode.name)
                 else self._in_mode(mode)
                 if param.modes or isinstance(param.needed, tuple)
                 else ""
@@ -451,7 +451,7 @@ class _Step:
             f"{param.name!r} of the tool {self.tool!r} can't be {_shown(value)}{hint} "
             f"It can be {_listed(param.values, 'or')}.",
             "invalid-value",
-            not param.any_value,
+            True,
             param.name,
             entry=entry,
             meant=close,

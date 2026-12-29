@@ -405,9 +405,9 @@ impl Step<'_> {
             }
             let depends_on_mode = !param.modes.is_empty() || matches!(param.needed, Needed::In(_));
             let place = match self.goes_with_what_is_there(param) {
-                Some(when) => with(when),
-                None if depends_on_mode => self.in_mode(mode),
-                None => String::new(),
+                Some(when) if !param.needed_in(mode.name) => with(when),
+                _ if depends_on_mode => self.in_mode(mode),
+                _ => String::new(),
             };
             let comma = if place.is_empty() { "" } else { "," };
             sentences.push(format!(
@@ -615,7 +615,7 @@ impl Step<'_> {
             shown(value),
             listed(param.values.iter().map(shown), "or")
         );
-        let problem = self.about(param, sentence, Code::InvalidValue, !param.any_value);
+        let problem = self.about(param, sentence, Code::InvalidValue, true);
         problem.entry = entry;
         problem.meant = close;
         false

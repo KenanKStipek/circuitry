@@ -89,6 +89,8 @@ class WikipediaPlugin:
             raise ValueError("wikipedia requires params['title'].")
         language = str(params.get("language") or "en")
         mode = str(params.get("mode") or "summary").lower()
+        if mode not in PARAMS.mode_names:
+            raise ValueError(f"wikipedia: unknown mode {mode!r}")
         ua = str(params.get("user_agent") or _DEFAULT_UA)
 
         # Forwarded to the underlying httpx client; wikipedia-api defaults
@@ -108,10 +110,8 @@ class WikipediaPlugin:
             value: Any = held_to_limit(page.summary, "wikipedia: the summary")
         elif mode == "text":
             value = held_to_limit(page.text, "wikipedia: the page")
-        elif mode == "sections":
-            value = _walk_sections(page.sections)
         else:
-            raise ValueError(f"wikipedia: unknown mode {mode!r}")
+            value = _walk_sections(page.sections)
 
         return ToolResult(
             value=value,

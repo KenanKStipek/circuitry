@@ -73,7 +73,22 @@ def _gpg_calls() -> list[tuple[dict[str, Any], str]]:
         {"recipient": 5, "input": "x"},
         {"recipient": "", "input": "x"},
         {"recipient": "a@x", "input": 5},
+        {"mode": None, "recipient": "stdin@x", "input": ""},
+        {"recipient": "a@x", "input": None},
+        {"mode": "decrypt"},
+        {"mode": "sign", "output": "a.sig"},
         {"recipient": "a@x", "from_path": True},
+        {"recipient": "a@x", "from_path": True, "input": "b//c.txt"},
+        {"recipient": "a@x", "from_path": True, "input": "b.txt", "armor": False},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt"},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "armor": False},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "output": 7},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "output": "o.asc"},
+        {"mode": "sign", "from_path": True, "input": "<root>/there.txt"},
+        {"mode": "sign", "from_path": True, "input": "b.txt", "armor": False},
+        {"mode": "sign", "from_path": True, "input": "b.txt", "armor": False, "detached": True},
+        {"mode": "sign", "from_path": True, "input": "<root>/there.txt", "detached": True},
+        {"mode": "decrypt", "from_path": True, "input": "<root>/there.txt"},
         {"recipient": "a@x", "from_path": "yes", "input": "~/plain.txt", **key},
         {"recipient": "a\u0000b", "input": "x"},
         {"recipient": "fail@x", "input": "x", **key},
@@ -213,6 +228,7 @@ def build_corpus() -> dict[str, Any]:
     calls += [("pdf_render", *call) for call in _pdf_calls()]
     calls += [("diff_patch", *call) for call in _diff_patch_calls()]
     files = {"lines.txt": b"b\r\nc\rd\n".hex(), "latin.txt": b"caf\xe9\n".hex()}
+    files["there.txt.asc"] = b"an earlier one".hex()
     cases = []
     with tempfile.TemporaryDirectory() as root:
         for folder, names in FOLDERS.items():

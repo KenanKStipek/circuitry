@@ -122,10 +122,6 @@
           "type": "boolean",
           "description": "Whether upper and lower case are the same in values."
         },
-        "any_value": {
-          "const": true,
-          "description": "The tool takes any other value without a word. Without this key it refuses the step."
-        },
         "text_too": {
           "const": false,
           "description": "It has to be a real number, or a real true or false: the same as a text doesn't work, so neither does a template. Without this key a text works too."

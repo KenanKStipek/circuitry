@@ -160,6 +160,19 @@ def _as_bool(value: Any, *, default: bool = False) -> bool:
     return bool(value)
 
 
+def _as_int(value: Any, *, param: str) -> int | None:
+    """The whole number that *value* is, also as a text, as a template gives it;
+    ``None`` where there is nothing. *param* names it in the error."""
+    if isinstance(value, str):
+        value = value.strip()
+    if value is None or value in ("", [], {}):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{param} must be a whole number, got {value!r}.") from None
+
+
 class ToolPlugin(Protocol):
     @property
     def name(self) -> str: ...

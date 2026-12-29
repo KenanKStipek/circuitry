@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int
 from .tool_params import Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/drive",)
@@ -99,7 +99,7 @@ class GDrivePlugin:
 
         if mode == "list":
             kwargs: dict[str, Any] = {
-                "pageSize": int(params.get("page_size") or 50),
+                "pageSize": _as_int(params.get("page_size"), param="gdrive: params['page_size']") or 50,
                 "fields": "files(id,name,mimeType,size,modifiedTime,parents)",
             }
             if isinstance(params.get("query"), str):

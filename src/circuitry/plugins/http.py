@@ -65,6 +65,8 @@ from .tool_params import OneOf, Param, ToolParams, When
 
 REDIRECT_MODES = ("follow", "never", "strip_auth")
 
+PARSE_MODES = ("auto", "json", "text")
+
 #: The note a refused redirect's failure carries, by ``redirects`` mode.
 _REFUSED_REDIRECT_NOTES = {
     "never": "redirect not followed (redirects: never)",
@@ -297,6 +299,19 @@ class _SaveTarget:
     max_bytes: int
 
 
+def _parse_mode(value: Any) -> str:
+    """``params.parse``; nothing, as a template can give it, is ``auto``."""
+    mode = value.strip().lower() if isinstance(value, str) else value
+    if mode is None or mode == "":
+        return "auto"
+    if mode not in PARSE_MODES:
+        raise ValueError(
+            "HttpPlugin: params['parse'] must be one of 'auto', 'json', 'text', "
+            f"got {value!r}."
+        )
+    return str(mode)
+
+
 def _save_target(params: Mapping[str, Any]) -> _SaveTarget | None:
     """``params.save_to`` as a checked :class:`_SaveTarget`, or ``None``
     without one. Raises ``ValueError`` for every path the effect may not
@@ -501,7 +516,7 @@ PARAMS = ToolParams(
         Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing", leaves_out=True),
         Param("json", "any", "What to send, as JSON."),
         Param("body", "text", "What to send, as it is.", takes_too=("number", "bool", "list")),
-        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.", values=("auto", "json", "text"), any_case=True, default="auto", takes_too=("any",), any_value=True),
+        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.", values=PARSE_MODES, any_case=True, default="auto"),
         Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
         Param("redirects", "text", "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.", values=REDIRECT_MODES, default_about="`strip_auth` when a header has a secret, otherwise `follow`"),
         Param("save_to", "text", "The file to save the answer in, as a path inside the working folder (or inside `within`).", trusted_only="A document from a library, and a plan that a model makes during a run, can't save a file with this tool."),
@@ -552,7 +567,7 @@ class HttpPlugin:
         query_params = params.get("params")
         json_body = params.get("json")
         raw_body = params.get("body")
-        parse = str(params.get("parse", "auto")).lower()
+        parse = _parse_mode(params.get("parse"))
         fail_on_error = _as_bool(params.get("fail_on_error"), default=True)
         redirects = params.get("redirects")
         if redirects is None:

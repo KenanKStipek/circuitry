@@ -793,6 +793,23 @@ impl RedirectMode {
     }
 }
 
+/// `plugins/http.py::_parse_mode`: nothing, as a template can give it, is `auto`.
+fn parse_mode(value: Option<&Value>) -> Result<String, ToolError> {
+    let mode = match value {
+        None | Some(Value::None) => String::new(),
+        Some(Value::Str(text)) => py_strip(text).to_lowercase(),
+        Some(_) => "no text".to_string(),
+    };
+    match mode.as_str() {
+        "" => Ok("auto".to_string()),
+        "auto" | "json" | "text" => Ok(mode),
+        _ => Err(value_error(format!(
+            "HttpPlugin: params['parse'] must be one of 'auto', 'json', 'text', got {}.",
+            value.unwrap_or(&Value::None).py_repr()
+        ))),
+    }
+}
+
 fn parse_redirects(
     value: Option<&Value>,
     default: RedirectMode,
@@ -944,11 +961,7 @@ fn parse_params(
 
     let mut header_pairs = coerce_headers_param(get(params, "headers"))?;
 
-    let parse_mode = get(params, "parse")
-        .cloned()
-        .unwrap_or_else(|| Value::Str("auto".to_string()))
-        .py_str()
-        .to_lowercase();
+    let parse_mode = parse_mode(get(params, "parse"))?;
 
     let fail_on_error = crate::fs::as_bool(get(params, "fail_on_error"), true);
     // `plugins/http.py`'s own default: `strip_auth` once a header came

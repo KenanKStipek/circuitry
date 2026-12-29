@@ -24,7 +24,7 @@ from ..core.output_limit import OutputLimitExceeded
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, check_binary, resolve_binary
 from .base import ToolResult, _as_bool
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import Mode, Param, ToolParams, When
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
 _MASK = "***"
@@ -102,6 +102,38 @@ def _run_gpg(
     return proc
 
 
+def _file_beside(source: str, *, armor: bool, detached: bool) -> str:
+    """The new file that ``gpg`` writes when it isn't told which: *source* with
+    the ending that says what is in it. It has to be a new one."""
+    path = source + (".asc" if armor else ".sig" if detached else ".gpg")
+    if os.path.lexists(path):
+        raise ValueError(
+            f"gpg: the result would replace {path!r}, which is already there. "
+            "Say in params['output'] where to write it."
+        )
+    return path
+
+
+def _checked_input(params: dict[str, Any], *, mode: str, from_path: bool) -> Any:
+    """``params.input``, or the path that it is. ``verify`` can do without it for
+    a file that has what was signed inside."""
+    given = params.get("input")
+    if from_path:
+        if mode == "verify":
+            return given
+        if not isinstance(given, str) or not given:
+            raise ValueError("gpg: from_path=True requires params['input'] path.")
+        return str(Path(given).expanduser())
+    if given is None:
+        raise ValueError(
+            f"gpg {mode}: params['input'] required. An empty text has to be written: "
+            'input: "".'
+        )
+    if mode != "verify" and not isinstance(given, str):
+        raise ValueError("gpg in-memory mode: params['input'] must be str.")
+    return given
+
+
 PARAMS = ToolParams(
     group="This computer and the network",
     about="Encrypts, decrypts, signs and verifies.",
@@ -113,9 +145,9 @@ PARAMS = ToolParams(
     ),
     default_mode="encrypt",
     takes=(
-        Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.", default="", takes_too=("any",)),
+        Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: \"\"`.", needed=("encrypt", "decrypt", "sign"), needed_with=When("from_path", (False,)), takes_too=("any",)),
         Param("from_path", "bool", "`input` is the path of a file, and so is `signature`.", default=False),
-        Param("output", "text", "The file to write the result to.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty", leaves_out=True),
+        Param("output", "text", "The file to write the result to. One that is there is replaced. The step's `value` is then its path.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails", leaves_out=True),
         Param("recipient", "text", "Who can read it: the name, address or id of their key.", modes=("encrypt",), needed=True),
         Param("signer", "text", "Whose key to sign with.", modes=("sign",), default_about="your default key", leaves_out=True),
         Param("armor", "bool", "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.", modes=("encrypt", "sign"), default=True),
@@ -162,8 +194,10 @@ class GpgPlugin:
         cmd: list[str] = [binary, "--batch", "--yes", "--quiet"]
         if passphrase:
             cmd += ["--pinentry-mode", "loopback", "--passphrase-file", _MASK]
-        if _as_bool(params.get("armor"), default=True) and mode in ("encrypt", "sign"):
+        armor = _as_bool(params.get("armor"), default=True)
+        if armor and mode in ("encrypt", "sign"):
             cmd.append("--armor")
+        detached = mode == "sign" and _as_bool(params.get("detached"))
 
         if mode == "encrypt":
             recipient = params.get("recipient")
@@ -176,14 +210,19 @@ class GpgPlugin:
             signer = params.get("signer")
             if isinstance(signer, str) and signer:
                 cmd += ["--local-user", signer]
-            cmd += ["--detach-sign"] if _as_bool(params.get("detached")) else ["--sign"]
+            cmd += ["--detach-sign"] if detached else ["--sign"]
         else:  # verify
             sig = params.get("signature")
             if not isinstance(sig, str) or not sig:
                 raise ValueError("gpg verify: params['signature'] required.")
 
+        payload = _checked_input(params, mode=mode, from_path=from_path)
         output_path = params.get("output")
-        if isinstance(output_path, str) and output_path:
+        if not isinstance(output_path, str) or not output_path:
+            output_path = None
+        if from_path and output_path is None and mode in ("encrypt", "sign"):
+            output_path = _file_beside(payload, armor=armor, detached=detached)
+        if output_path is not None:
             cmd += ["--output", output_path]
 
         # Build subprocess invocation. For verify we need to manage
@@ -201,36 +240,20 @@ class GpgPlugin:
                 )
 
             if from_path:
-                src = params.get("input")
-                if not isinstance(src, str) or not src:
-                    raise ValueError(
-                        "gpg: from_path=True requires params['input'] path."
-                    )
-                cmd.append(str(Path(src).expanduser()))
-                proc = _run_gpg(
-                    cmd, passphrase=passphrase, timeout_seconds=timeout_seconds
-                )
-            else:
-                payload = params.get("input")
-                if payload is None:
-                    payload = ""
-                if not isinstance(payload, str):
-                    raise ValueError(
-                        "gpg in-memory mode: params['input'] must be str."
-                    )
-                proc = _run_gpg(
-                    cmd,
-                    passphrase=passphrase,
-                    timeout_seconds=timeout_seconds,
-                    input=payload,
-                )
+                cmd.append(payload)
+            proc = _run_gpg(
+                cmd,
+                passphrase=passphrase,
+                timeout_seconds=timeout_seconds,
+                input=None if from_path else payload,
+            )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
                 f"gpg exceeded timeout of {timeout_seconds}s"
             ) from exc
 
         return _build_result(
-            mode=mode, params=params, cmd=cmd, proc=proc, passphrase=passphrase
+            mode=mode, output_path=output_path, cmd=cmd, proc=proc, passphrase=passphrase
         )
 
     def check(self) -> CheckResult:
@@ -264,9 +287,7 @@ def _run_verify(
             sig_path = str(Path(tmp_dir) / "sig.asc")
             Path(sig_path).write_text(str(sig), encoding="utf-8")
             data_path = str(Path(tmp_dir) / "data.txt")
-            Path(data_path).write_text(
-                str(payload) if payload is not None else "", encoding="utf-8"
-            )
+            Path(data_path).write_text(str(payload), encoding="utf-8")
         cmd.append(sig_path)
         if data_path:
             cmd.append(data_path)
@@ -285,7 +306,7 @@ def _run_verify(
 def _build_result(
     *,
     mode: str,
-    params: dict[str, Any],
+    output_path: str | None,
     cmd: list[str],
     proc: subprocess.CompletedProcess[str],
     passphrase: str | None,
@@ -296,15 +317,9 @@ def _build_result(
             f"gpg failed (exit {proc.returncode}): {err}", exit_code=proc.returncode
         )
 
-    output_path = params.get("output")
-    if isinstance(output_path, str) and output_path:
-        # Output went to file — surface the path.
-        value: Any = output_path
-    else:
-        value = proc.stdout
-
     return ToolResult(
-        value=value,
+        # Output that went to a file: its path.
+        value=proc.stdout if output_path is None else output_path,
         raw={"mode": mode, "args": cmd[1:]},
         stdout=proc.stdout,
         stderr=proc.stderr,

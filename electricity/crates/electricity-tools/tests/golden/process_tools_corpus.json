@@ -139,6 +139,188 @@
       "expected_error": "ffmpeg params['filter_complex'] contains unsafe characters: '\\n'. Only ffmpeg filter graph expressions are allowed."
     }
   ],
+  "own_filter_cases": [
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=2"
+      ],
+      "expected": "-vf"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter",
+        "scale=2"
+      ],
+      "expected": "-filter"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter:v",
+        "scale=2"
+      ],
+      "expected": "-filter:v"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter:v:0",
+        "scale=2"
+      ],
+      "expected": "-filter:v:0"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter:0",
+        "scale=2"
+      ],
+      "expected": "-filter:0"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter_script:v",
+        "scale=2"
+      ],
+      "expected": "-filter_script:v"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter_complex",
+        "scale=2"
+      ],
+      "expected": "-filter_complex"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter_complex_script",
+        "scale=2"
+      ],
+      "expected": "-filter_complex_script"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-lavfi",
+        "scale=2"
+      ],
+      "expected": "-lavfi"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-/filter_complex",
+        "scale=2"
+      ],
+      "expected": "-/filter_complex"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-/vf",
+        "scale=2"
+      ],
+      "expected": "-/vf"
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-af",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter:a",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter:a:0",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-filter_threads",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "vf",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "-",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "--vf",
+        "scale=2"
+      ],
+      "expected": null
+    },
+    {
+      "args": [
+        "-frames:v",
+        "1",
+        "\u00e9",
+        "scale=2"
+      ],
+      "expected": null
+    }
+  ],
   "shell_validation_cases": [
     {
       "params": {},

@@ -35,8 +35,6 @@ pub(crate) struct Param {
     pub default: Option<Value>,
     pub values: Vec<Value>,
     pub any_case: bool,
-    /// The tool takes any other value without a word.
-    pub any_value: bool,
     /// A number, or true or false, can also be a text.
     pub text_too: bool,
     pub takes_too: Vec<String>,
@@ -153,7 +151,6 @@ fn param(param: &Dict) -> Param {
         default: get(param, "default").cloned(),
         values: list(param, "values").to_vec(),
         any_case: is_set("any_case"),
-        any_value: is_set("any_value"),
         text_too: get(param, "text_too").is_none(),
         takes_too: texts(param, "takes_too"),
         leaves_out: is_set("leaves_out"),

@@ -23,7 +23,7 @@ from typing import Any
 from ..cli.redaction import redact
 from ..core.output_limit import limited_requests
 from ..preflight import CheckResult
-from .base import ToolResult, _as_bool, http_error_excerpt
+from .base import ToolResult, _as_bool, _as_int, http_error_excerpt
 from .tool_params import Mode, Param, ToolParams
 
 _LINEAR_ENDPOINT = "https://api.linear.app/graphql"
@@ -103,7 +103,7 @@ class LinearPlugin:
             if isinstance(params.get("state"), str):
                 filter_obj["state"] = {"name": {"eq": params["state"]}}
             variables = {
-                "first": int(params.get("limit") or 50),
+                "first": _as_int(params.get("limit"), param="linear: params['limit']") or 50,
                 "filter": filter_obj or None,
             }
             query = _LIST_ISSUES_QUERY

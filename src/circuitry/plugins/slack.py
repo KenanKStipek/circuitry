@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int
 from .tool_params import Mode, Param, ToolParams
 
 PARAMS = ToolParams(
@@ -91,7 +91,7 @@ class SlackPlugin:
             )
 
         if mode == "list_channels":
-            limit = int(params.get("limit") or 100)
+            limit = _as_int(params.get("limit"), param="slack: params['limit']") or 100
             response = client.conversations_list(limit=limit)
             data = dict(response.data) if hasattr(response, "data") else dict(response)
             return ToolResult(
@@ -104,7 +104,7 @@ class SlackPlugin:
             channel = params.get("channel")
             if not isinstance(channel, str) or not channel:
                 raise ValueError("slack history requires params['channel'].")
-            limit = int(params.get("limit") or 50)
+            limit = _as_int(params.get("limit"), param="slack: params['limit']") or 50
             response = client.conversations_history(channel=channel, limit=limit)
             data = dict(response.data) if hasattr(response, "data") else dict(response)
             return ToolResult(

@@ -970,7 +970,7 @@ Install it with `pip install "circuitry-cof[playwright]"`. Get the browser once 
 | --- | --- | --- | --- | --- |
 | `mode` | text | all | `text` | What to do. One of `text`, `html` or `steps`. |
 | `url` | text | all | **an error** | The address of the page. |
-| `steps` | list of mappings | `steps` | nothing to do | What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`. |
+| `steps` | list of mappings | `steps` | **an error** | What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`. |
 | `browser` | text | all | `chromium` | Which browser to use. One of `chromium`, `firefox` or `webkit`. |
 | `headless` | true or false | all | `true` | Runs the browser without a window. |
 | `user_agent` | text | all | the browser's own | What the browser says that it is. |
@@ -995,7 +995,7 @@ Install it with `pip install "circuitry-cof[rss]"`. Only `cof` runs it: electric
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
 | `url` | text | **an error** | The address of the feed, or the path of a file. |
-| `limit` | whole number | all of them | How many entries to give at most. It can't be a text, so a template can't give it. |
+| `limit` | whole number | all of them | How many entries to give at most. |
 
 ```yaml
 - type: tool
@@ -1225,8 +1225,8 @@ Only `cof` runs it: electricity doesn't have it yet.
 | --- | --- | --- | --- |
 | `host` | text | **an error** | The mail server to send it with. |
 | `port` | whole number | `587` | The port of the mail server. |
-| `username` | text | doesn't log in | The name to log in with. It only logs in when there is a `password` too. |
-| `password` | text | doesn't log in | The password to log in with. |
+| `username` | text | doesn't log in | The name to log in with. |
+| `password` | text | **an error** with `username` | The password to log in with. Only with `username`. |
 | `use_tls` | true or false | `true` | Encrypts the connection. |
 | `from_addr` | text | **an error** | Whose email it is. |
 | `to` | text or list of texts | **an error** | Who gets it: one address, or a list. |
@@ -1628,7 +1628,7 @@ It runs the program `curl`, which has to be on your computer. ComfyUI has to be 
 | `cfg` | number | `7.0` | How closely to follow the prompt. |
 | `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
 | `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
-| `seed` | whole number | a different one each time | The same number gives the same picture again. It can't be a text, so a template can't give it. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. |
 | `reference_image` | text | starts from nothing | The path of a picture to start from. |
 | `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
 | `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
@@ -1678,13 +1678,13 @@ It runs the program `ffmpeg`, which has to be on your computer. Both `cof` and e
 | --- | --- | --- | --- |
 | `input` | text | **an error** | The path of the file to convert. |
 | `output` | text | **an error** | The path of the new file. Its ending says what kind. One that is there is replaced. |
-| `flags` | text | an empty text | Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`. |
+| `flags` | text | an empty text | Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`. |
 | `extra_inputs` | list of texts | none | The paths of more files to use, for instance a sound track. |
 | `filter_complex` | text | nothing | A filter graph, in ffmpeg's own language. |
 | `vf_drawtext` | mapping | nothing | Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`. |
 | `map` | text | ffmpeg's own choice | Which picture or sound goes into the new file, such as `0:v`. |
 
-Only the first one of `filter_complex`, `vf_drawtext` and `flags` that is there counts.
+Only the first one of `filter_complex` and `vf_drawtext` that is there counts.
 
 ```yaml
 - type: tool
@@ -1715,7 +1715,7 @@ Install it with `pip install "circuitry-cof[html_extract]"`. Only `cof` runs it:
 | `selector` | text | all | **an error** | Which parts, as a CSS selector: `article h1` is each heading in an article. |
 | `attribute` | text | `attr` | **an error** | Which attribute, such as `href`. |
 | `from_path` | true or false | all | `false` | `input` is the path of a file to read. |
-| `limit` | whole number | all | all of them | How many parts to give at most. It can't be a text, so a template can't give it. |
+| `limit` | whole number | all | all of them | How many parts to give at most. |
 
 ```yaml
 - type: tool
@@ -1933,7 +1933,7 @@ Install it with `pip install "circuitry-cof[rerank]"`. Only `cof` runs it: elect
 | --- | --- | --- | --- |
 | `query` | text | **an error** | The question. |
 | `candidates` | list of texts | **an error** | The texts to put in order. |
-| `top_k` | whole number | all of them | How many to give at most, the best first. It can't be a text, so a template can't give it. |
+| `top_k` | whole number | all of them | How many to give at most, the best first. |
 | `model` | text | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Which model, by its name on Hugging Face. It is downloaded the first time. |
 | `device` | text | the fastest that is there | Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's). |
 
@@ -1997,7 +1997,7 @@ Install it with `pip install "circuitry-cof[vector_search]"`. Only `cof` runs it
 | `collection` | text | all | **an error** | The name of the collection. It is made when it isn't there. |
 | `persist_path` | text | all | `./.chromadb` | The folder that the collections are kept in. |
 | `documents` | list of texts | `add` | **an error** | The texts to add. |
-| `ids` | list of texts | `add` | made up | A name for each of the `documents`, in the same order. |
+| `ids` | list of texts | `add` | made up | A name for each of the `documents`, in the same order and as many. |
 | `embeddings` | list | `add` | computed with a small model, which is downloaded the first time | The vector of each of the `documents`, for instance from `embed`. |
 | `metadatas` | list of mappings | `add` | none | Facts about each of the `documents`, which `where` can then ask for. |
 | `query_text` | text | `query` | see below | What to look for. |
@@ -2090,9 +2090,9 @@ It runs `gpg` or `gpg2`: the first one that is on your computer. Both `cof` and 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
 | `mode` | text | all | `encrypt` | What to do. One of `encrypt`, `decrypt`, `sign` or `verify`. |
-| `input` | text | all | an empty text | The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there. |
+| `input` | text | all | **an error** in `encrypt`, `decrypt` and `sign` | The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: ""`. |
 | `from_path` | true or false | all | `false` | `input` is the path of a file, and so is `signature`. |
-| `output` | text | `encrypt`, `decrypt`, `sign` | the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty | The file to write the result to. |
+| `output` | text | `encrypt`, `decrypt`, `sign` | the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails | The file to write the result to. One that is there is replaced. The step's `value` is then its path. |
 | `recipient` | text | `encrypt` | **an error** | Who can read it: the name, address or id of their key. |
 | `signer` | text | `sign` | your default key | Whose key to sign with. |
 | `armor` | true or false | `encrypt`, `sign` | `true` | Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold. |
@@ -2164,7 +2164,7 @@ Install it with `pip install "circuitry-cof[psutil]"`. Only `cof` runs it: elect
 | --- | --- | --- | --- |
 | `filter` | text | all of them | Only processes with this in their name. |
 | `sort_by` | text | `pid` | What to put them in order by. One of `pid`, `cpu`, `memory` or `name`. |
-| `limit` | whole number | all of them | How many to give at most. It can't be a text, so a template can't give it. |
+| `limit` | whole number | all of them | How many to give at most. |
 
 ```yaml
 - type: tool
