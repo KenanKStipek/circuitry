@@ -148,6 +148,38 @@ This gives issue 9 to the same models that issue 7 had, even if `laptop.yml` has
 
 There is a fifth, and it is the important one: nobody has read the issue. This agent isn't made for that. It lets a model plan searches outside of any container. Chapter 20 builds one that can be left alone.
 
+## How much is too much
+
+A model that is slow today, a list with nine hundred lines, a planner that never finds enough: a run can take longer than you thought, and cost more. So say in advance how much is too much:
+
+```bash
+cof run triage.yml --state issue.json \
+  --max-time 30m --max-tokens 200000 --out run.json
+```
+
+After half an hour, or after 200,000 tokens, the run stops as after Ctrl-C. What is running is ended, the `finally` runs, and the state is saved. The error says which limit it was, and how many steps had run:
+
+```
+The run reached its limit: 30m of time (--max-time). 41 steps had run.
+Go on with --resume and a higher limit.
+```
+
+The exit code is 124 then, so that a script can tell this from a failure. If the work so far was worth it, the run can go on from there (chapter 17).
+
+A limit for every run belongs in your configuration:
+
+```json
+{
+  "runtime": {
+    "limits": {"time": "2h", "tokens": 1000000, "cost_usd": 5}
+  }
+}
+```
+
+A document can have the same block under `runtime`, and the smallest limit counts. So a document can ask for less than you allow, and never for more.
+
+**What a limit can't see.** `cost_usd`, or `--max-cost`, counts dollars. But few services say what a prompt has cost: `perplexity`, and the coding agents `pi` and `claude_code`. The run warns you when it uses a model without a price, and then `tokens` is the better limit. Tokens and dollars are counted when a step has ended. If four prompts are being written at that moment, theirs come on top.
+
 ## Before you spend anything
 
 Some commands tell you about a document without running it. `cof check` you know. `cof info` shows the inputs of a document from the library, and `cof score` how hard its prompts are (chapter 13). `cof run --dry-run` goes through the document without a model and without tools, and shows which prompts it would send. Chapter 18 is about that.
@@ -265,5 +297,6 @@ Run this agent on one issue after the other. When a document has to run beside i
 - Text by somebody else goes into a file, and the file into `--state`. Never paste it into a command line.
 - `--out` keeps everything. `--json` is for programs, and the terminal is for you.
 - The exit code says whether the run worked. Whether the result is good, the state says.
+- `--max-time`, `--max-tokens` and `--max-cost` stop a run that gets too long or too expensive.
 - `cof run --last` repeats a run. `cof tui` has a screen for most things.
 - `cof gen` and `cof wizard` write drafts. Read them as you'd read a stranger's document.

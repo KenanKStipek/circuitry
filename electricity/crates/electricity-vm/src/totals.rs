@@ -164,3 +164,26 @@ pub fn effect_totals_fields(meta: &Dict) -> Vec<(&'static str, Value)> {
     }
     fields
 }
+
+/// `cli/events.py::model_cost_unknown`: whether a finished step with this
+/// *meta* has used a model and says nothing about its cost, which a limit on
+/// the run's cost then can't see (#1170).
+pub fn model_cost_unknown(meta: &Value) -> bool {
+    let Some(meta) = meta.as_dict() else {
+        return false;
+    };
+    let fields = effect_totals_fields(meta);
+    let has = |key| fields.iter().any(|(field, _)| *field == key);
+    if has("cost_usd") {
+        return false;
+    }
+    if has("tokens_sent") || has("tokens_received") {
+        return true;
+    }
+    // An adapter that reports no tokens either. The parts of a prompt that was
+    // split or decomposed are steps of their own.
+    let is_there = |key: &str| meta.contains_key(&Value::from(key));
+    let failed =
+        matches!(meta.get(&Value::from("error")), Some(Value::Str(error)) if !error.is_empty());
+    is_there("prompt_type") && !is_there("decomposition") && !failed
+}

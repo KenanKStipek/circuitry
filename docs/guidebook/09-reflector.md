@@ -239,6 +239,8 @@ A plan is a program that a model has written, and nobody has read it before it r
 | `max_iterations` | the plans, one after the other | 1 |
 | `allow_tools` | the tools beyond your own | none |
 
+None of them says what the whole thing may cost: a plan with four steps can hold a loop over a hundred files. For that, give the run a limit, such as `--max-tokens 200000` or `--max-time 10m` (chapter 15). The plans count towards it, and so does everything in them.
+
 **The tools.** A plan may use the tools that your document uses itself, and no others. `lookup.yml` uses `ripgrep` and `cel`, so a plan may, too. If you want to give it more, name them:
 
 ```yaml

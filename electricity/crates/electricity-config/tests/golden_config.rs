@@ -268,14 +268,18 @@ fn run_effective_settings_case(case: &Dict) {
     let text = |name: &str| get(input, name).and_then(Value::as_str);
     let document_name = text("document_name");
 
+    let limits = get(input, "limits").and_then(Value::as_dict).cloned();
     let trust_document = get(input, "trust_document").and_then(Value::as_bool);
     let result = electricity_config::effective_settings_with_profile(
         &config,
         &orch,
         document_name,
         None,
-        text("cli_adapter"),
-        text("cli_model"),
+        electricity_config::RunOptions {
+            adapter: text("cli_adapter"),
+            model: text("cli_model"),
+            limits: limits.as_ref(),
+        },
         trust_document.unwrap_or(true),
     );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();

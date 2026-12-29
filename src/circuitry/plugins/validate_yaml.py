@@ -129,7 +129,7 @@ def _document_errors(
     merged = _runtime_of_a_run(orch, runtime)
     warnings += splitting_merge_warnings(orch, merged)
     warnings += [found for _name, found in misspelled_adapters(orch, merged)]
-    errors = _setting_errors(merged)
+    errors = _setting_errors(orch, merged)
     if not errors and compiled is not None:
         from ..core.compiler import unknown_concurrency_group_errors
         from ..core.concurrency import parse_concurrency_groups
@@ -152,8 +152,9 @@ def _runtime_of_a_run(orch: dict[str, Any], runtime: dict[str, Any]) -> dict[str
     return runtime_of_a_run(orch, config, trusted=True, document_name="")[0]
 
 
-def _setting_errors(runtime: dict[str, Any]) -> list[str]:
-    """What is wrong with the settings in *runtime*."""
+def _setting_errors(orch: dict[str, Any], runtime: dict[str, Any]) -> list[str]:
+    """What is wrong with the settings in *runtime*, those that *orch* would run
+    with, and with its own limits."""
     from ..cli.complexity_config import (
         ComplexityConfigError,
         resolve_complexity_settings,
@@ -161,6 +162,7 @@ def _setting_errors(runtime: dict[str, Any]) -> list[str]:
     from ..core.concurrency import parse_concurrency_groups, parse_max_concurrency
     from ..core.parsed_stdout import parsed_stdout_errors
     from ..core.prompt_record import prompt_sent_errors
+    from ..core.run_limits import resolve_run_limits
 
     try:
         resolve_complexity_settings(runtime)
@@ -171,6 +173,7 @@ def _setting_errors(runtime: dict[str, Any]) -> list[str]:
     return [*errors, *group_errors] or [
         *prompt_sent_errors(runtime),
         *parsed_stdout_errors(runtime),
+        *resolve_run_limits(document=orch.get("runtime"))[1],
     ]
 
 

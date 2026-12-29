@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.markup import escape
@@ -85,6 +85,9 @@ from .shared_library import (
 )
 from .state_merge import apply_inline_overrides
 from .trust import register_trust
+
+if TYPE_CHECKING:
+    from .runtime_shim import RunResult
 
 #: ``ResilientConsole``, not a bare ``Console`` (#356 follow-up): reporting a
 #: run's own interruption is exactly the moment the terminal reading it may
@@ -661,6 +664,33 @@ def _refuse_beside_last(given: dict[str, str]) -> None:
         raise typer.Exit(code=1)
 
 
+def _limit_options(
+    max_time: str | None, max_tokens: int | None, max_cost: float | None
+) -> dict[str, Any]:
+    """The limits that were given as options, by the keys of ``runtime.limits``."""
+    given = {"time": max_time, "tokens": max_tokens, "cost_usd": max_cost}
+    return {key: value for key, value in given.items() if value is not None}
+
+
+def _failure_exit_code(result: RunResult) -> int:
+    """130 (128 + SIGINT) for Ctrl-C (#270 F6), 143 for SIGTERM (#338) and 129
+    for a hangup (#357); 124, which ``timeout`` has, for a limit of the run
+    (#1170). Each is as resumable as an ordinary failure, which is 1."""
+    if result.sigterm:
+        return 143
+    if result.sighup:
+        return 129
+    if result.interrupted:
+        return 130
+    return 124 if result.limit is not None else 1
+
+
+def _failure_heading(result: RunResult) -> str:
+    if result.interrupted:
+        return "[red]Run interrupted[/red]"
+    return "[red]Run stopped[/red]" if result.limit is not None else "[red]Run failed[/red]"
+
+
 def _print_json_result(
     *, ok: bool, error: str | None, warnings: list[str], state_out: Path | None
 ) -> None:
@@ -1209,7 +1239,7 @@ A saved run of that document needs --force, as for any changed one.
 
 [bold]Trust:[/bold] a file you name by path applies its whole runtime: block
 and plugins: list, with one notice naming any host settings among them; a
-library name applies only runtime.complexity and runtime.state.
+library name applies only runtime.complexity, runtime.limits and runtime.state.
 
 [bold]Settings precedence:[/bold] CLI flags (--adapter/--model) > --profile >
 orchestration > environment (CIRCUITRY_ADAPTER/CIRCUITRY_MODEL) > config file
@@ -1490,6 +1520,22 @@ def run_cmd(
             "split.enabled: false opts it out."
         ),
     ),
+    max_time: str | None = typer.Option(
+        None, "--max-time",
+        help=(
+            "Stop the run once it has worked this long, as 90s, 30m or 1h30m. "
+            "The smallest of this, the document's and the config's "
+            "runtime.limits counts; so for --max-tokens and --max-cost."
+        ),
+    ),
+    max_tokens: int | None = typer.Option(
+        None, "--max-tokens",
+        help="Stop the run once its models have used this many tokens, sent and received.",
+    ),
+    max_cost: float | None = typer.Option(
+        None, "--max-cost",
+        help="Stop the run once it has cost this many US dollars, as far as its steps report a cost.",
+    ),
 ):
     if resume and last:
         console.print("[red]Error:[/red] --resume and --last are mutually exclusive.")
@@ -1583,6 +1629,10 @@ def run_cmd(
         routing = stashed.get("routing")
         decompose = stashed.get("decompose")
         split = stashed.get("split")
+        limits = stashed.get("limits") or {}
+        max_time = limits.get("time") if max_time is None else max_time
+        max_tokens = limits.get("tokens") if max_tokens is None else max_tokens
+        max_cost = limits.get("cost_usd") if max_cost is None else max_cost
         if from_the_last:
             # They start from what the last run saved, with its inputs. Its file
             # stays as it is, so this run needs one of its own.
@@ -1912,6 +1962,7 @@ def run_cmd(
         routing_override=routing,
         decompose_override=decompose,
         split_override=split,
+        limits=_limit_options(max_time, max_tokens, max_cost),
         label_override=label,
         effect_start_observer=effect_start_observer,
         report_observer=report_observer,
@@ -2022,6 +2073,7 @@ def run_cmd(
             "split": split,
             "trust_document": trust_document,
             "remote_library_source": remote_library_source,
+            **({"limits": req.limits} if req.limits else {}),
         })
 
     if not result.ok:
@@ -2036,7 +2088,7 @@ def run_cmd(
             if header_waits:
                 show_header()
             console.print(
-                "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
+                _failure_heading(result)
             )
             console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
@@ -2047,21 +2099,7 @@ def run_cmd(
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
-        # 130 (128 + SIGINT) is the conventional exit code for Ctrl-C —
-        # distinct from an ordinary failure's 1, even though both wrote the
-        # same --out/--last record above and are equally resumable (#270 F6).
-        # SIGTERM gets its own, 143 (128 + SIGTERM), for the same reason
-        # (#338); a terminal hangup (SIGHUP) gets 129 (128 + SIGHUP), for the
-        # same reason (#357 follow-up).
-        raise typer.Exit(
-            code=143
-            if result.sigterm
-            else 129
-            if result.sighup
-            else 130
-            if result.interrupted
-            else 1
-        )
+        raise typer.Exit(code=_failure_exit_code(result))
 
     if tail:
         stopped = stopped_step_value(result.state)
@@ -2302,6 +2340,22 @@ def run_library_cmd(
             "split.enabled: false opts it out."
         ),
     ),
+    max_time: str | None = typer.Option(
+        None, "--max-time",
+        help=(
+            "Stop the run once it has worked this long, as 90s, 30m or 1h30m. "
+            "The smallest of this, the document's and the config's "
+            "runtime.limits counts; so for --max-tokens and --max-cost."
+        ),
+    ),
+    max_tokens: int | None = typer.Option(
+        None, "--max-tokens",
+        help="Stop the run once its models have used this many tokens, sent and received.",
+    ),
+    max_cost: float | None = typer.Option(
+        None, "--max-cost",
+        help="Stop the run once it has cost this many US dollars, as far as its steps report a cost.",
+    ),
 ):
     configure_cli_logging(verbose=verbose)
     silent_success = quiet and not json_out
@@ -2428,6 +2482,7 @@ def run_library_cmd(
         routing_override=routing,
         decompose_override=decompose,
         split_override=split,
+        limits=_limit_options(max_time, max_tokens, max_cost),
         effect_start_observer=effect_start_observer,
         report_observer=report_observer,
         allow_capabilities=_parse_allow_capabilities(allow_capabilities),
@@ -2474,7 +2529,7 @@ def run_library_cmd(
             if header_waits:
                 show_header()
             console.print(
-                "[red]Run interrupted[/red]" if result.interrupted else "[red]Run failed[/red]"
+                _failure_heading(result)
             )
             console.print(f"[red]Error:[/red] {escape(str(result.error))}")
             if resolved_out:
@@ -2485,17 +2540,7 @@ def run_library_cmd(
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
-        # Same exit-code mapping as `cof run` (SIGTERM 143, SIGHUP 129,
-        # Ctrl-C/SIGINT 130, else 1) — see its own comment for why.
-        raise typer.Exit(
-            code=143
-            if result.sigterm
-            else 129
-            if result.sighup
-            else 130
-            if result.interrupted
-            else 1
-        )
+        raise typer.Exit(code=_failure_exit_code(result))
 
     # Stash for --last, the same shape `cof run` writes — so `cof run --last`
     # can replay a run-library run too. The resolved asset file (not the
@@ -2539,6 +2584,7 @@ def run_library_cmd(
         # plugin overrides this run used — otherwise a replayed run-library
         # run silently loses them (#265 part 2 follow-up).
         "service_profile": svc_profile.name if svc_profile is not None else None,
+        **({"limits": req.limits} if req.limits else {}),
     })
 
     if tail:

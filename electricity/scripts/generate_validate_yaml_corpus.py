@@ -326,6 +326,12 @@ effects:
             "runtime.max_concurrency must be a positive integer, got 0.",
         ),
         error_case(
+            "a_limit_that_is_wrong",
+            "runtime: {limits: {time: soon}}\neffects: []",
+            "runtime.limits.time of the document must be a duration with its unit, as 90s, "
+            "30m, 2h or 1h30m, got 'soon'.",
+        ),
+        error_case(
             "a_complexity_setting_that_is_wrong",
             "runtime: {complexity: {splitting: 3}}\neffects: []",
             "runtime.complexity.splitting must be an object; found a number.",

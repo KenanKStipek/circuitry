@@ -1297,3 +1297,22 @@ def test_use_child_unnamed_tree_loop_dispatch_gets_the_use_nodes_own_path_in_mcp
 
     assert _wait_until(lambda: run.status == RunStatus.COMPLETED), run.status
     assert settled_paths == ["prime.sub", "prime.sub"]
+
+
+def test_the_time_of_a_run_is_over_while_it_waits_for_the_host(
+    mgr: RunManager, tmp_path: Path
+) -> None:
+    p = _write_yml(tmp_path, "hello.yml", """
+        model: claude-sonnet-4
+        adapter: host_claude
+        runtime:
+          limits: {time: 1s}
+        effects:
+          - type: prompt
+            name: greet
+            template: "Say hi"
+    """)
+    run = mgr.start_run(orchestration_path=p)
+    assert _wait_until(lambda: run.status.is_terminal, timeout=30.0)
+    assert run.status == RunStatus.FAILED
+    assert "The run reached its limit: 1s of time (the document)." in str(run.error)

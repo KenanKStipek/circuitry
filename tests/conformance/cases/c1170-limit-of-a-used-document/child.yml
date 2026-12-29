@@ -1,0 +1,5 @@
+runtime:
+  limits: {tokens: 1}
+effects:
+  - {type: prompt, name: first, template: "one"}
+  - {type: prompt, name: second, template: "two"}

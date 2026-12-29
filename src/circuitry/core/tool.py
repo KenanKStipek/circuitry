@@ -1247,7 +1247,7 @@ class ToolRuntime:
                 # next iteration) or an expect: check runs — a retrying GPU
                 # step must never sleep while holding its group, and a
                 # model-mode expect: must not hold it either (#333 x #273).
-                with concurrency_cm:
+                with concurrency_cm, get_token().interruptible():
                     # The last look before the plugin runs: the signal may
                     # have come while this attempt waited for its slot.
                     get_token().check()
@@ -1395,7 +1395,10 @@ class ToolRuntime:
                         # A new error, so no traceback or cause carries the value.
                         failure = RuntimeError(scrubbed)
 
-            if failure is not None and get_token().is_set() and not get_token().in_cleanup():
+            # A program that was ended also gives a result, not a failure, where
+            # any exit code will do: `allow_nonzero`, and `gpg`'s `verify`.
+            ended_badly = failure is not None or (result is not None and bool(result.exit_code))
+            if ended_badly and get_token().is_set() and not get_token().in_cleanup():
                 # A real signal never reaches a tree-flow branch's own
                 # worker thread directly (`core.cancellation`'s own module
                 # docstring) -- cancelling it kills its tracked subprocess

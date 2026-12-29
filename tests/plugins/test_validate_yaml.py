@@ -276,6 +276,14 @@ def test_a_group_that_is_not_configured_is_an_error() -> None:
     assert _verdict(yaml=document, compile=False)["ok"] is True
 
 
+def test_a_limit_that_is_wrong_is_an_error_and_that_of_the_run_is_not() -> None:
+    verdict = _verdict(yaml="runtime: {limits: {tokens: many}}\n" + VALID)
+    assert verdict["ok"] is False
+    assert verdict["errors"][0].startswith("runtime.limits.tokens of the document must be")
+    limits = {"limits": {"tokens": 5}}
+    assert _verdict_in_a_run(f"runtime: {json.dumps(limits)}\n{VALID}", limits)["ok"] is True
+
+
 # ── `use: {ref: ...}` ──
 
 

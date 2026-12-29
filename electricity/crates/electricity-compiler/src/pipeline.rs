@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 /// `runtime:` keys a document may set without the "Applied host
 /// settings" notice naming them -- `cli/effective_settings.py`'s
 /// `ORCHESTRATION_RUNTIME_KEYS`.
-const DOCUMENT_RUNTIME_KEYS: [&str; 2] = ["complexity", "state"];
+const DOCUMENT_RUNTIME_KEYS: [&str; 3] = ["complexity", "limits", "state"];
 
 /// `cli/effective_settings.py`'s `_NOTICE_KEY_DEPTH`.
 const NOTICE_KEY_DEPTH: usize = 2;
@@ -869,10 +869,11 @@ pub(crate) fn check_document(
         checked.errors = vec![complexity_finding(document, path, &err.0)];
         return checked;
     }
-    checked.errors = concurrency_and_state_errors(runtime)
-        .into_iter()
-        .map(at_top(Code::InvalidConfig))
-        .collect();
+    checked.errors =
+        concurrency_and_state_errors(runtime, document, options.config_runtime.as_ref())
+            .into_iter()
+            .map(at_top(Code::InvalidConfig))
+            .collect();
     if checked.errors.is_empty() {
         let known = concurrency_group_names(runtime);
         checked.errors = groups::unknown_group_findings(document, program, &known);
@@ -896,12 +897,22 @@ pub(crate) fn check_document(
 }
 
 /// What is wrong with how many steps may run at once, or else with what a run
-/// keeps in its state.
-fn concurrency_and_state_errors(runtime: Option<&Value>) -> Vec<String> {
+/// keeps in its state and with its limits, those of *document* and of *config*.
+fn concurrency_and_state_errors(
+    runtime: Option<&Value>,
+    document: &Value,
+    config: Option<&Value>,
+) -> Vec<String> {
     let mut errors = concurrency_config_errors(runtime);
     if errors.is_empty() {
         errors = electricity_config::prompt_sent_errors(runtime);
         errors.extend(electricity_config::parsed_stdout_errors(runtime));
+        let (_, of_limits) = electricity_config::run_limits::resolve_run_limits(
+            &Dict::new(),
+            runtime_block(document),
+            config,
+        );
+        errors.extend(of_limits);
     }
     errors
 }
@@ -911,7 +922,8 @@ fn concurrency_and_state_errors(runtime: Option<&Value>) -> Vec<String> {
 pub(crate) fn setting_errors(document: &Value, runtime: Option<&Value>) -> Vec<String> {
     match electricity_config::validate_complexity(document, runtime) {
         Err(err) => vec![err.0],
-        Ok(()) => concurrency_and_state_errors(runtime),
+        // The run that asks has its own limits already.
+        Ok(()) => concurrency_and_state_errors(runtime, document, None),
     }
 }
 
