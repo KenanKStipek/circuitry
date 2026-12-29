@@ -181,9 +181,12 @@ user of the computer can see the arguments of a process. While `gpg` runs, the
 file is in a new temporary folder. Only your user can open the folder and the
 file (modes `0700` and `0600`), and both are removed when `gpg` has ended: after
 a success, a failure, a timeout or a cancelled run, and also when a second
-Ctrl-C ends the run at once. Only a run that is itself killed (`kill -9`, a
-power cut) leaves the folder behind, in the computer's temporary folder.
+Ctrl-C ends the run at once. The folder stays behind, in the computer's temporary
+folder, if the run is itself killed (`kill -9`, a power cut), or if a program
+that runs documents in its own process ends without waiting for them, such as
+`cof mcp` after a SIGTERM.
 
+- It needs GnuPG 2.1 or later.
 - The passphrase must be a single line, without a null byte: `gpg` would read
   only the part before it. The step fails otherwise, and the error doesn't quote
   the passphrase. If it comes from a file, remove the line break at its end.

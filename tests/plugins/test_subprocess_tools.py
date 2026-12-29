@@ -708,6 +708,22 @@ def test_gpg_refuses_a_passphrase_that_gpg_would_read_only_a_part_of(
     assert not started
 
 
+def test_gpg_refuses_a_passphrase_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Half of a character, as a JSON file can have it. Python's own error names it."""
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gpg" if n == "gpg" else None)
+    started: list[Any] = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: started.append(a))
+
+    with pytest.raises(ValueError, match="can't be written in this system's encoding") as exc:
+        GpgPlugin().execute(
+            params={"mode": "decrypt", "input": "x", "passphrase": "PLACEHOLDER\ud83d"}
+        )
+
+    assert not isinstance(exc.value, UnicodeError)
+    assert "ud83d" not in repr(exc.value)
+    assert not started
+
+
 def test_gpg_unknown_mode_raises() -> None:
     with pytest.raises(ValueError, match="mode must be one of"):
         GpgPlugin().execute(params={"mode": "explode", "input": "x"})

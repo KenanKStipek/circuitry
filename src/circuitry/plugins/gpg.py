@@ -81,8 +81,15 @@ def _run_gpg(
         return run_tracked(cmd, timeout=int(timeout_seconds), input=input)
 
     def write_passphrase(folder: Path) -> None:
-        # The bytes that an argument would have.
-        content = os.fsencode(passphrase)
+        try:
+            # The bytes that an argument would have.
+            content = os.fsencode(passphrase)
+        except UnicodeEncodeError:
+            # Its text names the character.
+            raise ValueError(
+                "gpg: params['passphrase'] has a character that can't be written in this "
+                "system's encoding."
+            ) from None
         try:
             with open(folder / _FILE_NAME, "xb", opener=_owner_only) as file:
                 file.write(content)

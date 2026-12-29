@@ -105,6 +105,7 @@ def _start(
     does: str = "succeed",
     timeout_ms: int = PATIENCE_SECONDS * 1000,
     in_finally: bool = False,
+    at_once: int = 1,
     script: str = GPG,
 ) -> Run:
     (folder / "bin").mkdir(parents=True)
@@ -116,6 +117,9 @@ def _start(
         "type": "tool", "name": "step", "provider": "gpg",
         "timeout_ms": timeout_ms, "params": {"input": "x", **params},
     }
+    if at_once > 1:
+        branches = [{**step, "name": f"step_{n}"} for n in range(at_once)]
+        step = {"type": "dynamic", "name": "steps", "flow": "tree", "effects": branches}
     first = {"type": "tool", "name": "first", "provider": "uuid", "params": {}}
     document = {"effects": [first], "finally": [step]} if in_finally else {"effects": [step]}
     # JSON is YAML too, and keeps every character of a passphrase.
@@ -197,6 +201,46 @@ def test_nobody_else_can_read_the_passphrase_and_nothing_of_it_is_left(
         assert bytes.fromhex(seen["file"]["content"]) == PASSPHRASE.encode(), mode
         assert not Path(seen["file"]["name"]).parent.exists(), mode
         assert not _pid_alive(seen["pid"]), mode
+
+
+@pytest.mark.parametrize("ending", ("cancelled", "second_signal"))
+def test_steps_that_run_at_the_same_time_leave_nothing_either(
+    tmp_path: Path, engine: list[str], ending: str
+) -> None:
+    """In a parallel group `cof` makes the files on other threads than the one that gets the signal."""
+    of_its_own = GPG.replace('"seen.part"', 'f"{os.getpid()}.part"').replace(
+        '"seen.json"', 'f"seen-{os.getpid()}.json"'
+    )
+    run = _start(
+        engine,
+        tmp_path / "run",
+        {"mode": "decrypt", "passphrase": PASSPHRASE},
+        does="hang",
+        in_finally=ending == "second_signal",
+        at_once=3,
+        script=of_its_own,
+    )
+    try:
+        until = time.monotonic() + PATIENCE_SECONDS
+        while len(found := sorted(run.folder.glob("seen-*.json"))) < 3:
+            assert time.monotonic() < until, f"only {len(found)} of 3 steps have started"
+            assert run.process.poll() is None, "the run has ended before its steps started"
+            time.sleep(0.02)
+        seen = [json.loads(path.read_text()) for path in found]
+        run.process.send_signal(signal.SIGINT)
+        if ending == "second_signal":
+            time.sleep(1)
+            assert run.process.poll() is None
+            assert all(Path(each["file"]["name"]).exists() for each in seen)
+            run.process.send_signal(signal.SIGTERM)
+        recorded = run.end()
+    finally:
+        _stop({"run": run})
+    assert run.process.returncode == (143 if ending == "second_signal" else 130)
+    assert len({each["file"]["name"] for each in seen}) == 3
+    assert run.left_in_temp() == []
+    assert PASSPHRASE not in recorded
+    assert not any(_pid_alive(each["pid"]) for each in seen)
 
 
 def test_gpg_reads_every_byte_of_the_passphrase(tmp_path: Path, engine: list[str]) -> None:
