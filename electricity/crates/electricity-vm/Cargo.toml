@@ -36,6 +36,7 @@ electricity-redaction = { path = "../electricity-redaction" }
 # validates Circuitry's own schemas, through `electricity-schema`.
 # Neither creates a cycle: `electricity-compiler`/`electricity-schema`
 # depend on neither `electricity-vm` nor each other in that direction.
+electricity-ask = { path = "../electricity-ask" }
 electricity-compiler = { path = "../electricity-compiler" }
 electricity-schema = { path = "../electricity-schema" }
 # `exec::conditional`'s own CEL `if` evaluation (`evaluate_condition`).

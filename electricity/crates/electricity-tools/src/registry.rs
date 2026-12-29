@@ -138,6 +138,12 @@ fn builders() -> HashMap<&'static str, Builder> {
         },
     );
     map.insert(
+        "ask",
+        |_cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
+            Ok(Box::new(crate::ask::AskPlugin))
+        },
+    );
+    map.insert(
         "systemone",
         |cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
             crate::systemone::make_plugin(cfg)

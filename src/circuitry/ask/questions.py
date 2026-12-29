@@ -214,8 +214,11 @@ def _named(question: Question) -> str:
 
 
 def _is_finished(state: Any, path: tuple[str, ...]) -> bool:
-    """Whether the step at *path*, or a group that it is in, has finished."""
-    for part in path:
+    """Whether the step at *path*, or a group that it is in, has finished. The
+    document itself always runs."""
+    root, *parts = path
+    state = state.get(root)
+    for part in parts:
         state = state.get(part) if isinstance(state, Mapping) else None
         if effect_completed_ok(state):
             return True

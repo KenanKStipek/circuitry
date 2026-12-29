@@ -98,7 +98,10 @@ def read_answers(file: Path) -> dict[str, Any]:
     try:
         answers = load_yaml(text)
     except Exception as exc:
-        raise ValueError(f"{file} isn't valid YAML or JSON: {exc}") from exc
+        mark = getattr(exc, "problem_mark", None)
+        where = "" if mark is None else f" at line {mark.line + 1}, column {mark.column + 1}"
+        why = f"{getattr(exc, 'problem', None) or exc}{where}"
+        raise ValueError(f"{file} isn't valid YAML or JSON: {why}") from exc
     if not isinstance(answers, dict) or not all(isinstance(key, str) for key in answers):
         raise ValueError(
             f"{file} must have the path of a step and its answer on each line, "

@@ -1043,9 +1043,10 @@ class ToolRuntime:
 
                 if asks:
                     # A profile may have switched the step to `ask`.
-                    refused = refused_step_keys(
-                        [key for key in REFUSED_STEP_KEYS if getattr(self.defn, key) is not None]
-                    )
+                    given = {key for key in REFUSED_STEP_KEYS if getattr(self.defn, key) is not None}
+                    if self.defn.retries is not None and self.defn.retries.max_attempts <= 1:
+                        given.discard("retries")
+                    refused = refused_step_keys(given)
                     if refused:
                         raise ValueError("; ".join(problem.message for problem in refused))
                 # Render top-level prompt/model, then merge with params (params take precedence)

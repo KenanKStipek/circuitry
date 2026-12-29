@@ -291,7 +291,8 @@ pub struct WithoutAnswer {
 }
 
 /// Those that a resumed run has answered before (*is_finished*, by the paths of
-/// steps and of the groups around them) aren't asked again.
+/// steps and of the groups around them) aren't asked again. The document itself
+/// always runs.
 pub fn without_answer(
     questions: &Questions,
     answers: &Answers,
@@ -303,7 +304,7 @@ pub fn without_answer(
             !it.without_default.is_empty()
                 && it.is_absorbed == absorbed
                 && !answers.has(&path)
-                && !(1..=path.len()).any(|end| is_finished(&path[..end]))
+                && !(2..=path.len()).any(|end| is_finished(&path[..end]))
         });
         let names = each_once(lacking.map(Question::named));
         (!names.is_empty()).then(|| {

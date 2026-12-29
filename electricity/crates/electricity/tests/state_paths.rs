@@ -51,6 +51,8 @@ async fn run(dir: &Path, document: &Value) -> Value {
         resume_default_out: None,
         force: false,
         steps: Default::default(),
+        answers: None,
+        no_ask: true,
     };
     let result = electricity::run_orchestration(&request, &CancellationToken::new()).await;
     assert!(result.ok, "{:?}", result.error);
