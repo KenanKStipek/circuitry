@@ -995,23 +995,31 @@ mod imp {
 
     enum LoadOutcome {
         Missing,
-        Unreadable,
+        /// An empty file: a record that was cut short.
+        Empty,
+        /// A file that this tool hasn't written. The state directory can be any folder, so it
+        /// is left alone (#1199).
+        NotARecord,
         Parsed(Dict),
     }
 
+    /// What [`check_ownership`] goes by.
+    const RECORD_KEYS: [&str; 3] = ["pgid", "start_time", "boot_time"];
+
     fn load_record(dir: &Path, name: &str) -> LoadOutcome {
-        let path = record_path(dir, name);
-        let text = match fs::read_to_string(&path) {
-            Ok(t) => t,
+        let text = match fs::read_to_string(record_path(dir, name)) {
+            Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return LoadOutcome::Missing,
-            Err(_) => return LoadOutcome::Unreadable,
+            Err(_) => return LoadOutcome::NotARecord,
         };
-        match loads(&text) {
-            Ok(ref v) => match v.as_dict() {
-                Some(d) => LoadOutcome::Parsed(d.clone()),
-                None => LoadOutcome::Unreadable,
-            },
-            Err(_) => LoadOutcome::Unreadable,
+        if text.trim().is_empty() {
+            return LoadOutcome::Empty;
+        }
+        match loads(&text).ok().as_ref().and_then(Value::as_dict) {
+            Some(record) if RECORD_KEYS.iter().all(|key| get(record, key).is_some()) => {
+                LoadOutcome::Parsed(record.clone())
+            }
+            _ => LoadOutcome::NotARecord,
         }
     }
 
@@ -1041,13 +1049,19 @@ mod imp {
 
     /// `ServicePlugin._live_record` -- the record for *name* when it
     /// still proves ours; otherwise drop it and return why it was stale.
+    /// A file that is no record stays, and is an error.
     fn live_record(dir: &Path, name: &str) -> Result<(Option<Dict>, Option<String>), ToolError> {
         match load_record(dir, name) {
             LoadOutcome::Missing => Ok((None, None)),
-            LoadOutcome::Unreadable => {
+            LoadOutcome::Empty => {
                 drop_record(dir, name);
                 Ok((None, Some("the record is incomplete".to_string())))
             }
+            LoadOutcome::NotARecord => Err(runtime_error(format!(
+                "service: {} is there and isn't the record of a service. Set \
+                 runtime.plugins.service.state_dir to a folder of its own.",
+                record_path(dir, name).display()
+            ))),
             LoadOutcome::Parsed(record) => match check_ownership(&record)? {
                 Ownership { ours: true, .. } => Ok((Some(record), None)),
                 Ownership {
@@ -1078,7 +1092,7 @@ mod imp {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            if stem == name {
+            if stem == name || matches!(load_record(dir, stem), LoadOutcome::NotARecord) {
                 continue;
             }
             let (record, _) = live_record(dir, stem)?;

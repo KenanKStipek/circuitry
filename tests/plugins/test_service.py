@@ -166,7 +166,7 @@ def state_dir(tmp_path: Path) -> Iterator[Path]:
     for record_path in path.glob("*.json"):
         try:
             pgid = int(json.loads(record_path.read_text())["pgid"])
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             continue
         _kill_owned_group(pgid, str(tmp_path))
 
@@ -469,6 +469,57 @@ def _write_record(state_dir: Path, name: str, **fields: Any) -> Path:
     path = state_dir / f"{name}.json"
     path.write_text(json.dumps({"name": name, "ports": [], **fields}))
     return path
+
+
+_NO_RECORDS = {
+    "package": '{"name": "my-package", "version": "1.0.0"}',
+    "list": "[1, 2]",
+    "broken": "not json",
+}
+
+
+def test_a_start_leaves_files_alone_that_are_no_records(plugin: ServicePlugin, state_dir: Path) -> None:
+    """#1199: the state directory can be an ordinary folder."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in _NO_RECORDS.items():
+        (state_dir / f"{name}.json").write_text(text)
+    (state_dir / "folder.json").mkdir()
+    stale = _write_record(state_dir, "gone", pgid=2**22 + 7, start_time="long ago", boot_time=boot_time())
+
+    started = _start(plugin, "web", _free_port())
+    try:
+        assert started.ok, started.stderr
+        assert {name: (state_dir / f"{name}.json").read_text() for name in _NO_RECORDS} == _NO_RECORDS
+        assert (state_dir / "folder.json").is_dir()
+        assert not stale.exists()
+    finally:
+        plugin.execute(params={"action": "stop", "name": "web"})
+
+
+@pytest.mark.parametrize("action", ["start", "stop", "status"])
+@pytest.mark.parametrize("name", _NO_RECORDS)
+def test_a_service_whose_record_would_be_another_file_fails(
+    plugin: ServicePlugin, state_dir: Path, action: str, name: str
+) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    file = state_dir / f"{name}.json"
+    file.write_text(_NO_RECORDS[name])
+
+    with pytest.raises(ValueError, match=r"isn't the record of a service.*state_dir to a folder of its own"):
+        plugin.execute(params={"action": action, "name": name, "command": ["sleep", "30"]})
+
+    assert file.read_text() == _NO_RECORDS[name]
+
+
+def test_a_record_that_was_cut_short_is_stale(plugin: ServicePlugin, state_dir: Path) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "web.json").write_text("")
+
+    status = plugin.execute(params={"action": "status", "name": "web"})
+
+    assert status.value["running"] is False
+    assert status.value["stale_record"] == "the record is incomplete"
+    assert not (state_dir / "web.json").exists()
 
 
 def test_a_stale_record_is_dropped_without_error(
