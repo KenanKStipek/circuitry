@@ -12,6 +12,13 @@ pub const NEWS_AFTER_S: f64 = 30.0;
 /// Adapters whose model runs on the reader's computer unless they were given another address.
 const ON_THIS_COMPUTER: [&str; 5] = ["llamacpp", "lmstudio", "ollama", "tgi", "vllm"];
 
+const ROW_TEXT: &str = "nothing for ";
+
+/// Whether *text*, what a running step is doing, says that its model is silent.
+pub fn is_row_text(text: &str) -> bool {
+    text.starts_with(ROW_TEXT)
+}
+
 /// What is known about the wait for a model, whatever the time is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelWait {
@@ -66,7 +73,7 @@ impl ModelWait {
     /// `nothing for 2m 10s`, for the step's row.
     pub fn row_text(&self, now: &str) -> Option<String> {
         let silent_s = self.news_s(now).filter(|_| self.is_streamed)?;
-        Some(format!("nothing for {}", silence_text(silent_s)))
+        Some(format!("{ROW_TEXT}{}", silence_text(silent_s)))
     }
 
     /// Everything, for the step's own view. Empty while there is no news.

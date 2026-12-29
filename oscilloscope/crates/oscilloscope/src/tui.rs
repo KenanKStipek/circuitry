@@ -2757,6 +2757,7 @@ mod detail_renderer_tests {
             tokens: None,
             estimated: false,
             snippet: None,
+            wait: Vec::new(),
         };
         assert_eq!(detail_key_width_for_step(step), "First token".len());
         step.detail = FocusDetail::Tool {
@@ -3820,6 +3821,11 @@ fn tape_normal_detail_lines_and_end(
             ));
         }
         _ => lines.extend(detail_field_lines(&fields, key_width, width, ctx)),
+    }
+
+    if let oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } = &step.detail {
+        let said = wait_lines(wait, width.saturating_sub(1)).into_iter();
+        lines.extend(said.map(|line| tape_detail_line(line.spans, width)));
     }
 
     if let oscilloscope_core::screens::FocusDetail::Agent {
@@ -7614,6 +7620,13 @@ fn flow_selected_step_head(
     lines
 }
 
+/// What there is to say about the wait for a model, a sentence each. It is
+/// news, not an error: it has the color of any other text.
+fn wait_lines(wait: &[String], width: usize) -> Vec<Line<'static>> {
+    let lines = wait.iter().flat_map(|said| wrap_each_line(said, width));
+    lines.map(Line::from).collect()
+}
+
 /// The selected pane's own asked/doing/produced sections (issue
 /// #635) -- built from the same [`FocusedStep`]/[`FocusDetail`]
 /// model the overview's now pane uses (so issue #612's live agent
@@ -7709,7 +7722,10 @@ fn flow_selected_step_lines(
     let mut doing = Vec::new();
     match &step.detail {
         FocusDetail::Prompt {
-            tokens, estimated, ..
+            tokens,
+            estimated,
+            wait,
+            ..
         } if running => {
             let mut text = "waiting for the reply".to_string();
             if let Some(tokens) = tokens {
@@ -7720,6 +7736,7 @@ fn flow_selected_step_lines(
                 ));
             }
             doing.push(Line::from(text));
+            doing.extend(wait_lines(wait, content_width));
         }
         FocusDetail::Tool { .. } if running => {
             let text = match step.elapsed_s {
@@ -10498,6 +10515,7 @@ mod golden_tests {
                 tokens: Some(33),
                 estimated: false,
                 snippet: None,
+                wait: Vec::new(),
             },
             status: RowStatus {
                 kind: StatusKind::Done,
