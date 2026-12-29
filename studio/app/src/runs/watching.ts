@@ -80,6 +80,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   let store: Values | null = null;
   let listShown = false;
   let storeShown = false;
+  let hasHeardQuestions = false;
   /** The questions that are open, of all runs. The Runs screen has them above the runs. */
   let waiting: string[] = [];
   let valueId: string | null = null;
@@ -237,6 +238,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   const hear = (news: RunNews) => {
     if (news.try) heardTry?.(news);
     else if (news.questions) {
+      hasHeardQuestions = true;
       waiting = news.questions.questions.map(({ id }) => id);
       heardQuestions?.(news.questions);
       keepLine();
@@ -317,7 +319,9 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     /** Once, before anything else is asked. */
     async begin() {
       await core.onRunNews(hear);
-      hear({ questions: await core.questions() });
+      const questions = await core.questions();
+      // The news can overtake the reply, and then they are newer.
+      if (!hasHeardQuestions) hear({ questions });
     },
     /** The run that is open, as it is now. */
     run,

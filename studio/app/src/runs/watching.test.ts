@@ -1,6 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Core } from "../core/core";
+import type { Core, Questions, RunNews } from "../core/core";
+import { askedElsewhere } from "../core/stand-in-questions";
 import { recordedRuns } from "../core/stand-in-runs";
 import { standInCore } from "../core/stand-in-core";
 import { recordedTries, WENT_ON } from "../core/stand-in-tries";
@@ -335,4 +336,23 @@ describe("a run that asks a person", () => {
     await pass(1_000);
     expect(watching.clock() - then).toBeGreaterThanOrEqual(900);
   });
+});
+
+it("keeps the questions of the news that overtake the reply about them", async () => {
+  const [line] = (await askedElsewhere()).map(({ line }) => line);
+  let hear: (news: RunNews) => void = () => {};
+  const core = {
+    ...standInCore(new URLSearchParams()),
+    onRunNews: async (listener: typeof hear) => void (hear = listener),
+    questions: async () => {
+      hear({ questions: { questions: [line!], trouble: null } });
+      return { questions: [], trouble: null };
+    },
+  };
+  const heardQuestions = vi.fn<(questions: Questions) => void>();
+  const watching = createWatching({ core, failed: vi.fn(), heardQuestions });
+  await watching.begin();
+  flush();
+  expect(heardQuestions.mock.calls.map(([{ questions }]) => questions.map(({ id }) => id))).toEqual([[line!.id]]);
+  expect(watching.line()).toBe(line!.id);
 });
