@@ -369,6 +369,61 @@ def test_refresh_updates_on_new_sha_and_prunes_the_old_tree(
     assert "added" in {e.name for e in source.list_entries()}
 
 
+def test_a_refresh_deletes_nothing_that_the_cache_has_not_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1199: the cache root can be an ordinary folder, with one in it that has the
+    name of the source."""
+    fake = FakeGitHub().install(monkeypatch)
+    source = _source(tmp_path)
+    mine = source.cache_dir / "drafts" / "mine.yml"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (source.cache_dir / ("e" * 40)).symlink_to(elsewhere, target_is_directory=True)
+    left_over = source.cache_dir / f".{SHA_TWO}.partial"
+    left_over.mkdir()
+
+    source.refresh()
+    fake.sha = SHA_TWO
+    source.refresh()
+
+    assert mine.read_text(encoding="utf-8") == "mine"
+    assert elsewhere.is_dir()
+    names = {child.name for child in source.cache_dir.iterdir()}
+    assert names == {"drafts", "e" * 40, "index.json", SHA_TWO}
+
+
+@pytest.mark.parametrize("text", ['{"mine": true}', "[1]", "not json"])
+def test_a_refresh_does_not_write_over_an_index_of_somebody_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    FakeGitHub().install(monkeypatch)
+    source = _source(tmp_path)
+    source.cache_dir.mkdir(parents=True)
+    source.index_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(LibraryFetchError, match=r"isn't the index of a library cache.*CIRCUITRY_CACHE_DIR"):
+        source.refresh()
+
+    assert source.index_path.read_text(encoding="utf-8") == text
+    assert [child.name for child in source.cache_dir.iterdir()] == ["index.json"]
+
+
+@pytest.mark.parametrize("text", ["", '{"fetched_at": "2026'])
+def test_a_refresh_mends_an_index_that_was_cut_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    FakeGitHub().install(monkeypatch)
+    source = _source(tmp_path)
+    source.refresh()
+    source.index_path.write_text(text, encoding="utf-8")
+
+    assert source.refresh().status == "updated"
+    assert source.cached_sha == SHA_ONE
+
+
 def test_prompt_file_through_a_github_ref_survives_a_refresh_to_a_new_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -168,6 +168,9 @@ default `~/.config/circuitry/services` (beside the global config):
 {"runtime": {"plugins": {"service": {"state_dir": "~/.local/state/circuitry/services"}}}}
 ```
 
+Give it a folder of its own. In any other one, a `.json` file that isn't the record of a
+service stays as it is, and a service that has the name of such a file can't be started.
+
 ## Stopping it when the run ends
 
 A service outlives the run on purpose — a later run can use it, or stop it.

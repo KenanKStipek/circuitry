@@ -497,6 +497,47 @@ def test_a_stale_record_naming_a_reused_pid_is_never_signalled_on_either_engine(
             _stop_and_wait_free(pgid)
 
 
+def test_files_that_are_no_records_are_left_alone_on_both_engines(
+    tmp_path: Path, electricity_binary: Path,
+) -> None:
+    """`state_dir` can be an ordinary folder (#1199): `start` looks at the records of
+    other services there, and a service can have the name of a file."""
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    state_dir = tmp_path / "project"
+    state_dir.mkdir()
+    others = {"package.json": '{"name": "my-package"}', "list.json": "[1]", "broken.json": "{", "a.txt": "a"}
+    for name, text in others.items():
+        (state_dir / name).write_text(text, encoding="utf-8")
+    doc_path, config_path = tmp_path / "orchestration.json", tmp_path / "config.json"
+    _write_config(config_path, state_dir)
+    port = _free_port()
+
+    def left() -> dict[str, str]:
+        return {name: (state_dir / name).read_text(encoding="utf-8") for name in others}
+
+    nodes = []
+    for runner in (
+        lambda: _run_cof(doc_path, config_path, home_dir),
+        lambda: _run_electricity(electricity_binary, doc_path, config_path, home_dir),
+    ):
+        start = {"action": "start", "command": _http_server_command(port), "ports": [port]}
+        _write_orchestration(doc_path, {**start, "name": "web"})
+        started = runner()
+        assert started.returncode == 0, started.stderr
+        _stop_and_wait_free(_svc_value(started)["pgid"])
+        assert left() == others
+
+        for action in ("start", "stop", "status"):
+            _write_orchestration(doc_path, {**start, "action": action, "name": "package"}, on_error="skip")
+            refused = _svc_node(runner())
+            expected = f"service: {state_dir / 'package.json'} is there and isn't the record of a service."
+            assert str(refused["meta"]["error"]).startswith(expected), refused
+            nodes.append(refused["meta"]["error"])
+        assert left() == others
+    assert nodes[:3] == nodes[3:]
+
+
 def test_a_service_started_under_one_engine_is_stopped_under_the_other(
     tmp_path: Path, electricity_binary: Path,
 ) -> None:
