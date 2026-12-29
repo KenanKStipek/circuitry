@@ -21,6 +21,7 @@ from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import parse_boolean_answer
 from .cancellation import (
+    RunCancelledBySignal,
     as_completed_promptly,
     copy_signal_outranked_tag,
     deferred_signal_region,
@@ -857,6 +858,9 @@ class LoopRuntime:
                                         unfinished.append(i)
                                     else:
                                         results[i] = finished_pass
+                                except RunCancelledBySignal:
+                                    unfinished.append(i)
+                                    raise
                                 except Exception as exc:
                                     errors[i] = exc
                                 finally:

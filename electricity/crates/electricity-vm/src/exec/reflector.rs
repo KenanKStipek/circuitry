@@ -162,15 +162,6 @@ pub(crate) async fn execute_reflector(
     let stop = frame.stop_after();
 
     for i in start.as_ref().map_or(0, |start| start.iteration)..iterations {
-        // No cancellation check of this loop's own -- the issue's own
-        // Rust design ("Paths, --resume, loops and finally:") adds
-        // none beyond what the containers this calls already respect
-        // (a check here,
-        // between iterations, would suppress the inner dynamic's own
-        // start/end pair for a signal that lands in that exact window,
-        // where Python's own `_run_iteration` has no such check either
-        // and lets the inner `DynamicRuntime.execute`'s own chain check
-        // observe it instead, balanced).
         let rec = match run_iteration(
             i,
             op,
@@ -288,6 +279,9 @@ async fn run_iteration(
     start: Option<&Start>,
     at: usize,
 ) -> Result<IterationRecord, VmError> {
+    if token.is_set() {
+        return Err(VmError::Cancelled);
+    }
     if let Some(start) = start.filter(|start| !start.planning) {
         // Its plan is made: it goes on in there.
         let rec = recorded_iterations(store, meta_node)
@@ -559,6 +553,9 @@ async fn run_plan(
     token: &CancellationToken,
     resume: Resume,
 ) -> Result<IterationRecord, VmError> {
+    if token.is_set() {
+        return Err(VmError::Cancelled);
+    }
     let gen_node = store
         .ensure_dict(node, key(&reflector.generated_key))
         .map_err(store_err)?;
