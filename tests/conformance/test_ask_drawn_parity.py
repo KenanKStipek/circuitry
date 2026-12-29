@@ -89,7 +89,7 @@ def test_the_loop_of_the_notes_looks_the_same_on_both(start: Start) -> None:  # 
         look = []
 
         def shows(*texts: str, run: Typing = run, look: list[str] = look) -> None:
-            run.terminal.shows(*texts, STOPS)
+            run.terminal.shows(*texts, STOPS, "─" * SIZE[0])
             look.append(seen(run))
 
         shows("What should happen?", "1. Publish")

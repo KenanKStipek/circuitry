@@ -166,7 +166,8 @@ class Screen:
         top = high - len(lines)
         rows = [f"\x1b[{row + 1};1H\x1b[K" for row in freed]
         rows += [
-            f"\x1b[{top + at + 1};1H{line}\x1b[K"
+            # Not behind it: that would erase the last cell of a line that is full.
+            f"\x1b[{top + at + 1};1H\x1b[K{line}"
             for at, line in enumerate(lines)
             if is_whole or line != self._lines[at]
         ]

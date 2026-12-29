@@ -118,7 +118,8 @@ impl Screen {
         }
         for (at, line) in lines.iter().enumerate() {
             if is_whole || self.lines.get(at) != Some(line) {
-                rows += &format!("\x1b[{};1H{line}\x1b[K", top + at + 1);
+                // Not behind it: that would erase the last cell of a line that is full.
+                rows += &format!("\x1b[{};1H\x1b[K{line}", top + at + 1);
             }
         }
         if !rows.is_empty() {
