@@ -211,13 +211,10 @@
     line-height: 21px;
   }
   .both-lines .bar:is(.decision, .plan) {
-    background: color-mix(in oklab, var(--c-accent-secondary) 36%, var(--c-background));
-  }
-  .both-lines .bar.of-now {
-    background: var(--c-raised);
-  }
-  .both-lines .bar.of-now:is(.decision, .plan) {
     background: color-mix(in oklab, var(--c-accent-secondary) 40%, var(--c-background));
+  }
+  .both-lines .bar.call.of-now {
+    background: var(--c-raised);
   }
   .both-lines .bar.failed {
     background: var(--c-error);

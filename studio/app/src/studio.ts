@@ -333,7 +333,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
         // One that ended meanwhile can't be stopped either.
         const stillGoing = async (ask: () => Promise<string[]>, all: string[]) =>
           problems.size === 0 ? [] : (await ask().catch(() => all)).filter((id) => problems.has(id));
-        const left = { runs: await stillGoing(core.goingRuns, runs), tries: await stillGoing(core.goingTries, tries) };
+        const left = {
+          runs: await stillGoing(() => core.goingRuns(), runs),
+          tries: await stillGoing(() => core.goingTries(), tries),
+        };
         const all = [...left.runs, ...left.tries];
         if (all.length > 0) {
           const problem = [...new Set(all.map((id) => problems.get(id)))].join("\n");

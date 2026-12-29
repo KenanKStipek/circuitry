@@ -11,6 +11,7 @@ import type {
   TryView,
   TryWith,
 } from "../core/core";
+import { questionIn } from "../drawing/words";
 import { toast } from "../kit/toast";
 import { visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
@@ -101,7 +102,9 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     if (status === "stopped") return `The try with ${by} was stopped`;
     if (status === "failed") return `The try with ${by} failed. ${came.error ?? ""}`.trim();
     const { question } = came;
-    const answer = question?.answer ? `. ${question.text ?? question.name} ${question.answer}, ${question.leads ?? ""}` : "";
+    const answer = question?.answer
+      ? `. ${questionIn(question.text ?? "") ?? question.name} ${question.answer}, ${question.leads ?? ""}`
+      : "";
     return `The try with ${by} is done${came.time ? ` after ${came.time}` : ""}${answer}`;
   };
 

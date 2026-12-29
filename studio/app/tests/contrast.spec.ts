@@ -204,3 +204,39 @@ test("and of a run that has ended", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Value", exact: true })).toContainText("Holds");
   await expectAllListed(page, "a value");
 });
+
+test("and of a step that is tried, and of a run that goes on after it", async ({ page }) => {
+  await open(page, "&speed=400&tries=yes&failed=yes&notes=yes");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("treeitem", { name: "review" })).toBeVisible();
+  await page.keyboard.press("Control+Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
+  await expect(page.getByRole("banner")).toContainText("Ended");
+  await page
+    .getByRole("listbox", { name: "Steps of the run" })
+    .getByRole("option", { name: /review/ })
+    .click();
+  await page.getByRole("button", { name: "The time before" }).click();
+  await expect(page.getByRole("region", { name: "Step", exact: true })).toContainText("2 of 3");
+  await page.keyboard.press("r");
+  await expect(page.locator(".try-card")).toHaveCount(3);
+  await page.locator(".prompt-editor .cm-line").nth(1).click();
+  await page.keyboard.type("Look again. ");
+  await expect(page.locator(".prompt-added")).not.toHaveCount(0);
+  await page.locator(".prompt-editor .cm-line").nth(2).click();
+  await page.keyboard.type("Then say why. ");
+  await expectAllListed(page, "the tries of a step");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("m");
+  await expect(page.getByRole("dialog", { name: "Add a Model" }).getByRole("listitem").first()).toBeVisible();
+  await expectAllListed(page, "the models");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.locator(".try-card").nth(1).getByRole("button", { name: /Go On/ }).click();
+  await expect(page.getByRole("dialog", { name: "Go On from Here" })).toContainText("clean_up has run since");
+  await expectAllListed(page, "what there is to say before a new run");
+  await page.getByRole("button", { name: "Allow and Go On" }).click();
+  await expect(page.getByRole("region", { name: "Value", exact: true })).toContainText("What stays the same");
+  await expect(page.getByRole("banner")).toContainText("Ended 25.6s");
+  await expectAllListed(page, "a run that goes on");
+});

@@ -69,6 +69,13 @@ export function App(props: AppProps) {
     run(command.id, "keys", ignored);
   };
 
+  /** A tree goes to the row that begins with a letter, but a command that has this key now goes first. */
+  const onKeyInTree = (event: KeyboardEvent) => {
+    if (event.key.length > 1 || !(event.target as Element).closest?.("[role=tree]")) return;
+    onKeyDown(event);
+    if (event.defaultPrevented) event.stopPropagation();
+  };
+
   /** The document in the Write screen, while that is shown. */
   const shownDocument = () => (studio.screen() === "write" ? studio.writing.documentPath() : null);
   const press = createPressSwitch();
@@ -76,6 +83,7 @@ export function App(props: AppProps) {
   let isReady = false;
   onSettled(() => {
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyInTree, true);
     const width = matchMedia(NARROW);
     const onWidth = () => {
       studio.setNarrow(width.matches);
@@ -118,6 +126,7 @@ export function App(props: AppProps) {
       window.removeEventListener("focus", look);
       press.set(false);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyInTree, true);
       width.removeEventListener("change", onWidth);
     };
   });

@@ -14,7 +14,13 @@ export function TryDialogs() {
   const title = () => (trying.asked()?.what === "try" ? "Try One Step" : "Go On from Here");
   return (
     <>
-      <Dialog open={trying.asked() !== null} onClose={() => trying.dontStart()} title={title()} class="run-dialog">
+      <Dialog
+        open={trying.asked() !== null}
+        onClose={() => trying.dontStart()}
+        title={title()}
+        class="run-dialog"
+        initialFocus={firstButton}
+      >
         <Show when={trying.asked()} keyed>
           {(asked) => <StartForm asked={asked} />}
         </Show>
@@ -38,6 +44,8 @@ export function TryDialogs() {
     </>
   );
 }
+
+const firstButton = () => document.querySelector<HTMLElement>(".run-dialog :is(.start-choice button, button[type=submit])");
 
 /** Those on this computer first. Choosing one tries the step with it. */
 function Models(props: { count: number }) {
@@ -91,7 +99,6 @@ function StartForm(props: { asked: StartAsked }) {
   const [error, setError] = createSignal<string | null>(() => props.asked.problem);
   let form!: HTMLFormElement;
   const field = () => form.querySelector<HTMLTextAreaElement>(".start-value");
-  onSettled(() => form.querySelector<HTMLElement>(".start-choice button, button[type=submit]")?.focus({ preventScroll: true }));
   const start = async () => {
     const value: GoOnWith | undefined = choice() ? (own() ? { value: field()!.value } : "nothing") : undefined;
     try {

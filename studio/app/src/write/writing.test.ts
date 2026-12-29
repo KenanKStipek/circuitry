@@ -367,3 +367,29 @@ describe("a change on the disk", () => {
     expect(failed).not.toHaveBeenCalled();
   });
 });
+
+describe("a text that is put into the files from elsewhere", () => {
+  it("is one step to undo in each, and nothing is saved", async () => {
+    const { writing, view, text, type, wait, disk } = await open();
+    const before = text();
+    type("# mine\n");
+    const other = [...disk.keys()].find((path) => path !== "issue.yml" && /\.ya?ml$/.test(path))!;
+    const saved = [disk.get("issue.yml"), disk.get(other)];
+    const now = `# mine\n${before.replace("Ask for one change", "Ask for two changes")}`;
+    await writing.replaceTexts([
+      { path: "issue.yml", text: now },
+      { path: other, text: "effects: []\n" },
+    ]);
+    await wait(0);
+    expect(text()).toBe(now);
+    expect(writing.active()).toBe("issue.yml");
+    expect(writing.texts()).toContainEqual({ path: other, text: "effects: []\n" });
+    expect(writing.unsaved().map(({ path }) => path)).toEqual(expect.arrayContaining(["issue.yml", other]));
+    expect([disk.get("issue.yml"), disk.get(other)]).toEqual(saved);
+    // What was typed just before stays.
+    undo(view);
+    expect(text()).toBe(`# mine\n${before}`);
+    undo(view);
+    expect(text()).toBe(before);
+  });
+});

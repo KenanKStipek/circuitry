@@ -198,7 +198,7 @@
   padding: 0 14px 0 0;
 }
 .prompt-editor .prompt-removed {
-  background: color-mix(in oklab, var(--c-error) 18%, var(--c-background));
+  background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -212,10 +212,10 @@
   padding: 0 14px 0 8px;
 }
 .prompt-editor .cm-gutterElement.prompt-removed-number {
-  background: color-mix(in oklab, var(--c-error) 18%, var(--c-background));
+  background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
 }
 .prompt-editor .prompt-added {
-  background: color-mix(in oklab, var(--c-status-done) 16%, var(--c-background));
+  background: color-mix(in oklab, var(--c-status-done) 12%, var(--c-background));
 }
 .prompt-editor .cm-gutterElement.prompt-added {
   color: var(--c-status-done);
