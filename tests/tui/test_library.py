@@ -317,17 +317,19 @@ def test_the_tree_goes_to_the_root_when_everything_is_shown_again(
 ) -> None:
     """Also when the view hasn't heard yet of the category that was just chosen."""
 
-    async def scenario(pilot: Pilot[Any]) -> tuple[str | None, int]:
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
         screen = await open_library(pilot)
+        rows = screen.query_one("#library-list", OptionList)
         tree = screen.query_one("#library-tree", Tree)
         tree.cursor_line = 2
         if heard:
             await pilot.pause()
         screen._refresh_finished([], [])
+        rows.highlighted = 2
         await pilot.pause()
-        return screen.category, tree.cursor_line
+        return screen.category, tree.cursor_line, rows.highlighted
 
-    assert run_app(scenario) == (None, 0)
+    assert run_app(scenario) == (None, 0, 2)
 
 
 def test_escape_on_a_clean_view_still_goes_home(run_app: Any) -> None:

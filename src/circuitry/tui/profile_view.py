@@ -688,7 +688,6 @@ class ProfileScreen(ViewScreen):
         if times_shown != self._times_shown:
             self._show_rows()
 
-
     def _show_rows(self) -> None:
         providers = adapter_options(self._config)
         models = model_options(self._config, self._orch or None)
