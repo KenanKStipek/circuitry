@@ -17,6 +17,7 @@ use specta::Type;
 use crate::changes::{Changes, Keyed};
 use crate::earlier::{self, Reused};
 use crate::run_document::{Found, pass_index, steps_of_a_plan};
+pub use crate::run_question::{AskedStep, Paused};
 use crate::run_reader::{DecisionEvent, RunReader, pass_around};
 
 /// How much of a value stands in a line.
@@ -69,6 +70,9 @@ pub struct RunHead {
     pub totals: Totals,
     /// The earlier run that it goes on in.
     pub from: Option<CameFrom>,
+    /// How many questions to a person are open.
+    pub questions: u32,
+    pub paused: Option<Paused>,
 }
 
 /// Where a run comes from that started from a step of an earlier one.
@@ -93,6 +97,8 @@ pub enum RunStatus {
     /// The engine reads the document. Nothing of it has run.
     Starting,
     Running,
+    /// A question to a person is open, and nothing else runs.
+    Waits,
     /// Asked to stop: `finally:` runs.
     Stopping,
     Ended,
@@ -106,7 +112,7 @@ impl RunStatus {
     pub fn is_going(self) -> bool {
         matches!(
             self,
-            RunStatus::Starting | RunStatus::Running | RunStatus::Stopping
+            RunStatus::Starting | RunStatus::Running | RunStatus::Waits | RunStatus::Stopping
         )
     }
 }
@@ -194,13 +200,18 @@ pub struct StepRow {
     pub is_reused: bool,
     /// The person wrote its value.
     pub is_edited: bool,
+    /// It asks a person.
+    pub question: Option<AskedStep>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum StepStatus {
+    /// Its turn hasn't come yet.
     Waiting,
     Running,
+    /// It waits for the answer of a person.
+    Asks,
     Done,
     Failed,
     /// Failed, and the run went on: `on_error`.
@@ -367,6 +378,8 @@ pub enum StorySign {
     Handled,
     Report,
     Warning,
+    /// To a person, and the answer.
+    Question,
 }
 
 /// A call, or the asking of a question.
@@ -388,6 +401,8 @@ pub enum BarKind {
     Call,
     Decision,
     Plan,
+    /// It waited for a person.
+    Question,
 }
 
 macro_rules! keyed {
@@ -649,7 +664,7 @@ impl<'a> Moment<'a> {
         RunView {
             run: self.head(),
             passes: self.passes(),
-            story: self.story(&decisions, &written),
+            story: self.story(&steps, &decisions, &written),
             timeline: self.timeline(&steps),
             decisions,
             written,
@@ -663,7 +678,8 @@ impl<'a> Moment<'a> {
             run_end_ts,
             ..
         } = &self.header;
-        let is_going = self.known.status.is_going();
+        let (status, questions) = self.status_with_questions(self.known.status);
+        let is_going = status.is_going();
         let ended = run_end_ts.clone().or_else(|| self.known.ended.clone());
         let ended = ended.filter(|_| !is_going);
         let time = ended.as_deref().and_then(|ended| self.after_start(ended));
@@ -676,7 +692,9 @@ impl<'a> Moment<'a> {
             document: self.header.document.clone(),
             engine: self.header.engine.clone(),
             model: self.model_asked(),
-            status: self.known.status,
+            status,
+            questions,
+            paused: self.paused(),
             started: run_start_ts.clone().or_else(|| self.known.started.clone()),
             ended,
             time: time.map(time_text),
@@ -880,7 +898,8 @@ impl<'a> Moment<'a> {
             StepStatus::Waiting | StepStatus::NotTaken | StepStatus::Skipped => (None, None),
             _ => self.times(path),
         };
-        let ended = ended.filter(|_| status != StepStatus::Running);
+        let is_now = matches!(status, StepStatus::Running | StepStatus::Asks);
+        let ended = ended.filter(|_| !is_now);
         let time = started.zip(ended).map(|(from, to)| time_text(to - from));
         let is_reused = self.is_reused(path);
         let is_edited = node.is_some_and(|node| node.meta["edited"] == Value::Bool(true));
@@ -918,7 +937,11 @@ impl<'a> Moment<'a> {
             error: failure.filter(|_| matches!(status, StepStatus::Failed | StepStatus::Handled)),
             is_reused,
             is_edited,
+            question: self.asked_step(path),
         };
+        if status == StepStatus::Asks {
+            step.line = Some("waits for you".to_string());
+        }
         if is_edited {
             step.line = Some("edited by you".to_string());
         }
@@ -976,7 +999,10 @@ impl<'a> Moment<'a> {
                 StepStatus::Waiting
             }
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
-                StepStatus::Running
+                match self.asks(&row.path) {
+                    true => StepStatus::Asks,
+                    false => StepStatus::Running,
+                }
             }
             StatusKind::Done => StepStatus::Done,
             StatusKind::Failed => StepStatus::Failed,
@@ -1509,7 +1535,12 @@ impl<'a> Moment<'a> {
         })
     }
 
-    fn story(&self, decisions: &[Decision], written: &[WrittenPlan]) -> Vec<StoryLine> {
+    fn story(
+        &self,
+        steps: &[StepRow],
+        decisions: &[Decision],
+        written: &[WrittenPlan],
+    ) -> Vec<StoryLine> {
         let mut lines: Vec<StoryLine> = Vec::new();
         let mut tell = |id: String, sign, at: Option<u32>, row: Option<&str>, text: String| {
             lines.push(StoryLine {
@@ -1614,6 +1645,23 @@ impl<'a> Moment<'a> {
             let row = Some(report.path.as_str());
             tell(format!("report#{nth}"), sign, at, row, report.text.clone());
         }
+        for step in steps {
+            let Some(question) = step.question.as_ref().filter(|it| it.id.is_some()) else {
+                continue;
+            };
+            let name = self.names_to(&step.id).join(" › ");
+            let title = self.title_of_question(&step.id).unwrap_or_default();
+            let (id, row) = (&step.id, Some(step.id.as_str()));
+            let sign = StorySign::Question;
+            let text = format!("{name} asks: {title}");
+            tell(format!("question#{id}"), sign, step.started, row, text);
+            if let Some(answered) = &question.answered {
+                let waited = question.waited.iter();
+                let waited: String = waited.map(|time| format!(" after {time}")).collect();
+                let text = format!("{name} · answered {answered}{waited}");
+                tell(format!("answer#{id}"), sign, step.ended, row, text);
+            }
+        }
         let head = self.head();
         let end = head.ended.as_deref().and_then(|end| self.after_start(end));
         if !head.status.is_going() {
@@ -1647,12 +1695,15 @@ impl<'a> Moment<'a> {
         });
         let calls: HashSet<&str> = calls.map(|row| row.path.as_str()).collect();
         let is_call = |path: &str| calls.contains(path);
+        let asks = |step: &&StepRow| step.question.as_ref().is_some_and(|it| it.id.is_some());
+        let asked: HashSet<&str> = steps.iter().filter(asks).map(|it| it.id.as_str()).collect();
         let mut nth: HashMap<&str, usize> = HashMap::new();
         let bar = |path: &str, nth: usize, start: u32, end: Option<u32>, status| Bar {
             id: format!("{path}@{nth}"),
             row: path.to_string(),
             name: self.name(path),
             kind: match path.contains(".inner.") {
+                _ if asked.contains(path) => BarKind::Question,
                 true => BarKind::Plan,
                 false => BarKind::Call,
             },
@@ -1685,7 +1736,7 @@ impl<'a> Moment<'a> {
             let path = step.id.as_str();
             let nth = nth.get(path).copied().unwrap_or(0);
             let is_open = match step.status {
-                StepStatus::Running => true,
+                StepStatus::Running | StepStatus::Asks => true,
                 StepStatus::Cancelled => nth == 0,
                 _ => false,
             };
@@ -1842,7 +1893,10 @@ fn iterations<'a>(node: Option<&NodeMeta<'a>>) -> &'a [Value] {
 }
 
 fn has_ended(status: StepStatus) -> bool {
-    !matches!(status, StepStatus::Waiting | StepStatus::Running)
+    !matches!(
+        status,
+        StepStatus::Waiting | StepStatus::Running | StepStatus::Asks
+    )
 }
 
 fn line_of(step: &StepRow) -> Option<String> {

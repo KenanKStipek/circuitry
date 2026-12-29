@@ -1,7 +1,8 @@
 /** A step's `document_path`; for the question of a loop, with `.while` after it. */
 export type StepId = string;
 
-export type StepStatus = "waiting" | "running" | "done" | "failed" | "handled" | "skipped" | "not-taken" | "cancelled";
+/** `waiting` hasn't had its turn yet, `asks` waits for a person. */
+export type StepStatus = "waiting" | "running" | "asks" | "done" | "failed" | "handled" | "skipped" | "not-taken" | "cancelled";
 
 /** How a step is in a run. `line` is said instead of its kind, `answer` is what a decision said. */
 export type StepLook = { status: StepStatus; line?: string; answer?: string };

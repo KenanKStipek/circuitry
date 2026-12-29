@@ -248,6 +248,29 @@ export type AppInfo = {
 	platform: Platform,
 };
 
+/**  The question of a step that asks a person. */
+export type AskedStep = AskedStep_Serialize | AskedStep_Deserialize;
+
+/**  The question of a step that asks a person. */
+export type AskedStep_Deserialize = {
+	/**  `<run id>/1`. Not there if nobody had to wait for the answer. */
+	id?: string | null,
+	/**  `in the terminal`, `from a file`: where the answer came from, once there is one. */
+	answered?: string | null,
+	/**  `3m12s`, once it is answered. */
+	waited?: string | null,
+};
+
+/**  The question of a step that asks a person. */
+export type AskedStep_Serialize = {
+	/**  `<run id>/1`. Not there if nobody had to wait for the answer. */
+	id: string | null,
+	/**  `in the terminal`, `from a file`: where the answer came from, once there is one. */
+	answered: string | null,
+	/**  `3m12s`, once it is answered. */
+	waited: string | null,
+};
+
 export type Attempt = Attempt_Serialize | Attempt_Deserialize;
 
 export type Attempt_Deserialize = {
@@ -269,7 +292,9 @@ export type Attempt_Serialize = {
 /**  A call, or the asking of a question. */
 export type Bar = Bar_Serialize | Bar_Deserialize;
 
-export type BarKind = "call" | "decision" | "plan";
+export type BarKind = "call" | "decision" | "plan" | 
+/**  It waited for a person. */
+"question";
 
 /**  A call, or the asking of a question. */
 export type Bar_Deserialize = {
@@ -1273,6 +1298,25 @@ export type PathAdvice_Serialize = {
 	file: string | null,
 };
 
+/**  The time in which a question was open and nothing else ran. */
+export type Paused = Paused_Serialize | Paused_Deserialize;
+
+/**  The time in which a question was open and nothing else ran. */
+export type Paused_Deserialize = {
+	/**  Milliseconds that are over. */
+	before: number,
+	/**  Since when, in milliseconds after the start, it is so now. */
+	since?: number | null,
+};
+
+/**  The time in which a question was open and nothing else ran. */
+export type Paused_Serialize = {
+	/**  Milliseconds that are over. */
+	before: number,
+	/**  Since when, in milliseconds after the start, it is so now. */
+	since: number | null,
+};
+
 export type Phase = Phase_Serialize | Phase_Deserialize;
 
 export type Phase_Deserialize = {
@@ -1603,6 +1647,9 @@ export type RunHead_Deserialize = {
 	totals: Totals_Deserialize,
 	/**  The earlier run that it goes on in. */
 	from?: CameFrom_Deserialize | null,
+	/**  How many questions to a person are open. */
+	questions: number,
+	paused?: Paused_Deserialize | null,
 };
 
 /**  The run itself. Every other time is in milliseconds after `started`. */
@@ -1627,6 +1674,9 @@ export type RunHead_Serialize = {
 	totals: Totals_Serialize,
 	/**  The earlier run that it goes on in. */
 	from: CameFrom_Serialize | null,
+	/**  How many questions to a person are open. */
+	questions: number,
+	paused: Paused_Serialize | null,
 };
 
 /**  An input's name and its value, as text. */
@@ -1865,6 +1915,8 @@ export type RunOptions_Serialize = {
 export type RunStatus = 
 /**  The engine reads the document. Nothing of it has run. */
 "starting" | "running" | 
+/**  A question to a person is open, and nothing else runs. */
+"waits" | 
 /**  Asked to stop: `finally:` runs. */
 "stopping" | "ended" | "failed" | "stopped" | 
 /**  The engine is gone, and nobody asked it to stop. */
@@ -2108,6 +2160,8 @@ export type StepRow_Deserialize = {
 	is_reused: boolean,
 	/**  The person wrote its value. */
 	is_edited: boolean,
+	/**  It asks a person. */
+	question?: AskedStep_Deserialize | null,
 };
 
 /**  One step, in the order of the document. A pass is a row too. */
@@ -2141,9 +2195,15 @@ export type StepRow_Serialize = {
 	is_reused: boolean,
 	/**  The person wrote its value. */
 	is_edited: boolean,
+	/**  It asks a person. */
+	question: AskedStep_Serialize | null,
 };
 
-export type StepStatus = "waiting" | "running" | "done" | "failed" | 
+export type StepStatus = 
+/**  Its turn hasn't come yet. */
+"waiting" | "running" | 
+/**  It waits for the answer of a person. */
+"asks" | "done" | "failed" | 
 /**  Failed, and the run went on: `on_error`. */
 "handled" | "skipped" | 
 /**  In the branch that wasn't chosen. */
@@ -2244,7 +2304,9 @@ export type StoryLine_Serialize = {
 	row: string | null,
 };
 
-export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning";
+export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning" | 
+/**  To a person, and the answer. */
+"question";
 
 export type Text = {
 	text: string,

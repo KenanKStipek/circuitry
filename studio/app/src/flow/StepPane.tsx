@@ -41,6 +41,7 @@ export function StepPane(props: { onShowPlan?: (() => void) | undefined }) {
 const STATUS_NAMES = {
   waiting: "Not yet",
   running: "Running",
+  asks: "Waits for you",
   done: "Done",
   failed: "Failed",
   handled: "Failed, handled",

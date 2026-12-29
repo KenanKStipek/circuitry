@@ -3,7 +3,9 @@
 mod playback;
 
 use playback::{Player, Recording, UTC};
-use studio_core::run_view::{Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign};
+use studio_core::run_view::{
+    BarKind, Moment, PassWord, RunStatus, RunView, StepRow, StepStatus, StorySign,
+};
 
 /// The changes, one after the other, give the page the same as the whole view would.
 #[test]
@@ -351,4 +353,76 @@ fn a_run_that_goes_on_in_an_earlier_one_shows_what_is_its_own() {
     assert_eq!(bars, own);
     let end = player.end().view().run.totals;
     assert_eq!((&*end.tokens, &end.cached), ("27.7 kt", &None));
+}
+
+#[test]
+fn a_run_that_asks_a_person_waits_unless_another_step_works() {
+    let mut player = Player::new("release");
+    let view = player.at(1_000).view();
+    let first = "prime.notes.iter_0.approve";
+    assert_eq!((view.run.status, view.run.questions), (RunStatus::Waits, 1));
+    assert!(view.run.status.is_going());
+    let approve = step(&view, first);
+    assert_eq!(approve.status, StepStatus::Asks);
+    assert_eq!(approve.line.as_deref(), Some("waits for you"));
+    let question = approve.question.as_ref().unwrap();
+    assert!(question.id.as_ref().unwrap().ends_with("/1"));
+    assert_eq!((&question.answered, &question.waited), (&None, &None));
+    assert_eq!(step(&view, "prime.notes").status, StepStatus::Running);
+    let paused = view.run.paused.unwrap();
+    assert_eq!(paused.before, 0);
+    assert_eq!(paused.since, approve.started);
+    let bar = view.timeline.iter().find(|bar| bar.row == first).unwrap();
+    assert_eq!((bar.kind, bar.end), (BarKind::Question, None));
+
+    let told = view.story.iter().map(|line| line.text.as_str());
+    let asked = "notes › pass 1 › approve asks: Release Notes for 0.5";
+    assert!(
+        told.clone().any(|text| text == asked),
+        "{:?}",
+        Vec::from_iter(told)
+    );
+
+    // Another branch works while the last question is open, and then it has ended.
+    let view = player.at(4_000).view();
+    assert_eq!(
+        (view.run.status, view.run.questions),
+        (RunStatus::Running, 1)
+    );
+    assert_eq!(view.run.paused.unwrap().since, None);
+    let answered = step(&view, first).question.as_ref().unwrap();
+    assert_eq!(answered.answered.as_deref(), Some("in the Studio"));
+    assert_eq!(answered.waited.as_deref(), Some("2.1s"));
+    let view = player.at(5_300).view();
+    assert_eq!(view.run.status, RunStatus::Waits);
+    let paused = view.run.paused.unwrap();
+    assert_eq!(paused.since, step(&view, "prime.publish.upload").ended);
+
+    let view = player.end().view();
+    assert_eq!((view.run.status, view.run.questions), (RunStatus::Ended, 0));
+    let said = view.run.paused.unwrap();
+    assert_eq!((said.before, said.since), (4_333, None));
+    let told = view.story.iter().map(|line| line.text.as_str());
+    let answered = "publish › announce · answered with cof answer after 2.6s";
+    assert!(
+        told.clone().any(|text| text == answered),
+        "{:?}",
+        Vec::from_iter(told)
+    );
+}
+
+/// What is worked out while a run goes comes to what the engine says at its end.
+#[test]
+fn the_time_that_a_run_only_waited_is_the_engines() {
+    let mut player = Player::new("release");
+    let last = *player.recording.moments().last().unwrap();
+    let live = player.at(last - 1).view().run.paused.unwrap();
+    let engines = player.end().view().run.paused.unwrap();
+    let before = i64::from(live.before);
+    assert!(
+        (before - i64::from(engines.before)).abs() < 50,
+        "{live:?} {engines:?}"
+    );
+    let view = Player::new("issue").end().view();
+    assert_eq!((view.run.paused, view.run.questions), (None, 0));
 }

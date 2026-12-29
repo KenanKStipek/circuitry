@@ -21,6 +21,7 @@ mod run_folder;
 mod run_images;
 pub mod run_list;
 pub mod run_model;
+pub mod run_question;
 pub mod run_reader;
 pub mod run_view;
 mod run_watch;

@@ -1,0 +1,4 @@
+prime.notes.iter_0.draft:
+  - {text: "- Runs can ask a person.\n- Faster.", tokens_sent: 400, tokens_received: 16}
+prime.notes.iter_1.draft:
+  - {text: "A run can stop and ask before it publishes.\n\n- `ask`, a new tool", tokens_sent: 460, tokens_received: 22}

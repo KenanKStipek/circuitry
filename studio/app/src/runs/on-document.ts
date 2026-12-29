@@ -14,7 +14,8 @@ export type Answer = Decision["times"][number];
 export type Plan = RunView["written"][number];
 export type Bar = RunView["timeline"][number];
 
-export const isGoing = (status: RunStatus | undefined) => status === "starting" || status === "running" || status === "stopping";
+export const isGoing = (status: RunStatus | undefined) =>
+  status === "starting" || status === "running" || status === "waits" || status === "stopping";
 
 /** The question of a loop has no row: it is the loop's `while`. */
 export const WHILE = ".while";

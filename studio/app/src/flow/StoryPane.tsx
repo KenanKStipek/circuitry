@@ -15,6 +15,7 @@ const STORY_SIGNS: Record<StoryLine["sign"], string> = {
   handled: "✗",
   report: "▸",
   warning: "▲",
+  question: "?",
 };
 
 /** What was worth telling of the run. A line leads to the step it is about. */

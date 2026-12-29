@@ -94,6 +94,9 @@ const SETTINGS = [
   },
 ];
 
+/** The recorded run that asks a person. It is in the list once it was started. */
+const ASKS = "release";
+
 /**
  * Stands in for the app's runs. A run that is started is the recorded one of a document with that
  * name, or else `issue`, and is played at the speed it had; `?speed=10` in the address makes it ten
@@ -135,7 +138,7 @@ export function standInRuns(
     const recorded = await recordedRuns();
     const wentOn = started.has(WENT_ON) ? (await recordedTries()).line : null;
     const going = [...started.keys()].filter(isGoing);
-    const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id));
+    const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id) && id !== ASKS);
     const lines = going.map((id) => ({
       ...(id === WENT_ON && wentOn ? wentOn : recorded.running),
       id,

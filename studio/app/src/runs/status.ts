@@ -4,6 +4,7 @@ import type { RunStatus } from "../core/core";
 export const RUN_STATUS: Record<RunStatus, { sign: string; word: string; look: string }> = {
   starting: { sign: "●", word: "Starting", look: "is-running" },
   running: { sign: "●", word: "Running", look: "is-running" },
+  waits: { sign: "?", word: "Waits for You", look: "is-waiting" },
   stopping: { sign: "●", word: "Stopping", look: "is-running" },
   ended: { sign: "✓", word: "Ended", look: "is-done" },
   failed: { sign: "✗", word: "Failed", look: "is-failed" },

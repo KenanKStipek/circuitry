@@ -125,6 +125,9 @@ impl Recording {
     pub fn state_at(&self, now: Instant) -> Value {
         let mut state = self.state.clone();
         state["runtime"]["last_run"]["completed_at"] = Value::Null;
+        if let Some(totals) = state["runtime"]["last_run"]["totals"].as_object_mut() {
+            totals.remove("paused_s");
+        }
         state["runtime"]["last_run"]
             .as_object_mut()
             .unwrap()
@@ -215,6 +218,21 @@ impl Recording {
         }
     }
 
+    /// A question to a person as it was then.
+    fn question_at(&self, meta: &mut Map<String, Value>, now: Instant) {
+        let Some(question) = meta.get_mut("question").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let is_over = |name: &str| instant(&question[name]).is_some_and(|at| at <= now);
+        let (is_asked, is_answered) = (is_over("asked_at"), is_over("answered_at"));
+        if !is_answered {
+            question.retain(|name, _| matches!(name.as_str(), "id" | "asked_at"));
+        }
+        if !is_asked {
+            meta.remove("question");
+        }
+    }
+
     fn meta_at_work(&self, meta: &mut Value, node: &Value, path: &str, now: Instant) {
         let meta = meta.as_object_mut().unwrap();
         let mut asked = self
@@ -225,6 +243,7 @@ impl Recording {
         // The run that it goes on in had decided it.
         let decided = asked.peek().is_none() || asked.any(|(at, _)| *at <= now);
         meta.insert("completed_at".into(), Value::Null);
+        self.question_at(meta, now);
         let known_later = [
             "error",
             "value",
