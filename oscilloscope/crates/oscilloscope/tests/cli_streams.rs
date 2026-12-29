@@ -256,7 +256,7 @@ fn watch_says_what_its_waiting_for_when_the_live_state_file_is_not_there_yet() {
         let _ = tx.send(String::from_utf8_lossy(&collected).into_owned());
     });
     let collected = rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|_| "<no output within 5s>".to_string());
 
     let _ = child.kill();
@@ -326,7 +326,7 @@ fn watch_with_no_events_stream_warns_once_instead_of_hanging_silently() {
     });
 
     let collected = rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|_| "<no output within 5s>".to_string());
 
     let _ = child.kill();

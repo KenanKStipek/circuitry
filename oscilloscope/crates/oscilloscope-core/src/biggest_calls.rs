@@ -347,6 +347,7 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use crate::plan::PlanTree;
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use std::time::Duration;
 
     /// A row of prompts of these sizes, then `running` more.
@@ -455,9 +456,7 @@ mod tests {
             model: &model,
             now: "",
         };
-        let from = std::time::Instant::now();
-        let rows = biggest_calls(&source, &calls, &BTreeMap::new(), &HashMap::new());
-        (rows, from.elapsed())
+        computing_time(|| biggest_calls(&source, &calls, &BTreeMap::new(), &HashMap::new()))
     }
 
     /// An agent has a row of its own, and looking its loop up in the
@@ -479,18 +478,14 @@ mod tests {
             .map(|n| format!("prime.edit.iter_{n}.s0"))
             .collect();
         let calls: Vec<_> = paths.iter().map(|path| (path.as_str(), 1.0, 9)).collect();
-        let fastest = |kind, rows| {
-            let runs = (0..3).map(|_| {
-                let (built, took) = timed_rows_of(&plan, kind, &calls);
-                assert_eq!(built.len(), rows);
-                took.as_secs_f64()
-            });
-            runs.fold(f64::MAX, f64::min)
+        let time_of = |kind, rows| {
+            let (built, took) = timed_rows_of(&plan, kind, &calls);
+            assert_eq!(built.len(), rows);
+            took
         };
-        let prompts = fastest(CallKind::Prompt, 1);
-        let agents = fastest(CallKind::Agent, 2000);
-        eprintln!("prompts: {prompts:.4}s, agents: {agents:.4}s");
-        assert!(agents < 10.0 * prompts, "{:.1} times", agents / prompts);
+        let prompts = || time_of(CallKind::Prompt, 1);
+        let agents = || time_of(CallKind::Agent, 2000);
+        assert_grows_at_most(10.0, prompts, agents);
     }
 
     /// Its passes have one path, so they are told apart by their start.

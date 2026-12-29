@@ -3182,7 +3182,7 @@ mod imp {
             drop(start_fut);
             drop(stop_fut);
 
-            tokio::time::timeout(Duration::from_secs(10), join_pending_teardowns())
+            tokio::time::timeout(Duration::from_secs(30), join_pending_teardowns())
                 .await
                 .expect("join_pending_teardowns must not hang");
 

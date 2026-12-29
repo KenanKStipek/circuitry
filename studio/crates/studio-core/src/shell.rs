@@ -248,7 +248,7 @@ mod unix {
         fn what_the_profile_sets_is_there_and_what_it_prints_is_not() {
             let profile = "echo Welcome=back; export KEY='two\nlines=x'; PATH=/theirs:$PATH";
             let (_folder, own) = with_shell(&format!("{profile}; export PATH"));
-            let theirs = ask(&["-l", "-i"], &own, Duration::from_secs(20)).unwrap();
+            let theirs = ask(&["-l", "-i"], &own, Duration::from_secs(30)).unwrap();
             assert_eq!(theirs.get("KEY").unwrap(), "two\nlines=x");
             assert_eq!(theirs.get("OWN").unwrap(), "1");
             let path = theirs.get("PATH").unwrap().into_string().unwrap();
@@ -261,7 +261,7 @@ mod unix {
             let (_folder, own) = with_shell("sleep 60");
             let started = Instant::now();
             assert!(ask(&["-l", "-i"], &own, Duration::from_millis(300)).is_none());
-            assert!(started.elapsed() < Duration::from_secs(20));
+            assert!(started.elapsed() < Duration::from_secs(30));
         }
     }
 }

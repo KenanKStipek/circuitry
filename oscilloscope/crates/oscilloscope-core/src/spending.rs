@@ -1121,6 +1121,7 @@ fn ahead_of(phases: &[LedgerPhase]) -> Option<Ahead> {
 mod tests {
     use super::*;
     use crate::model::ProcessState;
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use serde_json::json;
 
     fn span(start_s: f64, end_s: f64, new: f64, cached: f64) -> InputSpan {
@@ -1425,23 +1426,9 @@ mod tests {
             }
             assert_eq!(passes.len() as u64, PASSES);
         };
-        let timed = |work: &dyn Fn()| {
-            let from = std::time::Instant::now();
-            work();
-            from.elapsed()
-        };
         with_loop(&format!("{ASK}{CHECK}"), PASSES, &RUNNING, |source| {
             let build = || assert_eq!(rows_of(source, PASSES, &RUNNING).len() as u64, PASSES);
-            // In turns, so that a busy machine is as busy for both.
-            let (built, searched) = (0..3)
-                .map(|_| (timed(&build), timed(&search)))
-                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
-                .unwrap();
-            eprintln!("the ledger: {built:.2?}, a search: {searched:.2?}");
-            assert!(
-                built < searched,
-                "{built:.2?}, and a search takes {searched:.2?}"
-            );
+            assert_grows_at_most(1.0, || computing_time(search).1, || computing_time(build).1);
         });
     }
 

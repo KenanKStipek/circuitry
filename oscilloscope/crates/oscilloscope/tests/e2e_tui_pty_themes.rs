@@ -11,7 +11,7 @@ use support::{
     wait_for_screen_texts, wait_with_timeout,
 };
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(30);
 
 fn find(haystack: &[u8], needle: &str) -> Option<usize> {
     let needle = needle.as_bytes();

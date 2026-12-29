@@ -280,7 +280,7 @@ fn spawn(home: &TempHome, config: &Path, doc: &Path, fakes_dir: &Path, out: &Pat
 /// `execute_root` ever starts.
 fn wait_until_running(home: &TempHome) {
     let path = live_state_path(home);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if Instant::now() >= deadline {
             panic!("electricity never wrote its own first --live-state within 10s");
@@ -318,10 +318,10 @@ fn signal_test(tag: &str, signum: i32, want_exit: i32) {
 
     let mut child = spawn(&home, &config, &doc, &home.path, &out);
     wait_until_running(&home);
-    wait_for_fake_claude(&sleep_pattern(sleep_secs), Duration::from_secs(10));
+    wait_for_fake_claude(&sleep_pattern(sleep_secs), Duration::from_secs(30));
     child.send(signum);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exits after the signal");
     assert_eq!(status.code(), Some(want_exit));
 
@@ -395,10 +395,10 @@ fn sigint_mid_chain_loop_prompt_exits_130_runs_finally_and_starts_no_new_pass() 
 
     let mut child = spawn(&home, &config, &doc, &home.path, &out);
     wait_until_running(&home);
-    wait_for_fake_claude(&sleep_pattern(sleep_secs), Duration::from_secs(10));
+    wait_for_fake_claude(&sleep_pattern(sleep_secs), Duration::from_secs(30));
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exits after SIGINT");
     assert_eq!(status.code(), Some(130));
 

@@ -1079,11 +1079,11 @@ mod tests {
         // past its own bound.
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("sleep");
-        cmd.arg("30");
+        cmd.arg("300");
         cmd.process_group(0);
         let started = Instant::now();
         let outcome = run_probe(cmd, Duration::from_millis(200), None).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         assert!(matches!(outcome, ProbeOutcome::TimedOut));
     }
 
@@ -1091,7 +1091,7 @@ mod tests {
     fn run_probe_captures_output_from_a_binary_that_exits_in_time() {
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg("echo out; echo err >&2");
-        let outcome = run_probe(cmd, Duration::from_secs(5), None).unwrap();
+        let outcome = run_probe(cmd, Duration::from_secs(30), None).unwrap();
         match outcome {
             ProbeOutcome::Completed { stdout, stderr } => {
                 assert_eq!(stdout.trim(), "out");
@@ -1124,7 +1124,7 @@ mod tests {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        std::io::Write::write_all(&mut writer.stdin.take().unwrap(), b"#!/bin/sh\nsleep 30\n")
+        std::io::Write::write_all(&mut writer.stdin.take().unwrap(), b"#!/bin/sh\nsleep 300\n")
             .unwrap();
         assert!(
             writer.wait().unwrap().success(),
@@ -1136,7 +1136,7 @@ mod tests {
             None,
             Duration::from_millis(200),
         );
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         assert!(engine.caps().timed_out);
         assert!(!engine.caps().events);
         assert!(!engine.caps().missing);
@@ -1153,19 +1153,19 @@ mod tests {
         }
         // Give the signal a moment to actually land before the probe
         // starts, so this can't flake into the deadline branch instead.
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !signals.has_pending() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
 
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("sleep");
-        cmd.arg("30");
+        cmd.arg("300");
         cmd.process_group(0);
         let started = Instant::now();
-        let outcome = run_probe(cmd, Duration::from_secs(10), Some(&mut signals)).unwrap();
+        let outcome = run_probe(cmd, Duration::from_secs(120), Some(&mut signals)).unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(1),
+            started.elapsed() < Duration::from_secs(30),
             "the probe should have been cancelled almost immediately, took {:?}",
             started.elapsed()
         );

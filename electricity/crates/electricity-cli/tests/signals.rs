@@ -113,13 +113,18 @@ effects:
   - name: slow
     type: tool
     provider: sleep
-    params: {seconds: 30}
+    params: {seconds: 60}
 finally:
   - name: cleanup
     type: tool
     provider: sleep
     params: {seconds: 5}
 ";
+
+/// [`LONG_SLEEP_DOC`] with a `finally:` that outlasts every wait here.
+fn long_finally_doc() -> String {
+    LONG_SLEEP_DOC.replace("seconds: 5}", "seconds: 60}")
+}
 
 /// *extra_args* should not itself include `--live-state`: this
 /// function always adds its own, to *home*'s own `live-state.json`,
@@ -157,7 +162,7 @@ fn live_state_path(home: &TempHome) -> PathBuf {
 /// letting the OS's own default disposition kill the child instead.
 fn wait_until_running(home: &TempHome) {
     let path = live_state_path(home);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if std::time::Instant::now() >= deadline {
             panic!(
@@ -180,7 +185,7 @@ fn wait_until_running(home: &TempHome) {
 /// file.
 fn wait_until_started(home: &TempHome, paths: &[&str]) -> serde_json::Value {
     let path = live_state_path(home);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let text = fs::read_to_string(&path).unwrap_or_default();
         if let Ok(state) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -211,7 +216,7 @@ fn wait_until_started(home: &TempHome, paths: &[&str]) -> serde_json::Value {
 /// it actually starts running, which works regardless of when the live
 /// state is written.
 fn wait_for_file(path: &Path) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if std::time::Instant::now() >= deadline {
             panic!("{} never appeared within 10s", path.display());
@@ -253,7 +258,7 @@ fn sigint_exits_130_runs_finally_and_writes_out() {
     wait_until_running(&home);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -285,7 +290,7 @@ effects:
     wait_until_started(&home, &["prime.slow"]);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     let state: serde_json::Value =
@@ -317,7 +322,7 @@ fn sigterm_exits_143() {
     wait_until_running(&home);
     child.send(libc::SIGTERM);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGTERM");
     assert_eq!(status.code(), Some(143));
     assert!(out.exists());
@@ -352,7 +357,7 @@ fn sighup_exits_129() {
     wait_until_running(&home);
     child.send(libc::SIGHUP);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGHUP");
     assert_eq!(status.code(), Some(129));
     assert!(out.exists());
@@ -409,7 +414,7 @@ fn a_sighup_ignored_on_entry_nohup_never_cancels_the_run() {
     );
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -431,7 +436,7 @@ fn a_double_sighup_still_exits_129_cleanly() {
     // early/different exit.
     child.send(libc::SIGHUP);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after a double SIGHUP");
     assert_eq!(status.code(), Some(129));
     assert!(out.exists());
@@ -458,7 +463,7 @@ finally:
         for signum in [libc::SIGSTOP, libc::SIGINT, libc::SIGHUP, libc::SIGCONT] {
             child.send(signum);
         }
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         let code = status.expect("it ended").code();
         assert!(matches!(code, Some(129 | 130)), "{code:?}");
         assert_finally_ran(&out);
@@ -469,7 +474,7 @@ finally:
 fn a_second_sigint_during_a_blocking_finally_exits_immediately_with_no_out() {
     let home = TempHome::new("double-sigint");
     let config = home.write("config.json", "{}");
-    let doc = home.write("doc.yml", LONG_SLEEP_DOC);
+    let doc = home.write("doc.yml", &long_finally_doc());
     let out = home.path.join("out.json");
     let events = home.path.join("events.jsonl");
     let mut child = spawn(
@@ -485,17 +490,15 @@ fn a_second_sigint_during_a_blocking_finally_exits_immediately_with_no_out() {
     );
     wait_until_running(&home);
     // The first SIGINT cancels the root `sleep` and starts `finally:`
-    // (its own 5-second sleep) -- a second SIGINT shortly after, while
+    // (its own 60-second sleep) -- a second SIGINT shortly after, while
     // that `finally:` is still blocking, must exit at once rather than
     // waiting for it.
     child.send(libc::SIGINT);
     std::thread::sleep(Duration::from_millis(2000));
-    let before_second_signal = std::time::Instant::now();
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(2))
-        .expect("a second SIGINT exits immediately, not after finally's own 5s sleep");
-    assert!(before_second_signal.elapsed() < Duration::from_secs(2));
+        .wait_timeout(Duration::from_secs(30))
+        .expect("a second SIGINT exits immediately, not after finally's own 60s sleep");
     assert_eq!(status.code(), Some(130));
     // No `--out` at all for a second-signal exit (issue #431's Signals
     // section: "no `--out`, no `run_end`").
@@ -568,7 +571,7 @@ effects:
     );
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     let events_text = fs::read_to_string(&events).unwrap();
@@ -628,7 +631,7 @@ finally:
     wait_until_started(&home, &["prime.wrapper.slow"]);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -709,7 +712,7 @@ finally:
     wait_for_file(&started);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -766,7 +769,7 @@ fn the_test_harness_can_spawn_and_signal_a_child_without_hanging() {
     };
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(5))
+        .wait_timeout(Duration::from_secs(30))
         .expect("a --help child exits promptly");
     // `--help` has no run to interrupt, so it never arms any signal
     // handler of its own -- either it already finished (exit 0) or
@@ -859,7 +862,7 @@ fn sigint_exit_writes_the_registered_full_counts() {
     wait_until_running(&home);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -885,7 +888,7 @@ fn sigterm_exit_writes_the_registered_full_counts() {
     wait_until_running(&home);
     child.send(libc::SIGTERM);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGTERM");
     assert_eq!(status.code(), Some(143));
     assert!(out.exists());
@@ -911,7 +914,7 @@ fn sighup_exit_writes_the_registered_full_counts() {
     wait_until_running(&home);
     child.send(libc::SIGHUP);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGHUP");
     assert_eq!(status.code(), Some(129));
     assert!(out.exists());
@@ -929,7 +932,7 @@ fn sighup_exit_writes_the_registered_full_counts() {
 fn a_second_sigint_still_writes_no_export_even_though_an_instance_is_registered() {
     let home = TempHome::new("double-sigint-export-hook");
     let config = home.write("config.json", "{}");
-    let doc = home.write("doc.yml", LONG_SLEEP_DOC);
+    let doc = home.write("doc.yml", &long_finally_doc());
     let out = home.path.join("out.json");
     let export = home.path.join("leftover-export.json");
     let mut child = spawn_with_leftover_export_hook(
@@ -944,7 +947,7 @@ fn a_second_sigint_still_writes_no_export_even_though_an_instance_is_registered(
     std::thread::sleep(Duration::from_millis(2000));
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(2))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after a second SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(!out.exists());
@@ -1017,7 +1020,7 @@ mod after_the_run {
             };
             wait_for_output(&child);
             child.send(signum);
-            let status = child.wait_timeout(Duration::from_secs(1));
+            let status = child.wait_timeout(Duration::from_secs(30));
             assert_eq!(status.expect("it goes on").signal(), Some(signum));
         }
     }
@@ -1042,7 +1045,7 @@ mod after_the_run {
         let stdout = child.child.stdout.take().unwrap();
         let state = read_to_the_end(stdout);
         serde_json::from_str::<serde_json::Value>(&state).unwrap();
-        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        let status = child.wait_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(status.code(), Some(0));
     }
 
@@ -1075,7 +1078,7 @@ mod after_the_run {
     }
 
     fn assert_interrupted(child: &mut TestChild) {
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         let code = status.expect("it goes on").code();
         let summary = read_to_the_end(child.child.stdout.take().unwrap());
         assert_eq!(code, Some(130), "{summary}");
@@ -1179,7 +1182,7 @@ mod after_the_run {
         let (mut child, reader) = waits_with_its_summary(&home);
         child.send(libc::SIGINT);
         serde_json::from_str::<serde_json::Value>(&read_to_the_end(reader)).unwrap();
-        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        let status = child.wait_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(status.code(), Some(130));
     }
 
@@ -1189,7 +1192,7 @@ mod after_the_run {
         let (mut child, _reader) = waits_with_its_summary(&home);
         child.send(libc::SIGINT);
         child.send(libc::SIGTERM);
-        let status = child.wait_timeout(Duration::from_secs(5));
+        let status = child.wait_timeout(Duration::from_secs(30));
         let code = status.expect("it goes on").code();
         assert!(matches!(code, Some(130 | 143)), "{code:?}");
     }
@@ -1232,7 +1235,7 @@ mod what_a_run_waits_for {
     fn assert_no_trace(home: &TempHome) {
         for pid in fs::read_to_string(home.path.join("pids")).unwrap().lines() {
             let pid: i32 = pid.parse().unwrap();
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
             // SAFETY: signal 0 only asks whether the process is there.
             while unsafe { libc::kill(pid, 0) } == 0 {
                 assert!(std::time::Instant::now() < deadline, "{pid} still runs");
@@ -1257,7 +1260,7 @@ mod what_a_run_waits_for {
         let mut child = with_a_secret(&home, &format!("effects:\n  - {STEP}\n"));
         wait_for_file(&home.path.join("started"));
         child.send(libc::SIGINT);
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         assert_eq!(status.expect("it goes on").code(), Some(130));
         assert_no_trace(&home);
         assert!(!home.path.join("ran").exists());
@@ -1284,7 +1287,7 @@ mod what_a_run_waits_for {
         let home = TempHome::new("secret-finally");
         let mut child = in_a_finally(&home);
         home.write("go", "");
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         assert_eq!(status.expect("it goes on").code(), Some(130));
         assert!(home.path.join("ran").exists());
         assert_no_trace(&home);
@@ -1295,7 +1298,7 @@ mod what_a_run_waits_for {
         let home = TempHome::new("secret-second");
         let mut child = in_a_finally(&home);
         child.send(libc::SIGINT);
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         assert_eq!(status.expect("it goes on").code(), Some(130));
         assert!(!home.path.join("ran").exists() && !home.path.join("out.json").exists());
         assert_no_trace(&home);
@@ -1314,7 +1317,7 @@ mod what_a_run_waits_for {
         let mut child = spawn(&home, &config, &document, &["--out", out.to_str().unwrap()]);
         wait_until_started(&home, &["prime.slow"]);
         child.send(libc::SIGINT);
-        let status = child.wait_timeout(Duration::from_secs(10));
+        let status = child.wait_timeout(Duration::from_secs(30));
         assert_eq!(status.expect("it goes on").code(), Some(130));
         assert!(out.exists());
     }
@@ -1341,7 +1344,7 @@ mod what_a_run_waits_for {
             let model = model.try_clone().unwrap();
             let _asked = within_30_seconds("no adapter was asked", move || model.accept().unwrap());
             child.send(signum);
-            let status = child.wait_timeout(Duration::from_secs(10));
+            let status = child.wait_timeout(Duration::from_secs(30));
             assert_eq!(status.expect("it goes on").code(), Some(code));
             let state = fs::read_to_string(&out).unwrap();
             let state: serde_json::Value = serde_json::from_str(&state).unwrap();

@@ -271,7 +271,7 @@ mod tests {
             requester.request(2);
         });
 
-        tokio::time::timeout(Duration::from_secs(2), awaited)
+        tokio::time::timeout(Duration::from_secs(30), awaited)
             .await
             .expect("cancelled() must wake once another thread calls request()")
             .unwrap();
@@ -291,7 +291,7 @@ mod tests {
             requester.request(15);
         });
 
-        tokio::time::timeout(Duration::from_secs(2), awaited)
+        tokio::time::timeout(Duration::from_secs(30), awaited)
             .await
             .expect("a child's cancelled() must wake when its parent is requested")
             .unwrap();

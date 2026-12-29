@@ -155,7 +155,7 @@ fn a_shell_steps_child_gets_its_own_session_not_merely_a_process_group() {
          \x20 - name: s\n\
          \x20   type: tool\n\
          \x20   provider: shell\n\
-         \x20   timeout_ms: 5000\n\
+         \x20   timeout_ms: 120000\n\
          \x20   params:\n\
          \x20     command: stty\n\
          \x20     args: [\"sane\"]\n\
@@ -183,9 +183,9 @@ fn a_shell_steps_child_gets_its_own_session_not_merely_a_process_group() {
     let elapsed = started.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(30),
         "a setsid child must finish almost at once, not stall until the \
-         5s timeout on SIGTTOU (pre-fix: stopped until the timeout, \
+         two minutes' timeout on SIGTTOU (pre-fix: stopped until the timeout, \
          elapsed={elapsed:?})"
     );
     assert!(

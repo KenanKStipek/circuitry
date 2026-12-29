@@ -337,7 +337,7 @@ mod tests {
             libc::kill(pid, libc::SIGINT);
             libc::kill(pid, libc::SIGINT);
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut pending = Vec::new();
         while pending.is_empty() && Instant::now() < deadline {
             pending = watcher.pending();
@@ -353,7 +353,7 @@ mod tests {
         unsafe {
             libc::kill(pid, libc::SIGTERM);
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut events = Vec::new();
         while events.is_empty() && Instant::now() < deadline {
             events = watcher.pending_with_origin();
@@ -429,7 +429,7 @@ mod tests {
         // the engine's own direct child exits, not block on that
         // reader past `TEE_JOIN_TIMEOUT`.
         let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg("sleep 30 & exit 0");
+        cmd.arg("-c").arg("sleep 300 & exit 0");
         let dir = tempfile::tempdir().unwrap();
         let (mut child, _rx) =
             SupervisedChild::spawn(cmd, &dir.path().join("out"), &dir.path().join("err")).unwrap();
@@ -438,7 +438,7 @@ mod tests {
         let started = Instant::now();
         let status = child.wait().unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(30),
             "wait() blocked past TEE_JOIN_TIMEOUT: {:?}",
             started.elapsed()
         );

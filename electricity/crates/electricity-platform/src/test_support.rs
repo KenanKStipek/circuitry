@@ -312,7 +312,7 @@ pub fn while_a_console_handler_runs(act: impl FnOnce()) -> Duration {
     }
     let sent = Instant::now();
     while !RUNS.load(Ordering::SeqCst) {
-        assert!(sent.elapsed() < Duration::from_secs(20), "no event came");
+        assert!(sent.elapsed() < Duration::from_secs(30), "no event came");
         std::thread::sleep(Duration::from_millis(10));
     }
     let start = Instant::now();

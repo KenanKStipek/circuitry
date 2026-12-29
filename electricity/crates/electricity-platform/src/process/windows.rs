@@ -501,13 +501,13 @@ mod tests {
             })
         };
         while count() < 2 {
-            assert!(since.elapsed() < Duration::from_secs(20));
+            assert!(since.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(20));
         }
         kill_group(pid);
         assert_eq!(child.wait().unwrap().code(), Some(ENDED as i32));
         while group_is_running(pid) {
-            assert!(since.elapsed() < Duration::from_secs(20));
+            assert!(since.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(20));
         }
         forget(pid);

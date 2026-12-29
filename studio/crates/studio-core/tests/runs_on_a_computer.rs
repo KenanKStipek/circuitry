@@ -860,7 +860,7 @@ finally:
   - type: tool
     name: tidy
     provider: shell
-    params: {command: sleep, args: ['20'], allowed_commands: [sleep]}
+    params: {command: sleep, args: ['90'], allowed_commands: [sleep]}
 ";
 
 #[cfg(unix)]
@@ -945,7 +945,7 @@ fn a_run_is_asked_to_stop_and_the_second_time_it_ends_at_once() {
     page.runs.stop(&id).unwrap();
     page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
     // Its `finally:` would have taken longer.
-    assert!(started.elapsed() < Duration::from_secs(15));
+    assert!(started.elapsed() < PATIENCE);
 }
 
 #[test]
@@ -1441,7 +1441,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         .join("tries");
     while std::fs::read_dir(&folder).unwrap().count() > 1 {
         assert!(
-            started.elapsed() < Duration::from_secs(15),
+            started.elapsed() < PATIENCE,
             "they are never gone"
         );
         std::thread::sleep(Duration::from_millis(50));

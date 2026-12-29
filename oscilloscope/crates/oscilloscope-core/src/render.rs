@@ -2749,6 +2749,7 @@ fn walk_rows(
 mod tests {
     use super::*;
     use crate::observe::Event;
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use serde_json::json;
 
     /// A finished call of `path` that used 100 tokens and cost
@@ -6936,14 +6937,8 @@ mod tests {
         assert_eq!(rendered.token_bar.prompts_running, 0);
     }
 
-    /// Issue #527's own redraw-cost acceptance: "measure a 2,000-node
-    /// state and keep it under the current redraw interval" (`osi`'s
-    /// own `REDRAW_INTERVAL`, 100ms). The state pane and the treemap
-    /// tree are both built here, inside `build`, from the one `flat`
-    /// this test's own single `flatten_state` call already produced
-    /// -- not recomputed per pane.
-    #[test]
-    fn redraw_from_a_2000_node_state_stays_well_under_the_redraw_interval() {
+    /// A state of `nodes` finished steps.
+    fn state_of_nodes(nodes: usize) -> Value {
         use serde_json::Map;
 
         let mut prime: Map<String, Value> = Map::new();
@@ -6951,7 +6946,7 @@ mod tests {
         let mut prime_meta = Map::new();
         prime_meta.insert("completed_at".to_string(), Value::Null);
         prime.insert("meta".to_string(), Value::Object(prime_meta));
-        for i in 0..2000 {
+        for i in 0..nodes {
             let mut meta = Map::new();
             meta.insert("created_at".to_string(), Value::String(format!("t{i}")));
             meta.insert(
@@ -6968,82 +6963,109 @@ mod tests {
         }
         let mut root = Map::new();
         root.insert("prime".to_string(), Value::Object(prime));
-        let state = Value::Object(root);
+        Value::Object(root)
+    }
 
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let start = std::time::Instant::now();
-        let rendered = build(
-            "do-thing.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::Running,
-            10.0,
-            "t2001",
-            &[],
-        );
-        let elapsed = start.elapsed();
-        assert_eq!(rendered.state_rows.len(), 2000);
-        assert_eq!(rendered.rows.len(), 2001);
-        // A generous multiple of the 100ms `REDRAW_INTERVAL` itself
-        // (measured well under 60ms alone on this machine, debug
-        // build) — shared-machine CPU contention can slow a wall-
-        // clock measurement like this one down without the code
-        // actually regressing, and this is specifically here to
-        // catch an accidental quadratic scan again (one shaved this
-        // same test from 2.27s to under 60ms), not to pin an exact
-        // budget.
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "one redraw of a 2000-node state took {elapsed:?}, over 5x the 100ms REDRAW_INTERVAL"
-        );
+    /// Issue #527's own redraw-cost acceptance: "measure a 2,000-node
+    /// state and keep it under the current redraw interval" (`osi`'s
+    /// own `REDRAW_INTERVAL`, 100ms). The state pane and the treemap
+    /// tree are both built here, inside `build`, from the one `flat`
+    /// this test's own single `flatten_state` call already produced
+    /// -- not recomputed per pane.
+    #[test]
+    fn a_redraw_from_a_2000_node_state_takes_near_linear_time() {
+        let of_size = |nodes: usize| {
+            let state = state_of_nodes(nodes);
+            let plan = PlanTree::empty();
+            let mut model = RunModel::new();
+            move || {
+                let (rendered, took) = computing_time(|| {
+                    build(
+                        "do-thing.yml",
+                        "cof",
+                        &plan,
+                        &mut model,
+                        Some(&state),
+                        ProcessState::Running,
+                        10.0,
+                        "t2001",
+                        &[],
+                    )
+                });
+                assert_eq!(rendered.state_rows.len(), nodes);
+                assert_eq!(rendered.rows.len(), nodes + 1);
+                took
+            }
+        };
+        // Ten times the nodes; a scan of the state for every row took
+        // 40 times as long as all the rest at this size.
+        assert_grows_at_most(30.0, of_size(200), of_size(2000));
+    }
 
-        // Issue #613: folding runs on every rebuild too (at most once
-        // a second) -- a single depth-first pass over `rendered.rows`
-        // (build the tree, fold, flatten back), never anything
-        // quadratic in the row count.
-        let fold_start = std::time::Instant::now();
-        let folded = crate::fold::fold_rows(
-            rendered.rows.clone(),
-            true,
-            &std::collections::BTreeSet::new(),
-        );
-        let fold_elapsed = fold_start.elapsed();
-        // This fixture's own timestamps (`t0`, `t1`, ...) aren't real
-        // RFC-3339, so none of these rows has a known duration to
-        // fold by at all -- the row count is unchanged either way;
-        // what this pins is that folding 2000 rows is still fast.
-        assert_eq!(folded.len(), rendered.rows.len());
-        assert!(
-            fold_elapsed < std::time::Duration::from_millis(500),
-            "folding a 2000-row tree took {fold_elapsed:?}, over 5x the 100ms REDRAW_INTERVAL"
-        );
+    /// Issue #613: folding runs on every rebuild too (at most once a
+    /// second) -- a single depth-first pass over `rendered.rows` (build
+    /// the tree, fold, flatten back), never anything quadratic in the
+    /// row count.
+    ///
+    /// The fixture's own timestamps (`t0`, `t1`, ...) aren't real
+    /// RFC-3339, so none of these rows has a known duration to fold by
+    /// at all -- the row count is unchanged either way.
+    #[test]
+    fn folding_2000_rows_takes_near_linear_time() {
+        let of_size = |nodes: usize| {
+            let rows = build(
+                "do-thing.yml",
+                "cof",
+                &PlanTree::empty(),
+                &mut RunModel::new(),
+                Some(&state_of_nodes(nodes)),
+                ProcessState::Running,
+                10.0,
+                "t2001",
+                &[],
+            )
+            .rows;
+            move || {
+                let rows = rows.clone();
+                let (folded, took) =
+                    computing_time(|| crate::fold::fold_rows(rows, true, &Default::default()));
+                assert_eq!(folded.len(), nodes + 1);
+                took
+            }
+        };
+        assert_grows_at_most(30.0, of_size(200), of_size(2000));
+    }
 
-        // `build_folded` itself -- `build`
-        // plus folding, the path the TUI actually calls every redraw
-        // -- must stay linear too, not just `fold_rows` in isolation.
-        let build_folded_start = std::time::Instant::now();
-        let built_and_folded = build_folded(
-            "do-thing.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::Running,
-            10.0,
-            "t2001",
-            &[],
-            true,
-            &std::collections::BTreeSet::new(),
-        );
-        let build_folded_elapsed = build_folded_start.elapsed();
-        assert_eq!(built_and_folded.rows.len(), rendered.rows.len());
-        assert!(
-            build_folded_elapsed < std::time::Duration::from_millis(500),
-            "build_folded on a 2000-row tree took {build_folded_elapsed:?}, over 5x the 100ms REDRAW_INTERVAL"
-        );
+    /// `build_folded` itself -- `build` plus folding, the path the TUI
+    /// actually calls every redraw -- must stay linear too, not just
+    /// `fold_rows` in isolation.
+    #[test]
+    fn a_folded_redraw_from_a_2000_node_state_takes_near_linear_time() {
+        let of_size = |nodes: usize| {
+            let state = state_of_nodes(nodes);
+            let plan = PlanTree::empty();
+            let mut model = RunModel::new();
+            move || {
+                let (rendered, took) = computing_time(|| {
+                    build_folded(
+                        "do-thing.yml",
+                        "cof",
+                        &plan,
+                        &mut model,
+                        Some(&state),
+                        ProcessState::Running,
+                        10.0,
+                        "t2001",
+                        &[],
+                        true,
+                        &Default::default(),
+                    )
+                });
+                assert_eq!(rendered.rows.len(), nodes + 1);
+                took
+            }
+        };
+        assert_grows_at_most(30.0, of_size(200), of_size(2000));
     }
 
     // Issue #620: once a run has deterministically ended, "effects
