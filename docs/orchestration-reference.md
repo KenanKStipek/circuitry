@@ -1780,7 +1780,8 @@ An entry of `options` can be a mapping, with:
   stdin.
 - **After these three, a person.** The run waits as long as it takes, or as long as
   `countdown` says: then the defaults are the answer, and without a whole default the
-  step fails. Whoever types a line stops the clock for 5 minutes. Without a terminal, a
+  step fails. Whoever types stops the clock for 5 minutes. In a terminal the question is
+  a form, or plain text with `CIRCUITRY_FORMS=plain`. Without a terminal, a
   line on stderr says what waits. Give a run that nobody watches `--no-ask`,
   `--answers` or a `countdown`.
 - **While it waits,** other branches go on, and the question takes no place of

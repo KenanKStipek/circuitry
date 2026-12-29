@@ -1244,6 +1244,13 @@ that comes right after it. The earlier run comes from --state <file>, --resume o
 the file, and everything else is as if it stood in the document at the path.
 A saved run of that document needs --force, as for any changed one.
 
+[bold]Questions[/bold] of 'ask' steps come as a form in this terminal, below what the
+run prints, and the run waits for your answer. The last line of the form says
+which keys work. With CIRCUITRY_FORMS=plain they come in plain text, line by
+line, which a screen reader can follow. So they do with TERM=dumb, in a
+terminal with fewer than 60 columns or 16 lines, and under Windows. 'cof
+answer' answers them from another terminal.
+
 [bold]Trust:[/bold] a file you name by path applies its whole runtime: block
 and plugins: list, with one notice naming any host settings among them; a
 library name applies only runtime.complexity, runtime.limits and runtime.state.

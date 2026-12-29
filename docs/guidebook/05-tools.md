@@ -317,23 +317,30 @@ Some things you want to decide yourself: whether a reply is good enough, or whet
 ```
 
 ```
-reply.yml asks at prime.go:
+─────────────────────────────────────────────────────────────────────
+                                                       reply.yml › go
 
-Thank you for the report! A duration with two units,
-such as 1h30m, isn't understood yet. We'll look at it.
+ │ Thank you for the report! A duration with two units,
+ │ such as 1h30m, isn't understood yet. We'll look at it.
 
-Ctrl-D puts it off, and Ctrl-C stops the run.
-Answer it from another terminal with: cof answer c4fde49b
+ What should happen with this reply?
 
-What should happen with this reply?
-  1. send
-  2. change
-  3. stop
-Number or name: 1
-prime.go has its answer: send
+ ❯ 1. send
+   2. change
+   3. stop
+
+─────────────────────────────────────────────────────────────────────
+ ? Waits for You · 0s   the run is paused
+ enter Choose  ↑↓ Move  esc Later  ctrl+c Stop the Run
 ```
 
-The value of the step is your answer, here `send`, and a later step can go one way or another by it. That is what chapter 7 is about. You needn't stay at this terminal. `cof answer` shows in any other one what waits, and you can answer there. You can even close the first one: the question stays open.
+The last line says which keys work. Enter chooses `send`, and one line stays of the question:
+
+```
+? go → send
+```
+
+The value of the step is your answer, here `send`, and a later step can go one way or another by it. That is what chapter 7 is about. You needn't stay at this terminal. `esc` puts the question off. `cof answer` shows in any other terminal what waits, and you can answer there. You can even close the first one: the question stays open.
 
 If you want to know several things, make it a form. Every entry in `fields` is a question of its own, and `when` leaves one out if an earlier answer makes it needless:
 
