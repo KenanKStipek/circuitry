@@ -385,10 +385,9 @@ effects:
         Code: docker; gh runs gh, GitHub's command line; git; kubectl; linter runs ruff
           or eslint; pytest; ripgrep searches files with rg.
         Programs, agents and other tools: agent gives a task to pi or Claude Code; ask
-          asks a question, answered from a file, over stdin or with its default; mcp
-          calls a tool on an MCP server; python_eval evaluates restricted Python;
-          service starts a background process, and stops it; shell runs one program from
-          a list of allowed ones.
+          asks a person a question, and waits for the answer; mcp calls a tool on an MCP
+          server; python_eval evaluates restricted Python; service starts a background
+          process, and stops it; shell runs one program from a list of allowed ones.
         The internet: http sends a request, or downloads a file; playwright drives a
           browser; rss reads an RSS or Atom feed; screenshot takes a picture of a web
           page; weather looks up the weather; web_fetch reads the main text of a web

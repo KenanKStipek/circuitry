@@ -420,7 +420,13 @@ fn a_folder_that_is_no_run_is_left_alone() {
 
 #[test]
 fn what_others_have_put_into_a_run_stays() {
-    for theirs in ["notes.md", "1/notes.md", ".2/notes.md", "1/chapters/1.md"] {
+    for theirs in [
+        "notes.md",
+        ".notes",
+        "1/.notes",
+        ".2/notes.md",
+        "1/chapters/1.md",
+    ] {
         let (_place, questions) = made();
         let folder = dead(&questions, "dead");
         written(&folder, &[(theirs, "work")]);
@@ -454,13 +460,20 @@ fn a_link_to_a_folder_isnt_followed() {
     symlink(&elsewhere, questions.join("linked")).unwrap();
     let dead = dead(&questions, "dead");
     symlink(elsewhere.join("1"), dead.join("4")).unwrap();
+    // Its run is there, as somebody who copies it might think.
+    let lock = std::fs::File::options()
+        .write(true)
+        .open(elsewhere.join("lock"));
+    let lock = lock.unwrap();
+    assert!(electricity_platform::private_files::try_lock(&lock).unwrap());
     let mut run = place.run();
     let mut question = run.ask(go()).unwrap();
     std::fs::remove_dir_all(&question.folder).unwrap();
     symlink(elsewhere.join("1"), &question.folder).unwrap();
     assert!(waiting_runs_in(&questions).unwrap().is_empty());
     question.take();
-    drop((question, run));
+    drop((question, run, lock));
+    assert!(waiting_runs_in(&questions).unwrap().is_empty());
     assert_eq!(tree(&elsewhere), before);
     assert_eq!(tree(&dead), ["4"]);
     assert!(questions.join("linked").is_symlink());

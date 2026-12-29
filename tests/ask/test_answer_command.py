@@ -125,6 +125,14 @@ def test_a_run_has_many_names(asks: Any, name: str) -> None:
     assert run.taken == [("publish", "cof answer")]
 
 
+def test_a_whole_id_counts_before_the_beginning_of_one(asks: Any) -> None:
+    asks("aaaa-12").ask()
+    run = asks("aaaa-1")
+    run.ask()
+    assert answer("aaaa-1", "stop").exit_code == 0
+    assert run.taken == [("stop", "cof answer")]
+
+
 def test_an_answer_that_does_not_fit_is_not_sent(asks: Any) -> None:
     run = asks("aaaa-1")
     question = run.ask(looks=False)
@@ -204,9 +212,10 @@ def test_an_answer_that_begins_with_a_dash(asks: Any) -> None:
     assert "goes behind --" in said(answer("--help"))
 
 
-def test_a_question_of_a_newer_version_is_left_alone(asks: Any) -> None:
+@pytest.mark.parametrize("name", ["question.json", "../run.json"])
+def test_a_question_of_a_newer_version_is_left_alone(asks: Any, name: str) -> None:
     question = asks("aaaa-1").ask(looks=False)
-    file = question.folder / "question.json"
+    file = question.folder / name
     file.write_text(json.dumps({**json.loads(file.read_text()), "v": 2}))
     assert "newer version of Circuitry" in said(answer("aaaa-1", "publish"))
     assert not (question.folder / "answer.json").exists()

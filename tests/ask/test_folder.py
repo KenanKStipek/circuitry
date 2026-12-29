@@ -409,7 +409,7 @@ def test_a_folder_that_is_no_run_is_left_alone(run: QuestionsOfRun, questions: P
     assert _tree(questions / "thesis") == before
 
 
-@pytest.mark.parametrize("theirs", ["notes.md", "1/notes.md", ".2/notes.md", "chapters/1.md", "1/chapters/1.md"])
+@pytest.mark.parametrize("theirs", ["notes.md", ".notes", "1/notes.md", "1/.notes", ".2/notes.md", "chapters/1.md", "1/chapters/1.md"])
 def test_what_others_have_put_into_a_dead_run_stays(questions: Path, theirs: str) -> None:
     folder = _written(_dead(questions), {theirs: "work"})
     assert waiting_runs() == waiting_runs() == []
@@ -434,6 +434,8 @@ def test_a_link_to_a_folder_isnt_followed(run: QuestionsOfRun, questions: Path, 
     (questions / "linked").symlink_to(elsewhere)
     dead = _dead(questions)
     (dead / "4").symlink_to(elsewhere / "1")
+    # Its run is there, as somebody who copies it might think.
+    lock = folder_module._Lock(elsewhere / "lock")
     question = run.ask({"path": "prime.go"})
     for file in question.folder.iterdir():
         file.unlink()
@@ -442,6 +444,8 @@ def test_a_link_to_a_folder_isnt_followed(run: QuestionsOfRun, questions: Path, 
     assert waiting_runs() == []
     question.take()
     run.close()
+    lock.release()
+    assert waiting_runs() == []
     assert _tree(elsewhere) == before
     assert _tree(dead) == ["4"]
     assert (questions / "linked").is_symlink()
