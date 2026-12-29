@@ -109,3 +109,75 @@ impl RunLimit for LimitWatch {
         Some(allowed.saturating_sub(self.worked()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use electricity_config::run_limits::resolve_run_limits;
+    use electricity_value::{Dict, Value};
+
+    fn watch(limits: &[(&str, Value)], worked: Duration) -> LimitWatch {
+        let options: Dict = limits
+            .iter()
+            .map(|(key, value)| (Value::from(*key), value.clone()))
+            .collect();
+        let (limits, errors) = resolve_run_limits(&options, None, None);
+        assert_eq!(errors, Vec::<String>::new());
+        let started = Instant::now()
+            .checked_sub(worked)
+            .expect("the computer has run this long");
+        LimitWatch::new(limits, started)
+    }
+
+    #[test]
+    fn the_time_is_over_once_the_run_has_worked_that_long() {
+        let early = watch(&[("time", Value::from("30m"))], Duration::from_secs(5));
+        assert_eq!((early.error(), early.reached()), (None, None));
+        assert!(early.remaining().unwrap() <= Duration::from_secs(1795));
+
+        let late = watch(&[("time", Value::from("2s"))], Duration::from_secs(2));
+        late.after_step(Spent {
+            steps: 1,
+            ..Spent::default()
+        });
+        assert_eq!(
+            late.error().as_deref(),
+            Some(
+                "The run reached its limit: 2s of time (--max-time). 1 step had run. \
+                 Go on with --resume and a higher limit."
+            )
+        );
+        assert_eq!(late.reached(), Some(LimitKind::Time));
+    }
+
+    #[test]
+    fn the_first_limit_that_is_reached_stays() {
+        let watch = watch(
+            &[
+                ("tokens", Value::from(200_000_i64)),
+                ("cost_usd", Value::from(1_i64)),
+            ],
+            Duration::ZERO,
+        );
+        let mut spent = Spent {
+            steps: 1200,
+            tokens: 199_999,
+            cost_usd: 0.5,
+        };
+        assert!(!watch.after_step(spent));
+        spent.tokens = 203_512;
+        spent.cost_usd = 9.0;
+        assert!(watch.after_step(spent));
+        spent.steps += 1;
+        assert!(watch.after_step(spent));
+        assert_eq!(watch.reached(), Some(LimitKind::Tokens));
+        assert_eq!(
+            watch.error().as_deref(),
+            Some(
+                "The run reached its limit: 200,000 tokens (--max-tokens); it had used 203,512. \
+                 1,200 steps had run. Go on with --resume and a higher limit."
+            )
+        );
+        assert_eq!(watch.remaining(), None);
+    }
+}

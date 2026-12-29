@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1170: a limit for a whole run",
+  "description": "The config allows 100 tokens, the document 20 and the option 50. The second reply of the loop takes the run to 22, so its third pass doesn't begin, and no `on_error` takes the stop. `finally:` still runs, with a reply of its own. `runtime.effective_settings` has the limit that counts, and its source.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "config": "config.json",
+  "cli_args": ["--max-tokens", "50"]
+}

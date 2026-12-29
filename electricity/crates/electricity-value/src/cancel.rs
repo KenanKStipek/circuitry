@@ -430,4 +430,86 @@ mod tests {
         assert!(token.request(2));
         waiter.await.unwrap();
     }
+
+    /// A limit that the test itself reaches.
+    #[derive(Debug, Default)]
+    struct TestLimit {
+        reached: AtomicBool,
+        remaining: Option<Duration>,
+    }
+
+    impl RunLimit for TestLimit {
+        fn error(&self) -> Option<String> {
+            let is_reached = self.reached.load(Ordering::SeqCst);
+            is_reached.then(|| "over".to_string())
+        }
+
+        fn remaining(&self) -> Option<Duration> {
+            self.remaining
+        }
+    }
+
+    #[test]
+    fn a_limit_stops_its_own_run_and_everything_in_it() {
+        let limit = Arc::new(TestLimit::default());
+        let process = CancellationToken::new();
+        let run = process.with_limit(limit.clone());
+        let branch = run.child();
+        assert!(!branch.is_set() && branch.limit_error().is_none());
+        limit.reached.store(true, Ordering::SeqCst);
+        assert!(branch.is_set() && !branch.is_signalled());
+        assert_eq!(branch.limit_error().as_deref(), Some("over"));
+        assert!(branch.stops_before_next(false) && !branch.stops_before_next(true));
+        assert!(!process.is_set());
+    }
+
+    #[test]
+    fn a_signal_after_the_limit_is_what_counts() {
+        let limit = Arc::new(TestLimit::default());
+        limit.reached.store(true, Ordering::SeqCst);
+        let process = CancellationToken::new();
+        let run = process.with_limit(limit);
+        assert!(process.request(15));
+        assert_eq!((run.signum(), run.limit_error()), (Some(15), None));
+        assert!(run.stops_before_next(true));
+    }
+
+    /// The branch waits for a tool, and another step takes the run to its limit.
+    #[tokio::test]
+    async fn a_limit_that_a_step_reaches_wakes_what_waits() {
+        let limit = Arc::new(TestLimit::default());
+        let run = CancellationToken::new().with_limit(limit.clone());
+        let branch = run.child();
+        let waiter = tokio::spawn(async move { branch.cancelled().await });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        limit.reached.store(true, Ordering::SeqCst);
+        run.wake();
+        tokio::time::timeout(Duration::from_secs(30), waiter)
+            .await
+            .expect("wake() must wake a child's cancelled()")
+            .unwrap();
+    }
+
+    /// Nobody wakes it: `cancelled()` has a timer of its own.
+    #[tokio::test]
+    async fn a_limit_on_the_time_wakes_what_waits() {
+        #[derive(Debug)]
+        struct Until(std::time::Instant);
+        impl RunLimit for Until {
+            fn error(&self) -> Option<String> {
+                (self.remaining() == Some(Duration::ZERO)).then(String::new)
+            }
+            fn remaining(&self) -> Option<Duration> {
+                Some(self.0.saturating_duration_since(std::time::Instant::now()))
+            }
+        }
+        let ends = std::time::Instant::now() + Duration::from_millis(20);
+        let run = CancellationToken::new().with_limit(Arc::new(Until(ends)));
+        let branch = run.child();
+        tokio::time::timeout(Duration::from_secs(30), branch.cancelled())
+            .await
+            .expect("cancelled() must resolve when the time is over");
+        assert!(branch.is_set());
+    }
 }
