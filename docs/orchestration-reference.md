@@ -1283,6 +1283,7 @@ Warning: effects[0]: the tool 'notion' has no parameter 'title': it is ignored. 
 - **An error stops the run before its first step.** `cof check`, `validate_yaml` and the check of a plan that a model makes during a run have the same errors and warnings. So has a document that a `use` step runs: it is refused before its own first step.
 - **Where the run can go on without the step** (its `on_error`, or that of a group around it, lets it), an error is a warning instead.
 - **Nothing is said about what is filled in when the step runs**, a template, `{from: ...}` or `{secret: ...}`, nor about what depends on it: with `mode: "{{input.mode}}"` a missing parameter isn't reported.
+- **Nothing is said about a value that is empty, `false` or 0** where the parameter wants something else. Many tools take that as if the parameter weren't there (`thinking: ""` of `agent`, for any `engine`); one that refuses it says so when the step runs.
 - **[`params_json`](#params_json) is checked when the step runs**, just before the tool is called, together with `params`. An error fails the step, under its `on_error` but without `retries`, because it would be the same again. A warning is in the step's `meta.warnings`.
 - **`ask`, `cel` and a few others** check some of their parameters themselves, and say it in their own words.
 - **A tool of an extension** isn't checked: Circuitry doesn't know what it takes.

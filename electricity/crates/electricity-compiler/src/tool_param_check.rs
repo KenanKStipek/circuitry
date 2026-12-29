@@ -9,6 +9,7 @@
 use crate::compile::ask::known_when_it_runs;
 use crate::finding::{Code, Correction, Finding};
 use crate::provider_names::{PlacedEffect, get, normalized, placed_effects};
+use crate::state_ns::is_truthy;
 use crate::structural::near_miss;
 use crate::tool_params::{More, Needed, OneOf, Param, ToolParams, When, params_of};
 use electricity_bytecode::secrets::is_secret_ref;
@@ -250,6 +251,8 @@ impl Step<'_> {
                 continue;
             } else if !param.counts_in(mode.name) {
                 self.not_in_this_mode(param, mode);
+            } else if is_nothing(value) {
+                continue;
             } else if self.is_beside_what_it_needs(param) {
                 self.value(param, value);
             }
@@ -457,16 +460,21 @@ impl Step<'_> {
         false
     }
 
-    /// Whether *when* is so; `None` where only the run, or a setting, says it.
+    /// Whether *when* is so; `None` where only the run, a setting, or the tool
+    /// says it.
     fn holds(&self, when: &When) -> Option<bool> {
         if self.has_open_name {
+            return None;
+        }
+        let other = self.table.param(&when.param)?;
+        let written = self.param(&when.param);
+        if written.is_some_and(is_nothing) && !other.is_bool() {
             return None;
         }
         if when.values.is_empty() {
             return Some(self.is_given(&when.param));
         }
-        let other = self.table.param(&when.param)?;
-        let value = self.param(&when.param).or(other.default.as_ref())?;
+        let value = written.or(other.default.as_ref())?;
         if self.is_open(value) {
             return None;
         }
@@ -477,8 +485,10 @@ impl Step<'_> {
         // One that is true or false only counts when it is true.
         let counts = |name: &&String| {
             let is_bool = self.table.param(name).is_some_and(Param::is_bool);
-            self.param(name)
-                .is_some_and(|value| !is_bool || *value == Value::Bool(true))
+            self.param(name).is_some_and(|value| match is_bool {
+                true => *value == Value::Bool(true),
+                false => !is_nothing(value),
+            })
         };
         let names: Vec<&String> = group.names.iter().filter(counts).collect();
         let [first, others @ ..] = names.as_slice() else {
@@ -517,15 +527,6 @@ impl Step<'_> {
     // Values
 
     fn value(&mut self, param: &Param, value: &Value) {
-        let is_empty = match value {
-            Value::Str(text) => text.is_empty(),
-            Value::List(entries) => entries.is_empty(),
-            Value::Dict(entries) => entries.is_empty(),
-            _ => false,
-        };
-        if is_empty {
-            return;
-        }
         let name = format!("{} of the tool {}", shown_text(&param.name), self.name);
         let kind = Kind::of(value);
         let fits = |wanted: &String| is_a(wanted, value, param.text_too);
@@ -583,11 +584,9 @@ impl Step<'_> {
     fn is_possible(&mut self, param: &Param, value: &Value, entry: Option<usize>) -> bool {
         let is_there = match &as_written(value, param) {
             None => true,
-            // The tool may take away the spaces around it.
             Some(Value::Str(text)) => {
-                let text = py_strip(text);
                 let is_it = |value: &Value| match value.as_str() {
-                    Some(value) if param.any_case => value.to_lowercase() == text,
+                    Some(value) if param.any_case => value.to_lowercase() == *text,
                     value => value == Some(text),
                 };
                 text.is_empty() || param.values.iter().any(is_it)
@@ -753,6 +752,15 @@ impl Kind {
     }
 }
 
+/// Whether *value* is empty, false or 0. Many tools take that as if it weren't
+/// there, and a template can render to it; one that refuses it says so itself.
+fn is_nothing(value: &Value) -> bool {
+    match value {
+        Value::Str(text) => py_strip(text).is_empty(),
+        value => !is_truthy(value),
+    }
+}
+
 /// Whether a tool can take *value* where it wants the kind *wanted*. For a
 /// number, true or false is 1 or 0, and a whole number loses its fraction.
 fn is_a(wanted: &str, value: &Value, text_too: bool) -> bool {
@@ -815,7 +823,8 @@ fn as_written(value: &Value, param: &Param) -> Option<Value> {
             _ => None,
         };
     }
-    let text = value.as_str()?;
+    // The tool may take away the spaces around it.
+    let text = py_strip(value.as_str()?);
     Some(Value::Str(match param.any_case {
         true => text.to_lowercase(),
         false => text.to_string(),

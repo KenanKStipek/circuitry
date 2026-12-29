@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""A fake `claude` for c1179-params-json-empty: says "done"."""
+
+from __future__ import annotations
+
+import json
+import sys
+
+sys.stdin.read()
+result = {"type": "result", "subtype": "success", "is_error": False, "result": "done"}
+result |= {"session_id": "sess-c1179", "num_turns": 1}
+print(json.dumps(result))

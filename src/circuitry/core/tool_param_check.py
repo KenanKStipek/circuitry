@@ -216,7 +216,7 @@ class _Step:
                 continue
             elif not param.counts_in(mode.name):
                 self._not_in_this_mode(param, mode)
-            elif not self._is_beside_what_it_needs(param):
+            elif _is_nothing(value) or not self._is_beside_what_it_needs(param):
                 continue
             else:
                 self._value(param, value)
@@ -351,15 +351,18 @@ class _Step:
         return False
 
     def _holds(self, when: When) -> bool | None:
-        """Whether *when* is so; ``None`` where only the run, or a setting, says it."""
+        """Whether *when* is so; ``None`` where only the run, a setting, or the
+        tool says it."""
         from ..plugins.tool_params import NO_DEFAULT
 
+        other = self.known[when.param]
+        value = self.params.get(when.param)
         if self.has_open_name:
+            return None
+        if value is not None and _is_nothing(value) and other.kind != "bool":
             return None
         if not when.values:
             return self.is_given(when.param)
-        other = self.known[when.param]
-        value = self.params.get(when.param)
         if value is None:
             value = None if other.default is NO_DEFAULT else other.default
         if value is None or self.is_open(value):
@@ -377,7 +380,7 @@ class _Step:
         given = [
             name
             for name in group.names
-            if self.params.get(name) is not None
+            if not _is_nothing(self.params.get(name))
             and (self.known[name].kind != "bool" or self.params[name] is True)
         ]
         if len(given) < 2 or group.more == "all":
@@ -399,8 +402,6 @@ class _Step:
     # Values
 
     def _value(self, param: Param, value: Any) -> None:
-        if value == "" or value == [] or value == {}:
-            return
         name = f"{param.name!r} of the tool {self.tool!r}"
         kind = _kind_of(value)
         if not _fits(param, value, kind):
@@ -436,11 +437,8 @@ class _Step:
     def _is_possible(self, param: Param, value: Any, entry: int | None) -> bool:
         written = _as_written(value, param)
         possible = param.values
-        if isinstance(written, str):
-            # The tool may take away the spaces around it.
-            written = written.strip()
-            if param.any_case:
-                possible = tuple(each.lower() for each in possible)
+        if isinstance(written, str) and param.any_case:
+            possible = tuple(each.lower() for each in possible)
         if written is None or written in possible or written == "":
             return True
         texts = [each for each in param.values if isinstance(each, str)]
@@ -493,6 +491,12 @@ def _a_kind(param: Param) -> str:
     return " or ".join(_A_KIND[kind] for kind in param.kinds)
 
 
+def _is_nothing(value: Any) -> bool:
+    """Whether *value* is empty, false or 0. Many tools take that as if it weren't
+    there, and a template can render to it; one that refuses it says so itself."""
+    return not (value.strip() if isinstance(value, str) else value)
+
+
 def _kind_of(value: Any) -> str:
     if value is None:
         return "null"
@@ -541,4 +545,6 @@ def _as_written(value: Any, param: Param) -> Any:
         return value if isinstance(value, int) and not isinstance(value, bool) else None
     if not isinstance(value, str):
         return None
+    # The tool may take away the spaces around it.
+    value = value.strip()
     return value.lower() if param.any_case else value

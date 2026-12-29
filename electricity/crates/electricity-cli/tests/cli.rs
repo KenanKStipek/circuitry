@@ -539,7 +539,7 @@ fn an_mcp_provider_is_refused_with_no_files_written() {
     fs::write(
         &doc,
         "effects:\n  - name: step\n    type: tool\n    provider: mcp\n    \
-         params: {text: 'a: 1'}\n",
+         params: {server: own, tool: a}\n",
     )
     .unwrap();
     let out = home.path.join("out.json");

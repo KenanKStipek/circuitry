@@ -28,7 +28,7 @@ import time
 import urllib.error
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -800,6 +800,9 @@ def test_the_check_says_what_the_tool_does_with_a_value_of_another_kind(
 ) -> None:
     param = TABLES[tool].param(name)
     base = _needed(tool, mode) if name == TABLES[tool].mode_param else _with(tool, mode, param)
+    if name == "cwd":  # The name of a folder can look like any value.
+        for value in ANOTHER_KIND.values():
+            Path(str(value)).mkdir()
     files = outside.files()
 
     def run(params: dict[str, Any]) -> Outcome:
@@ -1122,6 +1125,41 @@ def test_two_that_belong_together_do_what_the_table_says(
     for name in (first, second):  # `false` is as if it weren't there
         if TABLES[tool].param(name).kind == "bool":
             assert _did_its_work(run(both | {name: False}))
+
+
+#: What many tools take as if it weren't there.
+NOTHING: tuple[Any, ...] = ("", " ", [], {}, False, 0)
+
+
+def _steps_with_nothing_in_one(tool: str, mode: str | None) -> Iterator[dict[str, Any]]:
+    """Steps with nothing in a parameter, in the one that decides over it, or in
+    another one of those that it belongs together with."""
+    table = TABLES[tool]
+    for value, param in itertools.product(NOTHING, table.takes):
+        if not param.counts_in(mode):
+            continue
+        given = _with(tool, mode, param)
+        yield given | {param.name: value}
+        if (when := param.only_with) is not None:
+            yield given | {when.param: value}
+            for other in table.param(when.param).values:
+                yield _needed(tool, mode) | {when.param: other, param.name: value}
+        for group in table.one_of:
+            if param.name in group.names and group.counts_in(mode):
+                yield dict.fromkeys(group.names, value) | given
+
+
+@pytest.mark.parametrize(("tool", "mode"), CHECKED_BY_THE_TABLE)
+def test_a_step_with_nothing_in_a_parameter_is_only_refused_where_the_tool_does_it(
+    tool: str, mode: str | None, outside: Outside
+) -> None:
+    files = outside.files()
+    for params in _steps_with_nothing_in_one(tool, mode):
+        errors = [problem.sentence for problem in _said(tool, params) if problem.is_error]
+        if errors:
+            outcome = _run(tool, params, outside)
+            outside.put_back(files)
+            assert not _did_its_work(outcome), (params, errors)
 
 
 #: A step for each parameter with a limit on who may set it: only a document

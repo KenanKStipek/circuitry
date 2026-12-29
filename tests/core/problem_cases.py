@@ -538,6 +538,18 @@ NOT_WRONG = [
     ("uuid", "version: '{{input.version}}', name: a"),
     ("wikipedia", "title: x, mode: ' '"),
     ("agent", "prompt: x, thinking: low, engine: '{{input.engine}}', tools: []"),
+    # Empty, `false` or 0: many tools take it as if it weren't there.
+    ("agent", "prompt: x, engine: claude_code, thinking: ''"),
+    ("agent", "prompt: x, engine: pi, permission_mode: ' '"),
+    ("agent", "prompt: x, engine: '', thinking: low"),
+    ("agent", "prompt: x, engine: ' pi ', thinking: low"),
+    ("web_search", "query: x, engine: duckduckgo, include_domains: [], recency: ''"),
+    ("web_search", "query: x, engine: '', recency: week"),
+    ("weather", "json: true, format: ''"),
+    ("surrealdb", "mode: select, target: '', record: 'a:b'"),
+    ("fs", "path: a, encoding: false"),
+    ("uuid", "version: 0"),
+    ("service", "action: start, name: a, command: [ls], cwd: 2026"),
 ]
 
 ABSORBED = """effects:

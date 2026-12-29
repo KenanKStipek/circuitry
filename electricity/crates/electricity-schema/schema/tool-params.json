@@ -5678,7 +5678,10 @@
           "modes": [
             "start"
           ],
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "env",
