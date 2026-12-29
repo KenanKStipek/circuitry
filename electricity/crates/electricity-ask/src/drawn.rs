@@ -255,11 +255,18 @@ impl<'a> DrawnForm<'a> {
             return Did::Later;
         }
         let before = self.focus;
+        let message = self.message.take().map(|it| (it, self.drafts.clone()));
         let did = match before {
             None => self.review_key(key),
             Some(at) => self.field_key(at, key),
         };
         self.look();
+        if let Some((message, drafts)) = message {
+            if self.message.is_none() && drafts == self.drafts {
+                // Else it was about another answer.
+                self.message = Some(message);
+            }
+        }
         if self.focus.is_some_and(|at| !self.asked.contains(&at)) {
             let end = before.map_or(self.fields.len(), |at| at + 1);
             let last = self.asked.iter().rev().find(|at| **at < end);

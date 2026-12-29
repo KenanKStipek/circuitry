@@ -14,13 +14,13 @@ import shutil
 import signal
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from circuitry.ask.folder import waiting_runs
+from circuitry.ask.folder import send, waiting_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import (
@@ -206,6 +206,44 @@ def test_an_answer_from_elsewhere_ends_the_form(start: Start) -> None:  # noqa: 
         looks.append(seen(run))
     assert looks[0] == looks[1]
     assert looks[0].splitlines()[:2] == ["? go → stop  from cof answer", "? next → go on"]
+
+
+def test_an_answer_that_the_run_refuses_can_be_changed(start: Start) -> None:  # noqa: F811
+    """As if a file had gone just after somebody had chosen it."""
+    looks = []
+    for run in start({"doc.yml": document(ask(question="A?", options=["x", "y"]))}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        [waiting] = waiting_runs()
+        sent = send(waiting, waiting.questions[0], "z", source="terminal", wait_s=30)
+        assert sent.kind == "refused"
+        run.terminal.shows("The answer can't be taken: ", STOPS)
+        looks.append(seen(run))
+        run.type(f"2{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == "y"
+    assert looks[0] == looks[1]
+
+
+def test_no_text_does_anything_to_the_terminal(start: Start) -> None:  # noqa: F811
+    controls = "\x1b]0;title\x07\x9b2J\u202e\x1b[2J"
+    fields = {
+        "a": {"question": f"A{controls}?"},
+        "b": {"question": "B?", "when": f"a == 'x' || a + '{controls}'"},
+    }
+    looks = []
+    for run in start({"doc.yml": document(ask(title=f"T{controls}", fields=fields))}, size=SIZE):
+        run.terminal.shows("A]0;title2J[2J?", STOPS)
+        run.type(pasted(f"y{controls}") + ENTER)
+        run.terminal.shows("y]0;title2J[2J", "neither true nor false", STOPS)
+        look = [seen(run)]
+        run.type(f"\x15x{TAB}")
+        run.terminal.shows("B?", STOPS, without="neither true nor false")
+        look.append(seen(run))
+        run.type(f"z{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == {"a": "x", "b": "z"}
+        looks.append([*look, seen(run)])
+        assert not {"\x9b", "\u202e"} & set(run.terminal.written)
+        assert "\x1b]0;" not in run.terminal.written and "\x1b[2J" not in run.terminal.written
+    assert looks[0] == looks[1]
 
 
 def test_a_text_can_have_any_length(start: Start) -> None:  # noqa: F811
@@ -425,7 +463,111 @@ def test_colors_are_those_that_the_terminal_has(start: Start) -> None:  # noqa: 
         assert run.terminal.ends() == 0
 
 
-def cof_answer(folder: Path) -> OnTerminal:
-    env = {**os.environ, "HOME": str(folder / "home"), "TERM": "xterm"}
-    env.pop("CIRCUITRY_RUN_ID", None)
-    return OnTerminal([sys.executable, "-m", "circuitry.cli.app", "answer"], cwd=folder, env=env, size=SIZE)
+# `cof answer`, which shows the same form for a run of either engine.
+
+
+@pytest.fixture
+def answering(tmp_path: Path) -> Iterator[Callable[[], OnTerminal]]:
+    """`cof answer` on another terminal."""
+    env = {name: value for name, value in os.environ.items() if name != "CIRCUITRY_RUN_ID"}
+    env |= {"HOME": str(tmp_path / "home"), "TERM": "xterm"}
+    begun: list[OnTerminal] = []
+
+    def begin() -> OnTerminal:
+        program = [sys.executable, "-m", "circuitry.cli.app", "answer"]
+        begun.append(OnTerminal(program, cwd=tmp_path / "home", env=env, size=SIZE))
+        return begun[-1]
+
+    yield begin
+    for each in begun:
+        each.close()
+
+
+Answering = Callable[[], OnTerminal]
+
+
+def test_cof_answer_shows_the_same_form(start: Start, answering: Answering) -> None:  # noqa: F811
+    fields = {"a": {"question": "A?"}, "b": {"question": "B?", "format": "file"}}
+    looks = []
+    for run in start({"doc.yml": document(ask(fields=fields, countdown="2h")), "sub/x.txt": "x"}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        other = answering()
+        before = other.settings()
+        other.shows("A?", WAITS, "esc")
+        other.type("from elsewhere")
+        other.shows("from elsewhere", "the countdown stands still")
+        # The path is one from the folder of the run, and `tab` completes it there.
+        other.type(f"{ENTER}su{TAB}x{TAB}")
+        other.shows("sub/x.txt")
+        look = [seen(other)]
+        other.type(ENTER)
+        assert other.ends() == 0
+        is_left_alone(other, before)
+        look.append(seen(other))
+        assert node_at(run.ends(), "go")["value"] == {"a": "from elsewhere", "b": "sub/x.txt"}
+        look.append(seen(run))
+        looks.append(look)
+    assert looks[0] == looks[1]
+    assert looks[0][1].splitlines()[0] == "prime.go has its answer: a: from elsewhere; b: sub/x.txt"
+    assert looks[0][2].splitlines()[0] == "? go → a: from elsewhere; b: sub/x.txt  from cof answer"
+
+
+def test_cof_answer_ends_when_somebody_else_answers(start: Start, answering: Answering) -> None:  # noqa: F811
+    for run in start({"doc.yml": document(GO, ask("next", question="And now?"))}, size=SIZE):
+        run.terminal.shows("Publish?", STOPS)
+        other = answering()
+        before = other.settings()
+        other.shows("Publish?", WAITS)
+        run.type(f"1{ENTER}")
+        assert other.ends() == 1
+        is_left_alone(other, before)
+        assert "prime.go has an answer from somebody else already." in str(other.now)
+        run.terminal.shows("And now?", STOPS)
+        run.type(f"x{ENTER}")
+        assert run.terminal.ends() == 0
+
+
+@pytest.mark.parametrize(
+    ("leaves", "code"),
+    [
+        (lambda other: other.type(ESCAPE), 0),
+        (lambda other: other.type(CTRL_C), 130),
+        (lambda other: other.type(CTRL_C * 2), 130),
+        (lambda other: other.process.send_signal(signal.SIGTERM), 143),
+        (lambda other: other.process.send_signal(signal.SIGHUP), 129),
+    ],
+    ids=["later", "ctrl-c", "ctrl-c twice", "a request to end", "a hangup"],
+)
+def test_cof_answer_can_be_left(
+    start: Start,  # noqa: F811
+    answering: Answering,
+    leaves: Callable[[OnTerminal], None],
+    code: int,
+) -> None:
+    for run in start({"doc.yml": document(ask(question="A?", countdown="2h"))}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        other = answering()
+        before = other.settings()
+        other.shows("A?", WAITS)
+        other.type("typed")
+        other.shows("typed", "the countdown stands still")
+        leaves(other)
+        assert other.ends() == code
+        is_left_alone(other, before)
+        [waiting] = waiting_runs()
+        assert not (waiting.questions[0].folder / "hold.json").exists()
+        run.type(f"here{ENTER}")
+        assert run.terminal.ends() == 0
+
+
+def test_cof_answer_says_that_the_run_has_ended(start: Start, answering: Answering) -> None:  # noqa: F811
+    for run in start({"doc.yml": document(GO)}, size=SIZE):
+        run.terminal.shows("Publish?", STOPS)
+        other = answering()
+        before = other.settings()
+        other.shows("Publish?", WAITS)
+        run.type(CTRL_C)
+        assert run.terminal.ends() == 130
+        assert other.ends() == 1
+        is_left_alone(other, before)
+        assert "The run has ended, and hasn't taken the answer." in str(other.now)

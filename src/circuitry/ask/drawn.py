@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -182,9 +183,14 @@ class DrawnForm:
             return self._read_on(self._reader, key)
         if key.name == "esc":
             return Did("later")
-        before = self._focus
+        before, message = self._focus, self._message
+        filled_in = None if message is None else deepcopy(self._drafts)
+        self._message = None
         did = self._review_key(key) if self._focus is None else self._field_key(self._focus, key)
         self._look()
+        if self._message is None and filled_in == self._drafts:
+            # Else it was about another answer.
+            self._message = message
         if self._focus is not None and self._focus not in self._asked:
             self._focus = next((at for at in reversed(self._asked) if at < self._fields_before(before)), None)
             if self._focus is None and self._asked:

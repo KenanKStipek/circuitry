@@ -132,7 +132,7 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
     ({"title": "Two", "fields": {"a": {"question": "Name:"}, "b": {"type": "boolean"}, "c": {"required": False}}}, (80, 22),
      ["enter", *typing("x"), "enter", "enter", text(" "), "enter", "enter"]),
     ({"fields": {"a": {"when": "false"}}}, (80, 22), ["tab", "enter"]),
-    ({"fields": {"a": {}, "b": {"when": "a == 'x' || a + '\x1b]0;t\x07\u202e'"}}}, (80, 22), [text("1"), "enter", {"refused": "it\x1b[2J has gone"}, "enter"]),
+    ({"fields": {"a": {}, "b": {"when": "a == 'x' || a + '\x1b]0;t\x07\u202e'"}}}, (80, 22), [text("1"), "enter", {"refused": "it\x1b[2J has gone"}, "enter", "left", text("2"), "enter", "backspace"]),
     ({"fields": {f"f{number}": {"question": f"Question {number}", "required": False} for number in range(20)}}, (80, 22),
      [*["tab"] * 12, *["shift+tab"] * 8, *["down"] * 13, "enter"]),
     ({"fields": {f"f{number}": {"question": "Long " * 12, "default": "x" * 200, "page": f"Page {number}"} for number in range(9)}}, (60, 14),
