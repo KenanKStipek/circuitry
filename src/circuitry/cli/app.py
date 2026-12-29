@@ -86,6 +86,9 @@ from .shared_library import (
 from .state_merge import apply_inline_overrides
 from .trust import register_trust
 
+if TYPE_CHECKING:
+    from .runtime_shim import RunResult
+
 #: ``ResilientConsole``, not a bare ``Console`` (#356 follow-up): reporting a
 #: run's own interruption is exactly the moment the terminal reading it may
 #: already be gone (SIGHUP, a closed pipe), and that print failing must
@@ -102,9 +105,6 @@ err_console = ResilientConsole(stderr=True)
 # so a warning logged under it would fall through to Python's own
 # formatter-less ``logging.lastResort`` handler instead, silently losing
 # its ``WARNING: `` prefix.
-if TYPE_CHECKING:
-    from .runtime_shim import RunResult
-
 logger = logging.getLogger("circuitry.cli.app")
 
 

@@ -111,6 +111,7 @@ async fn run_case(case: &CorpusCase) -> Ran {
         resume_default_out: None,
         force: false,
         steps: Default::default(),
+        limits: Default::default(),
     };
     let token = CancellationToken::new();
     let result = electricity::run_orchestration(&req, &token).await;

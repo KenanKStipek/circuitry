@@ -167,7 +167,7 @@ def _dollars(amount: float) -> str:
 class Spent(Protocol):
     """What a run has used so far: ``cli.runtime_shim._TotalsAccumulator``."""
 
-    effects_ran: int
+    effects_run: int
     tokens_sent: int
     tokens_received: int
     cost_usd: float | None
@@ -237,7 +237,7 @@ class LimitWatch:
         else:
             cost = _dollars(self._spent.cost_usd or 0)
             what = f"{_dollars(limit.amount)} of cost ({place}); it had cost {cost}"
-        ran = self._spent.effects_ran
+        ran = self._spent.effects_run
         steps = "No step" if not ran else "1 step" if ran == 1 else f"{ran:,} steps"
         error = (
             f"The run reached its limit: {what}. {steps} had run. "

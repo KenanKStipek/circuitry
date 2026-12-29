@@ -722,10 +722,15 @@ class CancellationToken:
     def disarm(self) -> None:
         self._armed = False
 
-    def check(self) -> None:
+    def check(self, *, done: bool = False) -> None:
         """Raise :class:`RunCancelledBySignal` if cancellation has been
         requested — unless the current context is inside :meth:`cleanup`.
+
+        *done* says that the run has come to the step that it ends after
+        (``--until``): no limit counts then.
         """
+        if done and self.limit_error() is not None:
+            return
         if not self.in_cleanup() and self.is_set():
             raise RunCancelledBySignal("run cancelled")
 

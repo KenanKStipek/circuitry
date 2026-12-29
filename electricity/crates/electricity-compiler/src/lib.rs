@@ -149,12 +149,13 @@
 //!   be converted"/"is not a boolean" text where `cof run` would
 //!   accept it.
 
+pub use electricity_config::difflib;
+
 pub mod bundled;
 mod child_check;
 pub mod compile;
 pub mod compose;
 pub mod cycles;
-pub mod difflib;
 pub mod digest;
 pub mod document_text;
 pub mod file_cache;

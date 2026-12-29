@@ -179,6 +179,9 @@ struct RunArgs {
     /// `--label TEXT` (#752, `run` only) -- literal text, never
     /// rendered, that wins over the document's own top-level `name:`.
     label: Option<String>,
+    /// `--max-time`, `--max-tokens` and `--max-cost`, by the keys of
+    /// `runtime.limits` and in their order.
+    limits: electricity_value::Dict,
     /// `--quiet` (issue #728) -- with `--out`, a run that succeeds prints
     /// nothing ([`print_stdout_contract`]).
     quiet: bool,
@@ -375,6 +378,27 @@ const OPTION_TABLE: &[OptionRow] = &[
                whitespace collapsed to one space, control characters and escape \
                sequences dropped, trimmed, cut at 64 characters; empty after cleaning \
                means no label.",
+    },
+    OptionRow {
+        flags: "--max-time",
+        metavar: Some("duration"),
+        scope: Scope::Run,
+        help: "Stop the run once it has worked this long, as 90s, 30m or 1h30m. The \
+               smallest of this, the document's and the config's runtime.limits counts; \
+               so for --max-tokens and --max-cost.",
+    },
+    OptionRow {
+        flags: "--max-tokens",
+        metavar: Some("n"),
+        scope: Scope::Run,
+        help: "Stop the run once its models have used this many tokens, sent and received.",
+    },
+    OptionRow {
+        flags: "--max-cost",
+        metavar: Some("dollars"),
+        scope: Scope::Run,
+        help: "Stop the run once it has cost this many US dollars, as far as its steps \
+               report a cost.",
     },
     OptionRow {
         flags: "--quiet",
@@ -802,6 +826,10 @@ const ELECTRICITY_EXIT_STATUS: &[(&str, &str)] = &[
         "A usage error -- an unrecognized option, a missing required argument, \
          or an unknown electricity man page.",
     ),
+    (
+        "124",
+        "The run reached a limit on its time, tokens or cost, and was stopped.",
+    ),
     ("129", "The run was interrupted by SIGHUP."),
     ("130", "The run was interrupted by SIGINT (Ctrl-C)."),
     ("143", "The run was interrupted by SIGTERM."),
@@ -1006,6 +1034,9 @@ const RUN_FLAGS: &[(&str, Arity)] = &[
     ("--allow-capabilities", Arity::Value),
     ("--adapter", Arity::Value),
     ("--label", Arity::Value),
+    ("--max-time", Arity::Value),
+    ("--max-tokens", Arity::Value),
+    ("--max-cost", Arity::Value),
     ("--state", Arity::Value),
     ("-s", Arity::Value),
     ("--resume", Arity::Value),
@@ -1220,6 +1251,9 @@ fn last_run_stash_args(
         Value::Str("remote_library_source".to_string()),
         Value::Bool(false),
     );
+    if !run_args.limits.is_empty() {
+        args.insert(Value::from("limits"), Value::Dict(run_args.limits.clone()));
+    }
     args
 }
 
@@ -1259,6 +1293,7 @@ struct ParsedFlags {
     allow_capabilities: Option<String>,
     adapter: Option<String>,
     label: Option<String>,
+    limits: electricity_value::Dict,
     state: Option<String>,
     resume: Option<String>,
     as_path: Option<String>,
@@ -1287,6 +1322,7 @@ fn parse_flags(
         allow_capabilities: None,
         adapter: None,
         label: None,
+        limits: electricity_value::Dict::new(),
         state: None,
         resume: None,
         as_path: None,
@@ -1359,6 +1395,24 @@ fn parse_flags(
                     "--allow-capabilities" => parsed.allow_capabilities = Some(value),
                     "--adapter" => parsed.adapter = Some(value),
                     "--label" => parsed.label = Some(value),
+                    "--max-time" => {
+                        parsed.limits.insert(
+                            electricity_value::Value::from("time"),
+                            electricity_value::Value::from(value),
+                        );
+                    }
+                    "--max-tokens" => {
+                        parsed.limits.insert(
+                            electricity_value::Value::from("tokens"),
+                            limit_number(flag_name, &value)?,
+                        );
+                    }
+                    "--max-cost" => {
+                        parsed.limits.insert(
+                            electricity_value::Value::from("cost_usd"),
+                            limit_number(flag_name, &value)?,
+                        );
+                    }
                     "--state" | "-s" => parsed.state = Some(value),
                     "--resume" => parsed.resume = Some(value),
                     "--as" => parsed.as_path = Some(value),
@@ -1470,6 +1524,7 @@ fn classify(args: &[String]) -> Action {
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
             label: None,
+            limits: electricity_value::Dict::new(),
             quiet: parsed.quiet,
             state: None,
             resume: None,
@@ -1524,6 +1579,7 @@ fn classify_run(args: &[String]) -> Action {
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
             label: parsed.label,
+            limits: in_order(&parsed.limits),
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
@@ -1545,6 +1601,7 @@ fn classify_run(args: &[String]) -> Action {
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
             label: parsed.label,
+            limits: in_order(&parsed.limits),
             quiet: parsed.quiet,
             state: parsed.state,
             resume: parsed.resume,
@@ -1895,15 +1952,19 @@ fn print_stderr_contract(result: &RunResult) {
     }
 }
 
+/// The exit code of a run that one of its limits stopped, as `timeout` has it.
+const LIMIT_EXIT_CODE: u8 = 124;
+
 /// The process exit code for *result* (issue #431's run-wiring step
 /// 21): 0 on success; a signal's own conventional code when one ended
-/// the run; 1 for every other failure.
+/// the run; 124 for a limit of the run (#1170); 1 for every other failure.
 fn exit_code_for(result: &RunResult) -> ExitCode {
     if result.ok {
         return ExitCode::SUCCESS;
     }
     match result.signal {
         Some(signal) => ExitCode::from(signal.exit_code() as u8),
+        None if result.limit.is_some() => ExitCode::from(LIMIT_EXIT_CODE),
         None => ExitCode::from(1),
     }
 }
@@ -1970,6 +2031,33 @@ fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
         }
     }
     refused
+}
+
+/// The value of `--max-tokens` or `--max-cost`, or `typer`'s own words for one
+/// that isn't a number. What a number has to be is said with the document's and
+/// the config's.
+fn limit_number(flag: &str, text: &str) -> Result<electricity_value::Value, String> {
+    use electricity_value::Value;
+    let digits = text.trim();
+    let (number, kind) = match flag {
+        "--max-tokens" => (digits.parse::<i64>().ok().map(Value::from), "integer"),
+        _ => (digits.parse::<f64>().ok().map(Value::from), "number"),
+    };
+    let article = if kind == "integer" { "an" } else { "a" };
+    number.ok_or_else(|| {
+        format!(
+            "Invalid value for '{flag}': Input should be a valid {kind}, unable to parse \
+             string as {article} {kind}"
+        )
+    })
+}
+
+/// *limits* in the order of `runtime.limits`, which their errors have, too.
+fn in_order(limits: &electricity_value::Dict) -> electricity_value::Dict {
+    let keys = ["time", "tokens", "cost_usd"].map(electricity_value::Value::from);
+    let each = keys.into_iter();
+    each.filter_map(|key| limits.get(&key).cloned().map(|value| (key, value)))
+        .collect()
 }
 
 /// The options that count beside `--last`, by their keys in the stash: what
@@ -2175,7 +2263,13 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 }
             }
         }
-        let changed = changed_beside_last(&run_args);
+        let mut limits = stash.limits();
+        limits.extend(run_args.limits.clone());
+        let limits = in_order(&limits);
+        let mut changed = changed_beside_last(&run_args);
+        if !run_args.limits.is_empty() {
+            changed.push(("limits", electricity_value::Value::Dict(limits.clone())));
+        }
         if has_steps || !changed.is_empty() {
             use electricity_value::Value;
             let mut args = stash.args.clone();
@@ -2220,6 +2314,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         if run_args.label.is_none() {
             run_args.label = stash.label();
         }
+        run_args.limits = limits;
         run_args.quiet |= stash.quiet();
         // `--allow-capabilities` stays this invocation's own: it approves one
         // run, and what a library child does may have changed since the last.
@@ -2439,6 +2534,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 error: Some(message),
                 warnings: config_warnings.clone(),
                 signal: None,
+                limit: None,
                 resume_refused: true,
             };
             if let Err(err) = print_stdout_contract(&result, None, run_args.pretty, silent_success)
@@ -2484,6 +2580,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         config_warnings,
         adapter_override: run_args.adapter.clone(),
         label_override: run_args.label.clone(),
+        limits: run_args.limits.clone(),
         armed: true,
         state_path: resume_state_path,
         resume: run_args.resume.is_some() && !starts_at_a_step,

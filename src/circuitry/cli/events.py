@@ -202,7 +202,12 @@ def model_cost_unknown(meta: Any) -> bool:
     fields = _effect_totals_fields(meta)
     if "cost_usd" in fields:
         return False
-    return "tokens_sent" in fields or "tokens_received" in fields
+    if "tokens_sent" in fields or "tokens_received" in fields:
+        return True
+    # An adapter that reports no tokens either. The parts of a prompt that was
+    # split or decomposed are steps of their own.
+    is_prompt = "prompt_type" in meta and "decomposition" not in meta
+    return is_prompt and not meta.get("error")
 
 
 def _engine_label() -> str:

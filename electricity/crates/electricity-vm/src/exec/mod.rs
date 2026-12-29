@@ -121,10 +121,14 @@ const SIGHUP: i32 = 1;
 /// Python's `core/dynamic.py::_error_text`'s own signal-name fallback --
 /// the text an interrupted [`crate::VmError::Cancelled`] is reported as
 /// (a dynamic's own `meta.error`, a run's own failure text) once a
-/// caller resolves it through *token*. Every real call site in this
+/// caller resolves it through *token*, or what a run says that has reached
+/// one of its limits (#1170). Every real call site in this
 /// crate builds that text through this function, so the three wordings
 /// here are the only ones any of them ever produce.
 pub(crate) fn interrupted_text(token: &CancellationToken) -> String {
+    if let Some(error) = token.limit_error() {
+        return error;
+    }
     match token.signum() {
         Some(SIGTERM) => "Interrupted (SIGTERM)".to_string(),
         Some(SIGHUP) => "Interrupted (SIGHUP)".to_string(),

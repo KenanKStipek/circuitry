@@ -493,7 +493,7 @@ class ConditionalRuntime:
 
             for idx, effect in enumerate(effects_to_run):
                 # As in a chain: a cancelled run starts no further effect.
-                get_token().check()
+                get_token().check(done=stop.stopping)
                 if idx == saved_next:
                     region.ran()
                 question_only = stop.only_asks(effect)

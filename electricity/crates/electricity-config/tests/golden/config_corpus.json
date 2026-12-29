@@ -4471,10 +4471,10 @@
         "Skipped plugin 'acme.telemetry' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
         "runtime.adapters.openai.api_key_env from doc.yml ignored: only config chooses which environment variable an adapter's key comes from",
         "runtime.adapters.mine.adapter from doc.yml ignored: with enabled_adapters set, only config defines adapter aliases",
-        "Ignored runtime.adapters from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.secrets from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.plugins from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.max_concurrency from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+        "Ignored runtime.adapters from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.secrets from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.plugins from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.max_concurrency from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state)."
       ]
     }
   },

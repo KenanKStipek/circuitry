@@ -113,6 +113,19 @@ Force runtime.complexity.splitting on/off for this run. Beats --profile and
 the orchestration/config. Needs no scoring: an effect's split.budget_tokens
 still splits even with this off, and --no-split does not stop it either \(em
 only an effect's split.enabled: false opts it out.
+.TP
+.B --max-time
+\fIMAX_TIME\fR Stop the run once it has worked this long, as 90s, 30m or
+1h30m. The smallest of this, the document's and the config's runtime.limits
+counts; so for --max-tokens and --max-cost.
+.TP
+.B --max-tokens
+\fIMAX_TOKENS\fR Stop the run once its models have used this many tokens, sent
+and received.
+.TP
+.B --max-cost
+\fIMAX_COST\fR Stop the run once it has cost this many US dollars, as far as
+its steps report a cost.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG

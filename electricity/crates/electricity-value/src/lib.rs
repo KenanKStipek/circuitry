@@ -26,7 +26,7 @@ mod numeric;
 pub mod pycompat;
 mod string_repr;
 
-pub use cancel::CancellationToken;
+pub use cancel::{CancellationToken, RunLimit};
 pub use int_value::IntValue;
 
 /// The nesting-depth limit shared by every crate in this workspace that

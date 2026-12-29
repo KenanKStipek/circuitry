@@ -274,6 +274,7 @@ fn run_effective_settings_case(case: &Dict) {
         document_name,
         None,
         None,
+        &Dict::new(),
         trust_document.unwrap_or(true),
     );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();

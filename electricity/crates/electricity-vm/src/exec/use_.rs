@@ -2639,7 +2639,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
                 | AttemptProblem::Retryable {
                     by_child: false, ..
                 },
-            ) if token.is_set() => Err(AttemptProblem::Fatal(VmError::Cancelled)),
+            ) if token.is_signalled() => Err(AttemptProblem::Fatal(VmError::Cancelled)),
             result => result,
         };
 
@@ -2854,7 +2854,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
                 // own on_error degraded a failure a nested effect's own
                 // `on_error: fail` had already explicitly let win over
                 // the very same signal (#799).
-                if token.is_set() {
+                if token.is_signalled() {
                     return Err(VmError::Cancelled);
                 }
                 Ok(())

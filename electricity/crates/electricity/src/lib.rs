@@ -22,6 +22,7 @@ pub mod live_state;
 pub mod out;
 pub mod preflight;
 pub mod run;
+mod run_limits;
 pub mod state;
 
 /// `electricity_adapters::write_leftover_export` -- re-exported so
@@ -188,11 +189,13 @@ use electricity_bytecode::{
     format_refusal, runtime_plugins_reason,
 };
 use electricity_config::CircuitryConfig;
+use electricity_config::run_limits::LimitKind;
 use electricity_value::{Dict, Value};
-use electricity_vm::totals::effect_totals_fields;
+use electricity_vm::totals::{effect_totals_fields, model_cost_unknown};
 use electricity_vm::{Limiter, RunContext, RunObserver, Store};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Extra tool providers this crate's own [`tool_registry`] dispatches
@@ -786,6 +789,15 @@ impl Totals {
         }
     }
 
+    /// What the limits of a run go by.
+    fn spent(&self) -> run_limits::Spent {
+        run_limits::Spent {
+            steps: self.effects_run.get(),
+            tokens: self.tokens_sent.get() + self.tokens_received.get(),
+            cost_usd: self.cost_usd.get().unwrap_or(0.0),
+        }
+    }
+
     fn value(&self, wall_time_s: f64) -> Value {
         let mut dict = Dict::new();
         dict.insert(
@@ -835,6 +847,11 @@ impl Totals {
 /// based for exactly that reason).
 struct Observer<'a> {
     totals: &'a Totals,
+    /// The limits of this run, and the token that waits for them.
+    limits: Option<(&'a run_limits::LimitWatch, &'a CancellationToken)>,
+    /// Whether the run is told of each step without a known cost, which is
+    /// done once.
+    looks_for_unknown_cost: Cell<bool>,
     events: Option<&'a events::EventLog>,
     live_state: Option<&'a live_state::LiveStateMirror>,
     /// Issue #449, item 7's own per-instance `--events`
@@ -890,6 +907,19 @@ impl RunObserver for Observer<'_> {
             self.totals.observe_complete();
         }
         let meta = self.pending_totals_meta.borrow_mut().take();
+        if let Some((watch, token)) = self.limits {
+            if watch.after_step(self.totals.spent()) {
+                token.wake();
+            }
+        }
+        let is_unknown = |meta: &Value| completed_at_is_truthy && model_cost_unknown(meta);
+        if self.looks_for_unknown_cost.get() && meta.as_ref().is_some_and(is_unknown) {
+            self.looks_for_unknown_cost.set(false);
+            self.warning(&format!(
+                "The limit on the cost can't see {path}: it used a model whose cost isn't \
+                 known. Nor can it see any other step like that."
+            ));
+        }
         if let Some(log) = self.events {
             log.on_complete(&path.to_string(), instance, error, meta.as_ref());
         }
@@ -1254,6 +1284,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
             ),
             warnings: Vec::new(),
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     };
@@ -1266,6 +1297,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
             error: Some(err.0),
             warnings: Vec::new(),
             signal: None,
+            limit: None,
             resume_refused: false,
         },
     }
@@ -1312,6 +1344,7 @@ pub async fn run_orchestration_with_config(
                         error: Some(format!("state file not found: {}", state_path.display())),
                         warnings,
                         signal: None,
+                        limit: None,
                         resume_refused: false,
                     };
                 }
@@ -1328,6 +1361,7 @@ pub async fn run_orchestration_with_config(
                         ),
                         warnings,
                         signal: None,
+                        limit: None,
                         resume_refused: false,
                     };
                 }
@@ -1339,6 +1373,7 @@ pub async fn run_orchestration_with_config(
                         error: Some(format!("{}: {err}", state_path.display())),
                         warnings,
                         signal: None,
+                        limit: None,
                         resume_refused: false,
                     };
                 }
@@ -1393,6 +1428,7 @@ pub async fn run_orchestration_with_config(
                 error: Some(error),
                 warnings,
                 signal,
+                limit: None,
                 resume_refused: false,
             };
         }};
@@ -1419,6 +1455,7 @@ pub async fn run_orchestration_with_config(
                 error: Some(error),
                 warnings,
                 signal,
+                limit: None,
                 resume_refused: true,
             };
         }};
@@ -1752,6 +1789,7 @@ pub async fn run_orchestration_with_config(
         document_name,
         profile.as_ref(),
         req.adapter_override.as_deref(),
+        &req.limits,
         !in_library_cache,
     ) {
         Ok(effective) => effective,
@@ -1893,6 +1931,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_config_refusal("runtime.persistence")),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -1905,6 +1944,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_config_refusal(&reason)),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2150,7 +2190,7 @@ pub async fn run_orchestration_with_config(
         Some(electricity_config::APPROVED_FILES_KEY)
         | Some(electricity_config::default_models::UNCHOSEN_MODEL_KEY)
         | Some(electricity_compiler::library::LIBRARY_ROOT_KEY) => false,
-        Some("complexity" | "state") => true,
+        Some("complexity" | "limits" | "state") => true,
         _ => !hides_settings,
     };
     let recorded_runtime = runtime_config_value.as_dict().map(|runtime| {
@@ -2319,6 +2359,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_refusal(&refusal)),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2346,6 +2387,7 @@ pub async fn run_orchestration_with_config(
             error: Some(refusal),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2381,6 +2423,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_permanent_adapter_refusal(&name)),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2403,6 +2446,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_config_refusal(&format!("tool provider '{name}'"))),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2428,6 +2472,7 @@ pub async fn run_orchestration_with_config(
             error: Some(format_permanent_adapter_refusal(&name)),
             warnings,
             signal: None,
+            limit: None,
             resume_refused: false,
         };
     }
@@ -2598,6 +2643,7 @@ pub async fn run_orchestration_with_config(
                         error: Some(format_permanent_adapter_refusal(&normalized)),
                         warnings,
                         signal: None,
+                        limit: None,
                         resume_refused: false,
                     };
                 } else if known_but_unbuildable {
@@ -2659,8 +2705,21 @@ pub async fn run_orchestration_with_config(
     });
 
     let totals = Totals::new();
+    let limit_watch = (!effective.limits.is_empty()).then(|| {
+        Arc::new(run_limits::LimitWatch::new(
+            effective.limits.clone(),
+            run_t0,
+        ))
+    });
+    let limited_token = limit_watch
+        .as_ref()
+        .map(|watch| token.with_limit(watch.clone()));
+    let token = limited_token.as_ref().unwrap_or(token);
+    let limits_cost = effective.limits.get(LimitKind::CostUsd).is_some();
     let observer = Observer {
         totals: &totals,
+        limits: limit_watch.as_deref().map(|watch| (watch, token)),
+        looks_for_unknown_cost: Cell::new(limits_cost),
         events: event_log.as_ref(),
         live_state: live_mirror.as_ref(),
         next_instance: std::cell::Cell::new(0),
@@ -2746,7 +2805,7 @@ pub async fn run_orchestration_with_config(
     let wall_time_s = run_t0.elapsed().as_secs_f64();
     let exec_result = match exec_result {
         // The run's last look for a signal: one that got it is no success.
-        Ok(()) | Err(electricity_vm::VmError::Stopped) if token.is_set() => {
+        Ok(()) | Err(electricity_vm::VmError::Stopped) if token.is_signalled() => {
             Err(electricity_vm::VmError::Cancelled)
         }
         Err(electricity_vm::VmError::Stopped) => Ok(()),
@@ -2766,6 +2825,7 @@ pub async fn run_orchestration_with_config(
             ));
         }
     }
+    let mut limit = None;
     let (ok, error, signal) = match exec_result {
         Ok(()) => {
             let last_run_node = store
@@ -2798,7 +2858,11 @@ pub async fn run_orchestration_with_config(
             let signal = signal_from_token(token);
             let message = signal
                 .map(|s| s.interrupt_text().to_string())
+                .or_else(|| token.limit_error())
                 .unwrap_or_else(|| err.to_string());
+            if signal.is_none() {
+                limit = limit_watch.as_ref().and_then(|watch| watch.reached());
+            }
             (false, Some(message), signal)
         }
         Err(err) => {
@@ -2821,7 +2885,12 @@ pub async fn run_orchestration_with_config(
         }
     }
     if let Some(log) = &event_log {
-        log.run_end(ok, error.as_deref(), signal.map(Signal::events_name));
+        log.run_end(
+            ok,
+            error.as_deref(),
+            signal.map(Signal::events_name),
+            limit.map(LimitKind::key),
+        );
         if log.close() {
             warnings.push(format!(
                 "Could not keep --events {} in sync with the run; see the log for details.",
@@ -2837,6 +2906,7 @@ pub async fn run_orchestration_with_config(
         error,
         warnings,
         signal,
+        limit,
         resume_refused: false,
     }
 }

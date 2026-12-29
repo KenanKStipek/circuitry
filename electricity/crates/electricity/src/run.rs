@@ -6,7 +6,8 @@
 
 use crate::from_step::StepRange;
 pub use electricity_compiler::DocumentText;
-use electricity_value::{CancellationToken, Value};
+use electricity_config::run_limits::LimitKind;
+use electricity_value::{CancellationToken, Dict, Value};
 use std::path::PathBuf;
 
 /// Everything `electricity <config.json> <doc> ...` parses off its
@@ -123,6 +124,10 @@ pub struct RunRequest {
     /// `--from`, `--set` and `--until` (#1106). The first two start from the
     /// state at [`RunRequest::state_path`]; `resume` is off then.
     pub steps: StepRange,
+    /// `--max-time`, `--max-tokens` and `--max-cost` (#1170), by the keys of
+    /// `runtime.limits`. The smallest of these, the document's and the config's
+    /// counts.
+    pub limits: Dict,
 }
 
 /// `run_orchestration`'s own result -- success and failure both carry a
@@ -155,6 +160,9 @@ pub struct RunResult {
     /// `--events`'s own `run_end.signal` and the process exit code
     /// (130/143/129) both come from this.
     pub signal: Option<Signal>,
+    /// The limit of `runtime.limits` that stopped the run (#1170): exit code
+    /// 124, and `--events`'s own `run_end.limit`. `None` if a signal came too.
+    pub limit: Option<LimitKind>,
     /// `true` only for `--resume`'s own document-hash refusal (no
     /// recorded hash, or the document changed) -- `cli/app.py::
     /// _resolve_resume_state` raises that one entirely in the CLI layer,
@@ -235,6 +243,7 @@ mod tests {
             error: (!ok).then(|| "it failed".to_string()),
             warnings: Vec::new(),
             signal: None,
+            limit: None,
             resume_refused: false,
         };
         let token = CancellationToken::new();

@@ -538,7 +538,7 @@ class DynamicRuntime:
                         # (#356) — the only way this chain itself ever notices,
                         # when it is running on a tree-flow worker thread rather
                         # than the main thread a real signal interrupts directly.
-                        get_token().check()
+                        get_token().check(done=stop.stopping)
                         effect_path = self._effect_path(effect=effect, index=idx)
                         question_only = stop.only_asks(effect)
                         try:

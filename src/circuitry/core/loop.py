@@ -2055,7 +2055,7 @@ Answer (yes/no):"""
             # failure (ToolRuntime.execute et al. return normally instead
             # of raising) would otherwise let this loop start the next
             # effect's subprocess with nothing left to kill it.
-            get_token().check()
+            get_token().check(done=stop.stopping)
             question_only = stop.only_asks(effect)
             effect_record = {
                 "type": type(effect).__name__,

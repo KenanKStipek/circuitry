@@ -23,7 +23,10 @@ use crate::complexity::{RoutingSettings, resolve_complexity_settings};
 use crate::config::{CircuitryConfig, ConfigError};
 use crate::default_models;
 use crate::merge::{CEILING_LIST_KEYS, merge_runtime};
+use crate::parsed_stdout::parsed_stdout_errors;
 use crate::profile::ProfileSettings;
+use crate::prompt_sent::prompt_sent_errors;
+use crate::run_limits::{RunLimits, resolve_run_limits};
 use crate::util::get;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -39,7 +42,7 @@ use std::path::PathBuf;
 /// `model_locked` (issue #495) is real: a profile's run-level
 /// `model:` is the one tier electricity's own `effective_settings` can
 /// pin ahead of the router (there is still no `--model` CLI tier).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct EffectiveSettings {
     pub model: Option<String>,
     pub adapter: Option<String>,
@@ -69,10 +72,13 @@ pub struct EffectiveSettings {
     /// the run's own adapter uses instead, empty when it sends none, and a
     /// call to another adapter resolves its own ([`crate::default_models`]).
     pub unchosen_model: Option<String>,
+    /// What the whole run may use, which `runtime.limits` then has: the smallest
+    /// of the options, the document's and the config's.
+    pub limits: RunLimits,
 }
 
 /// `ORCHESTRATION_RUNTIME_KEYS`.
-const ORCHESTRATION_RUNTIME_KEYS: [&str; 2] = ["complexity", "state"];
+const ORCHESTRATION_RUNTIME_KEYS: [&str; 3] = ["complexity", "limits", "state"];
 /// `_NOTICE_KEY_DEPTH`.
 const NOTICE_KEY_DEPTH: usize = 2;
 /// `_NOTICE_KEY_DEPTHS`: a secret is named by its name alone,
@@ -579,7 +585,15 @@ pub fn effective_settings(
     document: &Value,
     document_name: Option<&str>,
 ) -> Result<EffectiveSettings, ConfigError> {
-    effective_settings_with_profile(config, document, document_name, None, None, true)
+    effective_settings_with_profile(
+        config,
+        document,
+        document_name,
+        None,
+        None,
+        &Dict::new(),
+        true,
+    )
 }
 
 /// [`effective_settings`], with a loaded `--profile` layered in at
@@ -596,6 +610,7 @@ pub fn effective_settings_with_profile(
     document_name: Option<&str>,
     profile: Option<&ProfileSettings>,
     cli_adapter: Option<&str>,
+    cli_limits: &Dict,
     trust_document: bool,
 ) -> Result<EffectiveSettings, ConfigError> {
     let trusted = trust_document || config.trust_orchestration_runtime;
@@ -818,6 +833,26 @@ pub fn effective_settings_with_profile(
     // complexity: no cli override tiers here, so this rides the merged
     // runtime verbatim.
     let complexity = resolve_complexity_settings(runtime.as_ref())?;
+    let mut state_errors = prompt_sent_errors(runtime.as_ref()).into_iter();
+    let mut stdout_errors = parsed_stdout_errors(runtime.as_ref()).into_iter();
+    if let Some(error) = state_errors.next().or_else(|| stdout_errors.next()) {
+        return Err(ConfigError(error));
+    }
+    let (limits, limit_errors) = resolve_run_limits(
+        cli_limits,
+        Some(&orch_runtime_value),
+        config.runtime.as_ref(),
+    );
+    if let Some(error) = limit_errors.into_iter().next() {
+        return Err(ConfigError(error));
+    }
+    if !limits.is_empty() {
+        let runtime = runtime.get_or_insert_with(|| Value::Dict(Dict::new()));
+        if let Some(runtime) = runtime.as_dict_mut() {
+            runtime.insert(Value::from("limits"), limits.setting());
+        }
+        sources.extend(limits.sources());
+    }
     record_complexity_sources(
         &mut sources,
         config
@@ -840,6 +875,7 @@ pub fn effective_settings_with_profile(
         warnings,
         model_locked,
         unchosen_model,
+        limits,
     })
 }
 
@@ -1161,6 +1197,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            &Dict::new(),
             true,
         )
         .unwrap();
@@ -1182,6 +1219,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            &Dict::new(),
             true,
         )
         .unwrap();
@@ -1202,6 +1240,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            &Dict::new(),
             true,
         )
         .unwrap();
@@ -1222,6 +1261,7 @@ mod tests {
             None,
             Some(&profile),
             Some("claude_code"),
+            &Dict::new(),
             true,
         )
         .unwrap();
@@ -1263,6 +1303,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            &Dict::new(),
             true,
         )
         .unwrap();
@@ -1309,6 +1350,7 @@ mod tests {
             None,
             Some(&profile),
             None,
+            &Dict::new(),
             true,
         )
         .unwrap();

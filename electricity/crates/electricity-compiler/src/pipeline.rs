@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 /// `runtime:` keys a document may set without the "Applied host
 /// settings" notice naming them -- `cli/effective_settings.py`'s
 /// `ORCHESTRATION_RUNTIME_KEYS`.
-const DOCUMENT_RUNTIME_KEYS: [&str; 2] = ["complexity", "state"];
+const DOCUMENT_RUNTIME_KEYS: [&str; 3] = ["complexity", "limits", "state"];
 
 /// `cli/effective_settings.py`'s `_NOTICE_KEY_DEPTH`.
 const NOTICE_KEY_DEPTH: usize = 2;
@@ -940,6 +940,12 @@ pub(crate) fn check_document(
     if errors.is_empty() {
         errors = electricity_config::prompt_sent_errors(runtime);
         errors.extend(electricity_config::parsed_stdout_errors(runtime));
+        let (_, of_limits) = electricity_config::run_limits::resolve_run_limits(
+            &Dict::new(),
+            runtime_block(document),
+            options.config_runtime.as_ref(),
+        );
+        errors.extend(of_limits);
     }
     checked.errors = errors
         .into_iter()
