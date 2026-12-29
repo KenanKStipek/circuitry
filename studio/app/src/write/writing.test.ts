@@ -386,7 +386,12 @@ describe("a text that is put into the files from elsewhere", () => {
     expect(writing.texts()).toContainEqual({ path: other, text: "effects: []\n" });
     expect(writing.unsaved().map(({ path }) => path)).toEqual(expect.arrayContaining(["issue.yml", other]));
     expect([disk.get("issue.yml"), disk.get(other)]).toEqual(saved);
-    // What was typed just before stays.
+    // What is typed right after it, and what was typed just before, is undone by itself.
+    const at = now.indexOf("two changes") + "two".length;
+    view.dispatch({ changes: { from: at, insert: " more" }, userEvent: "input.type" });
+    expect(text()).toContain("Ask for two more changes");
+    undo(view);
+    expect(text()).toBe(now);
     undo(view);
     expect(text()).toBe(`# mine\n${before}`);
     undo(view);
