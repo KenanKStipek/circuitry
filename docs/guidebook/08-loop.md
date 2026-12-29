@@ -190,7 +190,7 @@ The second draft shows why it is a loop. The promise was gone, and a new one was
 
 **When the condition is asked.** Before every pass. But before the first one there is nothing to ask about: no critic has said anything, the path is a gap, a gap is a no, and the loop would be over before it began. `min_iterations: 1` lets the first pass run without asking.
 
-**The limit.** If the critic always found something, this loop would never end. A loop has no limit unless you write one, and a loop with a `while` should always have one. `max_iterations: 4` stops it after four passes, good or not. Take the number of passes that you'd be willing to pay for.
+**The limit.** If the critic always found something, this loop would never end. A loop has no limit unless you write one, and a loop with a `while` should always have one. `max_iterations: 4` stops it after four passes, good or not. Take the number of passes that you'd be willing to pay for. A limit for the whole run, in minutes, tokens or dollars, is in chapter 15.
 
 The condition can also be a question to a model. A yes means another pass, so ask "Does this reply still promise something?" and not "Is it good now?".
 

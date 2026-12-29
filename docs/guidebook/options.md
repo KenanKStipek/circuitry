@@ -46,6 +46,9 @@ Execute an orchestration.
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
 | `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled: false` opts it out. |
+| `--max-time` MAX_TIME | Stop the run once it has worked this long, as 90s, 30m or 1h30m. The smallest of this, the document's and the config's `runtime.limits` counts; so for `--max-tokens` and `--max-cost`. |
+| `--max-tokens` MAX_TOKENS | Stop the run once its models have used this many tokens, sent and received. |
+| `--max-cost` MAX_COST | Stop the run once it has cost this many US dollars, as far as its steps report a cost. |
 
 ## `cof validate`
 
@@ -165,6 +168,9 @@ Fetch and run a shared library orchestration.
 | `--routing`, `--no-routing` | Force `runtime.complexity.routing` on/off for this run. Beats `--profile` and the orchestration/config; `--no-routing` also drops any profile per-effect routing pin, since routing is off for the whole run either way. Requires scoring (from this flag or config) when turned on. |
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
 | `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled: false` opts it out. |
+| `--max-time` MAX_TIME | Stop the run once it has worked this long, as 90s, 30m or 1h30m. The smallest of this, the document's and the config's `runtime.limits` counts; so for `--max-tokens` and `--max-cost`. |
+| `--max-tokens` MAX_TOKENS | Stop the run once its models have used this many tokens, sent and received. |
+| `--max-cost` MAX_COST | Stop the run once it has cost this many US dollars, as far as its steps report a cost. |
 
 ## `cof library`
 

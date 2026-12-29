@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "limits": {"tokens": 100, "time": "2h"},
+    "adapters": {
+      "scripted": {"replies_file": "scripted-replies.yaml"}
+    }
+  }
+}

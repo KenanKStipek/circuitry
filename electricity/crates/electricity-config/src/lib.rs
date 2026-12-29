@@ -51,6 +51,7 @@ mod persistence;
 pub mod preflight;
 mod profile;
 mod prompt_sent;
+pub mod run_limits;
 mod runtime_env_secrets;
 mod timeout;
 mod util;
@@ -80,7 +81,7 @@ pub use config::{
     global_config_path, resolve_config, resolve_config_for_run, strerror, trust_store_path,
 };
 pub use effective_settings::{
-    EffectiveSettings, HostSetting, applied_host_settings, effective_settings,
+    EffectiveSettings, HostSetting, RunOptions, applied_host_settings, effective_settings,
     effective_settings_with_profile,
 };
 pub use electricity_platform::paths::located;

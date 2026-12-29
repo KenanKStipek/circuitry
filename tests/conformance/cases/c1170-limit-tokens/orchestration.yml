@@ -1,0 +1,22 @@
+name: c1170-limit-tokens
+adapter: scripted
+model: m
+runtime:
+  limits: {tokens: 20}
+effects:
+  - type: loop
+    name: ask_each
+    on_error: continue
+    each: {in: input.names, as: name}
+    body:
+      - type: prompt
+        name: ask
+        on_error: skip
+        template: "Hello {{name}}"
+interface:
+  inputs:
+    names: {type: array, default: [a, b, c, d]}
+finally:
+  - type: prompt
+    name: say_goodbye
+    template: "Bye"

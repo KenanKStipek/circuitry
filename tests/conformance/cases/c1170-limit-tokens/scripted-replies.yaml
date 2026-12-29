@@ -1,0 +1,6 @@
+prime.ask_each.iter_0.ask:
+  - {text: "hello a", tokens_sent: 5, tokens_received: 6}
+prime.ask_each.iter_1.ask:
+  - {text: "hello b", tokens_sent: 5, tokens_received: 6}
+prime.say_goodbye:
+  - {text: "goodbye", tokens_sent: 5, tokens_received: 6}

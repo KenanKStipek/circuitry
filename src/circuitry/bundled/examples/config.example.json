@@ -37,6 +37,11 @@
       "backend": "jsonl-file",
       "path": "./runs/state.jsonl"
     },
+    "limits": {
+      "time": "2h",
+      "tokens": 1000000,
+      "cost_usd": 5
+    },
     "max_concurrency": 4,
     "concurrency_groups": {
       "gpu": 1

@@ -138,7 +138,7 @@ Warning: Applied host settings from title.yml:
 runtime.adapters.ollama.base_url
 ```
 
-`cof check` prints the same line, without a run. For a library's document, the line says `Ignored runtime.adapters from the orchestration`, and your own settings stay. (Two parts always count in the document that you run: `runtime.state` from chapter 4, and `runtime.complexity` from the next chapter. They change how the run is recorded, and which of your models gets a prompt.)
+`cof check` prints the same line, without a run. For a library's document, the line says `Ignored runtime.adapters from the orchestration`, and your own settings stay. (Three parts always count in the document that you run: `runtime.state` from chapter 4, `runtime.complexity` from the next chapter, and `runtime.limits` from chapter 15. They change how the run is recorded, which of your models gets a prompt, and how soon the run stops. A limit in a document can only be lower than yours.)
 
 **The project's configuration** is the same problem in a file of its own. You clone a repository, go into its folder and type `cof run`. If there is a `circuitry.config.json`, it could send your prompts elsewhere for every document that you run there, or name another program to start in the place of `git`. So it doesn't count until you have looked at it:
 

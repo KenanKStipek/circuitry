@@ -93,8 +93,8 @@ def _run(path: Path, cfg: CircuitryConfig) -> Any:
     return result
 
 
-def test_author_level_keys_are_complexity_and_state() -> None:
-    assert frozenset({"complexity", "state"}) == ORCHESTRATION_RUNTIME_KEYS
+def test_author_level_keys_are_complexity_limits_and_state() -> None:
+    assert frozenset({"complexity", "limits", "state"}) == ORCHESTRATION_RUNTIME_KEYS
 
 
 def test_document_cannot_change_adapter_base_url() -> None:
@@ -109,7 +109,7 @@ def test_document_cannot_change_adapter_base_url() -> None:
         (
             "Ignored runtime.adapters from the orchestration: it is a host "
             "setting and must go in config.json (an orchestration may only set "
-            "runtime.complexity, runtime.state)."
+            "runtime.complexity, runtime.limits, runtime.state)."
         ),
     )
 

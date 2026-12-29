@@ -35,6 +35,7 @@ from ..adapters import HostClaudeAdapter, HostPromptRequest, RunCancelled
 from ..cli.config import CircuitryConfig, resolve_config
 from ..cli.runtime_shim import RunRequest
 from ..cli.runtime_shim import run as run_orchestration
+from ..core.cancellation import get_token
 
 logger = logging.getLogger(__name__)
 
@@ -339,6 +340,7 @@ class RunManager:
             while True:
                 if run.cancel_event.is_set():
                     raise RunCancelled(f"Run {run.run_id} cancelled while awaiting response")
+                get_token().check()
                 try:
                     item = pending.response_queue.get(timeout=self._worker_poll_interval)
                 except queue.Empty:

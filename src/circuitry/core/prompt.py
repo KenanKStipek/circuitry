@@ -2147,6 +2147,7 @@ class PromptRuntime:
                 # the chain (often the run default) instead of refusing.
                 raise
             except Exception as e:
+                get_token().raise_if_limit_stopped(e)
                 attempt_index += 1
                 last_error = e
                 attempts_meta.append(
@@ -2172,6 +2173,7 @@ class PromptRuntime:
             try:
                 decoded_value = self._decode_and_validate(res, meta=meta)
             except Exception as e:
+                get_token().raise_if_limit_stopped(e)
                 last_error = e
                 attempts_meta.append(
                     _fallback_attempt_entry(
