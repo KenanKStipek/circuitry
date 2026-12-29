@@ -80,7 +80,7 @@ const fn other(name: &'static str, word: &'static str) -> Known {
 const KNOWN: &[Known] = &[
     here("ollama", "Ollama", "http://localhost:11434"),
     here("lmstudio", "LM Studio", "http://localhost:1234/v1"),
-    here("llamacpp", "llama.cpp", "http://localhost:8080/v1"),
+    here("llamacpp", "llama.cpp", "http://localhost:9931/v1"),
     here("vllm", "vLLM", "http://localhost:8000/v1"),
     here("tgi", "TGI", "http://localhost:3000/v1"),
     other("pi", "pi"),

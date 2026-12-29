@@ -76,8 +76,8 @@ pub use complexity::{
     SCORE_MIN, ScoringSettings, SplittingSettings, resolve_complexity_settings,
 };
 pub use config::{
-    CircuitryConfig, ConfigError, ConfigForRun, ConfigLayer, discover_project_config, global_config_path,
-    resolve_config, resolve_config_for_run, strerror, trust_store_path,
+    CircuitryConfig, ConfigError, ConfigForRun, ConfigLayer, discover_project_config,
+    global_config_path, resolve_config, resolve_config_for_run, strerror, trust_store_path,
 };
 pub use effective_settings::{
     EffectiveSettings, HostSetting, applied_host_settings, effective_settings,
