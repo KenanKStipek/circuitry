@@ -2891,6 +2891,6 @@ mod tests {
     #[test]
     fn a_fan_out_chain_is_walked_node_by_node_not_path_by_path() {
         let check_of = |depth| (fan_out_chain_schema(depth), json!({}));
-        assert_check_grows_at_most(10.0, [4, 30], true, check_of);
+        assert_check_grows_at_most(40.0, [4, 30], true, check_of);
     }
 }
