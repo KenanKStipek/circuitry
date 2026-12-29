@@ -20,7 +20,7 @@ use oscilloscope_core::spending::{
 };
 use oscilloscope_core::spending_chart::{ChartSize, ChartView, Window, ZOOM_STEPS};
 use oscilloscope_core::spending_screen::{Fold, LedgerLine, SpendingScreen, axis_tick_step_s};
-use oscilloscope_core::track::Doing;
+use oscilloscope_core::track::{Doing, going_text};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -1133,7 +1133,9 @@ impl<'a> Ledger<'a> {
 /// One count for a narrow `CALLS`: the calls running, else the first.
 fn short_calls_text(spend: &Spend, calls: &str) -> String {
     if spend.running > 0 {
-        return format!("{} running", spend.running);
+        let going = going_text(spend.running as usize, spend.asking as usize);
+        let first = going.split(" · ").next();
+        return first.unwrap_or_default().to_string();
     }
     calls.split(" · ").next().unwrap_or(calls).to_string()
 }
@@ -1175,6 +1177,21 @@ mod tests {
             row: row(&path, tokens, lanes.collect()),
             doing: None,
         }
+    }
+
+    #[test]
+    fn a_narrow_row_does_not_say_that_a_question_runs() {
+        let short = |running, asking| {
+            let spend = Spend {
+                running,
+                asking,
+                ..Default::default()
+            };
+            short_calls_text(&spend, "")
+        };
+        assert_eq!(short(2, 0), "2 running");
+        assert_eq!(short(2, 1), "1 running");
+        assert_eq!(short(1, 1), "1 asks");
     }
 
     /// A run of `length_s` whose `tokens` were all sent in its first
