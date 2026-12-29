@@ -955,6 +955,18 @@ fn a_second_sigint_still_writes_no_export_even_though_an_instance_is_registered(
     );
 }
 
+/// What *wait* gives. A wait for something that electricity never does would hold
+/// the tests up for ever: after 30 seconds this one fails, and says *what* it was.
+fn within_30_seconds<T: Send + 'static>(
+    what: &str,
+    wait: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(wait()));
+    let given = is_done.recv_timeout(Duration::from_secs(30));
+    given.unwrap_or_else(|_| panic!("{what}"))
+}
+
 /// A run that is over: what is left to write, and to whom a signal goes then.
 #[cfg(unix)]
 mod after_the_run {
@@ -1026,9 +1038,8 @@ mod after_the_run {
         };
         wait_for_output(&child);
         child.send(libc::SIGHUP);
-        let mut state = String::new();
-        let stdout = child.child.stdout.as_mut().unwrap();
-        stdout.read_to_string(&mut state).unwrap();
+        let stdout = child.child.stdout.take().unwrap();
+        let state = read_to_the_end(stdout);
         serde_json::from_str::<serde_json::Value>(&state).unwrap();
         let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(status.code(), Some(0));
@@ -1043,12 +1054,25 @@ mod after_the_run {
         path
     }
 
+    fn read_to_the_end(mut from: impl Read + Send + 'static) -> String {
+        within_30_seconds("electricity never ended what it writes", move || {
+            let mut text = String::new();
+            from.read_to_string(&mut text).unwrap();
+            text
+        })
+    }
+
+    /// For a [`named_pipe`]: until electricity opens it, this waits.
+    fn open(pipe: PathBuf) -> fs::File {
+        let what = format!("electricity never opened {}", pipe.display());
+        within_30_seconds(&what, move || fs::File::open(pipe).unwrap())
+    }
+
     fn assert_interrupted(child: &mut TestChild) {
         let status = child.wait_timeout(Duration::from_secs(10));
-        let mut summary = String::new();
-        let stdout = child.child.stdout.as_mut().unwrap();
-        stdout.read_to_string(&mut summary).unwrap();
-        assert_eq!(status.expect("it goes on").code(), Some(130), "{summary}");
+        let code = status.expect("it goes on").code();
+        let summary = read_to_the_end(child.child.stdout.take().unwrap());
+        assert_eq!(code, Some(130), "{summary}");
         let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
         assert_eq!(summary["error"], "Interrupted (Ctrl-C/SIGINT)");
     }
@@ -1062,12 +1086,10 @@ mod after_the_run {
         let mut child = TestChild {
             child: command(&home, &args).spawn().unwrap(),
         };
-        let mut out = fs::File::open(&out).unwrap();
-        let mut state = vec![0; 10];
-        out.read_exact(&mut state).unwrap();
+        // It has the pipe open now, and can't write all of it before this reads.
+        let out = open(out);
         child.send(libc::SIGINT);
-        out.read_to_end(&mut state).unwrap();
-        let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        let state: serde_json::Value = serde_json::from_str(&read_to_the_end(out)).unwrap();
         assert_eq!(
             state["prime"]["a"]["value"].as_str().unwrap().len(),
             300_000
@@ -1094,7 +1116,9 @@ mod after_the_run {
         // It is on its way to the pipe, or waits there for its reader.
         std::thread::sleep(Duration::from_millis(200));
         child.send(libc::SIGINT);
-        assert_export_has_the_fixtures_full_counts(&export);
+        let replies = read_to_the_end(open(export));
+        let replies: serde_json::Value = serde_json::from_str(&replies).unwrap();
+        assert_eq!(replies, expected_leftover_export_counts());
         assert_interrupted(&mut child);
         assert!(out.exists());
     }
@@ -1146,11 +1170,9 @@ mod after_the_run {
     #[test]
     fn a_signal_while_the_summary_is_written_leaves_it_whole_and_counts() {
         let home = TempHome::new("signal-in-summary");
-        let (mut child, mut reader) = waits_with_its_summary(&home);
+        let (mut child, reader) = waits_with_its_summary(&home);
         child.send(libc::SIGINT);
-        let mut text = String::new();
-        reader.read_to_string(&mut text).unwrap();
-        serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        serde_json::from_str::<serde_json::Value>(&read_to_the_end(reader)).unwrap();
         let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(status.code(), Some(130));
     }
@@ -1173,10 +1195,11 @@ mod what_a_run_waits_for {
     use super::*;
 
     /// A run whose `shell` gets a secret from a program that notes the pids of
-    /// itself and of one that it starts, and waits for the file `go`.
+    /// itself and of one that it starts, and waits for the file `go`, or for the
+    /// end of electricity.
     fn with_a_secret(home: &TempHome, document: &str) -> TestChild {
         let script = "echo $$ > pids; sleep 60 & echo $! >> pids; touch started; \
-             echo SEK''RET; echo SEK''RET >&2; until [ -e go ]; do sleep 0.02; done; kill $!";
+             echo SEK''RET; echo SEK''RET >&2; until [ -e go ] || ! kill -0 $PPID; do sleep 0.02; done; kill $!";
         let config = serde_json::json!({"runtime": {
             "secrets": {"one": {"command": ["sh", "-c", script]}},
             "plugins": {"shell": {"env": {"A": {"secret": "one"}}}}}});
@@ -1291,7 +1314,8 @@ mod what_a_run_waits_for {
             let document = home.write("doc.yml", &document);
             let out = home.path.join("out.json");
             let mut child = spawn(&home, &config, &document, &["--out", out.to_str().unwrap()]);
-            let _asked = model.accept().unwrap();
+            let model = model.try_clone().unwrap();
+            let _asked = within_30_seconds("no adapter was asked", move || model.accept().unwrap());
             child.send(signum);
             let status = child.wait_timeout(Duration::from_secs(10));
             assert_eq!(status.expect("it goes on").code(), Some(code));

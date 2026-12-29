@@ -379,13 +379,20 @@ fn no_further_check_before_the_run() {
             "second": {{"adapter": "ollama", "base_url": "http://{address}"}}}}}}}}"#
     );
     fs::write(run.folder.join("config.json"), config).unwrap();
+    // Asked again and again, so that nothing waits for ever.
+    model.set_nonblocking(true).unwrap();
     let started = run.start();
-    let (mut asked, _) = model.accept().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut asked = loop {
+        match model.accept() {
+            Ok((asked, _)) => break asked,
+            Err(_) => assert!(Instant::now() < deadline, "no adapter was asked"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
     signal_group(started.0.id(), 15);
     std::io::Write::write_all(&mut asked, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
     drop(asked);
-    // An answer for a second one, so that it wouldn't wait.
-    model.set_nonblocking(true).unwrap();
     let (code, summary) = run.ended(started);
     assert_eq!(code, Some(143), "{summary}");
     assert_eq!(summary["error"], "Interrupted (SIGTERM)");

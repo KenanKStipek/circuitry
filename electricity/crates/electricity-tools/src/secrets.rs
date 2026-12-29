@@ -593,6 +593,31 @@ mod tests {
         assert_eq!(value, "token-xyz");
     }
 
+    /// Also in a program that has this crate in it, where no process is in a group
+    /// of its own (`armed`).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_signal_ends_the_command() {
+        let command = ["sleep", "20"].map(|word| Value::Str(word.to_string()));
+        let mut entry = Dict::new();
+        entry.insert(
+            Value::Str("command".to_string()),
+            Value::List(command.into()),
+        );
+        let runtime = runtime_with_secret("api", Value::Dict(entry));
+        for armed in [false, true] {
+            let token = CancellationToken::new();
+            let begin = std::time::Instant::now();
+            let signal = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                token.request(2);
+            };
+            let (value, ()) = tokio::join!(resolve_secret("api", &runtime, &token, armed), signal);
+            assert_eq!(value.unwrap_err().message, "cancelled");
+            assert!(begin.elapsed() < Duration::from_secs(10));
+        }
+    }
+
     /// A `{keychain: {service, account?}}` entry, resolved through a
     /// fake `security` binary on a temp `PATH` prefix -- this crate's
     /// test suite never runs the real `security find-generic-password`

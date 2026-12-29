@@ -326,15 +326,12 @@ pub async fn run_preflight(
 
     let mut results = Vec::with_capacity(adapter_refs.len() + tool_refs.len());
     for name in adapter_refs {
-        if token.is_set() {
-            return results;
-        }
         let label = format!("adapter:{name}");
         let result = match adapters.build(&name, &runtime_value) {
             Ok(adapter) => tokio::select! {
                 biased;
-                result = call_adapter_check(adapter.as_ref()) => result,
                 () = token.cancelled() => return results,
+                result = call_adapter_check(adapter.as_ref()) => result,
             },
             Err(err) if err.py_class == PyExc::RuntimeError => PreflightCheckResult {
                 ok: true,
@@ -545,6 +542,21 @@ mod tests {
         let results = run_preflight(&document, None, &adapters, &CancellationToken::new()).await;
         let labels: Vec<&str> = results.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, vec!["adapter:scripted", "tool:awk", "tool:json"]);
+    }
+
+    #[tokio::test]
+    async fn no_check_begins_after_a_signal() {
+        let adapters = electricity_adapters::build_registry();
+        let token = CancellationToken::new();
+        token.mark(2);
+        let tools = Value::List(vec![tool_effect("json")]);
+        for document in [
+            doc_with_adapter("scripted", vec![]),
+            dict_of(vec![("effects", tools)]),
+        ] {
+            let results = run_preflight(&document, None, &adapters, &token).await;
+            assert_eq!(results, vec![], "{document:?}");
+        }
     }
 
     fn tool_effect(provider: &str) -> Value {
