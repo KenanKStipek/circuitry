@@ -43,14 +43,14 @@ FAKE = r"""#!/bin/sh
 for arg in "$@"; do
   printf '%s\n' "$arg"
   case "$arg" in
-    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat "$arg"; printf ']\n';;
+    *.patch|*/sig.asc|*/data.txt|*/input.html|*/passphrase) printf '['; /bin/cat "$arg"; printf ']\n';;
     *stdin*) printf '['; /bin/cat; printf ']\n';;
     *slow*) exec /bin/sleep 20;;
     *mute*) exit 4;;
-    *fail*) printf ' no: hunter2 \n' >&2; exit 3;;
+    *fail*) printf ' no: PLACEHOLDER-ONE \n' >&2; exit 3;;
   esac
 done
-printf 'note: hunter2\n' >&2
+printf 'note: PLACEHOLDER-ONE\n' >&2
 """
 
 #: The folders `PATH` can name, and the commands in each.
@@ -61,7 +61,7 @@ HTML = "<h1>Grüße</h1>\n"
 
 
 def _gpg_calls() -> list[tuple[dict[str, Any], str]]:
-    key = {"passphrase": "hunter2"}
+    key = {"passphrase": "PLACEHOLDER-ONE"}
     calls: list[dict[str, Any]] = [
         {},
         {"mode": "explode"},
@@ -84,6 +84,9 @@ def _gpg_calls() -> list[tuple[dict[str, Any], str]]:
         {"mode": "decrypt", "input": "x", "output": "stdin.txt", "armor": True, **key},
         {"mode": "decrypt", "input": "x", "passphrase": 12},
         {"mode": "decrypt", "input": "x", "passphrase": ""},
+        {"mode": "decrypt", "input": "x", "passphrase": " PLACEHOLDERé€\t" + " " * 3},
+        {"mode": "decrypt", "input": "x", "passphrase": "PLACEHOLDER\nTWO"},
+        {"mode": "decrypt", "input": "x", "passphrase": "PLACEHOLDER\u0000TWO"},
         {"mode": "sign", "input": "x", "signer": "stdin@x", "detached": "true", **key},
         {"mode": "sign", "input": "x", "signer": 5, "detached": 0},
         {"mode": "sign", "input": "", "from_path": True},

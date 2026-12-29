@@ -640,7 +640,7 @@ def test_gpg_verify_returns_bool_via_exit_code(
 
 def test_gpg_passphrase_masked_in_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda n: f"/bin/{n}" if n == "gpg" else None)
-    secret = "hunter2-super-secret"
+    secret = "PLACEHOLDER-ONE"
 
     def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
         return FakeProc(returncode=2, stderr=f"bad pass {secret}")
@@ -670,7 +670,7 @@ def test_gpg_passphrase_is_not_in_what_a_success_records(
     monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]
 ) -> None:
     monkeypatch.setattr(shutil, "which", lambda n: f"/bin/{n}" if n == "gpg" else None)
-    secret = "hunter2-super-secret"
+    secret = "PLACEHOLDER-ONE"
     ran: list[str] = []
 
     def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
@@ -681,11 +681,31 @@ def test_gpg_passphrase_is_not_in_what_a_success_records(
 
     result = GpgPlugin().execute(params={**params, "passphrase": secret})
 
-    assert ran[ran.index("--passphrase") + 1] == secret
+    assert secret not in " ".join(ran)
+    file_name = ran[ran.index("--passphrase-file") + 1]
+    assert file_name not in repr(result)
     args = result.raw["args"]
-    assert args[args.index("--passphrase") + 1] == "***"
+    assert args[args.index("--passphrase-file") + 1] == "***"
     assert result.stderr == "used ***"
     assert secret not in repr(result)
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\0", "\nmore"])
+def test_gpg_refuses_a_passphrase_that_gpg_would_read_only_a_part_of(
+    monkeypatch: pytest.MonkeyPatch, line_end: str
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gpg" if n == "gpg" else None)
+    started: list[Any] = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: started.append(a))
+    secret = "PLACEHOLDER-ONE"
+
+    with pytest.raises(ValueError, match="must be a single line") as exc:
+        GpgPlugin().execute(
+            params={"mode": "decrypt", "input": "x", "passphrase": secret + line_end}
+        )
+
+    assert secret not in str(exc.value)
+    assert not started
 
 
 def test_gpg_unknown_mode_raises() -> None:

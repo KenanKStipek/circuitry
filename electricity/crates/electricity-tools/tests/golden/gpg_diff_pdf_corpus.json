@@ -1,5 +1,5 @@
 {
- "fake": "#!/bin/sh\nfor arg in \"$@\"; do\n  printf '%s\\n' \"$arg\"\n  case \"$arg\" in\n    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n    *slow*) exec /bin/sleep 20;;\n    *mute*) exit 4;;\n    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n  esac\ndone\nprintf 'note: hunter2\\n' >&2\n",
+ "fake": "#!/bin/sh\nfor arg in \"$@\"; do\n  printf '%s\\n' \"$arg\"\n  case \"$arg\" in\n    *.patch|*/sig.asc|*/data.txt|*/input.html|*/passphrase) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n    *slow*) exec /bin/sleep 20;;\n    *mute*) exit 4;;\n    *fail*) printf ' no: PLACEHOLDER-ONE \\n' >&2; exit 3;;\n  esac\ndone\nprintf 'note: PLACEHOLDER-ONE\\n' >&2\n",
  "folders": {
   "first": [
    "gpg",
@@ -78,7 +78,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[h\u00e9llo\n]\n--encrypt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -105,7 +105,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\nstdin@x\n[]\n--encrypt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -135,7 +135,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--recipient\na@x\n--encrypt\n--output\nstdin.gpg\n[x]\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -164,7 +164,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -230,12 +230,12 @@
     "recipient": "a@x",
     "from_path": "yes",
     "input": "~/plain.txt",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
     "raw": {
      "mode": "encrypt",
      "args": [
@@ -244,7 +244,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--armor",
       "--recipient",
@@ -253,7 +253,7 @@
       "<root>/home/plain.txt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--recipient\na@x\n--encrypt\n<root>/home/plain.txt\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -277,7 +277,7 @@
    "params": {
     "recipient": "fail@x",
     "input": "x",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
@@ -297,7 +297,7 @@
    "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
-    "message": "gpg failed (exit 3): no: hunter2",
+    "message": "gpg failed (exit 3): no: PLACEHOLDER-ONE",
     "exit_code": 3
    }
   },
@@ -306,13 +306,13 @@
    "params": {
     "recipient": "mute@x",
     "input": "x",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
-    "message": "gpg failed (exit 4): --batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n***\n--armor\n--recipient\nmute@x",
+    "message": "gpg failed (exit 4): --batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[***]\n--armor\n--recipient\nmute@x",
     "exit_code": 4
    }
   },
@@ -321,7 +321,7 @@
    "params": {
     "recipient": "slow@x",
     "input": "x",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 1,
@@ -336,12 +336,12 @@
    "params": {
     "mode": "decrypt",
     "input": "x",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--decrypt\n",
     "raw": {
      "mode": "decrypt",
      "args": [
@@ -350,12 +350,12 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--decrypt\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -367,7 +367,7 @@
     "input": "x",
     "output": "stdin.txt",
     "armor": true,
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
@@ -381,14 +381,14 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt",
       "--output",
       "stdin.txt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--decrypt\n--output\nstdin.txt\n[x]\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--decrypt\n--output\nstdin.txt\n[x]\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -403,7 +403,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n12\n--decrypt\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[12]\n--decrypt\n",
     "raw": {
      "mode": "decrypt",
      "args": [
@@ -412,13 +412,13 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--decrypt"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\n12\n--decrypt\n",
-    "stderr": "note: hunter2\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[12]\n--decrypt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -443,8 +443,67 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--decrypt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "passphrase": " PLACEHOLDER\u00e9\u20ac\t   "
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[ PLACEHOLDER\u00e9\u20ac\t   ]\n--decrypt\n",
+    "raw": {
+     "mode": "decrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--pinentry-mode",
+      "loopback",
+      "--passphrase-file",
+      "***",
+      "--decrypt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[ PLACEHOLDER\u00e9\u20ac\t   ]\n--decrypt\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "passphrase": "PLACEHOLDER\nTWO"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['passphrase'] must be a single line: gpg reads it only up to the first line break or null byte. If it comes from a file, remove the line break at its end.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "passphrase": "PLACEHOLDER\u0000TWO"
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['passphrase'] must be a single line: gpg reads it only up to the first line break or null byte. If it comes from a file, remove the line break at its end.",
+    "exit_code": null
    }
   },
   {
@@ -454,12 +513,12 @@
     "input": "x",
     "signer": "stdin@x",
     "detached": "true",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
+    "value": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
     "raw": {
      "mode": "sign",
      "args": [
@@ -468,7 +527,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--armor",
       "--local-user",
@@ -476,7 +535,7 @@
       "--detach-sign"
      ]
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--armor\n--local-user\nstdin@x\n[x]\n--detach-sign\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -504,7 +563,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -543,7 +602,7 @@
     "mode": "verify",
     "signature": "SIG",
     "input": "text\n",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
@@ -556,7 +615,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--verify",
       "<temp>/sig.asc",
@@ -564,7 +623,7 @@
      ],
      "binary": "<root>/first/gpg"
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[text\n]\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[text\n]\n",
     "stderr": "note: ***\n",
     "exit_code": 0
    }
@@ -592,7 +651,7 @@
      "binary": "<root>/first/gpg"
     },
     "stdout": "--batch\n--yes\n--quiet\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[5]\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -618,7 +677,7 @@
      "binary": "<root>/first/gpg"
     },
     "stdout": "--batch\n--yes\n--quiet\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[]\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -646,7 +705,7 @@
      "binary": "<root>/first/gpg"
     },
     "stdout": "--batch\n--yes\n--quiet\n--verify\n<root>/home/a.sig\nb/c/d.txt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -657,7 +716,7 @@
     "signature": "a.sig",
     "from_path": true,
     "output": "fail",
-    "passphrase": "hunter2"
+    "passphrase": "PLACEHOLDER-ONE"
    },
    "folder": "first",
    "timeout": 60,
@@ -670,7 +729,7 @@
       "--quiet",
       "--pinentry-mode",
       "loopback",
-      "--passphrase",
+      "--passphrase-file",
       "***",
       "--output",
       "fail",
@@ -679,7 +738,7 @@
      ],
      "binary": "<root>/first/gpg"
     },
-    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase\nhunter2\n--output\nfail\n",
+    "stdout": "--batch\n--yes\n--quiet\n--pinentry-mode\nloopback\n--passphrase-file\n***\n[PLACEHOLDER-ONE]\n--output\nfail\n",
     "stderr": " no: *** \n",
     "exit_code": 3
    }
@@ -723,7 +782,7 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -824,7 +883,7 @@
      ]
     },
     "stdout": "<temp>/input.html\n[<h1>Gr\u00fc\u00dfe</h1>\n]\n<root>/pages/new/page.pdf\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -849,7 +908,7 @@
      ]
     },
     "stdout": "--base-url\nhttps://example.com/\n<temp>/input.html\n[<h1>Gr\u00fc\u00dfe</h1>\n]\n<root>/pages/new/page.pdf\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -872,7 +931,7 @@
      ]
     },
     "stdout": "<temp>/input.html\n[<h1>Gr\u00fc\u00dfe</h1>\n]\n<root>/pages/new/page.pdf\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -895,7 +954,7 @@
      ]
     },
     "stdout": "~/page.html\n<root>/pages/new/page.pdf\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -910,7 +969,7 @@
    "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
-    "message": "pdf_render: weasyprint failed (exit 3): no: hunter2",
+    "message": "pdf_render: weasyprint failed (exit 3): no: PLACEHOLDER-ONE",
     "exit_code": 3
    }
   },
@@ -992,7 +1051,7 @@
      ]
     },
     "stdout": "<temp>/input.html\n[<h1>Gr\u00fc\u00dfe</h1>\n]\n<root>/pages/new/page.pdf\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -1700,7 +1759,7 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--- a\n+++ b\n@@ -1,12 +1 @@\n-#!/bin/sh\n-for arg in \"$@\"; do\n-  printf '%s\\n' \"$arg\"\n-  case \"$arg\" in\n-    *.patch|*/sig.asc|*/data.txt|*/input.html) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n-    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n-    *slow*) exec /bin/sleep 20;;\n-    *mute*) exit 4;;\n-    *fail*) printf ' no: hunter2 \\n' >&2; exit 3;;\n-  esac\n-done\n-printf 'note: hunter2\\n' >&2\n+b\n",
+    "value": "--- a\n+++ b\n@@ -1,12 +1 @@\n-#!/bin/sh\n-for arg in \"$@\"; do\n-  printf '%s\\n' \"$arg\"\n-  case \"$arg\" in\n-    *.patch|*/sig.asc|*/data.txt|*/input.html|*/passphrase) printf '['; /bin/cat \"$arg\"; printf ']\\n';;\n-    *stdin*) printf '['; /bin/cat; printf ']\\n';;\n-    *slow*) exec /bin/sleep 20;;\n-    *mute*) exit 4;;\n-    *fail*) printf ' no: PLACEHOLDER-ONE \\n' >&2; exit 3;;\n-  esac\n-done\n-printf 'note: PLACEHOLDER-ONE\\n' >&2\n+b\n",
     "raw": {
      "mode": "diff",
      "context": 3
@@ -1860,7 +1919,7 @@
      "mode": "patch"
     },
     "stdout": "-p0\n-i\n<temp>\n[--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-a\n+b\n]\na.txt\n",
-    "stderr": "note: hunter2\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
   },
@@ -1875,7 +1934,7 @@
    "timeout": 60,
    "answer": {
     "error": "ProcessExitError",
-    "message": "diff_patch: patch failed (exit 3): no: hunter2",
+    "message": "diff_patch: patch failed (exit 3): no: PLACEHOLDER-ONE",
     "exit_code": 3
    }
   },
