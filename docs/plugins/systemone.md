@@ -76,8 +76,8 @@ config (or in a document you run by path), never in an effect's params.
 | `model` | text | **an error** | Which model. It can also stand beside `params`, as the step's own `model`. |
 | `questions` | mapping | **an error** | What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means. |
 | `state` | anything | see below | What to decide about. |
-| `state_file` | text | see below | The path of a file with what to decide about. A `.json` file is read as data. |
-| `within` | text | **an error** with `state_file` | The full path of a folder that `state_file` has to be in. `params_json` can't set it. Only with `state_file`. |
+| `state_file` | text | see below | The path of a file with what to decide about. A `.json` file is read as data. A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it. |
+| `within` | text | **an error** with `state_file` | The full path of a folder that `state_file` has to be in. `params_json` can't set it. Only with `state_file`. For a document from a library, it has to be in the document's own project. |
 
 Exactly one of `state` or `state_file` has to be there.
 

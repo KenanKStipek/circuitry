@@ -21,12 +21,12 @@ Image generation, illustration, visual content creation, style transfer, image-t
 | `cfg` | number | `7.0` | How closely to follow the prompt. |
 | `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
 | `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
-| `seed` | whole number | a different one each time | The same number gives the same picture again. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. It can't be a text, so a template can't give it. |
 | `reference_image` | text | starts from nothing | The path of a picture to start from. |
 | `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
 | `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
-| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and one that a model wrote, can't save the picture and has to say `base64`. |
-| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and one that a model wrote, can't set it. |
+| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and a plan that a model makes during a run, can't save the picture: they have to say `base64`. |
+| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and a plan that a model makes during a run, can't set it. |
 
 <!-- /params -->
 

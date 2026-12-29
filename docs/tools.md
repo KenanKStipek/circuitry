@@ -21,7 +21,7 @@ How to read the tables:
 
 - Some tools can do several things. The parameter `mode` chooses one of them. The column "Mode" says where a parameter counts; elsewhere the tool doesn't look at it.
 - "Without it" is what you get when you leave the parameter out: **an error**, or the value that the tool then takes.
-- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few tools only take a real number, and leave a text out without a word: `limit` of `rss`, `html_extract` and `process_list`, `top_k` of `rerank`, and `seed` of `comfyui`.
+- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cof check` refuses it for `strict` of `cel`; the other tools leave it out without a word.
 - A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
 
 ## Values and text
@@ -64,7 +64,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
-| `mode` | text | `encode` | What to do: one of the above. |
+| `mode` | text | `encode` | What to do. One of `encode` or `decode`. |
 | `input` | text | **an error** | The text to encode, or the Base64 to decode. |
 | `encoding` | text | `utf-8` | The character encoding of the plain text. |
 | `urlsafe` | true or false | `false` | Uses `-` and `_` in place of `+` and `/`, and no `=` at the end, so that the result can stand in a web address. |
@@ -87,7 +87,7 @@ Both `cof` and electricity run it.
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
 | `expr` | text | **an error** | The expression, in the language that `if` and `while` use too. It sees the state of the run as `state`. |
-| `strict` | true or false | `false` | Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning. |
+| `strict` | true or false | `false` | Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning. It can't be a text, so a template can't give it. |
 | `schema` | mapping | nothing | A JSON Schema, which says what the result has to look like. A result that doesn't fit fails the step. |
 
 ```yaml
@@ -132,7 +132,7 @@ Compares two texts, or applies a patch.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `diff` | What to do: one of the above. |
+| `mode` | text | all | `diff` | What to do. One of `diff` or `patch`. |
 | `from` | text | `diff` | **an error** | The old text, or the path of its file (see `from_path`). |
 | `to` | text | `diff` | **an error** | The new text, or the path of its file (see `to_path`). |
 | `from_path` | true or false | `diff` | `false` | `from` is the path of a file to read. |
@@ -188,7 +188,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `encode` | What to do: one of the above. |
+| `mode` | text | all | `encode` | What to do. One of `encode` or `decode`. |
 | `input` | text | all | **an error** | The text to encode, or the digits to decode. |
 | `encoding` | text | all | `utf-8` | The character encoding of the plain text. |
 | `separator` | text | `encode` | none | One character to put between every two digits, such as `:`. |
@@ -216,7 +216,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `parse` | What to do: one of the above. |
+| `mode` | text | all | `parse` | What to do. One of `parse`, `stringify` or `extract`. |
 | `input` | anything | all | **an error** in `parse`, otherwise `null` | With `parse`, the JSON text. With `stringify`, any value. With `extract`, a value, or JSON text. |
 | `path` | text | `extract` | **an error** | Where the part is: names with dots between them, and places in a list in brackets, such as `user.pets[0].name`. |
 | `indent` | whole number | `stringify` | everything on one line | How many spaces to indent each level with. |
@@ -265,11 +265,11 @@ Both `cof` and electricity run it.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `findall` | What to do: one of the above. |
+| `mode` | text | all | `findall` | What to do. One of `findall`, `search`, `match` or `sub`. |
 | `pattern` | text | all | **an error** | The regular expression, as Python writes them. |
 | `input` | text | all | **an error** | The text to search. |
 | `flags` | list of texts | all | none | How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\w` and the like to plain English letters. One of `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE` or `ASCII`. |
-| `replacement` | text | `sub` | **an error** | What to put in place of what fits. `\\1` is the first group of the pattern. |
+| `replacement` | text | `sub` | **an error** | What to put in place of what fits. `\1` is the first group of the pattern. |
 | `count` | whole number | `sub` | `0` | How many to replace at most; `0` is all of them. |
 
 ```yaml
@@ -385,7 +385,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `parse` | What to do: one of the above. |
+| `mode` | text | all | `parse` | What to do. One of `parse` or `write`. |
 | `input` | text or list | all | **an error** | With `parse`, the CSV text, or the path of a file (see `from_path`). With `write`, the rows: a list of mappings, or a list of lists. |
 | `delimiter` | text | all | `,` | The character between two cells. |
 | `has_header` | true or false | `parse` | `true` | The first row has the names of the columns, and each row becomes a mapping. With `false`, each row is a list. |
@@ -420,7 +420,7 @@ Both `cof` and electricity run it.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `read` | What to do: one of the above. |
+| `mode` | text | all | `read` | What to do. One of `read`, `write`, `append`, `list`, `stat`, `exists` or `delete`. |
 | `path` | text | all | **an error** | The path of the file or folder. |
 | `content` | text | `write`, `append` | **an error** | The text to write. |
 | `encoding` | text | `read`, `write`, `append` | `utf-8` | The character encoding of the file. |
@@ -449,7 +449,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
-| `mode` | text | `compress` | What to do: one of the above. |
+| `mode` | text | `compress` | What to do. One of `compress` or `decompress`. |
 | `input` | text | **an error** | The text, or the path of a file (see `from_path`). |
 | `from_path` | true or false | `false` | `input` is the path of a file, and the result goes to the file `output`. |
 | `output` | text | **an error** with `from_path: true` | The path of the new file. Only with `from_path: true`. |
@@ -480,7 +480,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `create` | What to do: one of the above. |
+| `mode` | text | all | `create` | What to do. One of `create`, `extract` or `list`. |
 | `archive` | text | all | **an error** | The path of the archive. |
 | `sources` | list of texts | `create` | **an error** | The paths of what to pack. |
 | `arcnames` | list of texts | `create` | the last part of each path | What to call each of the `sources` in the archive, in the same order. |
@@ -512,7 +512,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `create` | What to do: one of the above. |
+| `mode` | text | all | `create` | What to do. One of `create`, `extract` or `list`. |
 | `archive` | text | all | **an error** | The path of the archive. |
 | `sources` | list of texts | `create` | **an error** | The paths of what to pack. |
 | `arcnames` | list of texts | `create` | the last part of each path | What to call each of the `sources` in the archive, in the same order. |
@@ -551,7 +551,7 @@ It runs the program `docker`, which has to be on your computer. Both `cof` and e
   name: containers
   provider: docker
   params:
-    args: ["ps", "--format", "{{.Names}}"]
+    args: ["ps", "--all"]
 ```
 
 ### gh
@@ -745,7 +745,7 @@ The server has to be in your config, under `runtime.plugins.mcp.servers`. Only `
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `operation` | text | all | `call` | What to do: one of the above. |
+| `operation` | text | all | `call` | What to do. One of `call` or `list_tools`. |
 | `server` | text | all | **an error** | Which server, by its name in your config. |
 | `tool` | text | `call` | **an error** | Which of the server's tools. |
 | `arguments` | mapping | `call` | none | What the server's tool takes, by name. |
@@ -776,7 +776,7 @@ Install it with `pip install "circuitry-cof[python_eval]"`. Only `cof` runs it: 
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
-| `mode` | text | `eval` | What to do: one of the above. |
+| `mode` | text | `eval` | What to do. One of `eval` or `exec`. |
 | `code` | text | **an error** | The Python. It can't import anything, and can't reach files, the network or other programs. |
 | `inputs` | mapping | none | Values for the code, by the name of the variable. A name can't start with `_`. |
 
@@ -804,13 +804,13 @@ It works on Linux and macOS, not on Windows. Both `cof` and electricity run it. 
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `action` | text | all | **an error** | What to do: one of the above. |
+| `action` | text | all | **an error** | What to do. One of `start`, `stop` or `status`. |
 | `name` | text | all | **an error** | What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`. |
 | `namespace` | text | all | none | Keeps two services with the same `name` apart, for instance one for each project. |
-| `command` | list of texts or text | `start` | **an error** | The program and what comes after it, one text for each word. With `shell: true`, one text. |
-| `shell` | true or false | `start` | `false` | Has `/bin/sh` run the `command`, so that it can have pipes and the like. |
+| `command` | list of texts or text | `start` | **an error** | The program and what comes after it, one text for each word. With `shell: true`, one text. A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows. |
+| `shell` | true or false | `start` | `false` | Has `/bin/sh` run the `command`, so that it can have pipes and the like. `params_json` can't set it. A plan that a model makes during a run can't use it. |
 | `cwd` | text | `start` | the working folder | The folder to run it in. |
-| `env` | mapping | `start` | none | Environment variables to set for it. |
+| `env` | mapping | `start` | none | Environment variables to set for it. A plan that a model makes during a run can't set `PATH`, or one that starts with `LD_` or `DYLD_`. |
 | `ports` | list of whole numbers | `start` | none | The ports it will listen on. The step fails when one is taken. |
 | `ready` | text or whole number | `start` | ready as soon as it has started | How to tell that it is ready: an address that answers, or a port on this computer that is open. |
 | `ready_timeout_ms` | milliseconds | `start` | `60000` | How long to wait for `ready`. |
@@ -842,7 +842,7 @@ Both `cof` and electricity run it.
 | `parse` | text | `value` is the text | With `json`, what the program prints is read as JSON, and that is the step's `value`. |
 | `allow_nonzero` | true or false | `false` | Goes on when the program ends with an error. `meta.exit_code` has its number. |
 | `args` | list of texts | nothing | What comes after the program, one text for each word. There is no shell, so `\|`, `>` and `*` mean nothing special. |
-| `allowed_commands` | list of texts | `ls`, `cat`, `head`, `tail`, `wc`, `echo`, `pwd` and `date` | The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. |
+| `allowed_commands` | list of texts | `ls`, `cat`, `head`, `tail`, `wc`, `echo`, `pwd` and `date` | The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a `{from: ...}` and `params_json` can't set them. A plan that a model makes during a run can only name programs that your config or a `shell` step of your own document allows. |
 
 ```yaml
 - type: tool
@@ -867,15 +867,15 @@ Both `cof` and electricity run it.
 | --- | --- | --- | --- |
 | `url` | text | **an error** | The address, with `http://` or `https://`. |
 | `method` | text | `GET` | What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others. |
-| `headers` | mapping | none | Headers to send along, by name. A key goes here as `{secret: {env: NAME}}`, so that it never stands in the document. |
+| `headers` | mapping | none | Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document. A document from a library, and a plan that a model makes during a run, can't name a secret. |
 | `params` | mapping | nothing | What to add to the address after the `?`, by name. |
 | `json` | anything | nothing | What to send, as JSON. |
 | `body` | text | nothing | What to send, as it is. |
 | `parse` | text | `auto` | How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. One of `auto`, `json` or `text`. |
 | `fail_on_error` | true or false | `true` | Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number. |
 | `redirects` | text | `strip_auth` when a header has a secret, otherwise `follow` | What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`. One of `follow`, `never` or `strip_auth`. |
-| `save_to` | text | nothing | The file to save the answer in, as a path inside the working folder (or inside `within`). A document from a library, and one that a model wrote, can't save a file with this tool. |
-| `within` | text | the working folder | The full path of the folder that `save_to` is in. Only with `save_to`. A document from a library, and one that a model wrote, can't set it, and neither can `params_json`. |
+| `save_to` | text | nothing | The file to save the answer in, as a path inside the working folder (or inside `within`). A document from a library, and a plan that a model makes during a run, can't save a file with this tool. |
+| `within` | text | the working folder | The full path of the folder that `save_to` is in. Only with `save_to`. A document from a library, and a plan that a model makes during a run, can't set it, and neither can `params_json`. |
 | `overwrite` | true or false | `false` | Replaces the file when it is already there. Without it, the step fails then. Only with `save_to`. |
 | `max_bytes` | whole number | `104857600` | The largest answer to save, in bytes. A larger one fails the step. Only with `save_to`. |
 
@@ -904,7 +904,7 @@ Install it with `pip install "circuitry-cof[playwright]"`. Get the browser once 
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `text` | What to do: one of the above. |
+| `mode` | text | all | `text` | What to do. One of `text`, `html` or `steps`. |
 | `url` | text | all | **an error** | The address of the page. |
 | `steps` | list of mappings | `steps` | nothing to do | What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`. |
 | `browser` | text | all | `chromium` | Which browser to use. One of `chromium`, `firefox` or `webkit`. |
@@ -931,7 +931,7 @@ Install it with `pip install "circuitry-cof[rss]"`. Only `cof` runs it: electric
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
 | `url` | text | **an error** | The address of the feed, or the path of a file. |
-| `limit` | whole number | all of them | How many entries to give at most. |
+| `limit` | whole number | all of them | How many entries to give at most. It can't be a text, so a template can't give it. |
 
 ```yaml
 - type: tool
@@ -977,7 +977,7 @@ It runs the program `curl`, which has to be on your computer. Only `cof` runs it
 | `format` | text | a small picture of the weather, in letters | What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature. |
 | `json` | true or false | `false` | Gives the whole forecast as data. |
 
-`format` and `json` can't stand in the same step.
+`format` and `json: true` can't stand in the same step.
 
 ```yaml
 - type: tool
@@ -1003,7 +1003,7 @@ Install it with `pip install "circuitry-cof[web_fetch]"`. Only `cof` runs it: el
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `text` | What to do: one of the above. |
+| `mode` | text | all | `text` | What to do. One of `text`, `markdown`, `html` or `json`. |
 | `url` | text | all | **an error** | The address of the page. |
 | `timeout_ms` | milliseconds | all | as long as the step has | How long to wait for the server, each time that it is quiet. It can't be longer than the step has. |
 | `user_agent` | text | all | `circuitry/0.1 (+https://github.com/kenankstipek/circuitry)` | What to tell the server about who asks. |
@@ -1088,7 +1088,7 @@ Install it with `pip install "circuitry-cof[wikipedia]"`. Only `cof` runs it: el
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
-| `mode` | text | `summary` | What to do: one of the above. |
+| `mode` | text | `summary` | What to do. One of `summary`, `text` or `sections`. |
 | `title` | text | **an error** | The title of the article. An article that isn't there gives `null`. |
 | `language` | text | `en` | Which Wikipedia, by the code of its language, such as `de`. |
 | `user_agent` | text | `circuitry/0.1 (https://github.com/kenankstipek/circuitry)` | What to tell Wikipedia about who asks. Its rules want a name and an address. |
@@ -1200,7 +1200,7 @@ Install it with `pip install "circuitry-cof[gcalendar]"`. It reads `GOOGLE_APPLI
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `list_events` | What to do: one of the above. |
+| `mode` | text | all | `list_events` | What to do. One of `list_events`, `create_event` or `delete_event`. |
 | `calendar_id` | text | all | `primary` | Which calendar. Google shows its id in the calendar's settings. |
 | `time_min` | text | `list_events` | no limit | Only events that end after this time, such as `2026-05-01T00:00:00Z`. |
 | `time_max` | text | `list_events` | no limit | Only events that start before this time. |
@@ -1237,7 +1237,7 @@ Install it with `pip install "circuitry-cof[gdrive]"`. It reads `GOOGLE_APPLICAT
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `list` | What to do: one of the above. |
+| `mode` | text | all | `list` | What to do. One of `list`, `upload`, `download` or `delete`. |
 | `query` | text | `list` | all that the account can see | Which files, in Drive's own search language, such as `name contains 'report'`. |
 | `page_size` | whole number | `list` | `50` | How many files to give at most. |
 | `path` | text | `upload` | **an error** | The path of the file to upload. |
@@ -1272,7 +1272,7 @@ Install it with `pip install "circuitry-cof[github]"`. It reads `GITHUB_TOKEN` f
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `get_repo` | What to do: one of the above. |
+| `mode` | text | all | `get_repo` | What to do. One of `get_repo`, `list_issues`, `create_issue`, `list_pulls` or `get_pull`. |
 | `repo` | text | all | **an error** | The repository, as `owner/name`. |
 | `state` | text | `list_issues`, `list_pulls` | `open` | Which ones to give. One of `open`, `closed` or `all`. |
 | `limit` | whole number | `list_issues`, `list_pulls` | `50` | How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer. |
@@ -1306,7 +1306,7 @@ Install it with `pip install "circuitry-cof[jira]"`. It reads `JIRA_URL`, `JIRA_
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `get_issue` | What to do: one of the above. |
+| `mode` | text | all | `get_issue` | What to do. One of `get_issue`, `search`, `create_issue` or `transition`. |
 | `key` | text | `get_issue`, `transition` | **an error** | Which issue, such as `PROJ-123`. |
 | `jql` | text | `search` | **an error** | What to search for, in Jira's own search language, such as `project = PROJ AND status = Open`. |
 | `fields` | list of texts | `search` | Jira's own choice | Which fields of each issue to give. |
@@ -1338,7 +1338,7 @@ Install it with `pip install "circuitry-cof[linear]"`. It reads `LINEAR_API_KEY`
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `query` or `list_issues`. |
 | `query` | text | `query` | **an error** | The request, in GraphQL. |
 | `variables` | mapping | `query` | none | The values for the variables in the request. |
 | `team` | text | `list_issues` | all teams | Only the issues of this team, by its key, such as `ENG`. |
@@ -1371,7 +1371,7 @@ Install it with `pip install "circuitry-cof[notion]"`. It reads `NOTION_TOKEN` f
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query_database` | What to do: one of the above. |
+| `mode` | text | all | `query_database` | What to do. One of `query_database`, `get_page`, `create_page` or `search`. |
 | `database_id` | text | `query_database` | see below | Which database, by its id: the long number in its address. |
 | `parent_id` | text | `create_page` | see below | Which database to add the row to, by its id. |
 | `data_source_id` | text | `query_database`, `create_page` | see below | Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later. |
@@ -1413,7 +1413,7 @@ Install it with `pip install "circuitry-cof[slack]"`. It reads `SLACK_BOT_TOKEN`
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `post_message` | What to do: one of the above. |
+| `mode` | text | all | `post_message` | What to do. One of `post_message`, `list_channels` or `history`. |
 | `channel` | text | `post_message`, `history` | **an error** | Which channel: its id, such as `C0123456`. To post, its name (`#general`) is enough. |
 | `text` | text | `post_message` | **an error** | The message. |
 | `thread_ts` | text | `post_message` | a new message | Answers in the thread of the message with this `ts`. |
@@ -1447,7 +1447,7 @@ It reads `DATABASE_URL` from the environment. Install the driver with `pip insta
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `query`, `execute` or `transaction`. |
 | `sql` | text | `query`, `execute` | **an error** | The statement. A value stands in it as `%(name)s`, and comes from `params`. |
 | `params` | mapping | `query`, `execute` | none | The values for the statement, by name. The database never takes them for SQL. |
 | `statements` | list of mappings | `transaction` | **an error** | The statements, each with its `sql` and its `params`. |
@@ -1478,12 +1478,12 @@ Install it with `pip install "circuitry-cof[s3-tool]"`. It logs in as the `aws` 
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `list` | What to do: one of the above. |
+| `mode` | text | all | `list` | What to do. One of `list`, `get`, `put` or `delete`. |
 | `bucket` | text | all | **an error** | Which bucket. |
 | `key` | text | `get`, `put`, `delete` | **an error** | The name of the object, such as `reports/may.pdf`. |
 | `prefix` | text | `list` | all of them | Only objects whose name starts like this. |
 | `content` | text | `put` | see below | The text to store. |
-| `path` | text | `get`, `put` | with `get`, the object is the `value` | The path of the file to store, or, with `get`, to save the object at. With `get`, a document from a library, and one that a model wrote, can't save a file. |
+| `path` | text | `get`, `put` | with `get`, the object is the `value` | The path of the file to store, or, with `get`, to save the object at. With `get`, a document from a library, and a plan that a model makes during a run, can't save a file. |
 | `content_type` | text | `put` | S3's own choice | What kind of object it is, such as `text/html`. |
 | `region` | text | all | the one in your AWS settings | The AWS region of the bucket, such as `eu-central-1`. |
 
@@ -1516,7 +1516,7 @@ Install it with `pip install "circuitry-cof[surrealdb]"`. It reads `SURREAL_USER
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `query`, `select`, `create`, `upsert` or `delete`. |
 | `query` | text | `query` | **an error** | The statements, in SurrealQL. |
 | `params` | mapping | `query` | none | The values for the variables in the statements (`$name`). |
 | `target` | text | `select`, `create`, `upsert`, `delete` | see below | What to work on: a table (`person`), a record (`person:ann`), or a range (`person:1..10`). |
@@ -1564,12 +1564,12 @@ It runs the program `curl`, which has to be on your computer. ComfyUI has to be 
 | `cfg` | number | `7.0` | How closely to follow the prompt. |
 | `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
 | `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
-| `seed` | whole number | a different one each time | The same number gives the same picture again. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. It can't be a text, so a template can't give it. |
 | `reference_image` | text | starts from nothing | The path of a picture to start from. |
 | `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
 | `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
-| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and one that a model wrote, can't save the picture and has to say `base64`. |
-| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and one that a model wrote, can't set it. |
+| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and a plan that a model makes during a run, can't save the picture: they have to say `base64`. |
+| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and a plan that a model makes during a run, can't set it. |
 
 ```yaml
 - type: tool
@@ -1646,12 +1646,12 @@ Install it with `pip install "circuitry-cof[html_extract]"`. Only `cof` runs it:
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `text` | What to do: one of the above. |
+| `mode` | text | all | `text` | What to do. One of `text`, `html` or `attr`. |
 | `input` | text | all | **an error** | The HTML, or the path of a file (see `from_path`). |
 | `selector` | text | all | **an error** | Which parts, as a CSS selector: `article h1` is each heading in an article. |
 | `attribute` | text | `attr` | **an error** | Which attribute, such as `href`. |
 | `from_path` | true or false | all | `false` | `input` is the path of a file to read. |
-| `limit` | whole number | all | all of them | How many parts to give at most. |
+| `limit` | whole number | all | all of them | How many parts to give at most. It can't be a text, so a template can't give it. |
 
 ```yaml
 - type: tool
@@ -1768,7 +1768,7 @@ Install it with `pip install "circuitry-cof[pdf_extract]"`. Only `cof` runs it: 
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
-| `mode` | text | `text` | What to do: one of the above. |
+| `mode` | text | `text` | What to do. One of `text`, `per_page` or `tables`. |
 | `path` | text | **an error** | The path of the PDF. |
 | `pages` | list of whole numbers | all of them | Which pages. The first one is 1. |
 
@@ -1817,7 +1817,7 @@ Install it with `pip install "circuitry-cof[xml]"`. Only `cof` runs it: electric
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `parse` | What to do: one of the above. |
+| `mode` | text | all | `parse` | What to do. One of `parse`, `xpath` or `to_string`. |
 | `input` | text | all | **an error** | The XML, or the path of a file (see `from_path`). |
 | `from_path` | true or false | all | `false` | `input` is the path of a file to read. |
 | `xpath` | text | `xpath` | **an error** | Which parts, such as `//item/title`. |
@@ -1869,7 +1869,7 @@ Install it with `pip install "circuitry-cof[rerank]"`. Only `cof` runs it: elect
 | --- | --- | --- | --- |
 | `query` | text | **an error** | The question. |
 | `candidates` | list of texts | **an error** | The texts to put in order. |
-| `top_k` | whole number | all of them | How many to give at most, the best first. |
+| `top_k` | whole number | all of them | How many to give at most, the best first. It can't be a text, so a template can't give it. |
 | `model` | text | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Which model, by its name on Hugging Face. It is downloaded the first time. |
 | `device` | text | the fastest that is there | Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's). |
 
@@ -1896,8 +1896,8 @@ It needs a server that can do this, whose address is in your config as `runtime.
 | `model` | text | **an error** | Which model. It can also stand beside `params`, as the step's own `model`. |
 | `questions` | mapping | **an error** | What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means. |
 | `state` | anything | see below | What to decide about. |
-| `state_file` | text | see below | The path of a file with what to decide about. A `.json` file is read as data. |
-| `within` | text | **an error** with `state_file` | The full path of a folder that `state_file` has to be in. `params_json` can't set it. Only with `state_file`. |
+| `state_file` | text | see below | The path of a file with what to decide about. A `.json` file is read as data. A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it. |
+| `within` | text | **an error** with `state_file` | The full path of a folder that `state_file` has to be in. `params_json` can't set it. Only with `state_file`. For a document from a library, it has to be in the document's own project. |
 
 Exactly one of `state` or `state_file` has to be there.
 
@@ -1929,7 +1929,7 @@ Install it with `pip install "circuitry-cof[vector_search]"`. Only `cof` runs it
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `add`, `query`, `delete` or `count`. |
 | `collection` | text | all | **an error** | The name of the collection. It is made when it isn't there. |
 | `persist_path` | text | all | `./.chromadb` | The folder that the collections are kept in. |
 | `documents` | list of texts | `add` | **an error** | The texts to add. |
@@ -1995,7 +1995,7 @@ Both `cof` and electricity run it.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `get` | What to do: one of the above. |
+| `mode` | text | all | `get` | What to do. One of `get` or `list`. |
 | `name` | text | `get` | **an error** | Which variable. |
 | `default` | anything | `get` | `null` | What to give when it isn't set. |
 | `prefix` | text | `list` | all of them | Only variables whose name starts like this. |
@@ -2025,10 +2025,10 @@ It runs `gpg` or `gpg2`: the first one that is on your computer. Both `cof` and 
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `encrypt` | What to do: one of the above. |
+| `mode` | text | all | `encrypt` | What to do. One of `encrypt`, `decrypt`, `sign` or `verify`. |
 | `input` | text | all | an empty text | The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there. |
 | `from_path` | true or false | all | `false` | `input` is the path of a file, and so is `signature`. |
-| `output` | text | `encrypt`, `decrypt`, `sign` | the result is the step's `value` | The file to write the result to. |
+| `output` | text | `encrypt`, `decrypt`, `sign` | the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty | The file to write the result to. |
 | `recipient` | text | `encrypt` | **an error** | Who can read it: the name, address or id of their key. |
 | `signer` | text | `sign` | your default key | Whose key to sign with. |
 | `armor` | true or false | `encrypt`, `sign` | `true` | Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold. |
@@ -2100,7 +2100,7 @@ Install it with `pip install "circuitry-cof[psutil]"`. Only `cof` runs it: elect
 | --- | --- | --- | --- |
 | `filter` | text | all of them | Only processes with this in their name. |
 | `sort_by` | text | `pid` | What to put them in order by. One of `pid`, `cpu`, `memory` or `name`. |
-| `limit` | whole number | all of them | How many to give at most. |
+| `limit` | whole number | all of them | How many to give at most. It can't be a text, so a template can't give it. |
 
 ```yaml
 - type: tool

@@ -93,7 +93,7 @@ can carry a password.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `query`, `execute` or `transaction`. |
 | `sql` | text | `query`, `execute` | **an error** | The statement. A value stands in it as `%(name)s`, and comes from `params`. |
 | `params` | mapping | `query`, `execute` | none | The values for the statement, by name. The database never takes them for SQL. |
 | `statements` | list of mappings | `transaction` | **an error** | The statements, each with its `sql` and its `params`. |

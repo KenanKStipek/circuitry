@@ -48,7 +48,7 @@ PARAMS = ToolParams(
     takes=(
         Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.", default=""),
         Param("from_path", "bool", "`input` is the path of a file, and so is `signature`.", default=False),
-        Param("output", "text", "The file to write the result to.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`"),
+        Param("output", "text", "The file to write the result to.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty"),
         Param("recipient", "text", "Who can read it: the name, address or id of their key.", modes=("encrypt",), needed=True),
         Param("signer", "text", "Whose key to sign with.", modes=("sign",), default_about="your default key"),
         Param("armor", "bool", "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.", modes=("encrypt", "sign"), default=True),

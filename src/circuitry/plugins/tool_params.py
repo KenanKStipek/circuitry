@@ -91,6 +91,9 @@ class Param:
     values: tuple[Any, ...] = ()
     #: Whether upper and lower case are the same in *values*.
     any_case: bool = False
+    #: Whether a number, or true or false, can also be a text, as a template
+    #: gives it: ``"5"``, ``"false"``.
+    text_too: bool = True
     #: It only counts then.
     only_with: When | None = None
     #: It has to be there then.
@@ -113,7 +116,8 @@ class Param:
 
 @dataclass(frozen=True)
 class OneOf:
-    """Parameters that belong together: a step gives one of them."""
+    """Parameters that belong together: a step gives one of them. One that is
+    true or false is only given when it is true."""
 
     #: In the order in which the tool looks for them.
     names: tuple[str, ...]

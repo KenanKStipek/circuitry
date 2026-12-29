@@ -46,10 +46,10 @@ exactly what it is without this field at all.
 | --- | --- | --- | --- |
 | `name` | text | **an error** | What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`. |
 | `namespace` | text | none | Keeps two services with the same `name` apart, for instance one for each project. |
-| `command` | list of texts or text | **an error** | The program and what comes after it, one text for each word. With `shell: true`, one text. |
-| `shell` | true or false | `false` | Has `/bin/sh` run the `command`, so that it can have pipes and the like. |
+| `command` | list of texts or text | **an error** | The program and what comes after it, one text for each word. With `shell: true`, one text. A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows. |
+| `shell` | true or false | `false` | Has `/bin/sh` run the `command`, so that it can have pipes and the like. `params_json` can't set it. A plan that a model makes during a run can't use it. |
 | `cwd` | text | the working folder | The folder to run it in. |
-| `env` | mapping | none | Environment variables to set for it. |
+| `env` | mapping | none | Environment variables to set for it. A plan that a model makes during a run can't set `PATH`, or one that starts with `LD_` or `DYLD_`. |
 | `ports` | list of whole numbers | none | The ports it will listen on. The step fails when one is taken. |
 | `ready` | text or whole number | ready as soon as it has started | How to tell that it is ready: an address that answers, or a port on this computer that is open. |
 | `ready_timeout_ms` | milliseconds | `60000` | How long to wait for `ready`. |

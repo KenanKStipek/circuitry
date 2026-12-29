@@ -42,7 +42,7 @@ PARAMS = ToolParams(
     takes=(
         Param("query", "text", "The question.", needed=True),
         Param("candidates", "list[text]", "The texts to put in order.", needed=True),
-        Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them"),
+        Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them", text_too=False),
         Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL),
         Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there"),
     ),

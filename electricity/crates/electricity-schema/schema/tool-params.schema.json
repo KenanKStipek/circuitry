@@ -13,7 +13,7 @@
     },
     "kinds": {
       "type": "object",
-      "description": "Each kind of value, and how to say it to a person. A number, and true or false, can also be written as a text: \"5\", \"false\".",
+      "description": "Each kind of value, and how to say it to a person. A number, and true or false, can also be written as a text (\"5\", \"false\"), unless the parameter's text_too is false.",
       "additionalProperties": { "type": "string" }
     },
     "groups": {
@@ -122,6 +122,10 @@
           "type": "boolean",
           "description": "Whether upper and lower case are the same in values."
         },
+        "text_too": {
+          "const": false,
+          "description": "It has to be a real number, or a real true or false: the same as a text doesn't work, so neither does a template. Without this key a text works too."
+        },
         "only_with": {
           "$ref": "#/$defs/When",
           "description": "It only counts then. This says nothing about a step that doesn't have the other parameter: its default, or your settings, can still choose one of the values."
@@ -150,7 +154,7 @@
       "properties": {
         "names": {
           "$ref": "#/$defs/Names",
-          "description": "In the order in which the tool looks for them."
+          "description": "In the order in which the tool looks for them. One that is true or false is only given when it is true."
         },
         "modes": { "$ref": "#/$defs/Names", "description": "The modes that it is so in; without this key, all of them." },
         "needed": { "type": "boolean", "description": "Whether one of them has to be there." },

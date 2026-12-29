@@ -31,7 +31,7 @@ PARAMS = ToolParams(
         Param("selector", "text", "Which parts, as a CSS selector: `article h1` is each heading in an article.", needed=True),
         Param("attribute", "text", "Which attribute, such as `href`.", modes=("attr",), needed=True),
         Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
-        Param("limit", "int", "How many parts to give at most.", default_about="all of them"),
+        Param("limit", "int", "How many parts to give at most.", default_about="all of them", text_too=False),
     ),
     extra="html_extract",
     example="""

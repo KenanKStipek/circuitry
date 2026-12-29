@@ -32,7 +32,7 @@ doesn't run this plugin; a document with `provider: notion` runs on `cof` only.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query_database` | What to do: one of the above. |
+| `mode` | text | all | `query_database` | What to do. One of `query_database`, `get_page`, `create_page` or `search`. |
 | `database_id` | text | `query_database` | see below | Which database, by its id: the long number in its address. |
 | `parent_id` | text | `create_page` | see below | Which database to add the row to, by its id. |
 | `data_source_id` | text | `query_database`, `create_page` | see below | Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later. |

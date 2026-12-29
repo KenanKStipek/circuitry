@@ -528,7 +528,8 @@
           ],
           "about": "Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning.",
           "needed": false,
-          "default": false
+          "default": false,
+          "text_too": false
         },
         {
           "name": "schema",
@@ -672,7 +673,8 @@
           ],
           "about": "The same number gives the same picture again.",
           "needed": false,
-          "default_about": "a different one each time"
+          "default_about": "a different one each time",
+          "text_too": false
         },
         {
           "name": "reference_image",
@@ -715,7 +717,7 @@
             "url"
           ],
           "any_case": false,
-          "trusted_only": "A document from a library, and one that a model wrote, can't save the picture and has to say `base64`."
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture: they have to say `base64`."
         },
         {
           "name": "image_dir",
@@ -725,7 +727,7 @@
           "about": "The folder to save the picture in, somewhere in the working folder.",
           "needed": false,
           "default_about": "the one in your config, else `./output/images`",
-          "trusted_only": "A document from a library, and one that a model wrote, can't set it."
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't set it."
         }
       ],
       "example": "- type: tool\n  name: apple\n  provider: comfyui\n  params:\n    prompt: \"a red apple on a wooden table, photorealistic\"\n    model: flux1-schnell-fp8.safetensors\n    steps: 4\n"
@@ -1099,7 +1101,7 @@
           "default": false
         }
       ],
-      "example": "- type: tool\n  name: containers\n  provider: docker\n  params:\n    args: [\"ps\", \"--format\", \"{{.Names}}\"]\n"
+      "example": "- type: tool\n  name: containers\n  provider: docker\n  params:\n    args: [\"ps\", \"--all\"]\n"
     },
     "email_smtp": {
       "group": "Messages and services",
@@ -2224,7 +2226,7 @@
             "decrypt",
             "sign"
           ],
-          "default_about": "the result is the step's `value`"
+          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty"
         },
         {
           "name": "recipient",
@@ -2593,7 +2595,8 @@
           ],
           "about": "How many parts to give at most.",
           "needed": false,
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "text_too": false
         }
       ],
       "example": "- type: tool\n  name: links\n  provider: html_extract\n  params:\n    input: '<a href=\"/about\">About</a>'\n    selector: a\n    mode: attr\n    attribute: href\n"
@@ -2625,9 +2628,10 @@
           "kinds": [
             "mapping"
           ],
-          "about": "Headers to send along, by name. A key goes here as `{secret: {env: NAME}}`, so that it never stands in the document.",
+          "about": "Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document.",
           "needed": false,
-          "default_about": "none"
+          "default_about": "none",
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't name a secret."
         },
         {
           "name": "params",
@@ -2700,7 +2704,7 @@
           ],
           "about": "The file to save the answer in, as a path inside the working folder (or inside `within`).",
           "needed": false,
-          "trusted_only": "A document from a library, and one that a model wrote, can't save a file with this tool."
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save a file with this tool."
         },
         {
           "name": "within",
@@ -2713,7 +2717,7 @@
           "only_with": {
             "param": "save_to"
           },
-          "trusted_only": "A document from a library, and one that a model wrote, can't set it, and neither can `params_json`."
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't set it, and neither can `params_json`."
         },
         {
           "name": "overwrite",
@@ -4142,7 +4146,8 @@
           ],
           "about": "How many to give at most.",
           "needed": false,
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "text_too": false
         }
       ],
       "example": "- type: tool\n  name: busiest\n  provider: process_list\n  params:\n    sort_by: cpu\n    limit: 5\n"
@@ -4335,7 +4340,7 @@
           "kinds": [
             "text"
           ],
-          "about": "What to put in place of what fits. `\\\\1` is the first group of the pattern.",
+          "about": "What to put in place of what fits. `\\1` is the first group of the pattern.",
           "needed": true,
           "modes": [
             "sub"
@@ -4385,7 +4390,8 @@
           ],
           "about": "How many to give at most, the best first.",
           "needed": false,
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "text_too": false
         },
         {
           "name": "model",
@@ -4488,7 +4494,8 @@
           ],
           "about": "How many entries to give at most.",
           "needed": false,
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "text_too": false
         }
       ],
       "example": "- type: tool\n  name: news\n  provider: rss\n  params:\n    url: https://hnrss.org/frontpage\n    limit: 5\n"
@@ -4591,7 +4598,7 @@
             "put"
           ],
           "default_about": "with `get`, the object is the `value`",
-          "trusted_only": "With `get`, a document from a library, and one that a model wrote, can't save a file."
+          "trusted_only": "With `get`, a document from a library, and a plan that a model makes during a run, can't save a file."
         },
         {
           "name": "content_type",
@@ -4806,19 +4813,21 @@
           "needed": true,
           "modes": [
             "start"
-          ]
+          ],
+          "trusted_only": "A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows."
         },
         {
           "name": "shell",
           "kinds": [
             "bool"
           ],
-          "about": "Has `/bin/sh` run the `command`, so that it can have pipes and the like.",
+          "about": "Has `/bin/sh` run the `command`, so that it can have pipes and the like. `params_json` can't set it.",
           "needed": false,
           "modes": [
             "start"
           ],
-          "default": false
+          "default": false,
+          "trusted_only": "A plan that a model makes during a run can't use it."
         },
         {
           "name": "cwd",
@@ -4842,7 +4851,8 @@
           "modes": [
             "start"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "trusted_only": "A plan that a model makes during a run can't set `PATH`, or one that starts with `LD_` or `DYLD_`."
         },
         {
           "name": "ports",
@@ -4976,7 +4986,7 @@
           "kinds": [
             "list[text]"
           ],
-          "about": "The programs that the step may run, in place of the default ones. Your config can allow fewer, never more.",
+          "about": "The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a `{from: ...}` and `params_json` can't set them.",
           "needed": false,
           "default": [
             "ls",
@@ -4987,7 +4997,8 @@
             "echo",
             "pwd",
             "date"
-          ]
+          ],
+          "trusted_only": "A plan that a model makes during a run can only name programs that your config or a `shell` step of your own document allows."
         }
       ],
       "example": "- type: tool\n  name: lines\n  provider: shell\n  params:\n    command: wc\n    args: [\"-l\", \"notes.txt\"]\n"
@@ -5351,7 +5362,8 @@
             "text"
           ],
           "about": "The path of a file with what to decide about. A `.json` file is read as data.",
-          "needed": false
+          "needed": false,
+          "trusted_only": "A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it."
         },
         {
           "name": "within",
@@ -5365,7 +5377,8 @@
           },
           "needed_with": {
             "param": "state_file"
-          }
+          },
+          "trusted_only": "For a document from a library, it has to be in the document's own project."
         }
       ],
       "one_of": [

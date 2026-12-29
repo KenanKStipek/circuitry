@@ -44,7 +44,7 @@ PARAMS = ToolParams(
     about="Reads an RSS or Atom feed.",
     takes=(
         Param("url", "text", "The address of the feed, or the path of a file.", needed=True),
-        Param("limit", "int", "How many entries to give at most.", default_about="all of them"),
+        Param("limit", "int", "How many entries to give at most.", default_about="all of them", text_too=False),
     ),
     extra="rss",
     example="""

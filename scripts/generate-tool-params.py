@@ -63,7 +63,7 @@ How to read the tables:
 
 - Some tools can do several things. The parameter `mode` chooses one of them. The column "Mode" says where a parameter counts; elsewhere the tool doesn't look at it.
 - "Without it" is what you get when you leave the parameter out: **an error**, or the value that the tool then takes.
-- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few tools only take a real number, and leave a text out without a word: `limit` of `rss`, `html_extract` and `process_list`, `top_k` of `rerank`, and `seed` of `comfyui`.
+- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cof check` refuses it for `strict` of `cel`; the other tools leave it out without a word.
 - A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
 """
 

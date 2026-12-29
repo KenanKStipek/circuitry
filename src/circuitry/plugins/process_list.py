@@ -25,7 +25,7 @@ PARAMS = ToolParams(
     takes=(
         Param("filter", "text", "Only processes with this in their name.", default_about="all of them"),
         Param("sort_by", "text", "What to put them in order by.", values=_VALID_SORT, any_case=True, default="pid"),
-        Param("limit", "int", "How many to give at most.", default_about="all of them"),
+        Param("limit", "int", "How many to give at most.", default_about="all of them", text_too=False),
     ),
     extra="psutil",
     example="""

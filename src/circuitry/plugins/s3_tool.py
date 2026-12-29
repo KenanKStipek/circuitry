@@ -88,7 +88,7 @@ PARAMS = ToolParams(
         Param("key", "text", "The name of the object, such as `reports/may.pdf`.", modes=("get", "put", "delete"), needed=True),
         Param("prefix", "text", "Only objects whose name starts like this.", modes=("list",), default_about="all of them"),
         Param("content", "text", "The text to store.", modes=("put",)),
-        Param("path", "text", "The path of the file to store, or, with `get`, to save the object at.", modes=("get", "put"), default_about="with `get`, the object is the `value`", trusted_only="With `get`, a document from a library, and one that a model wrote, can't save a file."),
+        Param("path", "text", "The path of the file to store, or, with `get`, to save the object at.", modes=("get", "put"), default_about="with `get`, the object is the `value`", trusted_only="With `get`, a document from a library, and a plan that a model makes during a run, can't save a file."),
         Param("content_type", "text", "What kind of object it is, such as `text/html`.", modes=("put",), default_about="S3's own choice"),
         Param("region", "text", "The AWS region of the bucket, such as `eu-central-1`.", default_about="the one in your AWS settings"),
     ),

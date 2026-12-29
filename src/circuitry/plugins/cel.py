@@ -79,7 +79,7 @@ PARAMS = ToolParams(
     about="Computes a value with a CEL expression.",
     takes=(
         Param("expr", "text", "The expression, in the language that `if` and `while` use too. It sees the state of the run as `state`.", needed=True),
-        Param("strict", "bool", "Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning.", default=False),
+        Param("strict", "bool", "Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning.", default=False, text_too=False),
         Param("schema", "mapping", "A JSON Schema, which says what the result has to look like. A result that doesn't fit fails the step."),
     ),
     electricity=True,

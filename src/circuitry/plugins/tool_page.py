@@ -37,6 +37,8 @@ def _param_json(param: Param) -> dict[str, Any]:
     if param.values:
         shown["values"] = _plain(param.values)
         shown["any_case"] = param.any_case
+    if not param.text_too:
+        shown["text_too"] = False
     if param.only_with is not None:
         shown["only_with"] = _when_json(param.only_with)
     if param.needed_with is not None:
@@ -126,12 +128,12 @@ def _without_it(table: ToolParams, param: Param) -> str:
     return default
 
 
-def _what_it_does(table: ToolParams, param: Param) -> str:
-    if table.modes and param.name == table.mode_param:
-        return "What to do: one of the above."
+def _what_it_does(param: Param) -> str:
     said = [param.about]
     if len(param.values) > 1:
         said.append(f"One of {_listed(param.values, 'or')}.")
+    if not param.text_too:
+        said.append("It can't be a text, so a template can't give it.")
     if param.only_with is not None:
         said.append(f"Only {_with(param.only_with)}.")
     if param.trusted_only:
@@ -161,7 +163,7 @@ def params_table(table: ToolParams, mode: str | None = None) -> str:
             " or ".join(KINDS[kind] for kind in param.kinds),
             *((", ".join(f"`{name}`" for name in param.modes) or "all",) if some_modes else ()),
             _without_it(table, param),
-            _what_it_does(table, param),
+            _what_it_does(param),
         )
         rows.append(row)
     head = ("Parameter", "Value", *(("Mode",) if some_modes else ()), "Without it", "What it does")
@@ -171,9 +173,13 @@ def params_table(table: ToolParams, mode: str | None = None) -> str:
 def together(table: ToolParams) -> list[str]:
     """What there is to know about the parameters that belong together."""
     said = []
+    bools = {param.name for param in table.params if param.kind == "bool"}
     for group in table.one_of:
         where = f"In {_listed(group.modes)}, " if group.modes else ""
-        names = _listed(group.names, "or" if group.needed else "and")
+        names = _listed(
+            (f"{name}: true" if name in bools else name for name in group.names),
+            "or" if group.needed else "and",
+        )
         if group.same:
             text = (
                 f"{names} has to be there. They are names for the same thing, "

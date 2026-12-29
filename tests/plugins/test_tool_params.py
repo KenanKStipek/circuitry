@@ -45,16 +45,20 @@ from noted_params_support import REFUSED, NotedParams
 from typer.testing import CliRunner
 
 from circuitry.cli.app import app
-from circuitry.plugins import embed, rerank
+from circuitry.core.compiler import compile_orchestration
+from circuitry.generated_doc import generated_document_errors
+from circuitry.plugins import cel, embed, rerank
 from circuitry.plugins.factory import PLUGIN_REGISTRY, build_plugin
 from circuitry.plugins.tool_params import (
     GROUPS,
     KINDS,
     NO_DEFAULT,
+    OneOf,
     Param,
     ToolParams,
     params_of,
 )
+from circuitry.secrets import secret_ref_error
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -169,7 +173,7 @@ VALUES: dict[str, dict[str, Any]] = {
     "regex": {"pattern": "a", "flags": ["ASCII"]},
     "service": {"cwd": ".", "command": ["sleep", "1"], "ports": [1], "ready": 1},
     "shell": {"command": "ls", "allowed_commands": ["ls"]},
-    "surrealdb": {"target": "note:1", "record": "note:1", "table": "note"},
+    "surrealdb": {"target": "note:1", "record": "note:2", "table": "note"},
     "systemone": {
         "questions": {"good": {"type": "noul", "instructions": "Is it good?"}},
         "state_file": "state.json",
@@ -565,6 +569,9 @@ def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
         models.clear()
     try:
         if tool == "cel":
+            # What `cof check` refuses never gets to the tool.
+            if problems := cel.static_param_errors(params, has_params_json=False):
+                raise ValueError("; ".join(problems))
             result = plugin.evaluate(params=NotedParams(params, read), ctx={"state": {}})
         else:
             result = plugin.execute(params=NotedParams(params, read), timeout_seconds=5)
@@ -807,17 +814,6 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         assert _refused(tool, run("no-such-value" if isinstance(value, str) else 99))
 
 
-#: Takes a real number only: the same as a text is left out without a word. A
-#: mistake of the tool, so this may only get shorter; ``docs/tools.md`` says it.
-ONLY_A_REAL_NUMBER = {
-    ("comfyui", "seed"),
-    ("html_extract", "limit"),
-    ("process_list", "limit"),
-    ("rerank", "top_k"),
-    ("rss", "limit"),
-}
-
-
 @pytest.mark.parametrize(
     ("tool", "mode", "name"),
     [
@@ -837,7 +833,110 @@ def test_a_number_or_a_yes_or_no_can_be_a_text(
     real = _run(tool, given, outside)
     outside.put_back(files)
     text = _run(tool, given | {name: str(value)}, outside)
-    assert (text.seen == real.seen) is ((tool, name) not in ONLY_A_REAL_NUMBER)
+    assert (text.seen == real.seen) is param.text_too
+
+
+def _one(tool: str, mode: str | None, group: OneOf, *names: str) -> dict[str, Any]:
+    """A step with only *names* of *group*, and with what they need."""
+    params = {k: v for k, v in _needed(tool, mode).items() if k not in group.names}
+    for name in names:
+        param = TABLES[tool].param(name)
+        beside = {k: v for k, v in _with(tool, mode, param).items() if k not in group.names}
+        params |= beside | {name: _value(tool, mode, param)} | BESIDE.get((tool, name), {})
+    return params
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "group", "first", "second"),
+    [
+        pytest.param(tool, mode, group, *two, id="-".join([tool, *filter(None, [mode]), *two]))
+        for tool, mode in TOOLS_AND_MODES
+        for group in TABLES[tool].one_of
+        if group.counts_in(mode)
+        for two in itertools.combinations(group.names, 2)
+    ],
+)
+def test_two_that_belong_together_do_what_the_table_says(
+    tool: str, mode: str | None, group: OneOf, first: str, second: str, outside: Outside
+) -> None:
+    files = outside.files()
+
+    def run(params: dict[str, Any]) -> Outcome:
+        outcome = _run(tool, params, outside)
+        outside.put_back(files)
+        return outcome
+
+    both = _one(tool, mode, group, first, second)
+    one = run(_one(tool, mode, group, first))
+    other = run(_one(tool, mode, group, second))
+    assert _did_its_work(one) and _did_its_work(other)
+    assert one.seen != other.seen
+    outcome = run(both)
+    if group.more == "refused":
+        assert _refused(tool, outcome), (outcome.error, outcome.did)
+    else:
+        assert _did_its_work(outcome), outcome.error
+        assert outcome.seen != other.seen
+        assert (outcome.seen == one.seen) is (group.more == "first")
+    for name in (first, second):  # `false` is as if it weren't there
+        if TABLES[tool].param(name).kind == "bool":
+            assert _did_its_work(run(both | {name: False}))
+
+
+#: A step for each parameter with a limit on who may set it: only a document
+#: that is run by its path gets it past the check.
+LIMITED: dict[tuple[str, str], dict[str, Any]] = {
+    ("comfyui", "image_dir"): {"image_output": "base64", "image_dir": "made"},
+    ("comfyui", "image_output"): {"image_output": "path"},
+    ("http", "headers"): {"headers": {"Authorization": {"secret": "github"}}},
+    ("http", "save_to"): {"save_to": "made.bin"},
+    ("http", "within"): {"save_to": "made.bin", "within": FOLDER},
+    ("s3", "path"): {"mode": "get", "key": "a", "path": "made.bin"},
+    ("systemone", "state_file"): {"state_file": "state.json", "within": FOLDER},
+    ("systemone", "within"): {"state_file": "state.json", "within": FOLDER},
+}
+
+#: The same, where a plan that a model makes during a run is what's limited.
+LIMITED_IN_A_PLAN: dict[tuple[str, str], dict[str, Any]] = {
+    ("service", "command"): {"action": "start", "name": "a", "command": ["own"]},
+    ("service", "env"): {"action": "start", "name": "a", "command": ["ls"], "env": {"PATH": "a"}},
+    ("service", "shell"): {"action": "start", "name": "a", "command": "ls", "shell": True},
+    ("shell", "allowed_commands"): {"command": "own", "allowed_commands": ["own"]},
+}
+
+
+def test_the_table_says_what_only_a_trusted_document_may_set() -> None:
+    limited = {(tool, p.name) for tool, table in TABLES.items() for p in table.params if p.trusted_only}
+    assert limited == LIMITED.keys() | LIMITED_IN_A_PLAN.keys()
+
+
+@pytest.mark.parametrize(("tool", "name"), LIMITED)
+def test_a_document_that_isnt_trusted_cant_set_it(tool: str, name: str, tmp_path: Path) -> None:
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    elsewhere.mkdir()
+    needed = {k: v for k, v in _needed(tool, None).items() if k != "state"}
+    given = {k: str(elsewhere) if v == FOLDER else v for k, v in LIMITED[tool, name].items()}
+    orch = {"effects": [{"name": "a", "type": "tool", "provider": tool, "params": needed | given}]}
+
+    def check(trusted: bool) -> None:
+        compile_orchestration(
+            orch=orch, document_dir=project, confinement_root=project, trusted=trusted
+        )
+
+    check(trusted=True)
+    with pytest.raises(ValueError, match=r"limited document|own project"):
+        check(trusted=False)
+
+
+@pytest.mark.parametrize(("tool", "name"), LIMITED_IN_A_PLAN)
+def test_a_plan_that_a_model_makes_cant_set_it(tool: str, name: str) -> None:
+    params = LIMITED_IN_A_PLAN[tool, name]
+    plan = {"effects": [{"name": "a", "type": "tool", "provider": tool, "params": params}]}
+    [error] = generated_document_errors(
+        plan, allowed_providers=None, allowed_shell_commands=frozenset({"ls"})
+    )
+    assert f"generated effect 'a' {'sets' if name in ('allowed_commands', 'shell') else 'starts'}" in error
 
 
 def _names_in(source: str) -> set[str]:
@@ -939,6 +1038,23 @@ def test_a_tools_example_is_a_step_that_cof_check_takes(
     Path("step.yml").write_text(f"effects:\n{indent(table.example.strip(), '  ')}\n")
     checked = CliRunner().invoke(app, ["check", "--skip-preflight", "--json", "step.yml"])
     assert checked.exit_code == 0, checked.output
-    # One can show the text of an earlier step, which isn't there.
-    codes = {problem["code"] for problem in json.loads(checked.stdout)["problems"]}
-    assert codes <= {"unknown-state-path"}, checked.stdout
+    # One can show an input, or the text of an earlier step, which isn't there.
+    for problem in json.loads(checked.stdout)["problems"]:
+        assert problem["code"] == "unknown-state-path", problem
+        assert re.search(r"'(prime|input)\.", problem["message"]), problem
+    # `cof check` says nothing about other names, and they become an empty text.
+    for name in re.findall(r"\{\{+\s*([^{}]*)", table.example):
+        assert name.startswith(("prime.", "input.")), name
+
+
+def test_http_says_how_a_header_names_a_secret() -> None:
+    about = TABLES["http"].param("headers").about
+    [reference] = re.findall(r"`(\{secret[^`]*)`", about)
+    assert secret_ref_error(yaml.safe_load(reference.replace("<name>", "github"))) is None
+
+
+def test_regex_says_how_a_replacement_names_a_group(outside: Outside) -> None:
+    about = TABLES["regex"].param("replacement").about
+    [group] = re.findall(r"`(\\+1)`", about)
+    params = {"mode": "sub", "pattern": "(a)b", "input": "ab", "replacement": group}
+    assert build_plugin(plugin_name="regex", runtime={}).execute(params=params).value == "a"

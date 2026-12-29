@@ -64,7 +64,7 @@ TABLE = ToolParams(
         Param("paint", "text", "Which paint.", needed_with=When("colour", ("blue",))),
         Param("dry", "bool", "Waits.", only_with=When("paint"), default=False),
         Param("nails", "int", "How many."),
-        Param("screws", "int", "How many.", trusted_only="Not for a guest."),
+        Param("screws", "int", "How many.", trusted_only="Not for a guest.", text_too=False),
     ),
     one_of=(OneOf(("nails", "screws"), modes=("glue",)),),
     extra="wood",
@@ -83,12 +83,13 @@ def test_a_tools_page_says_all_that_its_table_does() -> None:
     assert "It reads `SHED_KEY` from the environment." in page
     assert "Both `cof` and electricity run it. There is more." in page
     assert "| `glue` | Puts it together. |" in page
+    assert "| `mode` | text | all | `saw` | What to do. One of `saw` or `glue`. |" in page
     assert "| `wood` | text or list of texts | all | **an error** | What to cut. |" in page
     assert "| `length` | whole number | `saw` | **an error** in `saw` | How long. |" in page
     assert "| all | `red` | Of the wood \\| the paint. One of `red` or `blue`. |" in page
     assert "| `paint` | text | all | **an error** with `colour: blue` | Which paint. |" in page
     assert "| all | `false` | Waits. Only with `paint`. |" in page
-    assert "| all | see below | How many. Not for a guest. |" in page
+    assert "| all | see below | How many. It can't be a text, so a template can't give it. Not for a guest. |" in page
     assert "In `glue`, exactly one of `nails` or `screws` has to be there." in page
     assert page.endswith("```yaml\n- {type: tool, provider: wood}\n```\n")
 
@@ -122,3 +123,24 @@ def test_the_table_of_one_mode_has_what_counts_in_it() -> None:
 )
 def test_parameters_that_belong_together_are_said_as_such(group: OneOf, text: str) -> None:
     assert together(ToolParams("Code", "Does it.", "", one_of=(group,))) == [text]
+
+
+def test_a_yes_or_no_that_belongs_together_with_another_counts_when_it_is_true() -> None:
+    table = ToolParams(
+        "Code", "Does it.", "",
+        takes=(Param("a", "text", "A."), Param("b", "bool", "B.")),
+        one_of=(OneOf(("a", "b"), needed=False),),
+    )  # fmt: skip
+    assert together(table) == ["`a` and `b: true` can't stand in the same step."]
+
+
+def test_a_page_of_the_docs_names_the_modes_itself() -> None:
+    for name, mode in (("postgres", "transaction"), ("surrealdb", "upsert")):
+        page = (ROOT / "docs" / "plugins" / f"{name}.md").read_text(encoding="utf-8")
+        [row] = re.findall(r"^\| `mode` \|.*$", page, re.MULTILINE)
+        assert f"`{mode}`" in row
+
+
+def test_the_file_for_programs_says_what_cant_be_a_text() -> None:
+    [strict] = [p for p in _load("tool-params.json")["tools"]["cel"]["params"] if p["name"] == "strict"]
+    assert strict["text_too"] is False

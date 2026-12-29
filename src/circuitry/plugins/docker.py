@@ -25,7 +25,7 @@ PARAMS = command_params(
   name: containers
   provider: docker
   params:
-    args: ["ps", "--format", "{{.Names}}"]
+    args: ["ps", "--all"]
 """,
 )
 

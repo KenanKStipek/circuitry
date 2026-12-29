@@ -73,7 +73,7 @@ the bare-payload fallback.
 
 | Parameter | Value | Mode | Without it | What it does |
 | --- | --- | --- | --- | --- |
-| `mode` | text | all | `query` | What to do: one of the above. |
+| `mode` | text | all | `query` | What to do. One of `query`, `select`, `create`, `upsert` or `delete`. |
 | `query` | text | `query` | **an error** | The statements, in SurrealQL. |
 | `params` | mapping | `query` | none | The values for the variables in the statements (`$name`). |
 | `target` | text | `select`, `create`, `upsert`, `delete` | see below | What to work on: a table (`person`), a record (`person:ann`), or a range (`person:1..10`). |
