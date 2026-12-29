@@ -164,7 +164,7 @@ class PlainForm:
     def _prompt(self, entry: Mapping[str, Any]) -> str:
         on_enter = []
         if self._has_held(entry):
-            on_enter.append(f"Enter: {shown_value(entry, self._held(entry))}")
+            on_enter.append(f"Enter: {_set_off(shown_value(entry, self._held(entry)))}")
             if not entry["required"]:
                 on_enter.append(f"{_NOTHING}: nothing")
         elif not entry["required"]:
@@ -301,6 +301,12 @@ def _whole_value(entry: Mapping[str, Any], value: Any) -> str:
     if isinstance(value, list):
         return ", ".join(_shown_one(entry, each) for each in value) or "nothing"
     return "nothing" if value is None else _shown_one(entry, value)
+
+
+def _set_off(text: str) -> str:
+    """*text* inside of a sentence: in quotes, unless it is one word."""
+    is_word = all(char.isalnum() or not char.isascii() for char in text)
+    return text if is_word else f'"{text}"'
 
 
 def _shown_one(entry: Mapping[str, Any], value: Any) -> str:

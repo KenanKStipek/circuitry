@@ -353,6 +353,131 @@ def test_the_lock_of_a_killed_run_is_free_although_what_it_started_lives_on(
             os.kill(pid, signal.SIGKILL)
 
 
+def _tree(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
+
+
+def _written(folder: Path, files: dict[str, object]) -> Path:
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (folder / name).write_text(data if isinstance(data, str) else json.dumps(data))
+    return folder
+
+
+def _dead(questions: Path, name: str = "dead", **about: object) -> Path:
+    """What a run that was killed has left, in all its parts."""
+    questions.mkdir(parents=True, exist_ok=True, mode=0o700)
+    question = {"v": VERSION, "id": f"{name}/1", "path": "prime.go"}
+    files = {
+        "run.json": {"v": VERSION, "run_id": name, **about}, "lock": "", ".0123456789abcdef": "{",
+        "1/question.json": question, "1/clock.json": {}, "1/hold.json": {}, "1/.fedcba9876543210": "",
+        ".2/question.json": question, "3/answer.json": {}, "3/refused.json": {},
+    }  # fmt: skip
+    folder = _written(questions / name, files)
+    for file in (folder / "3").iterdir():
+        os.utime(file, (time.time() - 3600,) * 2)
+    return folder
+
+
+def test_a_dead_run_goes_completely(questions: Path) -> None:
+    _dead(questions)
+    assert waiting_runs() == []
+    assert _tree(questions) == []
+
+
+@pytest.mark.parametrize(
+    "about",
+    [
+        {"scripts": "mine"},
+        [1],
+        "no JSON",
+        {"v": VERSION, "run_id": "another"},
+        {"run_id": "thesis"},
+        {"v": True, "run_id": "thesis"},
+        {"v": VERSION + 1, "run_id": "thesis"},
+    ],
+)
+def test_a_folder_that_is_no_run_is_left_alone(run: QuestionsOfRun, questions: Path, about: object) -> None:
+    _dead(questions, "thesis")
+    _written(questions / "thesis", {"run.json": about, "chapters/1.md": "work", "1/question.json": {"v": 1}})
+    before = _tree(questions / "thesis")
+    assert waiting_runs() == []
+    question = run.ask({"path": "prime.go"})
+    assert [each.data["run_id"] for each in waiting_runs()] == ["run-1"]
+    question.take()
+    run.close()
+    assert _tree(questions / "thesis") == before
+
+
+@pytest.mark.parametrize("theirs", ["notes.md", "1/notes.md", ".2/notes.md", "chapters/1.md", "1/chapters/1.md"])
+def test_what_others_have_put_into_a_dead_run_stays(questions: Path, theirs: str) -> None:
+    folder = _written(_dead(questions), {theirs: "work"})
+    assert waiting_runs() == waiting_runs() == []
+    around = [str(path) for path in Path(theirs).parents if path != Path(".")]
+    assert _tree(folder) == sorted([theirs, *around])
+
+
+def test_what_others_have_put_into_a_run_stays(run: QuestionsOfRun, questions: Path) -> None:
+    first, second = run.ask({"path": "prime.a"}), run.ask({"path": "prime.b"})
+    _written(questions / "run-1", {"notes.md": "work", "1/notes.md": "work", "2/notes.md": "work"})
+    first.take()
+    second.close()
+    run.close()
+    assert _tree(questions / "run-1") == [".1", ".1/notes.md", ".2", ".2/notes.md", "notes.md"]
+
+
+@needs_posix
+def test_a_link_to_a_folder_isnt_followed(run: QuestionsOfRun, questions: Path, tmp_path: Path) -> None:
+    elsewhere = _dead(tmp_path / "elsewhere", "linked")
+    before = _tree(elsewhere)
+    questions.mkdir(parents=True, mode=0o700)
+    (questions / "linked").symlink_to(elsewhere)
+    dead = _dead(questions)
+    (dead / "4").symlink_to(elsewhere / "1")
+    question = run.ask({"path": "prime.go"})
+    for file in question.folder.iterdir():
+        file.unlink()
+    question.folder.rmdir()
+    question.folder.symlink_to(elsewhere / "1")
+    assert waiting_runs() == []
+    question.take()
+    run.close()
+    assert _tree(elsewhere) == before
+    assert _tree(dead) == ["4"]
+    assert (questions / "linked").is_symlink()
+
+
+@pytest.mark.parametrize("name", ["answer.json", "refused.json"])
+def test_what_has_become_of_an_answer_stays_for_a_minute(questions: Path, name: str) -> None:
+    """Else whoever has sent it would think that it was taken."""
+    file = _dead(questions) / "3" / name
+    file.touch()
+    assert waiting_runs() == []
+    assert file.exists()
+    os.utime(file, (time.time() - 61,) * 2)
+    assert waiting_runs() == []
+    assert _tree(questions) == []
+
+
+def test_everybody_reads_that_a_run_that_stops_has_not_taken_their_answer(
+    run: QuestionsOfRun, questions: Path
+) -> None:
+    asked = [run.ask({"path": f"prime.{name}"}) for name in "abc"]
+    [waiting] = waiting_runs()
+    with ThreadPoolExecutor() as pool:
+        sending = [pool.submit(send, waiting, each, "yes", source="osi") for each in waiting.questions]
+        for each in waiting.questions:
+            while not (each.folder / "answer.json").exists():
+                time.sleep(0.001)
+        for question in asked:
+            question.close()
+        run.close()
+        waiting_runs()
+        kinds = [each.result().kind for each in sending]
+    assert kinds == ["refused"] * 3
+    assert _tree(questions) == []
+
+
 def test_where_the_folder_is(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("CIRCUITRY_QUESTIONS_DIR")
     monkeypatch.setenv("HOME", str(tmp_path))

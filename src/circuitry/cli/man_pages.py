@@ -510,12 +510,14 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             "has taken it: the first valid answer counts, wherever it comes from.\n\n"
             "For a form with several fields, ANSWER is a JSON object with a value for "
             "each, or --set gives one after the other. A field that is missing takes its "
-            "default."
+            "default.\n\n"
+            "An answer that begins with - would be an option: put it behind --."
         ),
         examples=(
             ("cof answer", "Lists what waits, and shows the form of one of them."),
             ("cof answer release.yml publish", "Answers the question of the run of that document."),
             ("cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'", "Answers a form."),
+            ("cof answer notes.yml -- -5", "Answers with a number below zero."),
             ("cof answer --json", "Lists what waits, with every form, for a program."),
         ),
         environment=(

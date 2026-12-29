@@ -113,6 +113,11 @@ An entry of `options` can be a mapping, with:
 
 <!-- /params -->
 
+- **`required: false`** lets a question have no answer. A template can leave a part out
+  then (`{{#prime.go.value}}...{{/prime.go.value}}`). But a condition in CEL can't ask
+  for it: a path that leads to `null` counts as one that isn't there, so `== null` is
+  never true, and `has(...)` is true. If a later step has to go another way, let a field
+  with `options` say so, and ask for the text with `when`, as `what` and `change` above do.
 - **`when`** is a [CEL](../orchestration-reference.md#cel-expressions) expression.
   It sees the fields before its own, by their names, and nothing else of the run.
 - **Quote `yes`, `no`, `on` and `off`.** YAML reads them as true and false, so
@@ -185,6 +190,9 @@ END
 - **Only what is needed is read,** when it is needed. A question waits until its
   line is there, and other branches go on meanwhile. What a run doesn't need stays
   in the pipe.
+- **If no line comes** for a second, a line on stderr says which question waits. As
+  long as stdin is open, that question can't be answered with `cof answer`. If you want
+  that, start the run with `< /dev/null`.
 - **Branches that run at the same time** take their lines in the order in which
   they happen to ask. Use `--answers` there, and name the passes.
 - **The other steps get an empty stdin** in a run of a document that asks, or that
@@ -233,7 +241,7 @@ What should happen with these notes?
   1. Publish: Tags the version and uploads the files.
   2. Change Something: The model writes them again.
   3. Stop Here: Nothing is published.
-Number or name (Enter: Stop Here):
+Number or name (Enter: "Stop Here"):
 ```
 
 - **A form is asked field by field.** At its end you see all your answers. Enter
@@ -267,7 +275,8 @@ The run is named by its id or the beginning of it, its label, its `name` or its
 document. The command says whether the run has taken the answer, and ends with exit
 code 1 if not. The first answer counts, wherever it is from. A file in it is looked
 up from the folder of the run. A step of a run can't answer: there, `cof answer` is
-an error.
+an error. An answer that begins with `-` goes behind `--`, because it would be an
+option: `cof answer notes.yml -- -5`.
 
 **Without a terminal,** for instance in `cron` or in a pipe, a line on stderr says
 that a question waits. The run then waits as long as it takes, so give a run that

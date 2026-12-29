@@ -11,7 +11,7 @@ import json
 import os
 import signal
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -90,13 +90,13 @@ def start(tmp_path: Path, electricity_binary: Path, questions: Path) -> Iterator
     """One run after the other, of both engines, that ends with the test."""
     started: list[Asking] = []
 
-    def runs(files: Files, *options: str) -> Iterator[Asking]:
+    def runs(files: Files, *options: str, leaves: Sequence[str] = ()) -> Iterator[Asking]:
         engines = Engines(tmp_path, electricity_binary, files)
         for engine in ENGINES:
             started.append(Asking(engines, engine, *options))
             yield started[-1]
             assert started[-1].process.poll() is not None
-            assert list(questions.iterdir()) == [], engine
+            assert sorted(path.name for path in questions.iterdir()) == list(leaves), engine
 
     yield runs
     for each in started:
@@ -230,6 +230,38 @@ def test_what_a_killed_run_leaves_is_removed(start: Start, questions: Path) -> N
         assert run.folder.exists()
         assert waiting_runs() == []
         assert not run.folder.exists(), asking.engine
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_an_answer_that_was_written_by_hand_is_utf_8(start: Start, encoding: str) -> None:
+    for asking in start({"doc.yml": document(GO)}):
+        _run, [question] = asking.waiting()
+        text = json.dumps({"v": 1, "answer": "stop", "from": "my editor", "at": ""})
+        by_hand = question.folder / "by-hand"
+        by_hand.write_bytes(text.encode(encoding))
+        # Else it could be one that somebody is still writing.
+        os.utime(by_hand, (time.time() - 60,) * 2)
+        by_hand.rename(question.folder / "answer.json")
+        refused = question.folder / "refused.json"
+        wait_until(refused.exists, asking.process, f"{asking.engine} refused it")
+        assert json.loads(refused.read_text())["errors"] == ["it isn't JSON"]
+        assert asking.answer("stop").kind == "taken"
+        assert asking.ends()["code"] == 0
+
+
+def test_a_run_removes_nothing_of_others(start: Start, questions: Path) -> None:
+    (questions / "thesis" / "chapters").mkdir(parents=True)
+    questions.chmod(0o700)
+    theirs = questions / "thesis" / "run.json", questions / "thesis" / "chapters" / "1.md"
+    newer = questions / "newer" / "run.json"
+    newer.parent.mkdir()
+    for file in (*theirs, newer):
+        file.write_text('{"scripts": "mine"}')
+    newer.write_text('{"v": 2, "run_id": "newer"}')
+    for asking in start({"doc.yml": document(GO)}, leaves=["newer", "thesis"]):
+        assert asking.answer("stop").kind == "taken"
+        assert asking.ends()["code"] == 0
+        assert all(file.exists() for file in (*theirs, newer)), asking.engine
 
 
 def test_a_folder_that_others_can_open_fails_the_step(start: Start, questions: Path) -> None:

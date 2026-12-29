@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -172,6 +173,35 @@ def test_somebody_else_was_faster(asks: Any) -> None:
     assert result.exit_code == 1
     assert json.loads(result.output)["outcome"] == "another"
     assert "from somebody else" in said(answer("aaaa-1", "publish"))
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs the modes of files")
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_folder_that_cannot_be_used_is_an_error_in_one_sentence(asks: Any, questions: Path, as_json: bool) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+
+    def error_of(*arguments: str) -> str:
+        result = answer(*arguments, *(["--json"] if as_json else []))
+        assert (result.exit_code, type(result.exception)) == (1, SystemExit)
+        return str(json.loads(result.output)["error"]) if as_json else said(result).removeprefix("Error: ").strip()
+
+    for folder, mode, arguments in ((question.folder, 0o500, ("aaaa-1", "stop")), (questions.parent, 0o000, ())):
+        before = folder.stat().st_mode
+        folder.chmod(mode)
+        try:
+            used = questions if folder == questions.parent else folder
+            assert error_of(*arguments) == f"The folder for questions can't be used: Permission denied: {used}"
+        finally:
+            folder.chmod(before)
+
+
+def test_an_answer_that_begins_with_a_dash(asks: Any) -> None:
+    run = asks("aaaa-1")
+    run.ask(question="How many?", type="integer")
+    assert answer("aaaa-1", "-5").exit_code == 2
+    assert answer("aaaa-1", "--", "-5").exit_code == 0
+    assert run.taken == [(-5, "cof answer")]
+    assert "goes behind --" in said(answer("--help"))
 
 
 def test_a_question_of_a_newer_version_is_left_alone(asks: Any) -> None:

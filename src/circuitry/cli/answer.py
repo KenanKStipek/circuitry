@@ -52,7 +52,7 @@ def answer_cmd(
         None, help="The run: its id or the beginning of it, its label, or the name of its document."
     ),
     answer: str | None = typer.Argument(
-        None, help="The answer to a question, or a JSON object with a value for each field of a form."
+        None, help="The answer to a question, or a JSON object with a value for each field of a form. One that begins with - goes behind --."
     ),
     set_values: list[str] | None = typer.Option(
         None, "--set", metavar="NAME=VALUE", help="The answer to one field of a form. Repeat it for others."
@@ -252,7 +252,7 @@ def _ask(found: list[Waiting]) -> None:
     terminal.ask(asked)
     is_held = False
     try:
-        while (question.folder / "question.json").exists():
+        while os.path.exists(question.folder / "question.json"):
             typed_now = terminal.turn(asked)
             if typed_now is not None and typed_now.is_put_off:
                 err_console.print("The run waits on.")

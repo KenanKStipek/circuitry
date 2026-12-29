@@ -204,9 +204,9 @@ impl<'a> PlainForm<'a> {
         let field = &self.fields[at];
         let needs_one = is_on(&field.required);
         let on_enter = match self.held(at) {
-            Some(held) if needs_one => format!(" (Enter: {})", shown_value(field, &held)),
+            Some(held) if needs_one => format!(" (Enter: {})", set_off(shown_value(field, &held))),
             Some(held) => {
-                let held = shown_value(field, &held);
+                let held = set_off(shown_value(field, &held));
                 format!(" (Enter: {held}, {NOTHING}: nothing)")
             }
             None if needs_one => String::new(),
@@ -443,6 +443,15 @@ fn whole_value(field: &Field, value: &Value) -> String {
     match shown.is_empty() {
         true => "nothing".to_string(),
         false => shown,
+    }
+}
+
+/// *text* inside of a sentence: in quotes, unless it is one word.
+fn set_off(text: String) -> String {
+    let in_word = |ch: char| ch.is_ascii_alphanumeric() || !ch.is_ascii();
+    match text.chars().all(in_word) {
+        true => text,
+        false => format!("\"{text}\""),
     }
 }
 
