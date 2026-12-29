@@ -912,6 +912,10 @@ def test_a_missing_name_in_the_libraries_that_the_document_names(world: World) -
     said = world.run(FIRST, uses(ref="utilities/critique"), runtime=library)
     why = no_such("utilities/critique", libraries=" (other)")
     assert said.error == refused(("utilities/critique", why)) and "prime" not in said.state
+    library["library"]["sources"].append({"type": "github", "name": "own", "repo": "owner/own"})
+    said = world.run(FIRST, uses(ref="own:thing"), runtime=library)
+    assert "Preflight failed" in said.error and "`cof library refresh own`" in said.error
+    assert "prime" not in said.state
 
 
 def test_a_missing_name_that_a_profile_switches_off_is_not_looked_up(world: World) -> None:

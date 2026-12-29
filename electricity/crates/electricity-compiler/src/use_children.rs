@@ -904,6 +904,8 @@ pub struct RefProblem {
     pub message: String,
     /// Whether the run goes on without it, by an `on_error` on the way there.
     pub is_absorbed: bool,
+    /// Whether a repository has to be fetched for it first.
+    pub needs_fetch: bool,
 }
 
 /// `core/library_ref.py::check_use_refs`: each `ref:` statically reachable from
@@ -940,14 +942,11 @@ struct RefCheck<'a> {
 
 impl RefCheck<'_> {
     /// Each sentence once. It is only absorbed if it is everywhere.
-    fn report(&mut self, reference: &str, message: String, is_absorbed: bool) {
-        match self.found.iter_mut().find(|known| known.message == message) {
-            Some(known) => known.is_absorbed &= is_absorbed,
-            None => self.found.push(RefProblem {
-                reference: reference.to_string(),
-                message,
-                is_absorbed,
-            }),
+    fn report(&mut self, problem: RefProblem) {
+        let known = self.found.iter_mut();
+        match known.into_iter().find(|it| it.message == problem.message) {
+            Some(known) => known.is_absorbed &= problem.is_absorbed,
+            None => self.found.push(problem),
         }
     }
 
@@ -955,14 +954,24 @@ impl RefCheck<'_> {
         let value = &child.value;
         match self.registry.resolve(value) {
             Ok(Some(_)) => return true,
-            Err(message) => self.report(value, message, false),
+            Err(message) => self.report(RefProblem {
+                reference: value.clone(),
+                message,
+                is_absorbed: false,
+                needs_fetch: true,
+            }),
             Ok(None) => {
                 let is_the_users =
                     came_in.is_some_and(|root| self.registry.leads_to_the_users(value, root));
                 if !value.contains("{{") && !is_the_users {
                     let message =
                         ref_not_found_message(&child.name, value, &self.registry, came_in);
-                    self.report(value, message, child.tolerant);
+                    self.report(RefProblem {
+                        reference: value.clone(),
+                        message,
+                        is_absorbed: child.tolerant,
+                        needs_fetch: false,
+                    });
                 }
             }
         }
