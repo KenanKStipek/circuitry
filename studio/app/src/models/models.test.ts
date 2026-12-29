@@ -64,7 +64,7 @@ it("reads a level of thinking only behind a model of pi", () => {
 it("says what a run has, also where nobody named a model", () => {
   expect(modelInShort(QWEN)).toBe("qwen4 · Ollama");
   const pi = { ...QWEN, name: "a/b", through: "pi", takes_thinking: true };
-  expect(modelName(pi)).toBe("a/b · thinks as in pi’s settings");
+  expect(modelName(pi)).toBe("a/b · thinking not set");
   expect(modelName({ ...pi, thinking: "max" })).toBe("a/b · max");
   expect(modelName({ ...QWEN, model: null, name: null, through: "Claude Code" })).toBe("The one that Claude Code chooses");
   expect(modelName({ ...QWEN, from: "bands" })).toBe("By the size of each prompt");

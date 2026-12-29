@@ -192,6 +192,17 @@ it("says once before a try that its prompt goes somewhere else", async () => {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Try" }));
   await settle();
   expect(tryStep.mock.calls[0]![3].allow).toEqual([]);
+
+  await studio.trying.try();
+  await settle();
+  expect(tryStep).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // Somewhere else is another thing to say.
+  model.leaves = "Its prompts go to OpenAI, through pi";
+  await studio.trying.try();
+  await settle();
+  expect(screen.getByRole("dialog").textContent).toContain("▲ Its prompts go to OpenAI, through pi.");
+  expect(tryStep).toHaveBeenCalledTimes(2);
 });
 
 it("says which model a run has that goes on", async () => {

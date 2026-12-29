@@ -76,7 +76,8 @@ pub struct TryReply {
     pub error: Option<String>,
 }
 
-/// What is different in a try. What isn't there is as it ran.
+/// What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+/// for the document since is for its runs.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Type)]
 pub struct TryWith {
     pub prompt: Option<String>,
@@ -293,6 +294,42 @@ impl Earlier {
         }
     }
 
+    /// The model for whatever names none in a try of *step*, whose document is *text*: the step has
+    /// what it had, and so has the question after it, where one model can be both.
+    pub(super) fn model_that_ran(&self, step: &str, text: &str) -> Option<NamedModel> {
+        let named = |node: &serde_json::Value| {
+            let of = |name: &str| node.get(name)?.as_str().map(str::to_string);
+            Some(NamedModel {
+                provider: of("adapter").filter(|adapter| !adapter.is_empty())?,
+                // Without a name the adapter has chosen, as it does again.
+                model: of("model").unwrap_or_default(),
+            })
+        };
+        let of_run = self.state.pointer("/runtime/effective_settings");
+        let of_run = of_run.filter(|settings| {
+            // By the size of each prompt: that isn't one model.
+            let from = settings.pointer("/sources/model");
+            from.and_then(serde_json::Value::as_str) != Some("router")
+        });
+        let of_run = of_run.and_then(named);
+        let of_step = self.node(step).and_then(|node| named(node.get("meta")?));
+        let Some(of_step) = of_step else {
+            return of_run;
+        };
+        let place = self.place_in_the_document(step);
+        let own = place.map(|place| keep_prompt::own_model(text, &self.document, &place));
+        let (own_provider, own_model) = own.unwrap_or_default();
+        if own_provider.is_some() && own_model.is_some() {
+            return of_run;
+        }
+        // The steps of a run that went on in another one can have had another model than that run.
+        let fits = |run: &NamedModel| {
+            own_provider.as_ref().unwrap_or(&run.provider) == &of_step.provider
+                && (own_model.is_some() || run.model == of_step.model)
+        };
+        of_run.filter(fits).or(Some(of_step))
+    }
+
     /// The text that a try of *step* runs.
     fn text_to_try(&self, step: &str, with: &TryWith) -> Result<String, String> {
         if *with == TryWith::default() {
@@ -432,14 +469,10 @@ impl Runs {
             Some(place) => keep_prompt::own_model(&text, &earlier.document, place),
             None => (None, None),
         };
-        // Until the try says it itself. A step that names no model has what a run would have now.
-        let (provider, model) = match (ran("model"), &own_model) {
-            (None, None) => (None, None),
-            (ran_with, Some(_)) => (own_provider.or(ran("adapter")), own_model.or(ran_with)),
-            (Some(_), None) => {
-                let run = self.run_model(&earlier.document, Some(&started_in), Some(&text))?;
-                (own_provider.or(run.provider), run.model)
-            }
+        // Until the try says it itself.
+        let (provider, model) = match own_model.or(ran("model")) {
+            Some(model) => (own_provider.or(ran("adapter")), Some(model)),
+            None => (None, None),
         };
         let adapters = Adapters::of(&started_in, &self.computer)?;
         let written = place.and_then(|place| earlier.prompt(&place).ok());

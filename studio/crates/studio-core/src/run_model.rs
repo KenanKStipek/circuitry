@@ -9,6 +9,7 @@ use electricity_compiler::library::is_cached;
 use electricity_config::{
     ConfigForRun, ConfigLayer, effective_settings_with_profile, resolve_config_for_run,
 };
+use electricity_platform::run_place::RunPlace;
 use electricity_value::{Dict, Value};
 use serde::Serialize;
 use specta::Type;
@@ -63,6 +64,15 @@ pub struct RunModel {
     pub own_steps: u32,
 }
 
+impl RunModel {
+    /// Whether it is *model* for each step that names none.
+    pub fn is(&self, model: &NamedModel) -> bool {
+        self.from != ModelFrom::Bands
+            && self.provider.as_deref() == Some(&*model.provider)
+            && self.model.as_deref().unwrap_or_default() == model.model
+    }
+}
+
 /// What a run is started with, and what it has then.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForRun {
@@ -76,7 +86,8 @@ pub struct ForRun {
 }
 
 /// What a run of *document*, which is at *path*, is started with in *started_in*. *chosen* is what
-/// somebody chose for it, and *default* the Studio's own model.
+/// somebody chose for it, or what a try has, where an empty name leaves the model to the adapter.
+/// *default* is the Studio's own model.
 pub fn for_run(
     (document, path): (&Value, &Path),
     started_in: &Path,
@@ -85,13 +96,15 @@ pub fn for_run(
     default: Option<&NamedModel>,
 ) -> Result<ForRun, String> {
     let mut place = run_place(computer, started_in);
-    let home = place.home.clone();
-    let resolve = |variables: &_| {
-        let config = resolve_config_for_run(None, started_in, home.as_deref(), variables);
+    let resolve = |place: &RunPlace| {
+        // The run finds a relative `CIRCUITRY_CONFIG` from its own folder.
+        let _place = place.clone().enter();
+        let (home, variables) = (place.home.as_deref(), &place.variables);
+        let config = resolve_config_for_run(None, started_in, home, variables);
         config.map_err(|error| error.0)
     };
-    let mut config = resolve(&place.variables)?;
-    let default = default.filter(|_| !is_named(document, &config));
+    let mut config = resolve(&place)?;
+    let default = default.filter(|_| chosen.is_none() && !is_named(document, &config));
     let variables: Vec<(&str, String)> = default
         .map(|NamedModel { provider, model }| {
             vec![
@@ -104,7 +117,7 @@ pub fn for_run(
         let own = variables.iter().cloned();
         let own = own.map(|(name, value)| (name.to_string(), value));
         place.variables.extend(own);
-        config = resolve(&place.variables)?;
+        config = resolve(&place)?;
     }
     let _place = place.enter();
     let ConfigForRun {
@@ -116,7 +129,7 @@ pub fn for_run(
         None,
         None,
         chosen.map(|it| &*it.provider),
-        chosen.map(|it| &*it.model),
+        chosen.map(|it| &*it.model).filter(|it| !it.is_empty()),
         !is_cached(path, config.runtime.as_ref()),
     );
     let settings = settings.map_err(|error| error.0)?;
@@ -186,7 +199,7 @@ fn is_named(document: &Value, config: &ConfigForRun) -> bool {
 /// What all of Circuitry's runs have, the Studio's aside: what one gets without a choice.
 pub fn in_general(computer: &Computer) -> Result<RunModel, String> {
     let nothing = Value::Dict(Dict::new());
-    // A folder that has no settings of its own.
+    // It has no settings of its own, and stands for no folder at all.
     let nowhere = &computer.places.studio_state;
     let run = for_run(
         (&nothing, &nowhere.join("none.yml")),
@@ -325,6 +338,19 @@ mod tests {
             of("pi openai/gpt-6:off").shown.thinking.as_deref(),
             Some("off")
         );
+        // Not the Studio's own default, which is of another adapter.
+        let general = json!({"default_adapter": "ollama"});
+        let studio = Some("ollama studio");
+        let run = told(
+            "effects: []",
+            general,
+            None,
+            &[],
+            Some("claude_code "),
+            studio,
+        );
+        assert_eq!((run.shown.model, run.shown.from), (None, ModelFrom::Usual));
+        assert_eq!(run.shown.provider.as_deref(), Some("claude_code"));
         let run = of("ollama qwen4:8b");
         assert!(run.shown.is_here && run.goes_to.is_none() && !run.shown.takes_thinking);
     }

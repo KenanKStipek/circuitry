@@ -32,14 +32,14 @@ export type StartAsked = { run: string; step: string; before: BeforeStart; probl
 /** The files as they would be, and what has changed in them since the run. */
 export type KeepAsked = { files: OpenText[]; notes: string[] };
 
-/** Whether there is anything to say before it starts. */
-const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart) =>
+/** Whether there is anything to say before it starts. *leaves* is where its prompts go, if that is to be said. */
+const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart, leaves = run.model.leaves) =>
   asks.length > 0 ||
   notes.length > 0 ||
   cannot !== null ||
   run.unsupported.length > 0 ||
   run.not_fetched.length > 0 ||
-  run.model.leaves !== null;
+  leaves !== null;
 /** A yes to what was shown. What electricity can't run yet, cof runs. */
 const yesTo = ({ asks, run }: BeforeStart): RunOptions => ({
   label: null,
@@ -82,6 +82,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const [clock, setClock] = createSignal(Date.now());
   /** The text for each step, for when one comes back to it. */
   const texts = new Map<string, string>();
+  /** Where the prompts of a run's tries go, once it was said. The core remembers it only for whole runs. */
+  const saidOf = new Map<string, string>();
   const ask = (now: StartAsked | null) => {
     asking++;
     about = now;
@@ -130,7 +132,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
 
   const prompt = () => (its?.prompt && text !== withoutEnd(its.prompt.text) ? text + endOf(its.prompt.text) : null);
   const chosenTry = () => tries().find(({ id }) => id === chosen()) ?? null;
-  /** What would be tried now: the text on the left, with the model of the chosen column. */
+  /** What would be tried now: the text on the left, with the model of the chosen column. Null is the one that ran. */
   const changed = (model?: NamedModel): TryWith => {
     if (model) return { prompt: prompt(), model };
     const came = all.find(({ id }) => id === chosen())?.came;
@@ -141,6 +143,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
 
   const startTry = async (run: string, row: string, wanted: TryWith, before: BeforeStart) => {
     const id = await core.tryStep(run, row, wanted, yesTo(before));
+    const { leaves } = before.run.model;
+    if (leaves !== null) saidOf.set(run, leaves);
     ask(null);
     if (its && keyOf(its) === keyOf({ run, step: row })) {
       // The news of it can come sooner than its id, or later.
@@ -221,7 +225,9 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       const wanted = changed(model);
       try {
         const before = await core.beforeTry(run, step, wanted);
-        if (hasToAsk(before)) ask({ what: "try", run, step, before, changed: wanted, problem: null });
+        const { leaves } = before.run.model;
+        if (hasToAsk(before, leaves === saidOf.get(run) ? null : leaves))
+          ask({ what: "try", run, step, before, changed: wanted, problem: null });
         else await startTry(run, step, wanted, before);
       } catch (error) {
         failed(error);

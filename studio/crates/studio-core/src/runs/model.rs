@@ -7,23 +7,32 @@ use crate::models::{AGENT_TIME_LIMIT, Adapters, ModelList, used_in};
 use crate::run_model::{self, ForRun, RunModel};
 
 impl Runs {
-    /// What a run of *document* in *started_in* is started with, and what the page says of it.
+    /// What a run of *document* in *started_in* is started with, and what the page says of it. *ran*
+    /// is what a try has instead of what was chosen for the document.
     pub(super) fn model_for(
         &self,
         document: &Path,
         needed: &Needed,
         started_in: &Path,
+        ran: Option<&NamedModel>,
     ) -> Result<ForRun, String> {
         let default = self.shared.state().settings.settings().model;
         let places = &self.computer.places;
         let chosen = before_run::chosen_model(places, document);
-        let mut run = run_model::for_run(
-            (needed.document.as_ref().unwrap_or(&Value::None), document),
-            started_in,
-            &self.computer,
-            chosen.as_ref(),
-            default.as_ref(),
-        )?;
+        let of = |chosen| {
+            run_model::for_run(
+                (needed.document.as_ref().unwrap_or(&Value::None), document),
+                started_in,
+                &self.computer,
+                chosen,
+                default.as_ref(),
+            )
+        };
+        let mut run = of(chosen.as_ref())?;
+        // Not every engine takes a model for a run: it is told only of one that it wouldn't have.
+        if let Some(ran) = ran.filter(|ran| !run.shown.is(ran)) {
+            run = of(Some(ran))?;
+        }
         run.shown.own_steps = needed.own_steps;
         if needed.asks_the_model && run.goes_to.is_some() {
             let was_here = before_run::was_always_here(places, document);
@@ -48,23 +57,12 @@ impl Runs {
         (!models.is_empty()).then(|| all.all(|(provider, model)| adapters.is_here(provider, model)))
     }
 
-    /// The model that a run of *document* would have now. *text* stands for the document's own.
-    pub fn run_model(
-        &self,
-        document: &Path,
-        folder: Option<&Path>,
-        text: Option<&str>,
-    ) -> Result<RunModel, String> {
-        let document = match text {
-            Some(_) => document.to_path_buf(),
-            None => read_whole(document)?.0,
-        };
+    /// The model that a run of *document* would have now.
+    pub fn run_model(&self, document: &Path, folder: Option<&Path>) -> Result<RunModel, String> {
+        let document = read_whole(document)?.0;
         let started_in = starts_in(&document, folder);
-        let needed = match text {
-            Some(text) => Needed::of_text(text, &document, &started_in, &self.computer)?,
-            None => Needed::of(&document, &started_in, &self.computer)?,
-        };
-        Ok(self.model_for(&document, &needed, &started_in)?.shown)
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        Ok(self.model_for(&document, &needed, &started_in, None)?.shown)
     }
 
     /// From now on the runs of *document* have *model*, and without one what the settings say.
@@ -87,7 +85,7 @@ impl Runs {
             return Err("A model needs a name and an adapter".to_string());
         }
         before_run::choose_model(&self.computer.places, &whole, model)?;
-        self.run_model(document, folder, None)
+        self.run_model(document, folder)
     }
 
     /// The models to choose from for a try in *run*. It takes a moment: Ollama is asked.

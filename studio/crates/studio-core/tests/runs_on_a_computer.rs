@@ -1100,7 +1100,13 @@ impl Desk {
     /// What a run has saved, and the notes that the Studio has of it.
     fn saved(&self, id: &str) -> Value {
         let folder = self.places.studio_state.join("runs").join(id);
-        serde_json::from_slice(&std::fs::read(folder.join("state.json")).unwrap()).unwrap()
+        let file = folder.join("state.json");
+        // The engine tells the end of a run before it has written it.
+        let started = Instant::now();
+        while !file.exists() && started.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
     }
 }
 
@@ -3016,6 +3022,60 @@ fn what_is_said_of_the_model_before_a_run_is_what_the_run_has() {
     }
 }
 
+/// The Studio itself is somewhere else: only from the run's folder is there such a file.
+#[test]
+fn a_config_that_is_named_from_the_folder_of_the_run_is_found_there() {
+    if electricity().is_none() {
+        return;
+    }
+    let general = json!({"default_adapter": "two", "default_model": "general"});
+    for (engine, default) in [
+        (EngineName::Electricity, None),
+        (EngineName::Electricity, Some("three studios")),
+        (EngineName::Cof, None),
+    ] {
+        let desk = Desk::new();
+        let document = desk.with_adapters(ONE_STEP, general.clone(), None);
+        // It stands for the general settings, so it has the adapters, too.
+        let config = desk.places.home.join(".config/circuitry/config.json");
+        let mut named: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        named["default_adapter"] = json!("one");
+        named["default_model"] = json!("beside");
+        named["runtime"]["adapters"]["ollama"] = json!({"base_url": "http://127.0.0.1:1"});
+        std::fs::write(document.with_file_name("own.json"), named.to_string()).unwrap();
+        let mut variables = vec![("CIRCUITRY_CONFIG", "own.json")];
+        let path = with_cof_in_the_path();
+        match (&path, engine) {
+            (None, EngineName::Cof) => continue,
+            (Some(path), EngineName::Cof) => variables.push(("PATH", path)),
+            _ => {}
+        }
+        let mut page = desk.open_with(&variables);
+        desk.has_default(default);
+        let expected = match default {
+            Some(_) => ("three", "studios", ModelFrom::Studio),
+            None => ("one", "beside", ModelFrom::Settings),
+        };
+        let before = page.runs.before_run(&document, None).unwrap();
+        let of_list = page.runs.models(Some(&document), None).unwrap().otherwise;
+        let now = page.runs.run_model(&document, None).unwrap();
+        for model in [&before.model, &of_list.unwrap(), &now] {
+            let (provider, name) = (model.provider.as_deref(), model.model.as_deref());
+            let said = (provider.unwrap(), name.unwrap(), model.from);
+            assert_eq!(said, expected);
+        }
+        let options = RunOptions {
+            engine: Some(engine),
+            ..RunOptions::default()
+        };
+        let id = page.runs.start(&document, None, &[], &options).unwrap();
+        page.run_to_its_end(&id);
+        let settings = &desk.saved(&id)["runtime"]["effective_settings"];
+        let had = [&settings["adapter"], &settings["model"]];
+        assert_eq!(had, [expected.0, expected.1], "{engine:?}");
+    }
+}
+
 /// `PATH` with the `cof` that `STUDIO_TEST_COF` names, if it does.
 fn with_cof_in_the_path() -> Option<String> {
     let cof = PathBuf::from(std::env::var_os("STUDIO_TEST_COF")?);
@@ -3062,6 +3122,11 @@ fn a_choice_is_there_at_the_next_start_also_for_going_on_and_for_a_try_until_it_
     assert_eq!(had(&first, "say"), ["two", "chosen"]);
     // A step that names its own keeps it.
     assert_eq!(had(&first, "own"), ["one", "steps"]);
+    let settings = desk.saved(&first)["runtime"]["effective_settings"].clone();
+    assert_eq!(
+        [&settings["adapter"], &settings["model"]],
+        ["two", "chosen"]
+    );
     let head = &page.view.as_ref().unwrap().run;
     assert_eq!(head.model.as_deref(), Some("2 models"));
 
@@ -3075,7 +3140,8 @@ fn a_choice_is_there_at_the_next_start_also_for_going_on_and_for_a_try_until_it_
         let came = page.end_of_try(&id).came;
         [came.provider, came.model].map(Option::unwrap)
     };
-    assert_eq!(of_try(&mut page, "prime.say"), ["three", "other"]);
+    // A try is of the reply that is there, whatever was chosen since.
+    assert_eq!(of_try(&mut page, "prime.say"), ["two", "chosen"]);
     assert_eq!(of_try(&mut page, "prime.own"), ["one", "steps"]);
 
     let back = page.runs.choose_model(&document, None, None).unwrap();
@@ -3083,6 +3149,117 @@ fn a_choice_is_there_at_the_next_start_also_for_going_on_and_for_a_try_until_it_
     let last = page.start(&document);
     page.run_to_its_end(&last);
     assert_eq!(had(&last, "say"), ["one", "general"]);
+}
+
+/// The step and the question right after it, which a model answers.
+#[test]
+fn a_try_asks_the_models_that_the_run_had_not_the_one_that_was_chosen_since() {
+    if electricity().is_none() {
+        return;
+    }
+    const ROUND: &str = "\
+effects:
+  - type: loop
+    name: fix
+    min_iterations: 1
+    max_iterations: 3
+    while: {mode: model, template: 'Once more? {{prime.review.value}}'}
+    body:
+      - {type: prompt, name: review, template: Look}
+";
+    let steps_own = ROUND.replace("template: Look", "template: Look, model: steps");
+    let steps_adapter = ROUND.replace("template: Look", "template: Look, provider: two");
+    let near = Some("near");
+    // What the run has, what is tried, and what the step and the question have in both.
+    for (text, general, picked, ran, tried) in [
+        (ROUND, near, "", "one near", "one near"),
+        (ROUND, near, "two picked", "one near", "two picked"),
+        (&steps_own, near, "", "one steps", "one steps"),
+        (&steps_adapter, near, "", "two near", "two near"),
+        // Nobody has named one, so the adapter has its own.
+        (ROUND, None, "", "one ", "one "),
+    ] {
+        let desk = Desk::new();
+        let mut settings = json!({"default_adapter": "one"});
+        if let Some(model) = general {
+            settings["default_model"] = json!(model);
+        }
+        let document = desk.with_adapters(text, settings, None);
+        let replies = "prime.fix: [{text: 'no'}]\nprime.fix.iter_0.review: [{text: Fine}]\n";
+        std::fs::write(document.with_file_name("replies.yaml"), replies).unwrap();
+        let mut page = desk.open();
+        let first = page.start(&document);
+        page.run_to_its_end(&first);
+        assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+        let chosen = Some(named("three chosen"));
+        page.runs.choose_model(&document, None, chosen).unwrap();
+
+        let had = |state: &Value| {
+            let of = |at: &str| {
+                let meta = state.pointer(at).unwrap();
+                ["adapter", "model"].map(|name| meta[name].as_str().unwrap().to_string())
+            };
+            ["/prime/fix/iter_0/review/meta", "/prime/fix/meta"].map(|at| of(at).join(" "))
+        };
+        let of_run = had(&desk.saved(&first));
+        assert!(of_run[0].starts_with(ran), "{of_run:?}");
+        assert!(of_run[1].starts_with("one "), "{of_run:?}");
+        let with = TryWith {
+            prompt: Some("Look again".to_string()),
+            model: (!picked.is_empty()).then(|| named(picked)),
+        };
+        let id = page.try_step(&first, "prime.fix.iter_0.review", &with);
+        let it = page.end_of_try(&id);
+        assert_eq!(it.status, TryStatus::Done, "{it:?}");
+        let folder = desk.places.studio_state.join("runs").join(&first);
+        let state = std::fs::read(folder.join("tries").join(&id).join("state.json")).unwrap();
+        let [step, question] = had(&serde_json::from_slice(&state).unwrap());
+        assert!(step.starts_with(tried), "{step}, not {tried}");
+        assert!(picked.is_empty() == (step == of_run[0]), "{step}");
+        assert_eq!(question, of_run[1]);
+        // The next run has what was chosen.
+        let next = page.start(&document);
+        page.run_to_its_end(&next);
+        assert_eq!(had(&desk.saved(&next))[1], "three chosen");
+    }
+}
+
+/// Claude Code has a model of its own where nobody names one.
+#[cfg(unix)]
+#[test]
+fn a_try_leaves_the_model_to_the_adapter_that_chose_it_in_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let general = json!({"default_adapter": "claude_code"});
+    let document = desk.with_adapters(ONE_STEP, general, None);
+    let agent = desk.folder.path().join("claude");
+    let asked = desk.folder.path().join("asked.txt");
+    let says = json!({"type": "result", "subtype": "success", "is_error": false, "result": "Hi"});
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\necho '{says}'\n",
+        asked.display()
+    );
+    std::fs::write(&agent, script).unwrap();
+    std::fs::set_permissions(&agent, PermissionsExt::from_mode(0o755)).unwrap();
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    settings["runtime"]["adapters"]["claude_code"] = json!({"binary": agent});
+    std::fs::write(&config, settings.to_string()).unwrap();
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let chosen = Some(named("claude_code opus"));
+    page.runs.choose_model(&document, None, chosen).unwrap();
+    let id = page.try_step(&first, "prime.say", &TryWith::default());
+    let it = page.end_of_try(&id);
+    assert_eq!(it.status, TryStatus::Done, "{it:?}");
+    let asked = std::fs::read_to_string(asked).unwrap();
+    assert_eq!(asked.lines().count(), 2, "{asked}");
+    assert!(!asked.contains("--model"), "{asked}");
 }
 
 /// Here is what has an address on this computer, and `far` is what hasn't.
@@ -3123,20 +3300,26 @@ fn the_first_time_that_the_prompts_leave_this_computer_it_is_said() {
         .runs
         .before_go_on(&first, "prime.say", &GoOnWith::Nothing);
     assert_eq!(before.unwrap().run.model.leaves.as_deref(), far);
-    let before = page
-        .runs
-        .before_try(&first, "prime.say", &TryWith::default());
-    assert_eq!(before.unwrap().run.model.leaves.as_deref(), far);
-    let other = TryWith {
-        model: Some(named("one near")),
-        ..TryWith::default()
+    // A try has the model that ran, which is here.
+    let of_try = |page: &Page| {
+        let before = page
+            .runs
+            .before_try(&first, "prime.say", &TryWith::default());
+        before.unwrap().run.model.leaves
     };
-    let before = page.runs.before_try(&first, "prime.say", &other).unwrap();
-    assert_eq!(before.run.model.leaves, None);
+    assert_eq!(of_try(&page), None);
+    // Unless its adapter is somewhere else by now.
+    let near = settings["runtime"]["adapters"]["one"].clone();
+    settings["runtime"]["adapters"]["one"] = settings["runtime"]["adapters"]["two"].clone();
+    std::fs::write(&config, settings.to_string()).unwrap();
+    let far_too = "Its prompts go to models.example.com, through one";
+    assert_eq!(of_try(&page).as_deref(), Some(far_too));
     // A try is no run of the document: the next one says it again.
     let id = page.try_step(&first, "prime.say", &TryWith::default());
     assert_eq!(page.end_of_try(&id).status, TryStatus::Done);
     assert_eq!(leaves(&page).as_deref(), far);
+    settings["runtime"]["adapters"]["one"] = near;
+    std::fs::write(&config, settings.to_string()).unwrap();
     // A run from before the Studio remembered it says it by its own files.
     let known = desk.places.studio_state.join("documents.json");
     std::fs::remove_file(known).unwrap();

@@ -371,7 +371,7 @@ impl Runs {
         let (document, text) = read_whole(document)?;
         let started_in = starts_in(&document, folder);
         let needed = Needed::of(&document, &started_in, &self.computer)?;
-        self.told_before(&document, &text, &needed, &started_in)
+        self.told_before(&document, &text, &needed, &started_in, None)
     }
 
     fn told_before(
@@ -380,8 +380,9 @@ impl Runs {
         text: &str,
         needed: &Needed,
         started_in: &Path,
+        ran: Option<&NamedModel>,
     ) -> Result<BeforeRun, String> {
-        let model = self.model_for(document, needed, started_in)?.shown;
+        let model = self.model_for(document, needed, started_in, ran)?.shown;
         let places = &self.computer.places;
         let (folder, name) = folder_and_name(document);
         Ok(BeforeRun {
@@ -462,7 +463,9 @@ impl Runs {
         let (run, text) = match text {
             Some(text) => {
                 let needed = Needed::of_text(text, document, &started_in, &self.computer)?;
-                let told = self.told_before(document, text, &needed, &started_in)?;
+                let ran = earlier.model_that_ran(begins.step, text);
+                let ran = ran.as_ref();
+                let told = self.told_before(document, text, &needed, &started_in, ran)?;
                 (told, text.to_string())
             }
             None => {
@@ -568,7 +571,11 @@ impl Runs {
                 return Err(untold.text);
             }
         }
-        let model = self.model_for(&document, &needed, &started_in)?;
+        let ran = tried.and(from).and_then(|(earlier, begins)| {
+            // What somebody chose for the document since is for its runs.
+            earlier.model_that_ran(begins.step, &text)
+        });
+        let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
         if !asks.is_empty() {
             needed.allow(places, &document)?;
         }

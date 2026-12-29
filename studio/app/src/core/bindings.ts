@@ -2553,16 +2553,25 @@ export type TryView_Serialize = {
 	came: TryReply_Serialize,
 };
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith = TryWith_Serialize | TryWith_Deserialize;
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith_Deserialize = {
 	prompt?: string | null,
 	model?: NamedModel | null,
 };
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith_Serialize = {
 	prompt: string | null,
 	model: NamedModel | null,

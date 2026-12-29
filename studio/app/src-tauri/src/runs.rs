@@ -395,7 +395,7 @@ pub fn run_model(
     document: String,
 ) -> Result<RunModel, String> {
     let (document, folder) = self::document(&studio, &document)?;
-    runs.get(&app).run_model(&document, Some(&folder), None)
+    runs.get(&app).run_model(&document, Some(&folder))
 }
 
 /// From now on the runs of a document have this model, and without one what the settings say.

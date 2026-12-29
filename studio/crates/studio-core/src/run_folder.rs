@@ -383,7 +383,10 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
     }
     if let Some(NamedModel { provider, model }) = launch.model {
         add("--adapter", provider.into());
-        add("--model", model.into());
+        // No engine takes an empty one.
+        if !model.is_empty() {
+            add("--model", model.into());
+        }
     }
     for (name, value) in launch.inputs {
         add("-e", format!("{name}={value}").into());

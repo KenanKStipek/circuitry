@@ -29,7 +29,8 @@ export function modelName({ name, through, thinking, takes_thinking, from }: Run
   if (from === "bands") return "By the size of each prompt";
   if (name === null) return through ? `The one that ${through} chooses` : "None";
   if (!takes_thinking) return name;
-  return `${name} · ${thinking ?? "thinks as in pi’s settings"}`;
+  // Nothing says whether this model can think at all.
+  return `${name} · ${thinking ?? "thinking not set"}`;
 }
 
 /** `pi, from this folder’s settings` */

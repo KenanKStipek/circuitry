@@ -354,7 +354,9 @@ impl Needed {
             for step in document.as_dict().map(steps_in).unwrap_or_default() {
                 let names_one = names_a_model(step);
                 self.own_steps += u32::from(names_one);
-                self.asks_the_model |= !names_one && asks_a_model(step);
+                // What is only asked about it is asked of the run's model, also where it names one.
+                self.asks_the_model |=
+                    !names_one && asks_a_model(step) || is_judged_by_a_model(step);
             }
         }
     }
@@ -641,15 +643,19 @@ fn names_a_model(step: &Dict) -> bool {
     }
 }
 
-/// Whether *step* asks a model itself, or for its condition.
+/// Whether *step* asks a model itself.
 fn asks_a_model(step: &Dict) -> bool {
+    matches!(&*kind_of(step), "prompt" | "reflector" | "dynamic")
+}
+
+/// Whether a model decides on the condition of *step*, or on what came of it.
+fn is_judged_by_a_model(step: &Dict) -> bool {
     let asks = |value: &Value| {
         let condition = value.as_dict();
         condition.is_some_and(|it| it.get(&Value::from("template")).is_some())
     };
-    let conditions = ["if", "while", "until"].map(|name| step.get(&Value::from(name)));
-    matches!(&*kind_of(step), "prompt" | "reflector" | "dynamic")
-        || conditions.into_iter().flatten().any(asks)
+    let conditions = ["if", "while", "until", "expect"].map(|name| step.get(&Value::from(name)));
+    conditions.into_iter().flatten().any(asks)
 }
 
 /// The tools that *step* lets a model use. Other steps ignore the key.
@@ -749,6 +755,25 @@ effects:
         let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
         assert_eq!(needed.needs(), []);
         assert!(needed.keys.is_empty());
+    }
+
+    #[test]
+    fn a_check_that_a_model_makes_asks_the_model_of_the_run() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.yml");
+        let asks = |step: &str| {
+            std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
+            let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
+            needed.asks_the_model
+        };
+        let tool = "type: tool, name: t, provider: cel, params: {expr: '1'}";
+        let used = "type: use, name: u, inline: 'effects: []', provider: 'ollama:own'";
+        let check = "expect: {mode: model, template: 'Is it one? {{value}}'}";
+        for step in [tool, used] {
+            assert!(!asks(&format!("{{{step}}}")), "{step}");
+            assert!(!asks(&format!("{{{step}, expect: 'value != null'}}")));
+            assert!(asks(&format!("{{{step}, {check}}}")), "{step}");
+        }
     }
 
     #[test]

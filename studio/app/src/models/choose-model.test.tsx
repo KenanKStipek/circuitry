@@ -121,7 +121,7 @@ it("puts the level of thinking behind the name of a model of pi, and changes onl
   await settle();
   // One that can't think has no level, whatever was chosen for another.
   await press("Use openai/gpt-6-mini");
-  await vi.waitFor(() => expect(said()).toContain("openai/gpt-6-mini · thinks as in pi’s settings"));
+  await vi.waitFor(() => expect(said()).toContain("openai/gpt-6-mini · thinking not set"));
   await change();
   fireEvent.click(level("max"));
   await type("scout");
