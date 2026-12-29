@@ -7,7 +7,7 @@ At the end of this chapter you have a document of your own that asks a language 
 Circuitry needs Python 3.10 or newer, and a language model to talk to. The model can run on your own computer or at a provider.
 
 ```bash
-curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh
+curl -fsSL https://circuitry.studio/install.sh | sh
 cof setup
 ```
 

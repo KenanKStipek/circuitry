@@ -1,6 +1,6 @@
 name: site
 
-# The home page, https://kenankstipek.github.io/circuitry/. scripts/build-site.sh puts it together; nothing is built.
+# The home page, https://circuitry.studio/. scripts/build-site.sh puts it together; nothing is built.
 
 on:
   push:

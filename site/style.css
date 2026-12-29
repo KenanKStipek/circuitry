@@ -24,27 +24,46 @@ code, pre { font-family: var(--mono); }
 .wrap { max-width: 74rem; margin-inline: auto; padding-inline: clamp(1.25rem, 4vw, 3rem); }
 .skip { position: absolute; left: -999rem; } .skip:focus { left: 1rem; top: 1rem; z-index: 5; background: var(--panel); padding: .6rem 1rem; border-radius: 8px; }
 
-.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.5rem; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.25rem; }
 .lockup { display: block; height: 2.3rem; width: auto; }
-.top nav { display: flex; gap: clamp(1.1rem, 3vw, 2rem); font-size: 1rem; }
-.top nav a { color: var(--muted); text-decoration: none; font-weight: 550; } .top nav a:hover { color: var(--text); }
+.top nav { display: flex; align-items: center; gap: clamp(1.1rem, 3vw, 2rem); font-size: 1rem; }
+.top nav > a { color: var(--muted); text-decoration: none; font-weight: 550; } .top nav > a:hover { color: var(--text); }
 
 section { margin-top: clamp(4.5rem, 9vw, 7.5rem); }
 .lead { color: var(--muted); max-width: 40rem; margin-top: 1rem; }
 .small { color: var(--quiet); font-size: .9375rem; margin-top: 1rem; } .small a { color: var(--muted); }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); gap: 3rem clamp(2rem, 6vw, 5rem); align-items: center; margin-top: clamp(2rem, 5vw, 4.5rem); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); gap: 3rem clamp(2rem, 6vw, 5rem); align-items: center; margin-top: clamp(1.6rem, 3.6vw, 3.2rem); }
 .hero .lead { font-size: 1.2rem; line-height: 1.55; max-width: 35rem; margin-top: 1.3rem; }
 .loop { width: 100%; height: auto; }
-.install { display: flex; align-items: center; gap: 1rem; margin-top: 2.1rem; padding: .55rem .55rem .55rem 1.1rem; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; }
+.install { display: flex; align-items: center; gap: 1rem; margin-top: 1.6rem; padding: .45rem .45rem .45rem 1.1rem; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; }
 .install code { flex: 1; font-size: .78rem; line-height: 1.6; }
-.install button { font: 600 .9rem/1 var(--sans); color: var(--ground); background: var(--teal); border: 0; border-radius: 7px; padding: .7rem 1rem; cursor: pointer; } .install button:hover { background: #8df0d3; }
+.install button { font: 600 .9rem/1 var(--sans); color: var(--text); background: none; border: 1px solid var(--line); border-radius: 7px; padding: .65rem .95rem; cursor: pointer; } .install button:hover { border-color: var(--teal); color: var(--teal); }
 .install button[hidden] { display: none; }
 
-#video { margin-top: clamp(3rem, 6vw, 5rem); }
+/* the download button: what this computer needs, and behind the arrow the others */
+.start { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin-top: 1.9rem; } .start .small { flex: 1 1 15rem; margin: 0; line-height: 1.5; } .start .small > * { display: block; width: fit-content; }
+.download { position: relative; display: flex; width: fit-content; }
+.download .go, .download summary { display: flex; align-items: center; gap: .65rem; height: 3.4rem; padding-inline: 1.35rem; background: var(--teal); color: var(--ground); font-size: 1.125rem; font-weight: 700; line-height: 1; text-decoration: none; white-space: nowrap; border-radius: 10px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.download summary { list-style: none; } .download summary::-webkit-details-marker { display: none; }
+.download .go:hover, .download summary:hover, .download [open] summary { background: #8df0d3; }
+.download svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .download .more { width: .95rem; height: .95rem; transition: transform .15s; } .download [open] .more { transform: rotate(180deg); }
+.download .go { border-radius: 10px 0 0 10px; } .download .go + details summary { padding-inline: .95rem; border-radius: 0 10px 10px 0; margin-left: 1px; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.download ul { list-style: none; scroll-margin-block: 1rem; position: absolute; left: 0; top: calc(100% + .55rem); z-index: 6; width: 23rem; max-width: calc(100vw - 2.5rem); padding: .45rem; background: #1b1e21; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 24px 60px rgb(0 0 0 / .6); font-size: 1rem; line-height: 1.35; }
+.download li { display: flex; gap: .3rem; } .download li a { display: block; padding: .6rem .75rem; border-radius: 9px; color: var(--text); text-decoration: none; } .download li a:hover { background: #262a2f; }
+.download li a:first-child { flex: 1; display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; } .download b { font-weight: 650; } .download small { grid-row: 2; color: var(--muted); font-size: .85rem; } .download i { grid-area: 1 / 2 / span 2; align-self: center; font: 400 .85rem var(--mono); color: var(--muted); }
+.download .arm { display: flex; align-items: center; font-size: .9rem; color: var(--muted); } .download .arm:hover { color: var(--text); }
+.download .mine b { color: var(--teal); }
+.download .rest { margin-top: .4rem; padding-top: .4rem; border-top: 1px solid var(--edge); } .download .rest a:first-child { display: block; font-size: .9rem; color: var(--muted); }
+.top .download .go, .top .download summary { height: 2.6rem; padding-inline: 1rem; font-size: .975rem; gap: .5rem; border-radius: 8px; } .top .download .go { border-radius: 8px 0 0 8px; } .top .download .go + details summary { padding-inline: .7rem; border-radius: 0 8px 8px 0; } .top .download ul { left: auto; right: 0; }
+.top .to-download { color: var(--ground); background: var(--teal); border-radius: 8px; padding: .55rem 1rem; font-weight: 700; } .top .to-download:hover { color: var(--ground); background: #8df0d3; }
+
+#video { margin-top: clamp(2.5rem, 5vw, 4rem); }
 .film { position: relative; display: block; border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 30px 80px rgb(0 0 0 / .5), 0 0 120px rgb(99 230 190 / .08); overflow: hidden; background: #000; color: var(--text); text-decoration: none; }
 .film img, .film video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; }
 .play { position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: .65rem; font-weight: 600; line-height: 1; color: var(--ground); background: var(--teal); border-radius: 8px; padding: .9rem 1.3rem; white-space: nowrap; }
+.film.tall { max-width: 24rem; margin-inline: auto; } .film.tall video { aspect-ratio: 9/16; max-height: 100vh; max-height: 100svh; }
 .film:hover .play { background: #8df0d3; } .play svg { width: .9rem; height: .9rem; }
 
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; margin-top: 2.8rem; }
@@ -93,15 +112,18 @@ footer nav { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; } footer a { col
   .hero { grid-template-columns: 1fr; } .loop { max-width: 17rem; margin-inline: auto; }
   .three { grid-template-columns: 1fr; } .three > div { grid-row: auto; grid-template-rows: none; } .three > div + div { margin-top: 2.6rem; } .card { max-width: 30rem; }
 }
+@media (max-width: 46rem) { .top .download .for { display: none; } }
 @media (max-width: 40rem) {
-  .top nav { gap: 1rem; font-size: .95rem; } .lockup { height: 1.95rem; }
+  .top { gap: .75rem; } .top nav { gap: .8rem; font-size: .95rem; } .top nav > .on-page { display: none; } .lockup { height: 1.95rem; }
   .install { flex-direction: column; align-items: stretch; padding: .9rem; } .install button { padding-block: .85rem; }
   .get a { flex: 1 1 100%; }
-  .play { position: static; transform: none; display: flex; justify-content: center; border-radius: 0; }
+  .top .download .down { display: none; } .top .download .go, .top .download summary { padding-inline: .85rem; gap: .4rem; } .start .download { width: 100%; } .start .small { flex-basis: 100%; } .start .small > * { display: inline; } .download .go { flex: 1; justify-content: center; } .download details:only-child { flex: 1; } .download details:only-child summary { justify-content: center; } .hero .download ul { width: 100%; max-width: none; }
   .book { grid-template-columns: 1fr; } .book img { max-width: 10rem; }
 }
-@media (max-width: 22rem) { .top { flex-wrap: wrap; } .lockup { height: 1.9rem; } }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (max-width: 40rem) and (orientation: portrait) { .film { max-width: 24rem; margin-inline: auto; } .film img { aspect-ratio: 9/16; } .play { bottom: 13%; } }
+@media (max-width: 40rem) and (orientation: landscape) { .play { position: static; transform: none; display: flex; justify-content: center; border-radius: 0; } }
+@media (max-width: 23rem) { .top nav > a:not(.to-download) { display: none; } .lockup { height: 1.9rem; } .hero .download .go { padding-inline: .8rem; font-size: 1.05rem; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .download .more { transition: none; } }
 
 /* Each drawing plays once when it is seen, and again when the pointer comes to it. As it stands above, it is how it ends. */
 @media (prefers-reduced-motion: no-preference) {

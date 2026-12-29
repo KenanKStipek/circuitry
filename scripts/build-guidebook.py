@@ -52,7 +52,7 @@ TITLE = "The Circuitry Guidebook"
 SUBTITLE = "Cybernetic orchestration, one primitive at a time"
 
 AUTHOR = "Kenan Stipek"
-HOME_PAGE = "https://kenankstipek.github.io/circuitry/"
+HOME_PAGE = "https://circuitry.studio/"
 #: Stands on the page with the rights when the edition has one; its line is free until then.
 ISBN = ""
 
