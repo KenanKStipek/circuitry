@@ -554,11 +554,14 @@ class RunScreen(ViewScreen):
         options = _model_options(
             model_options(self._config, orch, extra=self._adapter_models)
         )
-        select.set_options(as_text(options))
         values = {value for _, value in options}
         # ``set_options`` resets the selection; put the user's choice back
-        # when it survived the repaint.
-        select.value = current if current in values else NO_OVERRIDE
+        # when it survived the repaint. Nobody chose anything here, so the
+        # list doesn't say so: it would close the box next to ``custom…``
+        # and empty it.
+        with select.prevent(Select.Changed):
+            select.set_options(as_text(options))
+            select.value = current if current in values else NO_OVERRIDE
 
     # -- adapter model enumeration ------------------------------------------
 
