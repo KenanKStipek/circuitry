@@ -194,6 +194,17 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     return _merge_totals_fields(own_fields, _expect_totals_fields(meta))
 
 
+def model_cost_unknown(meta: Any) -> bool:
+    """Whether a finished step has used a model and says nothing about its
+    cost, which a limit on the run's cost then can't see (#1170)."""
+    if not isinstance(meta, dict) or not meta.get("completed_at"):
+        return False
+    fields = _effect_totals_fields(meta)
+    if "cost_usd" in fields:
+        return False
+    return "tokens_sent" in fields or "tokens_received" in fields
+
+
 def _engine_label() -> str:
     return f"cof {resolve_version()}"
 
@@ -644,7 +655,14 @@ class EventLog:
         except Exception as exc:
             self._disable("decision", exc)
 
-    def run_end(self, *, ok: bool, error: str | None, signal: str | None) -> None:
+    def run_end(
+        self,
+        *,
+        ok: bool,
+        error: str | None,
+        signal: str | None,
+        limit: str | None = None,
+    ) -> None:
         if self._disabled:
             return
         try:
@@ -662,6 +680,8 @@ class EventLog:
                     payload["error"] = _truncate_error(error)
                 if signal is not None:
                     payload["signal"] = signal
+                if limit is not None:
+                    payload["limit"] = limit
                 self._write_line(payload)
         except Exception as exc:
             self._disable("run_end", exc)

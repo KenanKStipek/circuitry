@@ -1225,7 +1225,7 @@ class ToolRuntime:
                 # next iteration) or an expect: check runs — a retrying GPU
                 # step must never sleep while holding its group, and a
                 # model-mode expect: must not hold it either (#333 x #273).
-                with concurrency_cm:
+                with concurrency_cm, get_token().interruptible():
                     # The last look before the plugin runs: the signal may
                     # have come while this attempt waited for its slot.
                     get_token().check()

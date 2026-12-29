@@ -9,13 +9,14 @@ fields are intentionally NOT redacted here. The runtime snapshot embedded in
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_record import prompt_sent_errors
+from ..core.run_limits import NO_LIMITS, RunLimits, resolve_run_limits
 from ..default_models import unchosen_model
 from .complexity_config import (
     DEFAULT_COMPLEXITY_SETTINGS,
@@ -52,6 +53,9 @@ class EffectiveSettings:
     # then what the run's own adapter uses instead, `""` when it sends none,
     # and a call to another adapter resolves its own (circuitry.default_models).
     unchosen_model: str | None = None
+    # What the whole run may use: the smallest of the options, the document's
+    # and the config's `runtime.limits`, which `runtime["limits"]` then has.
+    limits: RunLimits = NO_LIMITS
     # Host `runtime:` keys and unlisted `plugins:` entries the orchestration
     # set: one line each when they were dropped, or the one "Applied host
     # settings" notice when the document is trusted. For the run's own warning
@@ -67,7 +71,7 @@ class EffectiveSettings:
 #: repoint an adapter or launch a binary. A trusted document — one the caller
 #: named by path (`trust_document`), or any document once the host sets
 #: `trust_orchestration_runtime` — keeps its whole block.
-ORCHESTRATION_RUNTIME_KEYS: frozenset[str] = frozenset({"complexity", "state"})
+ORCHESTRATION_RUNTIME_KEYS: frozenset[str] = frozenset({"complexity", "limits", "state"})
 
 #: How many levels below `runtime.<key>` the "Applied host settings" notice
 #: names: `runtime.adapters.openai.base_url`, never deeper (an `env` map's
@@ -551,6 +555,7 @@ def resolve_effective_settings(
     cli_routing: bool | None = None,
     cli_decompose: bool | None = None,
     cli_split: bool | None = None,
+    cli_limits: Mapping[str, Any] | None = None,
     profile: ProfileSettings | None = None,
     trust_document: bool = False,
     document_name: str | None = None,
@@ -780,6 +785,14 @@ def resolve_effective_settings(
     state_errors = [*prompt_sent_errors(runtime), *parsed_stdout_errors(runtime)]
     if state_errors:
         raise ConfigError(state_errors[0])
+    limits, limit_errors = resolve_run_limits(
+        options=cli_limits, document=orch_runtime, config=cfg.runtime
+    )
+    if limit_errors:
+        raise ConfigError(limit_errors[0])
+    if limits:
+        runtime = {**runtime, "limits": limits.setting()}
+        sources.update(limits.sources())
     _record_complexity_sources(
         sources,
         config_block=(cfg.runtime or {}).get("complexity"),
@@ -807,6 +820,7 @@ def resolve_effective_settings(
         complexity=complexity,
         model_locked=model_locked,
         unchosen_model=unchosen_model_name,
+        limits=limits,
         warnings=tuple(warnings),
     )
 

@@ -6,7 +6,8 @@ import re
 import signal
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -29,7 +30,7 @@ from ..capability_gate import (
     CAPABILITY_ALLOW_KEY,
     install_capability_ceiling,
 )
-from ..core.cancellation import RunCancelledBySignal, get_token
+from ..core.cancellation import RunCancelledBySignal, RunLimitInterrupt, get_token
 from ..core.compiler import (
     apply_effect_overrides,
     collect_named_secrets,
@@ -77,6 +78,7 @@ from ..core.rewind import (
     still_runs,
     until_error,
 )
+from ..core.run_limits import LimitWatch, RunLimits, resolve_run_limits
 from ..core.runtime_plugins import (
     PLUGIN_CONTRACT_VERSION,
     PluginContext,
@@ -138,8 +140,9 @@ from .events import (
     _expect_totals_fields,
     _int_field,
     _int_field_optional,
+    model_cost_unknown,
 )
-from .interrupts import SigHupInterrupt, SigTermInterrupt
+from .interrupts import SigHupInterrupt, SigTermInterrupt, main_thread_waker
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
@@ -269,6 +272,10 @@ class RunRequest:
     routing_override: bool | None = None
     decompose_override: bool | None = None
     split_override: bool | None = None
+    # ``--max-time``, ``--max-tokens`` and ``--max-cost``, by the keys of
+    # `runtime.limits`. The smallest of these, the document's and the config's
+    # counts, so none of them can raise another.
+    limits: dict[str, Any] | None = None
     # ``--label TEXT`` (#752): literal text, never rendered, that wins over
     # the document's own top-level ``name:`` template (#908). Cleaned the same way
     # either way (``core.label.clean_label``) before it reaches ``--events``'
@@ -371,6 +378,10 @@ class RunResult:
     # SIGHUP (a terminal hangup) rather than Ctrl-C/SIGINT or SIGTERM —
     # same resumable shape, but the CLI exits 129 (128 + SIGHUP) instead.
     sighup: bool = False
+    # `time`, `tokens` or `cost_usd`: the limit of `runtime.limits` that
+    # stopped the run, as resumable as an interrupted one. The CLI exits 124
+    # for it. None if a signal came as well.
+    limit: str | None = None
     # The document's `interface.outputs`, each name with its path in the
     # state; empty when it declares none, and for a run that didn't end well.
     declared_outputs: dict[str, str] = field(default_factory=dict)
@@ -657,6 +668,7 @@ def run(req: RunRequest) -> RunResult:
     # before the try so a failure before that wiring still reports zeroed,
     # accurate totals rather than raising in the except block.
     totals_accumulator = _TotalsAccumulator()
+    limit_watch: LimitWatch | None = None
 
     try:
         state = _load_state(req.state_path, req.initial_state)
@@ -791,6 +803,7 @@ def run(req: RunRequest) -> RunResult:
             cli_routing=req.routing_override,
             cli_decompose=req.decompose_override,
             cli_split=req.split_override,
+            cli_limits=req.limits,
             profile=profile,
             trust_document=document_trust_document,
             document_name=req.orchestration_path.name,
@@ -1522,6 +1535,13 @@ def run(req: RunRequest) -> RunResult:
         effect_observers: list[Callable[[str, dict[str, Any]], None]] = [
             totals_accumulator.observe
         ]
+        if effective.limits and not req.dry_run:
+            limit_watch = LimitWatch(
+                effective.limits, started=_run_t0, spent=totals_accumulator
+            )
+            effect_observers.append(
+                _limit_observer(limit_watch, effective.limits, warnings)
+            )
         dispatch_observers: list[Callable[[str, int, int], None]] = []
         report_observers: list[Callable[[str, str, str, Any], None]] = []
         progress_observers: list[Callable[[str, dict[str, Any]], None]] = []
@@ -1636,7 +1656,8 @@ def run(req: RunRequest) -> RunResult:
             progress_display=req.show_loop_progress,
         )
         try:
-            runtime.execute(store=store)
+            with _within_limits(limit_watch):
+                runtime.execute(store=store)
         except RunStopped:
             assert until is not None
             state["runtime"]["last_run"]["stopped_after"] = until.path
@@ -1721,12 +1742,22 @@ def run(req: RunRequest) -> RunResult:
         # main thread's own blocked wait got interrupted by the signal
         # itself; `interrupted`/`sigterm` read the signal that actually
         # caused it from the shared `CancellationToken` either way.
-        interrupted = isinstance(e, (KeyboardInterrupt, RunCancelledBySignal))
+        limit = (
+            limit_watch.reached
+            if limit_watch is not None
+            and isinstance(e, (RunLimitInterrupt, RunCancelledBySignal))
+            and get_token().signum is None
+            else None
+        )
+        interrupted = limit is None and isinstance(
+            e, (KeyboardInterrupt, RunCancelledBySignal)
+        )
         sigterm = isinstance(e, SigTermInterrupt) or (
-            isinstance(e, RunCancelledBySignal) and get_token().signum == signal.SIGTERM
+            isinstance(e, (RunCancelledBySignal, RunLimitInterrupt))
+            and get_token().signum == signal.SIGTERM
         )
         sighup = isinstance(e, SigHupInterrupt) or (
-            isinstance(e, RunCancelledBySignal)
+            isinstance(e, (RunCancelledBySignal, RunLimitInterrupt))
             and _SIGHUP is not None
             and get_token().signum == _SIGHUP
         )
@@ -1737,6 +1768,8 @@ def run(req: RunRequest) -> RunResult:
             if sighup
             else "Interrupted (Ctrl-C/SIGINT)"
             if interrupted
+            else limit_watch.error() or ""
+            if limit is not None and limit_watch is not None
             else str(e)
         )
         try:
@@ -1855,6 +1888,7 @@ def run(req: RunRequest) -> RunResult:
             interrupted=interrupted,
             sigterm=sigterm,
             sighup=sighup,
+            limit=limit,
             effects_ran=totals_accumulator.effects_ran,
         )
         return result
@@ -1889,12 +1923,45 @@ def run(req: RunRequest) -> RunResult:
                         if result.interrupted
                         else None
                     ),
+                    limit=result.limit,
                 )
             if event_log.close():
                 warnings.append(
                     f"Could not keep --events {req.events_path} in sync with "
                     "the run; see the log for details."
                 )
+
+
+@contextmanager
+def _within_limits(watch: LimitWatch | None) -> Iterator[None]:
+    if watch is None:
+        yield
+        return
+    with main_thread_waker() as wake_main, watch.stopping(wake_main):
+        yield
+
+
+def _limit_observer(
+    watch: LimitWatch, limits: RunLimits, warnings: list[str]
+) -> Callable[[str, dict[str, Any]], None]:
+    """Looks after each step whether the run has used what it may, and says
+    once if the limit on the cost can't see a step."""
+    unseen: dict[str, str] = {}
+
+    def observe(effect_path: str, effect_result: dict[str, Any]) -> None:
+        watch.after_step()
+        if limits.cost_usd is None or unseen:
+            return
+        if (
+            model_cost_unknown(effect_result.get("meta"))
+            and unseen.setdefault("first", effect_path) is effect_path
+        ):
+            warnings.append(
+                f"The limit on the cost can't see {effect_path}: it used a model "
+                "whose cost isn't known. Nor can it see any other step like that."
+            )
+
+    return observe
 
 
 def _compose_effect_observers(
@@ -2386,6 +2453,10 @@ def _validate(
         state_config_errors = [
             *prompt_sent_errors(merged_runtime),
             *parsed_stdout_errors(merged_runtime),
+            *resolve_run_limits(
+                document=accepted_orch_runtime,
+                config=config.runtime if config is not None else None,
+            )[1],
             *merged_alias_errors,
             *merged_api_key_env_errors,
         ]

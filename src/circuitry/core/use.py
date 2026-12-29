@@ -2423,6 +2423,8 @@ class UseRuntime:
             if (
                 get_token().is_set()
                 and not get_token().in_cleanup()
+                # A step in the child that a limit stopped has said so.
+                and get_token().limit_error() is None
                 and not signal_outranked_by_failure(e)
             ):
                 from .dynamic import _error_text
