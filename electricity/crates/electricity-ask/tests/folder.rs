@@ -318,9 +318,25 @@ fn the_countdown_is_held_only_for_a_while() {
     question.write_clock(60_000, true).unwrap();
     assert_eq!(waiting.remaining(), Some((Duration::from_secs(60), true)));
     question.write_clock(60_000, false).unwrap();
+    let clock = waiting.clock().unwrap();
     std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(waiting.clock(), Some(clock));
+    assert_eq!((clock.remaining_ms, clock.stands), (60_000, false));
     let (left, stands) = waiting.remaining().unwrap();
     assert!(!stands && left < Duration::from_secs(60) && left > Duration::from_secs(40));
+}
+
+#[test]
+fn who_was_first_is_there_until_the_run_has_looked() {
+    let place = Place::new();
+    let mut run = place.run();
+    let mut question = run.ask(go()).unwrap();
+    let waiting = place.waiting().questions.remove(0);
+    assert_eq!(waiting.answered_from(), None);
+    assert!(question.send(Value::from("yes"), "terminal").unwrap());
+    assert_eq!(waiting.answered_from().as_deref(), Some("terminal"));
+    question.take();
+    assert_eq!(waiting.answered_from(), None);
 }
 
 /// `cof` asks, and this crate answers, forty times with eight answers at once.

@@ -5,6 +5,7 @@
 //! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
 //! [`waiting_runs`] and answers it with [`send`].
 
+use crate::texts::one_line;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use electricity_json::WriteMode;
 use electricity_platform::errors::strerror;
@@ -591,17 +592,40 @@ impl WaitingQuestion {
 
     /// How long the countdown still takes, and if it stands. None without one.
     pub fn remaining(&self) -> Option<(Duration, bool)> {
-        let clock = read(&self.folder.join("clock.json")).file()?;
-        let at = moment(&clock, "at")?;
-        let remaining = int_of(&clock, "remaining_ms")?;
-        let stands = get(&clock, "stands").and_then(Value::as_bool) == Some(true);
-        let passed = match stands {
+        let clock = self.clock()?;
+        let passed = match clock.stands {
             true => 0,
-            false => (Utc::now() - at).num_milliseconds().max(0),
+            false => (Utc::now() - clock.at).num_milliseconds().max(0),
         };
-        let left = u64::try_from(remaining.saturating_sub(passed)).unwrap_or(0);
-        Some((Duration::from_millis(left), stands))
+        let left = clock.remaining_ms.saturating_sub(passed);
+        let left = u64::try_from(left).unwrap_or(0);
+        Some((Duration::from_millis(left), clock.stands))
     }
+
+    /// What its run wrote last of the countdown.
+    pub fn clock(&self) -> Option<Clock> {
+        let clock = read(&self.folder.join("clock.json")).file()?;
+        Some(Clock {
+            remaining_ms: int_of(&clock, "remaining_ms")?,
+            at: moment(&clock, "at")?,
+            stands: get(&clock, "stands").and_then(Value::as_bool) == Some(true),
+        })
+    }
+
+    /// Where the answer comes from that its run looks at just now, if there is one.
+    pub fn answered_from(&self) -> Option<String> {
+        let answer = read(&self.folder.join("answer.json")).file()?;
+        Some(one_line(get(&answer, "from")?.as_str()?))
+    }
+}
+
+/// The countdown as it was at a moment. It stays the same until something about it is
+/// different: [`WaitingQuestion::remaining`] works out what is left now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub remaining_ms: i64,
+    pub at: DateTime<Utc>,
+    pub stands: bool,
 }
 
 #[derive(Debug, Clone)]
