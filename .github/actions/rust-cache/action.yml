@@ -1,0 +1,31 @@
+name: Rust cache
+description: >-
+  Fetches the cache of Rust builds and saves it at the end of the job, and sees to it that no job builds with the
+  code of another commit out of it.
+
+inputs:
+  workspaces:
+    description: The folders with a workspace, one in each line.
+    required: true
+  key:
+    description: What tells this cache from others of the same job.
+    default: ""
+  save-if:
+    description: Whether the job saves it.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        key: ${{ inputs.key }}
+        save-if: ${{ inputs.save-if }}
+
+    # Cargo goes by the times of files alone. What another job built and saved after the checkout of this one is newer
+    # than the sources here, so it would count as built from them, whatever code it has (#1204). rust-cache leaves out
+    # the crates of a workspace itself, but not those that it takes from beside it, such as `../electricity/crates`.
+    - name: make the sources newer than the cache
+      shell: bash
+      run: git ls-files -z -- electricity oscilloscope studio | xargs -0 touch -c

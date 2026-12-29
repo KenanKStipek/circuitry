@@ -25,6 +25,7 @@ on:
       - ".github/workflows/studio-packages.yml"
       - ".github/workflows/studio-release-build.yml"
       - ".github/workflows/rust-release-build.yml"
+      - ".github/actions/**"
   push:
     branches:
       - main

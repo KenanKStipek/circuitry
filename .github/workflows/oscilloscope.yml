@@ -12,6 +12,7 @@ on:
       - "src/circuitry/**"
       - "pyproject.toml"
       - ".github/workflows/oscilloscope.yml"
+      - ".github/actions/**"
       - ".github/workflows/rust-release-build.yml"
   push:
     branches:
@@ -24,6 +25,7 @@ on:
       - "src/circuitry/**"
       - "pyproject.toml"
       - ".github/workflows/oscilloscope.yml"
+      - ".github/actions/**"
       - ".github/workflows/rust-release-build.yml"
 
 # A push to a pull request ends the runs of the commit it replaces. On main
@@ -52,7 +54,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: oscilloscope
 
@@ -105,7 +107,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: oscilloscope
 
@@ -140,7 +142,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: |
             oscilloscope
