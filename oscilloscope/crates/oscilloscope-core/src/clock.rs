@@ -130,6 +130,23 @@ impl RunClock {
         }
     }
 
+    /// Of a run of which nothing is known but that it asks.
+    pub(crate) fn unknown(start_s: f64, now_s: f64, asked_s: Option<f64>) -> Self {
+        let whole = ClockPhase {
+            name: String::new(),
+            status: StatusKind::Asks,
+            start_s,
+            ran_until_s: Some(now_s),
+            end_s: now_s,
+        };
+        RunClock {
+            start_s,
+            phases: vec![whole],
+            input: Vec::new(),
+            waits: asked_s.map(|from_s| (from_s, None)).into_iter().collect(),
+        }
+    }
+
     pub fn end_s(&self) -> f64 {
         let ends = self.phases.iter().map(|phase| phase.end_s);
         ends.fold(self.start_s, f64::max)

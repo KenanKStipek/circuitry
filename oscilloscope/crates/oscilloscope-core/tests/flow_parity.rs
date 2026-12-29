@@ -64,6 +64,8 @@ fn is_story_kind(kind: LogKind) -> bool {
             | LogKind::Decision
             | LogKind::Report
             | LogKind::Failure
+            | LogKind::Question
+            | LogKind::Answer
     )
 }
 

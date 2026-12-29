@@ -107,6 +107,12 @@ pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
         }
     });
     header.waits.open = open.collect();
+    let asked = header.waits.open.iter();
+    let asked = asked.filter_map(|open| epoch_s(&open.asked_at));
+    let asked_s = asked.reduce(f64::min);
+    let clock = run.started_at.as_deref().and_then(epoch_s);
+    let clock = clock.zip(epoch_s(now));
+    let clock = clock.map(|(start_s, now_s)| RunClock::unknown(start_s, now_s, asked_s));
     RunBlock {
         key: run.run_id.clone(),
         name,
@@ -119,7 +125,7 @@ pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
         failed: Vec::new(),
         said: None,
         last_finished: None,
-        clock: None,
+        clock,
         is_only_asking: true,
     }
 }

@@ -374,9 +374,12 @@ impl Clock<'_> {
             .view
             .head_start(self.view.state_style(run.state), selected);
         head.push(&cut(&run.name, self.view.columns.name), bold(styles.text));
-        let time = format::format_duration(run.header.elapsed_s);
-        head.right(self.time, &time, styles.text);
-        if let Some(end) = self.tokens {
+        let time = match run.is_only_asking {
+            true => ("—".to_string(), styles.dim),
+            false => (format::format_duration(run.header.elapsed_s), styles.text),
+        };
+        head.right(self.time, &time.0, time.1);
+        if let Some(end) = self.tokens.filter(|_| !run.is_only_asking) {
             let (sent, received, _) = crate::tui::totals_row_tokens(&run.header);
             let tokens = format::format_tokens(sent + received);
             head.right(end, &tokens, bold(styles.text));

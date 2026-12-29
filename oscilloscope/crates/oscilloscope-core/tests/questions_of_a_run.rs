@@ -1,10 +1,14 @@
 //! A run that waits for a person: what osi says of it at a moment, from its events and from its
 //! state. The clock is the test's own.
 
+use oscilloscope_core::history;
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, StatusKind};
 use oscilloscope_core::observe::parse_event;
 use oscilloscope_core::plan::PlanTree;
+use oscilloscope_core::questions::Wait;
 use oscilloscope_core::render::{self, RenderState};
+use oscilloscope_core::spending::SpendingSource;
+use oscilloscope_core::timeline::Span;
 use serde_json::{Value, json};
 
 const RELEASE: &str = "../../../studio/crates/studio-core/tests/runs/release";
@@ -183,4 +187,174 @@ fn a_question_of_an_earlier_run_is_not_this_ones() {
     let shown = shown(&mut model, Some(&state), "2026-12-29T12:00:05.000000+00:00");
     assert_eq!(shown.header.status, RunStatus::Running);
     assert_eq!(shown.header.waits.paused_s, 0.0);
+}
+
+/// A run that works for 30 s, waits for ten minutes and works for 30 s
+/// more, as its files are *at* seconds after its start. The answer comes
+/// `at` 630 s.
+fn waited_ten_minutes(at: u64) -> (RunModel, Value) {
+    let ts = |s: u64| format!("2026-12-29T10:{:02}:{:02}.000000+00:00", s / 60, s % 60);
+    let ended = |s: u64| (s <= at).then(|| ts(s));
+    let mut state = json!({
+        "runtime": {"last_run": {
+            "run_id": "r", "document_hash": "h", "started_at": ts(0), "completed_at": ended(660)
+        }},
+        "prime": {
+            "value": null,
+            "meta": {"created_at": ts(0), "completed_at": ended(660), "error": null},
+            "draft": {"value": "", "meta": {"created_at": ts(0), "completed_at": ended(30),
+                "provider": "shell"}}
+        }
+    });
+    let mut events = vec![
+        json!({"ts": ts(0), "ev": "run_start", "run_id": "r"}),
+        json!({"ts": ts(0), "ev": "start", "id": 1, "path": "prime.draft"}),
+    ];
+    if at >= 30 {
+        let question = match ended(630) {
+            Some(end) => json!({"id": "r/1", "asked_at": ts(30), "answered_at": end,
+                "from": "osi", "waited_ms": 600_000}),
+            None => json!({"id": "r/1", "asked_at": ts(30)}),
+        };
+        state["prime"]["ship"] = json!({
+            "value": null,
+            "meta": {"created_at": ts(30), "completed_at": ended(660)},
+            "ok": {"value": null, "meta": {"created_at": ts(30), "completed_at": ended(630),
+                "provider": "ask", "question": question}}
+        });
+        events.extend([
+            json!({"ts": ts(30), "ev": "end", "id": 1, "path": "prime.draft", "ok": true}),
+            json!({"ts": ts(30), "ev": "start", "id": 2, "path": "prime.ship"}),
+            json!({"ts": ts(30), "ev": "start", "id": 3, "path": "prime.ship.ok"}),
+            json!({"ts": ts(30), "ev": "ask", "id": 3, "path": "prime.ship.ok"}),
+        ]);
+    }
+    if at >= 630 {
+        state["prime"]["ship"]["push"] = json!({"value": "", "meta": {"created_at": ts(630),
+            "completed_at": ended(660), "provider": "shell"}});
+        events.extend([
+            json!({"ts": ts(630), "ev": "answer", "id": 3, "path": "prime.ship.ok"}),
+            json!({"ts": ts(630), "ev": "end", "id": 3, "path": "prime.ship.ok", "ok": true}),
+            json!({"ts": ts(630), "ev": "start", "id": 4, "path": "prime.ship.push"}),
+        ]);
+    }
+    if at >= 660 {
+        state["runtime"]["last_run"]["totals"] = json!({"paused_s": 600.0, "effects_run": 3});
+        events.extend([
+            json!({"ts": ts(660), "ev": "end", "id": 4, "path": "prime.ship.push", "ok": true}),
+            json!({"ts": ts(660), "ev": "end", "id": 2, "path": "prime.ship", "ok": true}),
+            json!({"ts": ts(660), "ev": "run_end", "ok": true}),
+        ]);
+    }
+    let mut model = RunModel::new();
+    for event in &events {
+        let mut event = event.clone();
+        event["v"] = json!(1);
+        model.observe_event(&parse_event(&event).unwrap());
+    }
+    (model, state)
+}
+
+fn plan_of_ten_minutes() -> PlanTree {
+    let step = |name: &str| {
+        let params = "{command: task, allowed_commands: [task]}";
+        format!("{{type: tool, name: {name}, provider: shell, params: {params}}}")
+    };
+    let document = format!(
+        "name: ten\neffects:\n  - {}\n  - type: dynamic\n    name: ship\n    effects:\n      \
+         - {{type: tool, name: ok, provider: ask, params: {{question: Ship it?}}}}\n      - {}\n",
+        step("draft"),
+        step("push"),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("ten.yml");
+    std::fs::write(&path, document).unwrap();
+    let program = oscilloscope_core::plan::compile(&path, None, &indexmap::IndexMap::new());
+    PlanTree::from_program(&program.unwrap())
+}
+
+#[test]
+fn a_run_that_waited_ten_minutes_and_worked_for_one_usually_takes_one_minute() {
+    let (mut model, state) = waited_ten_minutes(660);
+    let rendered = shown(&mut model, Some(&state), "2026-12-29T10:20:00Z");
+    assert_eq!(rendered.header.elapsed_s, 60.0);
+    let plan = plan_of_ten_minutes();
+    let record = history::build_record("doc.yml", None, None, None, &state, &model, &plan);
+    let record = record.unwrap();
+    assert_eq!(record.wall_s, 60.0);
+    let times = |key: &str| {
+        let step = &record.steps[key];
+        (step.start_s, step.end_s, step.busy_s)
+    };
+    assert_eq!(times("ship.ok"), (30.0, 30.0, 0.0));
+    assert_eq!(times("ship.push"), (30.0, 60.0, 30.0));
+    assert_eq!(times("ship"), (30.0, 60.0, 30.0));
+    let phase = &record.phases["ship"];
+    assert_eq!((phase.start_s, phase.end_s), (30.0, 60.0));
+
+    // An osi from before this reads the line, and this one reads its lines.
+    let line = serde_json::to_value(&record).unwrap();
+    assert_eq!(line["v"], 1);
+    let runs = vec![record; 3];
+    let stats = history::compute_stats(&runs, Some("h"), &plan);
+    assert_eq!(stats.whole_run.unwrap().p50_s, 60.0);
+    assert_eq!(stats.per_step["ship.push"].start_p50_s, Some(30.0));
+
+    // While it asks, nobody knows when it ends. Then it is known again.
+    let eta = |at: u64, now: &str| {
+        let (mut model, state) = waited_ten_minutes(at);
+        let mut header = shown(&mut model, Some(&state), now).header;
+        history::apply_history_to_header(&mut header, &stats, Some(&state), &model, &plan, now);
+        header.history_eta_ts
+    };
+    assert_eq!(eta(30, "2026-12-29T10:05:00Z"), None);
+    let after = eta(630, "2026-12-29T10:10:40Z");
+    assert_eq!(after.as_deref(), Some("2026-12-29T10:11:00+00:00"));
+}
+
+#[test]
+fn the_timeline_and_the_chart_have_no_room_for_the_wait() {
+    let (mut model, state) = waited_ten_minutes(660);
+    let now = "2026-12-29T10:20:00Z";
+    let rendered = shown(&mut model, Some(&state), now);
+    let flat = model.flatten_run_state(&state);
+    let plan = PlanTree::empty();
+    let (_, timeline) = oscilloscope_core::rail::build_level_views(
+        &rendered.unfolded_rows,
+        &flat,
+        &plan,
+        &rendered.header,
+        Some(&state),
+        &chrono::FixedOffset::east_opt(0).unwrap(),
+        &model,
+        now,
+        "prime",
+        true,
+    );
+    let timeline = timeline.unwrap();
+    let wait = Wait {
+        at_s: 30.0,
+        waited_s: 600.0,
+    };
+    assert_eq!((timeline.length_s, timeline.clock_length_s), (60.0, 660.0));
+    assert_eq!(timeline.waits, [wait]);
+    let ship = timeline.phases.iter().find(|p| p.name == "ship").unwrap();
+    let times = |span: Option<Span>| span.map(|span| (span.start_s, span.end_s));
+    assert_eq!(times(ship.span), Some((30.0, 60.0)));
+    assert_eq!(times(ship.clock_span), Some((30.0, 660.0)));
+    assert_eq!(ship.time_s, Some(30.0));
+
+    let source = SpendingSource {
+        rows: &rendered.unfolded_rows,
+        flat: &flat,
+        plan: &plan,
+        header: &rendered.header,
+        state: Some(&state),
+        model: &model,
+        now,
+    };
+    let spending = source.build();
+    assert_eq!((spending.length_s, spending.waits), (60.0, vec![wait]));
+    let ship = spending.phases.iter().find(|p| p.row.name == "ship");
+    assert_eq!(ship.unwrap().span_s, Some((30.0, 60.0)));
 }

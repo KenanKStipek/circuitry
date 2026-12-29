@@ -7653,6 +7653,10 @@ fn flow_selected_step_head(
         ctx,
     );
     lines.push(Line::from(step.breadcrumb.clone()));
+    // The question says it, and the pane can have two rows.
+    if matches!(&step.detail, FocusDetail::Question(asks) if asks.form.is_some()) {
+        return lines;
+    }
     let mut meta = vec![step.kind_label.to_string()];
     match &step.detail {
         FocusDetail::Agent {
@@ -13484,6 +13488,18 @@ mod tape_frame_goldens {
         )
     }
 
+    /// The lines that say what an `asks` frame shows.
+    fn asks_frame_head(screen: &str) -> String {
+        format!(
+            "#! title: osi — {screen} · a run that waits for a person\n\
+             #! state: asks\n\
+             #! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a \
+             question that has been open for 3m12s is in the place of the push\n\
+             #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo \
+             test -p oscilloscope asks writes it\n"
+        )
+    }
+
     /// How a drawn cell differs from the frame's, if it does.
     fn cell_mismatch(
         cell: &ratatui::buffer::Cell,
@@ -14123,6 +14139,8 @@ mod tape_frame_goldens {
                 | LogKind::Decision
                 | LogKind::Report
                 | LogKind::Failure
+                | LogKind::Question
+                | LogKind::Answer
         )
     }
 
@@ -14150,7 +14168,9 @@ mod tape_frame_goldens {
                 }
             }
         }
-        for line in differ.diff(state, plan) {
+        let mut lines = differ.diff(state, plan);
+        lines.extend(differ.flush_pending_ends());
+        for line in lines {
             if is_story_kind(line.kind) {
                 story.push(line);
             }
@@ -14630,19 +14650,80 @@ mod tape_frame_goldens {
             .unwrap()
             .to_utc();
 
+        run.plan = lanes_plan_with(|_, text| text.replace("on_error: continue", "on_error: fail"));
+        run
+    }
+
+    /// The step that asks in [`lanes_run_that_asks`].
+    const ASKING_STEP: &str = "prime.ship.open_pr";
+
+    /// The fixture's run at its `ship`, where a question is in the place
+    /// of the push: it has been open for 3m12s.
+    fn lanes_run_that_asks() -> LanesRun {
+        let mut run = lanes_run("ended");
+        let is_push = |e: &serde_json::Value| e["path"] == "prime.ship.push";
+        let push = run.events.iter().position(is_push).unwrap();
+        let mut asks = run.events[push].clone();
+        run.events.truncate(push);
+        asks["path"] = ASKING_STEP.into();
+        run.events.push(asks.clone());
+        asks["ev"] = "ask".into();
+        run.events.push(asks);
+
+        let mut ship = run.state["prime"]["ship"].take();
+        let asked_at = ship["push"]["meta"]["created_at"].clone();
+        ship.as_object_mut().unwrap().remove("push");
+        ship["open_pr"] = serde_json::json!({"value": null, "meta": {
+            "created_at": asked_at,
+            "completed_at": null,
+            "provider": "ask",
+            "params_rendered": {
+                "question": "Open a pull request with this change?",
+                "options": [
+                    {"value": "open", "label": "Open It"},
+                    {"value": "change", "label": "Change Something"},
+                    {"value": "stop", "label": "Stop Here"}
+                ]
+            },
+            "question": {"id": "363ec50a-bc26-4c13-9e1d-fabdbc7380fd/1", "asked_at": asked_at}
+        }});
+        run.state["prime"]["ship"] = ship;
+        stop_state_at(&mut run.state, asked_at.as_str().unwrap());
+        let last_run = run.state["runtime"]["last_run"].as_object_mut().unwrap();
+        last_run.remove("totals");
+        last_run.insert("completed_at".to_string(), serde_json::Value::Null);
+        let asked_at = chrono::DateTime::parse_from_rfc3339(asked_at.as_str().unwrap()).unwrap();
+        run.taken = asked_at.to_utc() + chrono::Duration::seconds(192);
+
+        let push = "name: push\n    provider: shell\n    \
+                    params: {command: task, args: [push], allowed_commands: [task]}";
+        let ask = "name: open_pr\n    provider: ask\n    params: {question: Open it?}";
+        run.plan = lanes_plan_with(|file, text| match file {
+            "ship.yml" => {
+                assert!(text.contains(push));
+                text.replace(push, ask)
+            }
+            _ => text,
+        });
+        run
+    }
+
+    /// The fixture's plan with its parts as *change* leaves them.
+    fn lanes_plan_with(
+        change: impl Fn(&str, String) -> String,
+    ) -> oscilloscope_core::plan::PlanTree {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("parts")).unwrap();
         for part in std::fs::read_dir(lanes_fixture_dir().join("parts")).unwrap() {
             let part = part.unwrap();
             let text = std::fs::read_to_string(part.path()).unwrap();
-            let text = text.replace("on_error: continue", "on_error: fail");
+            let text = change(part.file_name().to_str().unwrap(), text);
             std::fs::write(dir.path().join("parts").join(part.file_name()), text).unwrap();
         }
         for file in ["change.yml", "config.json", "replies.yaml"] {
             std::fs::copy(lanes_fixture_dir().join(file), dir.path().join(file)).unwrap();
         }
-        run.plan = lanes_plan(dir.path());
-        run
+        lanes_plan(dir.path())
     }
 
     /// The sum of `meta.<key>` over the steps of `node`.
@@ -14879,7 +14960,6 @@ mod tape_frame_goldens {
 
     fn assert_runs_frame_in(name: &str, screen: &RunsScreen, state: &RunsState) {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -14887,11 +14967,17 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        let size = name.rsplit_once("--").unwrap().1.split_once('x').unwrap();
+        let backend = TestBackend::new(size.0.parse().unwrap(), size.1.parse().unwrap());
+        let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|f| crate::runs_screen::draw_runs(f, screen, state, true, RUNS_NOW, &ctx))
             .unwrap();
         let buffer = terminal.backend().buffer();
+        if name.contains("asks") {
+            update_frame(name, &asks_frame_head("runs"), buffer, &theme);
+        }
+        let mock = parse_mock(name, &theme);
         let (last_row, edge) = (mock.height - 1, mock.width - 1);
         let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
         let mut wrong: Vec<String> = Vec::new();
@@ -14966,6 +15052,63 @@ mod tape_frame_goldens {
         blocks.push(third);
         let screen = RunsScreen::new(blocks, lanes_earlier_runs(&[&latest.key]));
         assert_runs_frame("runs--one-running--187x61", &screen);
+    }
+
+    /// A run that waits, one that nothing but the folder of questions
+    /// knows, two that work and one that has ended.
+    fn runs_that_ask() -> RunsScreen {
+        let asked = oscilloscope_core::asking_runs::OpenQuestion {
+            step: "prime.approve".to_string(),
+            question: "What should happen with these notes?".to_string(),
+            options: ["Publish", "Change Something", "Stop Here"]
+                .map(str::to_string)
+                .to_vec(),
+            fields: 1,
+            asked_at: Some("2026-12-22T01:49:05.000Z".to_string()),
+            document: "release.yml".to_string(),
+            by_model: true,
+            ..Default::default()
+        };
+        let unknown = oscilloscope_core::asking_runs::AskingRun {
+            run_id: "7be1c2a4-0d33-4bb6-a2b5-5b1f1a3c9e02".to_string(),
+            document: Some("release.yml".into()),
+            started_at: Some("2026-12-22T01:49:00.000Z".to_string()),
+            questions: vec![asked],
+            ..Default::default()
+        };
+        let name = "Release notes".to_string();
+        let blocks = vec![
+            build_lanes_run(lanes_run("build"), "Order status", 0.0),
+            build_lanes_run(lanes_run("check"), "Cart totals", 0.0),
+            build_lanes_run(lanes_run("ended"), "Holiday hours", 38.0),
+            build_lanes_run(lanes_run_that_asks(), "Delivery windows", 0.0),
+            oscilloscope_core::runs::asking_block(&unknown, name, RUNS_NOW),
+        ];
+        RunsScreen::new(blocks, lanes_earlier_runs(&[]))
+    }
+
+    #[test]
+    fn runs_asks_matches_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            assert_runs_frame(&format!("runs--asks--{size}"), &runs_that_ask());
+        }
+    }
+
+    #[test]
+    fn runs_asks_clock_matches_the_frame() {
+        let state = RunsState {
+            clock: true,
+            ..RunsState::default()
+        };
+        assert_runs_frame_in("runs--asks-clock--187x61", &runs_that_ask(), &state);
+    }
+
+    #[test]
+    fn flow_asks_matches_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            let name = format!("flow--asks--{size}");
+            assert_lanes_frame(&name, ("asks", None));
+        }
     }
 
     fn lanes_plan(dir: &std::path::Path) -> oscilloscope_core::plan::PlanTree {
@@ -15105,8 +15248,10 @@ mod tape_frame_goldens {
     fn lanes_moment(which: &str) -> LanesMoment {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
-        let (plan, _history_dir, history) = lanes_plan_and_history();
+        let (mut plan, _history_dir, history) = lanes_plan_and_history();
         let is_silent = which == "silent";
+        let asks = which == "asks";
+        let which = if asks { "ended" } else { which };
         let moment = dir
             .join("cof")
             .join(if is_silent { "build" } else { which });
@@ -15129,15 +15274,23 @@ mod tape_frame_goldens {
             make_silent(&mut state);
             now += SILENT_FOR;
         }
+        let mut events: Vec<serde_json::Value> =
+            std::fs::read_to_string(moment.join("events.jsonl"))
+                .unwrap()
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+        let mut process = process;
+        if asks {
+            let run = lanes_run_that_asks();
+            (state, events, plan, now) = (run.state, run.events, run.plan, run.taken);
+            add_turn_times(&mut state, &moment.join("transcripts"));
+            process = ProcessState::Running;
+        }
         let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let events: Vec<serde_json::Value> = std::fs::read_to_string(moment.join("events.jsonl"))
-            .unwrap()
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
         let mut model = RunModel::new();
-        let ended = which == "ended";
+        let ended = which == "ended" && !asks;
         let story = build_story_lines(&events, &state, &plan, &mut model, ended);
         let mut rendered = oscilloscope_core::render::build_folded(
             "change.yml",
@@ -16000,8 +16153,10 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        if which == "silent" {
-            update_frame(name, &silent_frame_head("flow"), buffer, &theme);
+        match which {
+            "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
+            "asks" => update_frame(name, &asks_frame_head("flow"), buffer, &theme),
+            _ => {}
         }
         let mock = parse_mock(name, &theme);
         for y in [0, mock.height - 1] {

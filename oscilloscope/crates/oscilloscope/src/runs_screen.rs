@@ -340,7 +340,8 @@ impl View<'_> {
             if let Some(author) = form.and_then(OpenQuestion::author) {
                 out.push(self.below(vec![(format!("   {author}"), styles.muted)]));
             }
-            let command = questions::answer_command(&run.key);
+            let run_id = run.header.run_id.as_deref();
+            let command = questions::answer_command(run_id.unwrap_or(&run.key));
             let mut row: Spans = vec![("╚═ ".to_string(), styles.border)];
             if let Some(choices) = form.and_then(OpenQuestion::choices) {
                 let room = self.room().saturating_sub(display_width(&command) + 6);
