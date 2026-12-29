@@ -296,6 +296,9 @@ and you can answer from another one. If no question is open, the run stops, as i
 otherwise. Under Windows, a console that closes always ends its programs. Ctrl-C and
 SIGTERM stop a run at any time, and its questions are gone with it.
 
+A run that `osi` started goes on as well, and `osi` ends with it. But with `osi --log`,
+a second hangup, which some shells send, ends the run after ten seconds.
+
 ### Who can answer
 
 While a question waits, it is a file in a folder that only you can open:

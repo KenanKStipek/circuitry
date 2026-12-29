@@ -3688,7 +3688,7 @@ front: its first snapshot write happens synchronously, before any effect
 runs, so an unwritable path fails the run at the start.
 
 Every program that a step starts finds the `run_id` in the environment variable
-`CIRCUITRY_RUN_ID`, unless the step's own `env` sets that.
+`CIRCUITRY_RUN_ID`. The step's own `env` can't change it.
 
 ---
 
