@@ -1,0 +1,123 @@
+"""The drawn form (``ask/drawn.py``), its texts in cells and its drafts, beside the
+corpus ``drawn.json`` that both engines are held to."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import unicodedata
+from datetime import date
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from circuitry.ask.cells import clusters, cut, cut_before, rows, width, wrapped
+from circuitry.ask.draft import first_drafts, look_at_drafts
+from circuitry.ask.drawn import Clock, Did, DrawnForm, Key
+from circuitry.ask.form import check_answer, default_answer, read_form
+
+ROOT = Path(__file__).resolve().parents[2]
+CLOCK = Clock(1)
+
+
+@pytest.fixture(scope="module")
+def generator() -> ModuleType:
+    path = ROOT / "electricity" / "scripts" / "generate_drawn_ask_forms.py"
+    spec = importlib.util.spec_from_file_location("generate_drawn_ask_forms", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def drawn(size: tuple[int, int] = (80, 22), **params: Any) -> DrawnForm:
+    form = read_form(params, step="go").form
+    assert form is not None
+    question = {"path": "prime.go", "document": "doc.yml", "by_model": False, "form": form.data}
+    return DrawnForm(question, size=size, today=date(2026, 12, 28))
+
+
+def screen(form: DrawnForm) -> str:
+    return "\n".join("".join(text for text, _style in line) for line in form.lines(CLOCK))
+
+
+def test_the_corpus_is_what_cof_draws(generator: ModuleType) -> None:
+    assert generator.DRAWN.read_text(encoding="utf-8") == generator.recorded()
+
+
+def test_random_keys_in_random_forms_look_the_same(generator: ModuleType) -> None:
+    assert generator.GOLDEN.read_text(encoding="utf-8") == generator.at_random(1052, 300)
+
+
+def test_what_one_sees_as_a_character_is_one() -> None:
+    text = "é👩🏽‍🚀🇨🇭✌️漢a"
+    assert clusters(text) == ["é", "👩🏽‍🚀", "🇨🇭", "✌️", "漢", "a"]
+    assert width(text) == 1 + 2 + 2 + 2 + 2 + 1
+    assert (cut(text, 6), cut_before(text, 6)) == ("é👩🏽‍🚀🇨🇭…", "…✌️漢a")
+    assert (cut("abc", 3), cut("abc", 0)) == ("abc", "")
+
+
+def test_a_letter_that_takes_two_cells_is_known_whatever_the_python() -> None:
+    for code in (*range(0xA0, 0x3400), *range(0x1F300, 0x1F650)):
+        char = chr(code)
+        if unicodedata.east_asian_width(char) in "WF" and unicodedata.category(char) not in ("Mn", "Cn"):
+            assert width(char) == 2, hex(code)
+
+
+def test_lines_break_at_words_and_every_character_is_in_one() -> None:
+    text = "one two  threeeeeee four\n\nlast"
+    found = rows(text, 8)
+    assert [text[start:end] for start, end in found] == ["one two  ", "threeeee", "ee four", "", "last"]
+    assert wrapped("\ta\x1b[2J b\u202e", 20) == ["    a[2J b"]
+
+
+def test_the_first_drafts_are_the_defaults() -> None:
+    corpus = json.loads((ROOT / "tests/ask/forms.json").read_text(encoding="utf-8"))
+    forms = [entry["form"] for entry in corpus["forms"] if "form" in entry]
+    assert len(forms) > 30
+    for form in forms:
+        looked = look_at_drafts(form, first_drafts(form))
+        defaults = default_answer(form)
+        assert bool(looked.problems) is bool(defaults[1])
+        if not looked.problems:
+            assert check_answer(form, looked.answer) == defaults
+
+
+def test_a_whole_form_with_the_keys_of_the_last_line() -> None:
+    options = ["publish", "change"]
+    fields = {
+        "what": {"options": options, "page": "What Now"},
+        "why": {"when": "what == 'change'", "page": "Why"},
+    }
+    form = drawn(title="Notes", fields=fields)
+    assert "Why" not in screen(form)
+    form.key(Key("text", "2"))
+    assert " ■ What Now   □ Why   ✓ Submit " in screen(form)
+    form.key(Key("enter"))
+    assert "This needs an answer." in screen(form)
+    form.key(Key("paste", "It is\nlong"))
+    form.key(Key("enter"))
+    assert "Your answers" in screen(form)
+    assert form.key(Key("enter")) == Did("answer", {"what": "change", "why": "It is long"})
+    # What isn't asked any more isn't sent.
+    form.key(Key("shift+tab"))
+    form.key(Key("shift+tab"))
+    form.key(Key("text", "1"))
+    assert form.key(Key("enter")) == Did("answer", {"what": "publish"})
+
+
+def test_a_text_can_be_of_any_length() -> None:
+    form = drawn(question="Which?", lines=3)
+    form.key(Key("paste", "word " * 20_000))
+    form.key(Key("text", "x"))
+    assert "x" in screen(form)
+    assert form.key(Key("enter")) == Did("answer", "word " * 20_000 + "x")
+
+
+def test_a_list_is_put_in_order() -> None:
+    form = drawn(question="Which?", type="array", options=["a", "b", "c"], order=True)
+    for key in (Key("text", "1"), Key("text", "3"), Key("alt+up"), Key("alt+up")):
+        form.key(key)
+    assert form.key(Key("enter")) == Did("answer", ["c", "a"])

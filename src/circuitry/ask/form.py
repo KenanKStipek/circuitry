@@ -113,6 +113,9 @@ class Places(Protocol):
 
     def home(self) -> str | None: ...
 
+    def inside(self, folder: str) -> list[tuple[str, bool]]:
+        """The names in *folder*, each with whether it is a folder itself."""
+
 
 @dataclass(frozen=True)
 class Form:
@@ -755,9 +758,40 @@ def default_answer(form: Mapping[str, Any], *, places: Places | None = None) -> 
     return values, problems
 
 
+@dataclass(frozen=True)
+class Looked:
+    """What there is to say of an answer that somebody still writes."""
+
+    #: The names of the fields that are asked now. One that depends on a wrong answer
+    #: isn't among them.
+    asked: list[str]
+    #: The answer without the fields that aren't asked: what is to be sent.
+    answer: Any
+    #: One for a field, whose name is in ``at``.
+    problems: list[Problem]
+    #: Of each field: ``None`` for one that is wrong or isn't asked.
+    values: dict[str, Any]
+
+
+def look_at_answer(form: Mapping[str, Any], answer: Any, *, places: Places | None = None) -> Looked:
+    """As :func:`check_answer`, for a form that is being filled in: what was written
+    into a field that isn't asked any more isn't a mistake."""
+    asked: list[str] = []
+    single = form["single"]
+    given = {"value": answer} if single else answer
+    values, problems = _values(form["fields"], given, places, asked)
+    sent = answer if single else {name: value for name, value in answer.items() if name in asked}
+    return Looked(asked, sent, problems, values)
+
+
 def _values(
-    fields: Sequence[Mapping[str, Any]], answer: Mapping[Any, Any], places: Places | None
+    fields: Sequence[Mapping[str, Any]],
+    answer: Mapping[Any, Any],
+    places: Places | None,
+    asked: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[Problem]]:
+    """Without *asked*, an answer to a field that isn't asked is a mistake; with it,
+    the names of those that are asked are put there."""
     names = [entry["name"] for entry in fields]
     problems: list[Problem] = []
     for name in answer:
@@ -782,12 +816,14 @@ def _values(
                 unsure.add(name)
                 continue
             if not shown_now:
-                if answer.get(name) is not None:
+                if asked is None and answer.get(name) is not None:
                     problems.append(
                         Problem(name, f"isn't asked here, because its 'when' is false: {when}")
                     )
                     unsure.add(name)
                 continue
+        if asked is not None:
+            asked.append(name)
         try:
             if name in answer:
                 values[name] = _given(entry, answer[name], places)
