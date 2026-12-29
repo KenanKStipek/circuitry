@@ -16,21 +16,25 @@ Params:
   - ``detached`` (sign, bool, default False): produce a detached
     signature.
   - ``signature`` (verify, str|path): signature to verify against.
-  - ``passphrase`` (optional): for non-interactive operations. Passed
-    via ``--passphrase``; errors, ``meta.stderr`` and the arguments in
-    ``meta.raw`` show ``***`` in its place.
+  - ``passphrase`` (optional, one line): for non-interactive operations.
+    ``gpg`` reads it from a file that only the user can read, in a temporary
+    folder that is removed when ``gpg`` has ended: other users can see the
+    arguments of a process. Errors, ``meta.stderr`` and the arguments in
+    ``meta.raw`` show ``***`` in place of the passphrase and of the file.
   - ``from_path`` (bool, default False).
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.cancellation import run_tracked
+from ..core.cancellation import run_tracked, temporary_folder
+from ..core.output_limit import OutputLimitExceeded
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, check_binary, resolve_binary
 from .base import ToolResult, _as_bool
@@ -38,18 +42,78 @@ from .base import ToolResult, _as_bool
 _GPG_CANDIDATES = ("gpg", "gpg2")
 _VALID_MODES = ("encrypt", "decrypt", "sign", "verify")
 _MASK = "***"
+_FILE_NAME = "passphrase"
 
 
-def _recorded_args(cmd: list[str], passphrase: Any) -> list[str]:
-    """*cmd*'s arguments as ``meta.raw`` records them, without the passphrase."""
-    args = cmd[1:]
-    if passphrase:
-        args[args.index("--passphrase") + 1] = _MASK
-    return args
+def _checked_passphrase(value: Any) -> str | None:
+    if not value:
+        return None
+    passphrase = str(value)
+    if "\n" in passphrase or "\0" in passphrase:
+        raise ValueError(
+            "gpg: params['passphrase'] must be a single line: gpg reads it only up to "
+            "the first line break or null byte. If it comes from a file, remove the "
+            "line break at its end."
+        )
+    return passphrase
 
 
-def _masked(text: str, passphrase: Any) -> str:
-    return text.replace(str(passphrase), _MASK) if passphrase else text
+def _masked(text: str, passphrase: str | None) -> str:
+    # What a process prints has a line break for each carriage return.
+    return text.replace(passphrase.replace("\r", "\n"), _MASK) if passphrase else text
+
+
+def _owner_only(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def _run_gpg(
+    cmd: list[str],
+    *,
+    passphrase: str | None,
+    timeout_seconds: int,
+    input: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run *cmd*, with the name of a file that holds *passphrase* in place of
+    the ``***`` after ``--passphrase-file``. The output shows ``***`` for that
+    name, and stderr for the passphrase too."""
+    if passphrase is None:
+        return run_tracked(cmd, timeout=int(timeout_seconds), input=input)
+
+    def write_passphrase(folder: Path) -> None:
+        try:
+            # The bytes that an argument would have.
+            content = os.fsencode(passphrase)
+        except UnicodeEncodeError:
+            # Its text names the character.
+            raise ValueError(
+                "gpg: params['passphrase'] has a character that can't be written in this "
+                "system's encoding."
+            ) from None
+        try:
+            with open(folder / _FILE_NAME, "xb", opener=_owner_only) as file:
+                file.write(content)
+        except OSError as exc:
+            raise RuntimeError(
+                f"gpg: could not write the passphrase to a temporary file: {exc.strerror}"
+            ) from None
+
+    with temporary_folder(write_passphrase) as folder:
+        file_name = str(folder / _FILE_NAME)
+        at = cmd.index("--passphrase-file") + 1
+        try:
+            proc = run_tracked(
+                [*cmd[:at], file_name, *cmd[at + 1 :]],
+                timeout=int(timeout_seconds),
+                input=input,
+            )
+        except OutputLimitExceeded as exc:
+            shown = {name: text.replace(file_name, _MASK) for name, text in exc.printed.items()}
+            exc.printed = {**shown, "stderr": _masked(shown.get("stderr", ""), passphrase)}
+            raise
+    proc.stdout = proc.stdout.replace(file_name, _MASK)
+    proc.stderr = _masked(proc.stderr.replace(file_name, _MASK), passphrase)
+    return proc
 
 
 @dataclass(frozen=True)
@@ -73,10 +137,10 @@ class GpgPlugin:
             raise RuntimeError("gpg: binary not found on PATH.")
 
         from_path = _as_bool(params.get("from_path"))
-        passphrase = params.get("passphrase")
+        passphrase = _checked_passphrase(params.get("passphrase"))
         cmd: list[str] = [binary, "--batch", "--yes", "--quiet"]
         if passphrase:
-            cmd += ["--pinentry-mode", "loopback", "--passphrase", str(passphrase)]
+            cmd += ["--pinentry-mode", "loopback", "--passphrase-file", _MASK]
         if _as_bool(params.get("armor"), default=True) and mode in ("encrypt", "sign"):
             cmd.append("--armor")
 
@@ -109,6 +173,7 @@ class GpgPlugin:
                 return _run_verify(
                     binary=binary,
                     base_cmd=cmd,
+                    passphrase=passphrase,
                     params=params,
                     from_path=from_path,
                     timeout_seconds=timeout_seconds,
@@ -121,7 +186,9 @@ class GpgPlugin:
                         "gpg: from_path=True requires params['input'] path."
                     )
                 cmd.append(str(Path(src).expanduser()))
-                proc = run_tracked(cmd, timeout=int(timeout_seconds))
+                proc = _run_gpg(
+                    cmd, passphrase=passphrase, timeout_seconds=timeout_seconds
+                )
             else:
                 payload = params.get("input")
                 if payload is None:
@@ -130,7 +197,12 @@ class GpgPlugin:
                     raise ValueError(
                         "gpg in-memory mode: params['input'] must be str."
                     )
-                proc = run_tracked(cmd, timeout=int(timeout_seconds), input=payload)
+                proc = _run_gpg(
+                    cmd,
+                    passphrase=passphrase,
+                    timeout_seconds=timeout_seconds,
+                    input=payload,
+                )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
                 f"gpg exceeded timeout of {timeout_seconds}s"
@@ -148,6 +220,7 @@ def _run_verify(
     *,
     binary: str,
     base_cmd: list[str],
+    passphrase: str | None,
     params: dict[str, Any],
     from_path: bool,
     timeout_seconds: int,
@@ -160,7 +233,6 @@ def _run_verify(
     """
     sig = params["signature"]
     payload = params.get("input")
-    passphrase = params.get("passphrase")
     cmd = [*base_cmd, "--verify"]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -177,14 +249,14 @@ def _run_verify(
         cmd.append(sig_path)
         if data_path:
             cmd.append(data_path)
-        proc = run_tracked(cmd, timeout=int(timeout_seconds))
+        proc = _run_gpg(cmd, passphrase=passphrase, timeout_seconds=timeout_seconds)
     # gpg --verify exits 0 on good sig, non-zero on bad. We surface this
     # as exit_code rather than raising — orchestration decides.
     return ToolResult(
         value=proc.returncode == 0,
-        raw={"args": _recorded_args(cmd, passphrase), "binary": binary},
+        raw={"args": cmd[1:], "binary": binary},
         stdout=proc.stdout,
-        stderr=_masked(proc.stderr, passphrase),
+        stderr=proc.stderr,
         exit_code=proc.returncode,
     )
 
@@ -195,10 +267,10 @@ def _build_result(
     params: dict[str, Any],
     cmd: list[str],
     proc: subprocess.CompletedProcess[str],
-    passphrase: Any,
+    passphrase: str | None,
 ) -> ToolResult:
     if proc.returncode != 0:
-        err = _masked((proc.stderr or proc.stdout or "").strip(), passphrase)
+        err = (proc.stderr or _masked(proc.stdout, passphrase)).strip()
         raise ProcessExitError(
             f"gpg failed (exit {proc.returncode}): {err}", exit_code=proc.returncode
         )
@@ -212,8 +284,8 @@ def _build_result(
 
     return ToolResult(
         value=value,
-        raw={"mode": mode, "args": _recorded_args(cmd, passphrase)},
+        raw={"mode": mode, "args": cmd[1:]},
         stdout=proc.stdout,
-        stderr=_masked(proc.stderr, passphrase),
+        stderr=proc.stderr,
         exit_code=proc.returncode,
     )
