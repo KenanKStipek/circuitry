@@ -433,7 +433,7 @@ linear       mode: query|list_issues, query (GraphQL), variables, team, state
 slack        mode: post_message|history|list_channels, channel, text
 discord      *webhook_url, *content, username
 email_smtp   *host, *from_addr, *to, *body, subject, port, username,
-             password (both from inputs, never as literals)
+             password
 webhook      *url, json, data, method (default POST), headers
 github       mode: get_repo|list_issues|create_issue|get_pull|list_pulls,
              *repo, title, body, labels, number, state
@@ -447,7 +447,8 @@ These run the program of their name and take args (its arguments, a list of
 strings), stdin, cwd and parse: json (its output): 7z, awk, docker, exiftool, gh,
 git, imagemagick, kubectl, linter, mediainfo, ocr, pandoc, ping, pytest, ripgrep,
 sed, traceroute, yt_dlp.
-Tokens and passwords come from the environment, never the file.
+Tokens come from the environment, other secrets (password, webhook_url) from inputs,
+never the file.
 
 === NOT POSSIBLE YET ===
 A step that asks a person in the middle of a run. Say so in `say`; don't build

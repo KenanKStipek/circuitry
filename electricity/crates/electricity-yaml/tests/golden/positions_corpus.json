@@ -385,11 +385,11 @@
   },
   "agents/decompose.yml": {
    "nodes": 353,
-   "sha256": "89b984f74b756e24ef0a54e382f9a3d4bbfefa3abc8a73151f5014f97470d874"
+   "sha256": "97af7259eacd8555d61d48de1f3545d65c5137e4badea95040fb5e027962948c"
   },
   "agents/wizard.yml": {
    "nodes": 419,
-   "sha256": "323f30d96919c19da4df4c76938032aa860dd84ecc935cfdd1a64ca471da53dc"
+   "sha256": "393e4d88d4edbf77b056c0f5acaf310a5c1f234312570c7d7115b5bf996cac4e"
   },
   "learn/cel_showcase.yml": {
    "nodes": 427,

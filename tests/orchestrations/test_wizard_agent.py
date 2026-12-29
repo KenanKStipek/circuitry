@@ -1018,6 +1018,16 @@ def _prime_program_tools() -> list[str]:
     return [name.strip() for name in listed.split(",")]
 
 
+def test_prime_says_once_where_secrets_come_from() -> None:
+    """A param that is a secret comes from an input; a token isn't a param."""
+    text = " ".join(_prime_section("TOOL PARAMS").split())
+    assert (
+        "Tokens come from the environment, other secrets (password, webhook_url) from "
+        "inputs, never the file."
+    ) in text
+    assert text.count("from inputs") == text.count("environment") == 1
+
+
 def test_prime_names_every_tool_with_its_purpose() -> None:
     """TOOLS BY PURPOSE has each built-in tool once, and no other: its entries
     are what `scripts/generate-guidebook-appendices.py` writes."""
