@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ import yaml
 from circuitry.ask.lines import MAX_LINE_BYTES, Lines
 from circuitry.ask.sources import Answers
 from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.core.cancellation import RunCancelledBySignal, get_token
 from circuitry.core.program_stdin import (
     empty_program_stdin,
     program_stdin,
@@ -48,6 +51,24 @@ def test_the_rest_of_a_line_that_is_too_long_is_no_answer() -> None:
     # What follows is read when somebody asks: it may be endless.
     assert stream.read == MAX_LINE_BYTES + 1
     assert lines.next() == "next"
+
+
+@pytest.fixture
+def silent() -> Iterator[Lines]:
+    """The lines of somebody who says nothing until the test is over."""
+    is_over = threading.Event()
+    yield Lines(lambda: b"" if is_over.wait(60) else b"\n")
+    is_over.set()
+    get_token().reset()
+
+
+def test_a_stop_ends_the_wait(silent: Lines) -> None:
+    stop = threading.Timer(0.2, get_token().request)
+    stop.start()
+    with pytest.raises(RunCancelledBySignal):
+        silent.next()
+    with get_token().cleanup():
+        assert silent.next() is None
 
 
 def test_what_the_system_says_of_a_stream_that_cannot_be_read() -> None:
