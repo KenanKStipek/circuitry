@@ -223,6 +223,9 @@ pub struct PromptLive {
     pub started_at: Option<String>,
     pub updated_at: Option<String>,
     pub streaming: bool,
+    /// What ends the call when it takes too long, from an engine and an
+    /// adapter that say so.
+    pub limit: Option<CallLimit>,
     pub first_token_at: Option<String>,
     pub tokens_sent: Option<u64>,
     pub tokens_sent_estimate: Option<u64>,
@@ -255,6 +258,35 @@ pub struct PromptLive {
     pub thinking_tail: Option<String>,
 }
 
+/// [`PromptLive::limit`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallLimit {
+    /// So long after its start the call ends, whatever comes, and the setting that says so.
+    Whole {
+        seconds: f64,
+        set_by: Option<String>,
+    },
+    /// So long without a sign from the model, before its first one and after it.
+    Silence { first_byte: f64, between: f64 },
+}
+
+impl CallLimit {
+    fn from_value(v: &Value) -> Option<Self> {
+        let seconds = |key: &str| v.get(key).and_then(Value::as_f64).filter(|s| *s > 0.0);
+        if let Some(whole) = seconds("whole_s") {
+            let set_by = v.get("set_by").and_then(Value::as_str);
+            return Some(CallLimit::Whole {
+                seconds: whole,
+                set_by: set_by.map(str::to_string),
+            });
+        }
+        Some(CallLimit::Silence {
+            first_byte: seconds("first_byte_s")?,
+            between: seconds("silence_s")?,
+        })
+    }
+}
+
 impl PromptLive {
     /// `None` for anything that isn't a prompt's own live record --
     /// in particular, for the agent tool's own `meta.live` (no
@@ -274,6 +306,7 @@ impl PromptLive {
                 .get("streaming")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            limit: obj.get("limit").and_then(CallLimit::from_value),
             first_token_at: str_field("first_token_at"),
             tokens_sent: u64_field("tokens_sent"),
             tokens_sent_estimate: u64_field("tokens_sent_estimate"),
