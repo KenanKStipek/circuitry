@@ -132,6 +132,22 @@ def test_no_step_begins_after_the_time(
     assert "b" not in result.state["prime"]
 
 
+def test_a_question_that_fails_after_the_time_was_stopped(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [time.monotonic()]
+    monkeypatch.setattr(run_limits, "_now", lambda: now[0])
+
+    def is_cut_off(*_: Any, **__: Any) -> Any:
+        now[0] += 3600
+        raise ConnectionError("the connection is gone")
+
+    monkeypatch.setattr(ScriptedAdapter, "generate", is_cut_off)
+    result = run(folder.request(_ASKS, time="59m"))
+    assert result.limit == "time"
+    assert "connection" not in json.dumps(result.state["prime"])
+
+
 def test_a_run_without_limits_has_no_thread_more(folder: _Folder) -> None:
     result = run(folder.request(_ASKS))
     assert result.ok and result.limit is None

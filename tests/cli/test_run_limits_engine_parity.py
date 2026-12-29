@@ -326,6 +326,35 @@ _TIME_SHAPES = {
         _document(_ask("asks", provider="ollama", on_error="continue"), _LATER),
         ("prime.asks",), ("prime.later",), hangs=False,
     ),
+    # In `cof`, on the main thread, and no program that could be ended.
+    "in the middle of a request": _Shape(
+        _document(
+            {
+                "type": "tool", "name": "fetches", "provider": "http", "on_error": "continue",
+                "params": {"url": "{{{input.busy}}}/slow"},
+            },
+            _LATER,
+            interface={"inputs": {"busy": {"default": "http://127.0.0.1:1"}}},
+        ),
+        ("prime.fetches",), ("prime.later",), hangs=False,
+    ),
+    "replies in a tree": _Shape(
+        _document(
+            {
+                "type": "dynamic", "name": "all", "flow": "tree", "on_error": "continue",
+                "effects": [
+                    _ask("a", provider="claude_code", model="hang", on_error="continue"),
+                    _ask("b", provider="ollama", on_error="continue"),
+                    _ask(
+                        "c", provider="ollama", provider_fallbacks=["scripted:m"],
+                        retries={"max_attempts": 3, "backoff_ms": 0},
+                    ),
+                ],
+            },
+            _LATER,
+        ),
+        ("prime.all.a", "prime.all.b", "prime.all.c"), ("prime.later",),
+    ),
     "question of a loop": _Shape(
         _document(
             {
@@ -361,6 +390,8 @@ def busy_server() -> Iterator[tuple[str, Callable[[], None]]]:
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             # Not `send_response`, which adds the time.
+            if self.path == "/busy/slow":
+                ready.wait(_DEADLINE_SECONDS)
             busy = self.path == "/busy" and not ready.is_set()
             self.send_response_only(503 if busy else 200)
             self.send_header("Retry-After", "60")
@@ -608,6 +639,51 @@ def test_a_run_that_has_done_its_work_is_a_success(engines: _Engines) -> None:
     ended = engines.run_alike("--max-tokens", "1")
     assert ended.code == 0, ended.output
     assert ended.end["ok"] is True and "limit" not in ended.end
+
+
+_NO_OBJECT = _ask(
+    "a", prompt_type="object", schema={"type": "object"},
+    retries={"max_attempts": 2, "backoff_ms": 0},
+)
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        _NO_OBJECT,
+        {"type": "dynamic", "effects": [_NO_OBJECT]},
+        {"type": "dynamic", "flow": "tree", "effects": [_NO_OBJECT]},
+        {"type": "use", "path": "child.yml"},
+        {"type": "loop", "each": {"in": "input.one", "as": "x"}, "body": [_NO_OBJECT]},
+        {
+            "type": "loop", "flow": "tree", "each": {"in": "input.one", "as": "x"},
+            "body": [_NO_OBJECT],
+        },
+        {
+            "type": "loop", "while": {"mode": "cel", "expr": "true"}, "max_iterations": 1,
+            "body": [_NO_OBJECT],
+        },
+    ],
+    ids=["prompt", "chain", "tree", "use", "loop", "tree loop", "while"],
+)
+def test_a_last_step_that_may_fail_is_the_end_of_the_work(
+    engines: _Engines, last: dict[str, Any]
+) -> None:
+    """Its last reply takes the run to the limit, and it fails."""
+    engines.setup(
+        _document(
+            {**last, "name": "last", "on_error": "continue"},
+            interface={"inputs": {"one": {"default": [1]}}},
+        ),
+        replies=dict.fromkeys(
+            ("prime.last", "prime.last.a", "prime.last.iter_0.a"), _REPLIES
+        ),
+    )
+    engines.write("child.yml", yaml.safe_dump({"effects": [_NO_OBJECT]}))
+    ended = engines.run_alike("--max-tokens", "20")
+    assert ended.code == 0, ended.output
+    totals = ended.state["runtime"]["last_run"]["totals"]
+    assert totals["tokens_sent"] + totals["tokens_received"] == 22
 
 
 def test_until_a_step_that_reaches_the_limit_is_a_success(engines: _Engines) -> None:

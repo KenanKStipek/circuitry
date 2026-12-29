@@ -472,10 +472,9 @@ class CancellationToken:
         of this call's own return value.
         """
         first = not self._event.is_set()
-        # A signal still counts for a run that its limit has stopped already.
-        if signum is not None and self._signum is None:
-            self._signum = signum
         if first:
+            if signum is not None:
+                self._signum = signum
             # Only ever set once: a repeat call -- the watcher thread's
             # own, racing the main thread's handler, or a second
             # signal's handler that reaches here regardless -- skips
