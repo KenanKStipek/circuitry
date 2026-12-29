@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1021",
+  "description": "Three plans are refused, each in another way: one with two unknown tools, one with too many steps, and one that uses a document that isn't there. Each question begins with the first one and shows only the last refused plan. The fourth plan runs.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

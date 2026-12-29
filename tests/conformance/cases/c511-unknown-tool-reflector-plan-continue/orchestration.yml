@@ -7,6 +7,7 @@ effects:
     template: "Summarize the project."
   - type: reflector
     name: plan_it
+    max_repairs: 0
     on_error: continue
     prime_template: "Plan it."
     effects:

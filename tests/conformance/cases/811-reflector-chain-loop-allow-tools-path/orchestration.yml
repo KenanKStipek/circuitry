@@ -12,6 +12,7 @@ effects:
     body:
       - type: reflector
         name: plan_it
+        max_repairs: 0
         prime_template: "Plan it. Item: {{item}}"
         effects:
           - type: prompt

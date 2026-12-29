@@ -1,0 +1,9 @@
+name: c1021-plan-never-repaired
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "Propose steps."}

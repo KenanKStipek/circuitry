@@ -1,0 +1,23 @@
+prime.plan_it.inner.look:
+- text: I looked.
+  tokens_sent: 11
+  tokens_received: 21
+prime.plan_it.inner.propose_steps:
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: first, template: "This never runs."}
+      - {type: prompt, name: 2nd, template: "Nor does this."}
+      - {type: loop, name: again, each: {in: input.a, as: a}, body: []}
+  tokens_sent: 12
+  tokens_received: 22
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 13
+  tokens_received: 23
+prime.plan_it.generated.iter_0.write:
+- text: Written.
+  tokens_sent: 14
+  tokens_received: 24

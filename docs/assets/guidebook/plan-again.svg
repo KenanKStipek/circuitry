@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="236" viewBox="0 0 480 236" role="img" aria-labelledby="t d">
 <title id="t">Three plans, one after the other</title>
-<desc id="d">The first plan has three steps with the tool ripgrep and one with bash. It is refused before it runs, because there is no tool called bash. The second plan has one step with ripgrep and three with git. It is refused before it runs, because git is not allowed. The third plan has four steps with ripgrep. It runs, and the next steps read what it has found. An arrow goes from each failure to the next plan: the reason goes into the next goal.</desc>
+<desc id="d">The first plan has three steps with the tool ripgrep and one with bash. It is refused before it runs, because there is no tool called bash. The second plan has one step with ripgrep and three with git. It is refused before it runs, because git is not allowed. The third plan has four steps with ripgrep. It runs, and the next steps read what it has found. An arrow goes from each failure to the next plan: the reason goes into the next question.</desc>
 <rect width="480" height="236" fill="#ffffff"/>
 <rect x="4" y="28" width="140" height="104" fill="none" stroke="#8a8a8a"/>
 <rect x="12" y="36" width="124" height="19" fill="#e4e4e4" stroke="#1a1a1a"/>
@@ -33,7 +33,7 @@
   <text x="345" y="168">runs, and the next</text>
   <text x="345" y="182">steps read what it</text>
   <text x="345" y="196">has found</text>
-  <text x="74" y="226">The arrows between the plans: the reason goes into the next goal.</text>
+  <text x="74" y="226">The arrows between the plans: the reason goes into the next question.</text>
 </g>
 <g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10" fill="#1a1a1a">
   <text x="19" y="49">ripgrep</text>

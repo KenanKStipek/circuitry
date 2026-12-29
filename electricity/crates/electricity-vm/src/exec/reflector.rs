@@ -7,7 +7,7 @@
 //! document straight as a synthesized `use: inline` child's own source
 //! (`UseSource::InlineDocument`, never dumped back to YAML and
 //! reparsed) under `<reflector>.<generated_key>.iter_<i>`
-//! ([`super::use_::execute_use_with_ctx`]), for up to `max_iterations`
+//! ([`super::use_::execute_use_or_refuse`]), for up to `max_iterations`
 //! cycles.
 //!
 //! The reflector makes no model call of its own -- the planner is an
@@ -53,19 +53,27 @@
 
 use super::live_scope::LiveRoot;
 use super::resume::{Level, Resume};
-use super::use_::{clean_yaml_fences, execute_use_with_ctx};
+use super::use_::{clean_yaml_fences, execute_use_or_refuse};
 use super::{CtxChain, CtxSource, key, store_err};
-use crate::exec::dynamic::{execute_dynamic, now_iso};
+use crate::exec::dynamic::{ask_again, execute_dynamic, now_iso};
+use crate::frame::PlanQuestion;
 use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Slot, Store, VmError};
 use electricity_bytecode::{
-    Escape, LeafKind, NodeKind, OnError, Op, PromptContent, ReflectorOp, Region, RetryPolicy,
-    TemplateText, UseOp, UseSource,
+    Escape, LeafKind, NodeKind, OnError, Op, PromptContent, PromptOp, ReflectorOp, Region,
+    RetryPolicy, TemplateText, UseOp, UseSource,
 };
-use electricity_value::pycompat::py_strip;
+use electricity_value::pycompat::{is_py_whitespace, py_strip};
 use electricity_value::{Dict, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// `_render_reflector_prime`'s own four fixed lines, verbatim.
 const CRITICAL_WARNING: &str = "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\n";
+
+/// What the question for a repair shows at most: of the refused plan, and of the
+/// reasons. The record has all of the plan.
+const SHOWN_PLAN_MAX_CHARS: usize = 20_000;
+const SHOWN_REASONS_MAX: usize = 20;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_reflector(
@@ -212,7 +220,13 @@ pub(crate) async fn execute_reflector(
             stop.hand_on();
         }
 
-        if let Some(error_text) = rec.error.clone() {
+        if let Some(mut error_text) = rec.error.clone() {
+            if rec.refused > 1 {
+                error_text = format!(
+                    "{} plans were refused. The last one: {error_text}",
+                    rec.refused
+                );
+            }
             store.set_leaf(&node, key("value"), Value::Bool(false));
             store.set_leaf(&meta_node, key("error"), Value::Str(error_text.clone()));
             store.set_leaf(&meta_node, key("completed_at"), Value::Str(now_iso()));
@@ -287,9 +301,9 @@ async fn run_iteration(
         let rec = recorded_iterations(store, meta_node)
             .get(at)
             .and_then(IterationRecord::from_value);
-        if let Some((plan, rec)) = rec.and_then(|rec| Some((rec.parsed.clone()?, rec))) {
+        if let Some((plan, mut rec)) = rec.and_then(|rec| Some((rec.parsed.clone()?, rec))) {
             return run_plan(
-                rec,
+                &mut rec,
                 plan,
                 op,
                 reflector,
@@ -302,7 +316,8 @@ async fn run_iteration(
                 token,
                 start.rest.clone(),
             )
-            .await;
+            .await
+            .map(|_| rec);
         }
     }
     let mut rec = IterationRecord {
@@ -314,6 +329,8 @@ async fn run_iteration(
         error: None,
         fatal: None,
         plan_text: String::new(),
+        repairs: Vec::new(),
+        refused: 0,
     };
 
     // ── Phase 1: prime ────────────────────────────────────────────
@@ -333,7 +350,8 @@ async fn run_iteration(
         // theirs can fail on. Recorded the same way as any other phase
         // failure rather than special-cased further.
         Err(e) => {
-            return failed_planning(rec, format!("prime_render_failed: {e}"), token);
+            return failed_planning(&mut rec, format!("prime_render_failed: {e}"), token)
+                .map(|()| rec);
         }
     };
 
@@ -361,6 +379,13 @@ async fn run_iteration(
     let inner_frame = frame
         .rebased(&op.path, &op.path.push_name("inner"))
         .with_display_depth(crate::complexity::depth::REFLECTOR_RESET);
+    // Not one in an unnamed `if` or loop, which writes to the same path.
+    let planner = plan_prompt(&inner_op, &reflector.plan_from_step);
+    let asked = Rc::new(PlanQuestion {
+        path: inner_frame.effect_path(&op.path.push_name(reflector.plan_from_step.clone())),
+        sent: RefCell::new(None),
+    });
+    let inner_frame = inner_frame.planning(Rc::clone(&asked));
     let empty_chain: CtxChain = Vec::new();
     // `cof run --resume`: a reflector's own inner dynamic is never
     // passed this flag in `core/dynamic.py` either -- it always reruns
@@ -413,34 +438,125 @@ async fn run_iteration(
         }
     }
 
-    // ── Phase 3: plan text ─────────────────────────────────────────
-    let plan_text = get_plan_text(store, node, &reflector.plan_from_step);
-    rec.plan_text = plan_text.clone();
     // On the record before the plan runs: a run that ends in the plan can be taken
     // up there later.
     put_iteration_record(store, meta_node, at, &rec);
-    if stop.is_some_and(|stop| stop.take().is_some()) {
-        return Err(VmError::Stopped);
+    loop {
+        if stop.is_some_and(|stop| stop.take().is_some()) {
+            return Err(VmError::Stopped);
+        }
+        let reasons = check_and_run(
+            &mut rec, op, reflector, store, node, meta_node, parent, frame, run_ctx, observer,
+            token, at,
+        )
+        .await?;
+        let Some(reasons) = reasons else {
+            return Ok(rec);
+        };
+        // `None`: no prompt of this run wrote the plan, so there is nobody to ask.
+        let question = asked.sent.borrow().clone();
+        let may_ask = rec.repairs.len() < reflector.max_repairs as usize;
+        let (Some(question), Some(planner)) = (question.filter(|_| may_ask), planner) else {
+            rec.refused = rec.repairs.len() + 1;
+            return Ok(rec);
+        };
+
+        // ── The plan was refused: the step that wrote it is asked again ──
+        if let Some(stop) = stop {
+            stop.take(); // `--until` the plan: the next one, or a step in it.
+        }
+        let plan_text = std::mem::take(&mut rec.plan_text);
+        let again = repair_question(&question, &plan_text, &reasons).map_err(VmError::tool)?;
+        let mut refused = Dict::new();
+        refused.insert(key("plan_text"), Value::Str(plan_text));
+        refused.insert(
+            key("error"),
+            rec.error.take().map_or(Value::None, Value::Str),
+        );
+        rec.repairs.push(Value::Dict(refused));
+        rec.fatal = None;
+        rec.done = false;
+        rec.stop = false;
+        rec.parsed = None;
+        put_iteration_record(store, meta_node, at, &rec);
+        // The next plan may end without a step: nothing of this one stays.
+        let generated = store
+            .ensure_dict(node, key(&reflector.generated_key))
+            .map_err(store_err)?;
+        super::pop_leaf(&generated, &format!("iter_{i}"));
+        // An interrupt or a limit for the whole run ends it here.
+        if token.is_set() {
+            return Err(VmError::Cancelled);
+        }
+        let again = plan_prompt_asking(planner, &again);
+        match ask_again(
+            &inner_op,
+            &again,
+            store,
+            node,
+            &inner_frame,
+            run_ctx,
+            observer,
+            token,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
+                return Err(e);
+            }
+            Err(e) => {
+                rec.error = Some(format!("inner_failed: {e}"));
+                rec.fatal = matches!(e, VmError::Refused { .. }).then_some(e);
+                return Ok(rec);
+            }
+        }
+        // The next repair begins with the first question, not with this one.
+        *asked.sent.borrow_mut() = Some(question);
     }
+}
+
+/// `ReflectorRuntime._check_and_run`: reads the plan that the planning step wrote,
+/// and runs it. The reasons if it was refused: no step of it ran. *rec* has what
+/// became of it.
+#[allow(clippy::too_many_arguments)]
+async fn check_and_run(
+    rec: &mut IterationRecord,
+    op: &Op,
+    reflector: &ReflectorOp,
+    store: &Store,
+    node: &NodeRef,
+    meta_node: &NodeRef,
+    parent: &NodeRef,
+    frame: &Frame,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    at: usize,
+) -> Result<Option<Vec<String>>, VmError> {
+    // ── Phase 3: plan text ─────────────────────────────────────────
+    rec.plan_text = get_plan_text(store, node, &reflector.plan_from_step);
+    put_iteration_record(store, meta_node, at, rec);
 
     if run_ctx.dry_run {
         rec.done = true;
         rec.stop = true;
-        return Ok(rec);
+        return Ok(None);
     }
 
-    // ── Phase 4: done flag + normalize ────────────────────────────
-    let (done, parsed_plan) = match extract_done_flag(&plan_text) {
+    // ── Phase 4: done flag + normalize ─────────────────────────────
+    let (done, parsed_plan) = match extract_done_flag(&rec.plan_text) {
         Ok(v) => v,
         Err(e) => {
-            return failed_planning(rec, format!("parse_failed: {e}"), token);
+            return failed_planning(rec, format!("parse_failed: {e}"), token)
+                .map(|()| Some(vec![e]));
         }
     };
     rec.done = done;
 
     let Some(parsed_plan) = parsed_plan else {
         rec.stop = true;
-        return Ok(rec);
+        return Ok(None);
     };
 
     let stopping = done && reflector.stop_on_done;
@@ -455,27 +571,28 @@ async fn run_iteration(
     rec.parsed = Some(parsed_plan.clone());
     if !py_truthy(&effects_value) {
         rec.stop = true;
-        return Ok(rec);
+        return Ok(None);
     }
     if !stopping {
         if let Value::List(items) = &effects_value {
             if items.len() > reflector.max_effects as usize {
-                let error = format!(
-                    "invalid_plan: generated plan has {} top-level effects, exceeds max_effects ({})",
+                let too_long = format!(
+                    "generated plan has {} top-level effects, exceeds max_effects ({})",
                     items.len(),
                     reflector.max_effects
                 );
-                return failed_planning(rec, error, token);
+                return failed_planning(rec, format!("invalid_plan: {too_long}"), token)
+                    .map(|()| Some(vec![too_long]));
             }
         }
     }
     if stopping {
         rec.stop = true;
-        return Ok(rec);
+        return Ok(None);
     }
 
     // ── Phase 5: validate + compile + execute via use(inline) ─────
-    put_iteration_record(store, meta_node, at, &rec);
+    put_iteration_record(store, meta_node, at, rec);
     run_plan(
         rec,
         parsed_plan,
@@ -494,17 +611,18 @@ async fn run_iteration(
 }
 
 /// *rec* ends with *error*, which nothing that ran has raised. As a tool's
-/// failure: once the signal is there, it is the interrupt's.
+/// failure: once the signal is there, it is the interrupt's. A limit is asked for
+/// before the next step, and this error is on the record then.
 fn failed_planning(
-    mut rec: IterationRecord,
+    rec: &mut IterationRecord,
     error: String,
     token: &CancellationToken,
-) -> Result<IterationRecord, VmError> {
-    if token.is_set() {
+) -> Result<(), VmError> {
+    if token.is_signalled() {
         return Err(VmError::Cancelled);
     }
     rec.error = Some(error);
-    Ok(rec)
+    Ok(())
 }
 
 /// The step that a plan runs as. *generating_path* is the reflector's own.
@@ -537,10 +655,10 @@ pub(crate) fn plan_use_op(
 }
 
 /// `core/reflector.py::ReflectorRuntime._run_plan`: validates, compiles and runs
-/// *plan* as an inline `use`.
+/// *plan* as an inline `use`. The reasons if it was refused before that.
 #[allow(clippy::too_many_arguments)]
 async fn run_plan(
-    mut rec: IterationRecord,
+    rec: &mut IterationRecord,
     parsed_plan: Value,
     op: &Op,
     reflector: &ReflectorOp,
@@ -552,7 +670,7 @@ async fn run_plan(
     observer: &dyn RunObserver,
     token: &CancellationToken,
     resume: Resume,
-) -> Result<IterationRecord, VmError> {
+) -> Result<Option<Vec<String>>, VmError> {
     if token.is_set() {
         return Err(VmError::Cancelled);
     }
@@ -598,7 +716,8 @@ async fn run_plan(
     // `+1`) lands at depth 1, matching issue #516 §4(c)'s last row.
     let gen_frame = frame.with_display_depth(crate::complexity::depth::REFLECTOR_RESET);
     // Same "never resumes" rule as the inner `dynamic` above.
-    let use_result = execute_use_with_ctx(
+    let mut refusal = None;
+    let use_result = execute_use_or_refuse(
         &use_synth_op,
         &use_op,
         store,
@@ -609,6 +728,7 @@ async fn run_plan(
         observer,
         token,
         resume,
+        &mut refusal,
     )
     .await;
     if let Some(stop) = frame
@@ -618,7 +738,7 @@ async fn run_plan(
         stop.effect_ended(&frame.effect_path(&use_synth_op.path));
     }
     match use_result {
-        Ok(()) => {}
+        Ok(()) => return Ok(None),
         Err(e @ (VmError::Cancelled | VmError::Stopped | VmError::ChildChanged(_))) => {
             return Err(e);
         }
@@ -630,7 +750,7 @@ async fn run_plan(
             rec.error = Some(format!("generated_exec_failed: {e}"));
         }
     }
-    Ok(rec)
+    Ok(refusal)
 }
 
 /// Where a run starts that begins in this reflector.
@@ -660,6 +780,11 @@ struct IterationRecord {
     /// means an ordinary failure, or no failure at all.
     fatal: Option<VmError>,
     plan_text: String,
+    /// The refused plans before the one that counts, `{plan_text, error}` each.
+    repairs: Vec<Value>,
+    /// How many plans were refused when nobody was asked for another one. Not on
+    /// the record.
+    refused: usize,
 }
 
 impl IterationRecord {
@@ -678,6 +803,11 @@ impl IterationRecord {
             error: None,
             fatal: None,
             plan_text: text("plan_text"),
+            repairs: get("repairs")
+                .and_then(Value::as_list)
+                .map(<[Value]>::to_vec)
+                .unwrap_or_default(),
+            refused: 0,
         })
     }
 
@@ -702,6 +832,9 @@ impl IterationRecord {
             Value::Str("plan_text".to_string()),
             Value::Str(self.plan_text.clone()),
         );
+        if !self.repairs.is_empty() {
+            d.insert(key("repairs"), Value::List(self.repairs.clone()));
+        }
         Value::Dict(d)
     }
 }
@@ -853,22 +986,7 @@ fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_tex
                                     String::new()
                                 }
                             };
-                            let mut new_prompt = prompt_op.clone();
-                            new_prompt.content = PromptContent::Template(TemplateText::new(
-                                format!("{prime}{old_source}"),
-                                true,
-                                Escape::None,
-                            ));
-                            return Op {
-                                path: op.path.clone(),
-                                name: op.name.clone(),
-                                kind: NodeKind::Leaf(Box::new(LeafKind::Prompt(new_prompt))),
-                                on_error: op.on_error,
-                                labels: op.labels.clone(),
-                                enabled: op.enabled,
-                                resume_mode: op.resume_mode,
-                                label: op.label.clone(),
-                            };
+                            return with_template(op, prompt_op, format!("{prime}{old_source}"));
                         }
                     }
                 }
@@ -895,6 +1013,89 @@ fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_tex
         // reached.
         other => other.clone(),
     }
+}
+
+/// *op*, the prompt *prompt_op*, with *template* for its text.
+fn with_template(op: &Op, prompt_op: &PromptOp, template: String) -> Op {
+    let mut prompt_op = prompt_op.clone();
+    prompt_op.content = PromptContent::Template(TemplateText::new(template, true, Escape::None));
+    Op {
+        kind: NodeKind::Leaf(Box::new(LeafKind::Prompt(prompt_op))),
+        ..op.clone()
+    }
+}
+
+/// `_plan_prompt`: the prompt that writes the plan, among the planning's own steps.
+fn plan_prompt<'a>(inner: &'a Op, plan_from_step: &str) -> Option<(&'a Op, &'a PromptOp)> {
+    let NodeKind::Control(region) = &inner.kind else {
+        unreachable!("a reflector's planning is a dynamic")
+    };
+    super::dynamic::region_ops(region)
+        .iter()
+        .find_map(|op| match &op.kind {
+            NodeKind::Leaf(leaf) if op.name.as_deref() == Some(plan_from_step) => {
+                match leaf.as_ref() {
+                    LeafKind::Prompt(prompt_op) => Some((op, prompt_op)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+}
+
+/// The planner, a prompt, which asks *question*.
+fn plan_prompt_asking((op, prompt_op): (&Op, &PromptOp), question: &str) -> Op {
+    with_template(
+        op,
+        prompt_op,
+        electricity_template::as_template(question, false),
+    )
+}
+
+/// `_in_one_line`: YAML's own errors point into a line of text with a "^", which
+/// needs its lines.
+fn in_one_line(reason: &str) -> String {
+    reason
+        .split(is_py_whitespace)
+        .filter(|word| !word.is_empty() && *word != "^")
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `_repair_question`: *question* again, with the *plan* that was its answer and why
+/// it was refused.
+fn repair_question(question: &str, plan: &str, reasons: &[String]) -> Result<String, String> {
+    let mut plan = plan.to_string();
+    if let Some((end, _)) = plan.char_indices().nth(SHOWN_PLAN_MAX_CHARS) {
+        plan.truncate(end);
+        plan.push_str("\n... (the rest is not shown)");
+    }
+    // One that the plan doesn't have, or the plan could end itself.
+    let mark = (1..)
+        .map(|number: usize| format!("=== REFUSED PLAN {number} ==="))
+        .find(|mark| !plan.contains(mark.as_str()))
+        .expect("a text has only so many marks");
+    let mut shown: Vec<String> = reasons
+        .iter()
+        .take(SHOWN_REASONS_MAX)
+        .map(|reason| format!("- {}", in_one_line(reason)))
+        .collect();
+    if reasons.len() > shown.len() {
+        shown.push(format!("- ... and {} more", reasons.len() - shown.len()));
+    }
+    let mut fields = Dict::new();
+    fields.insert(key("mark"), Value::Str(mark));
+    fields.insert(key("plan"), Value::Str(plan));
+    fields.insert(key("reasons"), Value::Str(shown.join("\n")));
+    let repair = electricity_template::render_template_with_escape(
+        electricity_compiler::reflector_prime::REFLECTOR_REPAIR,
+        &Value::Dict(fields),
+        "reflector repair",
+        false,
+    )
+    .map_err(|e| e.to_string())?;
+    let question = question.trim_end_matches(is_py_whitespace);
+    Ok(format!("{question}\n\n{repair}"))
 }
 
 /// `_get_plan_text`: `node["inner"][plan_from_step]["value"]` if it is
@@ -1426,6 +1627,22 @@ mod corpus_tests {
                     if got != expected {
                         failures.push(format!(
                             "case {i} (goal): expected {expected:?}, got {got:?}"
+                        ));
+                    }
+                }
+                "repair" => {
+                    let times = case["times"].as_u64().unwrap() as usize;
+                    let plan = case["plan"].as_str().unwrap().repeat(times);
+                    let reasons: Vec<String> =
+                        serde_json::from_value(case["reasons"].clone()).unwrap();
+                    let question = case["question"].as_str().unwrap();
+                    let got = repair_question(question, &plan, &reasons).unwrap();
+                    let chars = got.chars().count();
+                    let end: String = got.chars().skip(chars.saturating_sub(1500)).collect();
+                    let expected = (case["chars"].as_u64().unwrap(), &case["end"]);
+                    if (chars as u64, &serde_json::Value::from(end.as_str())) != expected {
+                        failures.push(format!(
+                            "case {i} (repair): expected {expected:?}, got {chars} {end:?}"
                         ));
                     }
                 }

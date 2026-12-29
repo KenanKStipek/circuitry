@@ -1,0 +1,10 @@
+name: c1021-plan-repaired-the-third-time
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    max_effects: 2
+    effects:
+      - {type: prompt, name: propose_steps, template: "Propose steps."}

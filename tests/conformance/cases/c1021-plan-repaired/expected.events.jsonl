@@ -1,0 +1,23 @@
+{"v":1,"seq":0,"ts":"2026-12-29T10:31:35.686Z","ev":"run_start","run_id":"0edbfda2-d5f4-4eae-99f3-91cb88e6ee81","orchestration":"orchestration.yml","label":"c1021-plan-repaired","config":"config.json","engine":"cof 0.4.1","pid":31285}
+{"v":1,"seq":1,"ts":"2026-12-29T10:31:35.689Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T10:31:35.689Z","ev":"start","id":1,"path":"prime.plan_it"}
+{"v":1,"seq":3,"ts":"2026-12-29T10:31:35.689Z","ev":"start","id":2,"path":"prime.plan_it.inner"}
+{"v":1,"seq":4,"ts":"2026-12-29T10:31:35.689Z","ev":"dispatch","path":"prime.plan_it.inner","branches":2,"concurrency":2}
+{"v":1,"seq":5,"ts":"2026-12-29T10:31:35.691Z","ev":"start","id":3,"path":"prime.plan_it.inner.look"}
+{"v":1,"seq":6,"ts":"2026-12-29T10:31:35.691Z","ev":"start","id":4,"path":"prime.plan_it.inner.propose_steps","label":"the plan"}
+{"v":1,"seq":7,"ts":"2026-12-29T10:31:35.698Z","ev":"end","id":3,"path":"prime.plan_it.inner.look","ok":true,"ms":7,"tokens_sent":11,"tokens_received":21}
+{"v":1,"seq":8,"ts":"2026-12-29T10:31:35.698Z","ev":"end","id":4,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":7,"tokens_sent":12,"tokens_received":22}
+{"v":1,"seq":9,"ts":"2026-12-29T10:31:35.704Z","ev":"end","id":2,"path":"prime.plan_it.inner","ok":true,"ms":15}
+{"v":1,"seq":10,"ts":"2026-12-29T10:31:35.705Z","ev":"start","id":5,"path":"prime.plan_it.generated.iter_0"}
+{"v":1,"seq":11,"ts":"2026-12-29T10:31:35.709Z","ev":"end","id":5,"path":"prime.plan_it.generated.iter_0","ok":false,"ms":5,"error":"Inline orchestration validation failed:\n  - effects[1].name: '2nd' does not match '^[A-Za-z_][A-Za-z0-9_]*$'\n  - effects[2].body: value should be non-empty"}
+{"v":1,"seq":12,"ts":"2026-12-29T10:31:35.710Z","ev":"start","id":6,"path":"prime.plan_it.inner"}
+{"v":1,"seq":13,"ts":"2026-12-29T10:31:35.710Z","ev":"start","id":7,"path":"prime.plan_it.inner.propose_steps","label":"the plan"}
+{"v":1,"seq":14,"ts":"2026-12-29T10:31:35.713Z","ev":"end","id":7,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":3,"tokens_sent":13,"tokens_received":23}
+{"v":1,"seq":15,"ts":"2026-12-29T10:31:35.713Z","ev":"end","id":6,"path":"prime.plan_it.inner","ok":true,"ms":3}
+{"v":1,"seq":16,"ts":"2026-12-29T10:31:35.713Z","ev":"start","id":8,"path":"prime.plan_it.generated.iter_0"}
+{"v":1,"seq":17,"ts":"2026-12-29T10:31:35.716Z","ev":"start","id":9,"path":"prime.plan_it.generated.iter_0.write"}
+{"v":1,"seq":18,"ts":"2026-12-29T10:31:35.718Z","ev":"end","id":9,"path":"prime.plan_it.generated.iter_0.write","ok":true,"ms":2,"tokens_sent":14,"tokens_received":24}
+{"v":1,"seq":19,"ts":"2026-12-29T10:31:35.718Z","ev":"end","id":8,"path":"prime.plan_it.generated.iter_0","ok":true,"ms":5}
+{"v":1,"seq":20,"ts":"2026-12-29T10:31:35.718Z","ev":"end","id":1,"path":"prime.plan_it","ok":true,"ms":30}
+{"v":1,"seq":21,"ts":"2026-12-29T10:31:35.718Z","ev":"end","id":0,"path":"prime","ok":true,"ms":30}
+{"v":1,"seq":22,"ts":"2026-12-29T10:31:35.718Z","ev":"run_end","ok":true}

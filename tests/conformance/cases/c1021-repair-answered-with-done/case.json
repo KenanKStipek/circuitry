@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1021",
+  "description": "The answer to a repair may say that there is nothing left to do. The reflector ends well, and nothing of the refused plan stays in its result.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

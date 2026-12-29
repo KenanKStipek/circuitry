@@ -2461,6 +2461,7 @@ WRITES_ITS_STEPS = {
   - type: reflector
     name: plan
     max_iterations: 1
+    max_repairs: 0
     allow_tools: [hash]
     effects: [{type: prompt, name: propose_steps, template: "propose steps"}]
 """,
