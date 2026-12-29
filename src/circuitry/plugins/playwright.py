@@ -8,22 +8,6 @@ Each ``execute()`` call launches an ephemeral browser, runs the
 specified steps, and tears it down. This keeps the plugin stateless at
 the cost of startup latency per call — for high-volume use the
 orchestration should batch operations into a single ``steps`` list.
-
-Params:
-  - ``url`` (required, str): page to load.
-  - ``mode`` (optional, default ``"text"``):
-    * ``"text"`` — extract visible text via ``page.inner_text("body")``.
-    * ``"html"`` — return ``page.content()``.
-    * ``"steps"`` — execute a sequence of operations; ``value`` is the
-      result of the final extraction step (or None).
-  - ``steps`` (steps mode, list[dict]): each step is one of:
-    ``{"action": "click", "selector": "..."}``,
-    ``{"action": "fill", "selector": "...", "value": "..."}``,
-    ``{"action": "wait_for", "selector": "..."}``,
-    ``{"action": "extract", "selector": "...", "attribute": "text"|"html"|<attr>}``.
-  - ``browser`` (optional, default ``"chromium"``).
-  - ``headless`` (optional, bool, default True).
-  - ``user_agent`` (optional, str).
 """
 
 from __future__ import annotations
@@ -36,6 +20,7 @@ from .. import http_conventions
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 _VALID_BROWSERS = ("chromium", "firefox", "webkit")
 
@@ -79,6 +64,37 @@ def _run_steps(page: Any, steps: list[dict[str, Any]]) -> Any:
     return last_extract
 
 
+PARAMS = ToolParams(
+    group="The internet",
+    about="Drives a browser.",
+    modes=(
+        Mode("text", "Gives the text that a person sees on the page."),
+        Mode("html", "Gives the page's HTML, after its scripts have run."),
+        Mode("steps", "Clicks, types and reads, one step after the other, and gives what the last `extract` found."),
+    ),
+    default_mode="text",
+    takes=(
+        Param("url", "text", "The address of the page.", needed=True),
+        Param("steps", "list[mapping]", "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.", modes=("steps",), default_about="nothing to do"),
+        Param("browser", "text", "Which browser to use.", values=_VALID_BROWSERS, any_case=True, default="chromium"),
+        Param("headless", "bool", "Runs the browser without a window.", default=True),
+        Param("user_agent", "text", "What the browser says that it is.", default_about="the browser's own"),
+    ),
+    extra="playwright",
+    setup="Get the browser once with `playwright install chromium`.",
+    example="""
+- type: tool
+  name: headline
+  provider: playwright
+  params:
+    url: https://example.com
+    mode: steps
+    steps:
+      - {action: extract, selector: h1}
+""",
+)
+
+
 @dataclass(frozen=True)
 class PlaywrightPlugin:
     name: str = "playwright"
@@ -103,7 +119,7 @@ class PlaywrightPlugin:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("playwright requires params['url'].")
         mode = str(params.get("mode") or "text").lower()
-        if mode not in ("text", "html", "steps"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(f"playwright: unknown mode {mode!r}")
         browser_name = str(params.get("browser") or "chromium").lower()
         if browser_name not in _VALID_BROWSERS:

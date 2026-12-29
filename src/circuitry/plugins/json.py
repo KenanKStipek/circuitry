@@ -1,16 +1,4 @@
 """JSON tool plugin — parse, stringify, and dotted-path extraction.
-
-Params (depending on ``mode``):
-  - ``mode`` (optional, default ``"parse"``): one of:
-      * ``"parse"`` — JSON-decode params['input'] (str) → value.
-      * ``"stringify"`` — JSON-encode params['input'] (any) → str.
-      * ``"extract"`` — given params['input'] (dict|list|str) and
-        params['path'] (dotted path with optional [N] indices),
-        return the addressed value or None on miss.
-  - ``input``: subject of the operation.
-  - ``path`` (extract only): e.g. ``"foo.bar[0].baz"``.
-  - ``indent`` (stringify only, int): pretty-print indentation.
-  - ``default`` (extract only): value to return when the path misses.
 """
 
 from __future__ import annotations
@@ -22,6 +10,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 _PATH_TOKEN = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)|\[(-?\d+)\]")
 
@@ -51,6 +40,34 @@ def _walk_path(value: Any, path: str) -> tuple[Any, bool]:
                 return (None, False)
         pos = m.end()
     return (cursor, True)
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Reads, writes and picks from JSON.",
+    modes=(
+        Mode("parse", "Reads JSON text, and gives the value in it."),
+        Mode("stringify", "Writes a value as JSON text."),
+        Mode("extract", "Gives one part of a value, found by its path."),
+    ),
+    default_mode="parse",
+    takes=(
+        Param("input", "any", "With `parse`, the JSON text. With `stringify`, any value. With `extract`, a value, or JSON text.", needed=("parse",), default_about="`null`"),
+        Param("path", "text", "Where the part is: names with dots between them, and places in a list in brackets, such as `user.pets[0].name`.", modes=("extract",), needed=True),
+        Param("indent", "int", "How many spaces to indent each level with.", modes=("stringify",), default_about="everything on one line"),
+        Param("default", "any", "What to give when there is nothing at `path`.", modes=("extract",), default=None),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: first_pet
+  provider: json
+  params:
+    mode: extract
+    input: '{"user": {"pets": [{"name": "Rex"}]}}'
+    path: user.pets[0].name
+""",
+)
 
 
 @dataclass(frozen=True)

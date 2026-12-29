@@ -5,14 +5,9 @@ at the same position sees (``state``: ``state.input``, ``state.prime``,
 ``state.runtime``, and the enclosing loops' ``each.as`` and ``iter``) and
 returns its result as JSON. It does no I/O and needs no capability.
 
-Params (all literal: ``cof check`` parses and scope-checks ``expr``, so none
-is Mustache-rendered, read ``{from: ...}`` or set by ``params_json``):
-  - ``expr`` (required, str): the CEL expression.
-  - ``strict`` (optional, bool, default ``false``): an unset ``state.`` path
-    fails the effect instead of making the value ``null`` with a warning, as
-    ``if.strict`` does.
-  - ``schema`` (optional, JSON Schema object): the result must validate
-    against it, or the effect fails naming each mismatch.
+``expr`` and the others (``PARAMS``) are all literal: ``cof check`` parses and
+scope-checks ``expr``, so none is Mustache-rendered, read ``{from: ...}`` or
+set by ``params_json``.
 
 ToolResult shape: ``value`` is the result (lists, maps, strings, numbers,
 booleans, null; a timestamp or duration as an ISO 8601 string, see
@@ -29,6 +24,7 @@ from ..core import schema_corners
 from ..core.cel_eval import evaluate_cel_value
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 #: The params the ``cel`` tool reads; ``cof check`` rejects any other.
 CEL_PARAM_KEYS: frozenset[str] = frozenset({"expr", "strict", "schema"})
@@ -76,6 +72,25 @@ def schema_errors(value: Any, schema: Mapping[str, Any]) -> list[str]:
     if len(errors) > _MAX_QUOTED_ERRORS:
         errors = [*errors[:_MAX_QUOTED_ERRORS], f"... and {len(errors) - _MAX_QUOTED_ERRORS} more"]
     return errors
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Computes a value with a CEL expression.",
+    takes=(
+        Param("expr", "text", "The expression, in the language that `if` and `while` use too. It sees the state of the run as `state`.", needed=True),
+        Param("strict", "bool", "Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning.", default=False, text_too=False),
+        Param("schema", "mapping", "A JSON Schema, which says what the result has to look like. A result that doesn't fit fails the step."),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: total
+  provider: cel
+  params:
+    expr: "[3, 4, 5].map(n, n * 2)"
+""",
+)
 
 
 @dataclass(frozen=True)

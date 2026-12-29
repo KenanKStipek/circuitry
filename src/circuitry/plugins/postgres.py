@@ -27,17 +27,7 @@ Config (``runtime.plugins.postgres``), non-secret only:
   - ``statement_timeout_ms``: server-side ``statement_timeout``, in
     milliseconds.
 
-Params:
-  - ``mode``: ``"query"`` (default, returns rows) | ``"execute"`` (returns a
-    row count) | ``"transaction"`` (a list of statements, all or nothing).
-  - ``sql`` (query/execute): a SQL string with named placeholders
-    (``%(name)s``).
-  - ``params`` (query/execute, optional): a dict of bound values. A ``dict``
-    or ``list`` value binds as ``jsonb``.
-  - ``statements`` (transaction): a list of ``{sql, params}``, run in one
-    transaction.
-  - ``read_only`` (optional, default ``false``): runs the statement(s) in a
-    read-only transaction.
+A ``dict`` or ``list`` among the bound values binds as ``jsonb``.
 
 Every mode runs inside one explicit transaction (``conn.transaction()``),
 including a lone ``query``/``execute`` call — the only way ``read_only``
@@ -63,9 +53,9 @@ from urllib.parse import unquote, urlsplit
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 DEFAULT_SSLMODE = "require"
-MODES = ("query", "execute", "transaction")
 INSECURE_SSLMODES = frozenset({"disable", "allow", "prefer"})
 
 #: How an error of this tool starts when it isn't about the SQL.
@@ -271,6 +261,35 @@ def _parse_statements(params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
     return parsed
 
 
+PARAMS = ToolParams(
+    group="Databases and storage",
+    about="Runs SQL on Postgres.",
+    modes=(
+        Mode("query", "Runs a statement, and gives its rows."),
+        Mode("execute", "Runs a statement, and gives how many rows it changed."),
+        Mode("transaction", "Runs several statements. If one fails, none of them counts."),
+    ),
+    default_mode="query",
+    takes=(
+        Param("sql", "text", "The statement. A value stands in it as `%(name)s`, and comes from `params`.", modes=("query", "execute"), needed=True),
+        Param("params", "mapping", "The values for the statement, by name. The database never takes them for SQL.", modes=("query", "execute"), default_about="none"),
+        Param("statements", "list[mapping]", "The statements, each with its `sql` and its `params`.", modes=("transaction",), needed=True),
+        Param("read_only", "bool", "The database then refuses to change anything.", default=False),
+    ),
+    keys=("DATABASE_URL",),
+    setup="Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
+    example="""
+- type: tool
+  name: late_orders
+  provider: postgres
+  params:
+    sql: "SELECT id, due FROM orders WHERE due < %(day)s"
+    params: {day: "2026-05-01"}
+    read_only: true
+""",
+)
+
+
 @dataclass(frozen=True)
 class PostgresPlugin:
     name: str = "postgres"
@@ -311,9 +330,9 @@ class PostgresPlugin:
         del timeout_seconds  # covered by connect_timeout_s / statement_timeout_ms instead.
 
         mode = str(params.get("mode") or "query").lower()
-        if mode not in MODES:
+        if mode not in PARAMS.mode_names:
             raise ValueError(
-                f"postgres: unknown mode {mode!r}. Expected one of: {', '.join(MODES)}."
+                f"postgres: unknown mode {mode!r}. Expected one of: {', '.join(PARAMS.mode_names)}."
             )
         read_only = _as_bool(params.get("read_only"), default=False)
 

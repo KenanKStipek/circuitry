@@ -4,16 +4,6 @@ Optional dep: ``slack-sdk``. Install with ``pip install circuitry-cof[slack]``.
 
 Auth: ``SLACK_BOT_TOKEN`` (xoxb-...) — bot tokens have stable scopes;
 xoxp user tokens also work.
-
-Params:
-  - ``mode``: ``"post_message"`` (default) | ``"list_channels"`` |
-    ``"history"``.
-  - ``channel`` (post_message / history, required): channel ID or
-    name (e.g. ``"#general"`` or ``"C0123456"``).
-  - ``text`` (post_message, required, str).
-  - ``thread_ts`` (post_message, optional, str): post as reply.
-  - ``blocks`` (post_message, optional, list[dict]): Block Kit blocks.
-  - ``limit`` (history / list_channels, optional, int).
 """
 
 from __future__ import annotations
@@ -25,6 +15,36 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Posts to Slack.",
+    modes=(
+        Mode("post_message", "Posts a message."),
+        Mode("list_channels", "Gives the channels."),
+        Mode("history", "Gives the last messages of a channel."),
+    ),
+    default_mode="post_message",
+    takes=(
+        Param("channel", "text", "Which channel: its id, such as `C0123456`. To post, its name (`#general`) is enough.", modes=("post_message", "history"), needed=True),
+        Param("text", "text", "The message.", modes=("post_message",), needed=True),
+        Param("thread_ts", "text", "Answers in the thread of the message with this `ts`.", modes=("post_message",), default_about="a new message"),
+        Param("blocks", "list[mapping]", "The message with a layout, in the form that Slack's Block Kit has for it.", modes=("post_message",), default_about="only `text`"),
+        Param("limit", "int", "How many to give at most.", modes=("list_channels", "history"), default_about="100 with `list_channels`, 50 with `history`"),
+    ),
+    extra="slack",
+    keys=("SLACK_BOT_TOKEN",),
+    setup="The key belongs to an app of yours in Slack, which has to be in the channel.",
+    example="""
+- type: tool
+  name: tell
+  provider: slack
+  params:
+    channel: "#general"
+    text: "The report is ready."
+""",
+)
 
 
 @dataclass(frozen=True)

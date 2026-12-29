@@ -6,11 +6,6 @@ Runs local ffmpeg commands for audio/video/image processing. Subprocess-based �
 
 Transcoding, format conversion, image compositing, adding text overlays, combining media files, extracting frames, applying video/audio filters, creating slideshows or strip layouts.
 
-## Required params
-
-- `params.input` (string) — input file path
-- `params.output` (string) — output file path
-
 ## Configuration
 
 `runtime.plugins.ffmpeg.binary` (absolute path, `~` expanded) and
@@ -20,21 +15,34 @@ process environment, replacing the default `PATH` search when set. See
 full picture (also covers `imagemagick` and 17 other subprocess-wrapping
 plugins) — unset, behaviour is unchanged.
 
-## Optional params
+## Params
 
-- `params.flags` (string) — raw ffmpeg flags (e.g. `-c:v libx264 -crf 23`)
-- `params.extra_inputs` (array of strings) — additional `-i` input files
-- `params.filter_complex` (string) — filter_complex expression for multi-input operations (e.g. overlay, concat)
-- `params.vf_drawtext` (object) — drawtext filter config for text overlays:
-  - `text` (string, required) — the text to render
-  - `fontfile` (string) — path to .ttf font file
-  - `x`, `y` (string/int) — position (supports ffmpeg expressions like `(w-text_w)/2`)
-  - `fontsize` (int) — font size in pixels
-  - `fontcolor` (string) — e.g. `white`, `#FF0000`
-  - `box` (int) — 1 to enable background box
-  - `boxcolor` (string) — e.g. `black@0.6`
-  - `boxborderw` (int) — box padding in pixels
-- `params.map` (string) — output stream mapping (e.g. `[out]`)
+<!-- params: ffmpeg -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `input` | text | **an error** | The path of the file to convert. |
+| `output` | text | **an error** | The path of the new file. Its ending says what kind. One that is there is replaced. |
+| `flags` | text | an empty text | Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`. |
+| `extra_inputs` | list of texts | none | The paths of more files to use, for instance a sound track. |
+| `filter_complex` | text | nothing | A filter graph, in ffmpeg's own language. |
+| `vf_drawtext` | mapping | nothing | Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`. |
+| `map` | text | ffmpeg's own choice | Which picture or sound goes into the new file, such as `0:v`. |
+
+Only the first one of `filter_complex`, `vf_drawtext` and `flags` that is there counts.
+
+<!-- /params -->
+
+What `vf_drawtext` can have:
+
+- `text` (string, required) — the text to render
+- `fontfile` (string) — path to .ttf font file
+- `x`, `y` (string/int) — position (supports ffmpeg expressions like `(w-text_w)/2`)
+- `fontsize` (int) — font size in pixels
+- `fontcolor` (string) — e.g. `white`, `#FF0000`
+- `box` (int) — 1 to enable background box
+- `boxcolor` (string) — e.g. `black@0.6`
+- `boxborderw` (int) — box padding in pixels
 
 ## Safety
 

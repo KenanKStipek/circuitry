@@ -7,21 +7,6 @@ to keep circuitry dependency-free. Webhook callers typically want
 features that requests provides cleanly: easy connection pooling, retry
 on transient failures, multipart bodies, robust redirect handling.
 
-Params:
-  - ``url`` (required, str)
-  - ``method`` (optional, default ``"POST"``)
-  - ``json`` (optional): dict body — sent with Content-Type: application/json.
-  - ``data`` (optional): form / raw body (mutually exclusive with json).
-  - ``headers`` (optional, dict[str, str])
-  - ``params`` (optional, dict[str, str]): query string params.
-  - ``retries`` (optional, int, default 0): retry on 5xx and connection
-    errors with exponential backoff.
-  - ``fail_on_error`` (optional, bool, default ``True``): a 4xx/5xx response
-    (after retries are exhausted) sets ``ToolResult.ok = False``, which
-    fails the effect (``meta.error``, ``on_error`` applies). Set ``false``
-    to restore the old behaviour of always succeeding and letting the
-    orchestration branch on ``meta.status_code`` itself.
-
 Returns ``value`` = parsed JSON body if Content-Type is JSON, else text.
 ``exit_code`` is always ``None`` — this plugin issues no process; the HTTP
 status lands on ``meta.status_code`` (from ``raw["status"]``). ``stderr``
@@ -39,6 +24,32 @@ from typing import Any
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
+from .tool_params import OneOf, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Posts to a webhook.",
+    takes=(
+        Param("url", "text", "The address of the webhook.", needed=True),
+        Param("method", "text", "What kind of request to send.", default="POST"),
+        Param("json", "any", "What to send, as JSON."),
+        Param("data", "any", "What to send, as a form (a mapping) or as it is (a text)."),
+        Param("headers", "mapping", "Headers to send along, by name.", default_about="none"),
+        Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing"),
+        Param("retries", "int", "How often to try again when the server can't be reached or has an error of its own (500 to 599). It waits longer each time.", default=0),
+        Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
+    ),
+    one_of=(OneOf(("json", "data"), needed=False),),
+    extra="webhook",
+    example="""
+- type: tool
+  name: tell
+  provider: webhook
+  params:
+    url: https://example.com/hooks/done
+    json: {status: finished}
+""",
+)
 
 
 @dataclass(frozen=True)

@@ -19,7 +19,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from ..preflight import CheckResult
 from ..secrets import has_secret_key
 from ..subprocess_live import SubprocessLiveTracker
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 #: How much of an unparseable stdout ``parse: json`` quotes in its error.
 _PARSE_EXCERPT_CHARS = 200
@@ -363,20 +364,46 @@ def run_binary(
     )
 
 
+#: What every command tool takes, and most of what ``shell`` does.
+COMMAND_PARAMS: tuple[Param, ...] = (
+    Param("args", "list[text]", "What comes after the program, one text for each word.", needed=True),
+    Param("cwd", "text", "The folder to run it in.", default_about="the working folder"),
+    Param("stdin", "text", "A text to give to the program, as `|` does in a shell.", default_about="nothing"),
+    Param("parse", "text", "With `json`, what the program prints is read as JSON, and that is the step's `value`.", values=("json",), any_case=True, default_about="`value` is the text"),
+    Param("allow_nonzero", "bool", "Goes on when the program ends with an error. `meta.exit_code` has its number.", default=False),
+)
+
+
+def command_params(
+    *,
+    group: str,
+    about: str,
+    programs: tuple[str, ...],
+    args: str,
+    example: str,
+    setup: str = "",
+    electricity: bool = False,
+) -> ToolParams:
+    """The table of a :class:`GenericSubprocessTool`: all of them take the
+    same, and *args* says what this one's program wants."""
+    return ToolParams(
+        group=group,
+        about=about,
+        takes=(replace(COMMAND_PARAMS[0], about=args), *COMMAND_PARAMS[1:]),
+        programs=programs,
+        setup=setup,
+        electricity=electricity,
+        example=example,
+    )
+
+
 @dataclass(frozen=True)
 class GenericSubprocessTool:
     """A pass-through ToolPlugin for binary-wrapping plugins whose only
     job is to forward ``params['args']`` to a named binary.
 
     Each plugin file instantiates this with its own (name, candidates).
-    Configuration knobs are exposed via params at execute time:
-      - ``args`` (required, list[str]).
-      - ``cwd`` (optional, str).
-      - ``stdin`` (optional, str): piped to the process.
-      - ``allow_nonzero`` (optional, bool): when true, non-zero exit is
-        captured on the result instead of raising.
-      - ``parse`` (optional, ``"json"``): ``value`` is the parsed JSON of
-        stdout instead of the text (raw stdout stays on ``meta.stdout``).
+    What a step can set is in :data:`COMMAND_PARAMS`.
 
     ``binary`` and ``env`` come from ``runtime.plugins.<name>`` config
     (see :func:`plugin_binary_override` / :func:`plugin_env_override`),

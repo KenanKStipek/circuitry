@@ -5,14 +5,6 @@ no implicit sandbox. The orchestration is responsible for vetting paths
 that flow in from LLM output. The plugin refuses paths containing null
 bytes (a common smuggling vector when paths are interpolated from
 templates).
-
-Params (depending on ``mode``):
-  - ``mode``: one of ``read | write | append | list | stat | exists | delete``.
-  - ``path``: target file or directory.
-  - ``content`` (write/append, str): payload.
-  - ``encoding`` (optional, default ``"utf-8"``).
-  - ``create_dirs`` (write/append, bool, default ``True``): mkdir parents.
-  - ``recursive`` (delete, bool, default ``False``).
 """
 
 from __future__ import annotations
@@ -26,6 +18,7 @@ from typing import Any
 from ..core.output_limit import decode_text, read_file_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 
 def _validate_path(raw: Any) -> Path:
@@ -45,6 +38,38 @@ def _stat_dict(p: Path) -> dict[str, Any]:
         "is_dir": p.is_dir(),
         "is_file": p.is_file(),
     }
+
+
+PARAMS = ToolParams(
+    group="Files and archives",
+    about="Reads, writes, lists and deletes files.",
+    modes=(
+        Mode("read", "Gives the text of a file."),
+        Mode("write", "Writes a file. One that is there is replaced."),
+        Mode("append", "Adds to the end of a file."),
+        Mode("list", "Gives the names of what is in a folder."),
+        Mode("stat", "Gives the size of a file or folder, when it was changed, and which of the two it is."),
+        Mode("exists", "Says whether something is there."),
+        Mode("delete", "Deletes a file or a folder. Nothing there is no error."),
+    ),
+    default_mode="read",
+    takes=(
+        Param("path", "text", "The path of the file or folder.", needed=True),
+        Param("content", "text", "The text to write.", modes=("write", "append"), needed=True),
+        Param("encoding", "text", "The character encoding of the file.", modes=("read", "write", "append"), default="utf-8"),
+        Param("create_dirs", "bool", "Makes the folders on the way to the file that aren't there yet.", modes=("write", "append"), default=True),
+        Param("recursive", "bool", "Allows a folder to be deleted, with everything in it.", modes=("delete",), default=False),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: notes
+  provider: fs
+  params:
+    mode: read
+    path: notes.txt
+""",
+)
 
 
 @dataclass(frozen=True)

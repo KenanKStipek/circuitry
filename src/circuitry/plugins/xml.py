@@ -2,15 +2,6 @@
 
 Optional dep: ``lxml``. Install with ``pip install circuitry-cof[xml]``.
 
-Params:
-  - ``mode``: ``"parse" | "xpath" | "to_string"``.
-  - ``input``: XML string. When ``from_path`` is True, treated as a file
-    path.
-  - ``from_path`` (bool, default False).
-  - ``xpath`` (xpath mode, str): XPath expression.
-  - ``namespaces`` (xpath mode, optional dict): prefix → URI bindings.
-  - ``pretty`` (to_string mode, bool, default False).
-
 Returns:
   - parse → tag/attrib/text dict tree.
   - xpath → list of matched nodes (each as tag/attrib/text dict, or
@@ -27,6 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 
 def _node_to_dict(node: Any) -> dict[str, Any]:
@@ -50,6 +42,35 @@ def _parser(etree: Any) -> Any:
     parser = etree.XMLParser(no_network=True, load_dtd=False)
     parser.resolvers.add(Nothing())
     return parser
+
+
+PARAMS = ToolParams(
+    group="Pictures, sound and documents",
+    about="Reads and queries XML.",
+    modes=(
+        Mode("parse", "Gives the whole document as data: each element with its `tag`, `attrib`, `text` and `children`."),
+        Mode("xpath", "Gives the parts that an XPath expression finds."),
+        Mode("to_string", "Gives the document as text again."),
+    ),
+    default_mode="parse",
+    takes=(
+        Param("input", "text", "The XML, or the path of a file (see `from_path`).", needed=True),
+        Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
+        Param("xpath", "text", "Which parts, such as `//item/title`.", modes=("xpath",), needed=True),
+        Param("namespaces", "mapping", "The namespaces that `xpath` uses: each prefix, and its address.", modes=("xpath",), default_about="none"),
+        Param("pretty", "bool", "Puts each element on a line of its own.", modes=("to_string",), default=False),
+    ),
+    extra="xml",
+    example="""
+- type: tool
+  name: titles
+  provider: xml
+  params:
+    mode: xpath
+    input: "<list><item><title>One</title></item></list>"
+    xpath: //item/title
+""",
+)
 
 
 @dataclass(frozen=True)

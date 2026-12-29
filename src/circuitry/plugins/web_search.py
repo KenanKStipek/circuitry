@@ -8,18 +8,10 @@ Asks one of these engines:
   - ``duckduckgo``: DuckDuckGo's Instant Answers. No key, but not a web
     search: most questions have no instant answer.
 
-Params:
-  - ``query`` (required, str)
-  - ``engine`` (optional). Without it: ``runtime.plugins.web_search.engine``,
-    else the first of the services above whose key is set, else a configured
-    SearXNG, else ``duckduckgo``.
-  - ``max_results`` (default 5), ``recency`` (``day``, ``week``, ``month``,
-    ``year``), ``include_domains``, ``exclude_domains``: for all engines but
-    ``duckduckgo``. An engine that can't do one refuses it.
-  - ``base_url``: ``searxng``'s server. With ``duckduckgo``, or without an
-    ``engine``: any address that answers a GET, as ``query_param`` (default
-    ``"q"``) names the query for it.
-  - ``extra_params`` (optional, dict): merged onto the request.
+Without an ``engine``: ``runtime.plugins.web_search.engine``, else the first of
+the services above whose key is set, else a configured SearXNG, else
+``duckduckgo``. An engine that can't do what a search asks for refuses it.
+Without an ``engine``, a ``base_url`` can be any address that answers a GET.
 
 ``value`` is a list of ``{title, url, text, date}``. For ``duckduckgo`` (and a
 ``base_url`` without an ``engine``) it is the parsed JSON of the reply, or its
@@ -54,6 +46,7 @@ from ..curl_support import (
 from ..preflight import CheckResult
 from ..secrets import SecretValues
 from .base import ToolResult, http_error_excerpt
+from .tool_params import Param, ToolParams, When
 
 _DUCKDUCKGO_IA = "https://api.duckduckgo.com/"
 DUCKDUCKGO = "duckduckgo"
@@ -328,6 +321,36 @@ def _is_empty_instant_answer(value: Any) -> bool:
     if isinstance(value, dict):
         return not any(value.get(name) for name in _DUCKDUCKGO_ANSWERS)
     return value is None
+
+
+#: The engines that search the web, and can do what a search asks for.
+_REAL_ENGINES = (*KEYED_ENGINES, SEARXNG)
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Searches the web.",
+    takes=(
+        Param("query", "text", "What to look for.", needed=True),
+        Param("engine", "text", "Who to ask.", values=ENGINE_NAMES, default_about="the one in your config, else the first whose key you have, else your SearXNG server, else `duckduckgo`"),
+        Param("max_results", "int", "How many pages to give at most: 20 is the most with `brave` and `tavily`, 100 with `exa`.", default=DEFAULT_MAX_RESULTS, only_with=When("engine", _REAL_ENGINES)),
+        Param("recency", "text", "Only pages from the last day, week, month or year.", values=tuple(_RECENCY_DAYS), default_about="of any age", only_with=When("engine", _REAL_ENGINES)),
+        Param("include_domains", "list[text]", "Only pages from these sites, such as `example.com`.", default_about="all sites", only_with=When("engine", KEYED_ENGINES)),
+        Param("exclude_domains", "list[text]", "No pages from these sites.", default_about="none", only_with=When("engine", KEYED_ENGINES)),
+        Param("base_url", "text", "The address of your SearXNG server. Without an `engine`, any address to ask.", only_with=When("engine", (SEARXNG, DUCKDUCKGO)), default_about="the one in your config"),
+        Param("query_param", "text", "What an address of your own calls the text to look for.", only_with=When("engine", (DUCKDUCKGO,)), default="q"),
+        Param("extra_params", "mapping", "More for the engine, by its own names, such as `country`. They win over the ones above.", default_about="none"),
+    ),
+    programs=("curl",),
+    setup="`brave`, `tavily` and `exa` need a key in `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`. `searxng` needs a server of your own. `duckduckgo` needs nothing, but only knows short facts.",
+    example="""
+- type: tool
+  name: found
+  provider: web_search
+  params:
+    query: "how long do honeybees live"
+    max_results: 3
+""",
+)
 
 
 @dataclass(frozen=True)

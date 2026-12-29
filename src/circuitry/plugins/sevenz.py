@@ -12,8 +12,24 @@ from typing import Any
 
 from ._subprocess import (
     GenericSubprocessTool,
+    command_params,
     plugin_binary_override,
     plugin_env_override,
+)
+
+PARAMS = command_params(
+    group="Files and archives",
+    about="Packs and unpacks 7-Zip archives.",
+    programs=("7z", "7za", "7zz"),
+    args="What to do (`a` packs, `x` unpacks, `l` lists), the archive, then the files.",
+    electricity=True,
+    example="""
+- type: tool
+  name: pack
+  provider: 7z
+  params:
+    args: ["a", "reports.7z", "reports"]
+""",
 )
 
 
@@ -21,7 +37,7 @@ def make_plugin(cfg: dict[str, Any] | None = None) -> GenericSubprocessTool:
     cfg = cfg or {}
     return GenericSubprocessTool(
         name="7z",
-        binary_candidates=("7z", "7za", "7zz"),
+        binary_candidates=PARAMS.programs,
         binary=plugin_binary_override(cfg),
         env=plugin_env_override(cfg, plugin_name="7z"),
     )

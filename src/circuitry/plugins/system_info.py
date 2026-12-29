@@ -2,11 +2,6 @@
 
 Optional dep: ``psutil``. Install with ``pip install circuitry-cof[psutil]``.
 
-Params:
-  - ``sections`` (optional, list[str]): subset of
-    ``["cpu", "memory", "disk", "network", "boot", "load"]``.
-    Default: all sections.
-
 Returns ``value`` = dict keyed by section.
 """
 
@@ -20,8 +15,26 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 _DEFAULT_SECTIONS = ("cpu", "memory", "disk", "network", "boot", "load")
+
+
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Describes the machine.",
+    takes=(
+        Param("sections", "list[text]", "What to tell about. What kind of system it is, is always there.", values=_DEFAULT_SECTIONS, default=_DEFAULT_SECTIONS),
+    ),
+    extra="psutil",
+    example="""
+- type: tool
+  name: machine
+  provider: system_info
+  params:
+    sections: [memory, disk]
+""",
+)
 
 
 @dataclass(frozen=True)

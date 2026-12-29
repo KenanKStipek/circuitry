@@ -7,14 +7,6 @@ The first call with a given ``model`` triggers a model download
 (hundreds of MB; cached under ``~/.cache/huggingface``). For latency-
 sensitive paths, warm the model with a no-op call at startup.
 
-Params:
-  - ``input`` (required, str | list[str]): text(s) to embed.
-  - ``model`` (optional, str): model name. Default
-    ``"sentence-transformers/all-MiniLM-L6-v2"`` (~80MB, 384 dims).
-  - ``normalize`` (optional, bool, default True): L2-normalize so dot
-    products are cosine similarities.
-  - ``device`` (optional, str): ``"cpu"`` / ``"cuda"`` / ``"mps"``.
-
 Returns ``value`` = list of float lists. When ``input`` is a single
 string, returns a single embedding (still wrapped in a list of length 1
 to keep the type stable for downstream consumers).
@@ -28,6 +20,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -47,6 +40,26 @@ def _resolve_model(model_name: str, device: str | None) -> Any:
             model_name, device=device
         )
     return _MODEL_CACHE[cache_key]
+
+
+PARAMS = ToolParams(
+    group="Meaning and decisions",
+    about="Turns text into vectors.",
+    takes=(
+        Param("input", "text | list[text]", "The text, or several of them. The result is always a list with one vector for each.", needed=True),
+        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL),
+        Param("normalize", "bool", "Makes all vectors equally long, so that they can be compared.", default=True),
+        Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there"),
+    ),
+    extra="embed",
+    example="""
+- type: tool
+  name: vectors
+  provider: embed
+  params:
+    input: ["a cat on the sofa", "a dog in the garden"]
+""",
+)
 
 
 @dataclass(frozen=True)

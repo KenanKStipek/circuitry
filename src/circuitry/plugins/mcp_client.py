@@ -34,35 +34,21 @@ Transport is inferred from the config shape: ``command`` → stdio
 (subprocess), ``url`` → streamable HTTP. An explicit ``transport`` field
 (``stdio`` | ``http`` | ``sse``) is also accepted for the ambiguous cases.
 
-Params:
-  - ``server`` (required): name of a configured server.
-  - ``tool`` (required unless ``operation: list_tools``): tool to invoke.
-  - ``arguments`` (optional): mapping of tool arguments. String values
-    support Mustache rendering like every tool param.
-  - ``operation`` (optional, ``call`` | ``list_tools``, default ``call``):
-    ``list_tools`` returns the server's whole tool catalog, every page of
-    it, so orchestrations can discover capabilities at runtime (e.g. feed
-    them to a reflector).
-  - ``parse`` (optional, ``auto`` | ``json`` | ``text``, default ``auto``):
-    ``auto`` prefers the server's structured content when present, else
-    tries to parse the joined text content as a JSON object or array, else
-    falls back to the raw text — structured → JSON-in-text → text. Bare
-    JSON scalars (numbers, booleans, ``null``, quoted strings) in text are
-    left as text, since a text-only reply is otherwise indistinguishable
-    from a plain string. MCP's structured content has to be an object, so
-    servers wrap a plain return value (a string, a number, a list) as
-    ``{"result": ...}``; ``auto`` takes it out again. ``raw.structured`` has
-    what the server sent.
-    ``json`` force-parses the text content; on an ``is_error`` response it
-    returns ``value: None`` instead of raising when the text isn't JSON (the
-    error is still surfaced via ``stderr``/``ok``). ``text`` always returns
-    the raw joined text.
-  - ``fail_on_error`` (optional, bool, default ``True``): the server
-    flagging ``is_error`` sets ``ToolResult.ok = False``, which fails the
-    effect (``meta.error``, ``on_error`` applies) exactly like a raised
-    exception. Set ``false`` to restore the old behaviour of always
-    succeeding and letting the orchestration branch on ``raw.is_error``
-    itself.
+``list_tools`` returns the server's whole tool catalog, every page of it, so
+orchestrations can discover capabilities at runtime (e.g. feed them to a
+reflector).
+
+``parse: auto`` prefers the server's structured content when present, else tries
+to parse the joined text content as a JSON object or array, else falls back to
+the raw text: structured, then JSON in the text, then the text. Bare JSON
+scalars (numbers, booleans, ``null``, quoted strings) in text are left as text,
+since a text-only reply is otherwise indistinguishable from a plain string.
+MCP's structured content has to be an object, so servers wrap a plain return
+value (a string, a number, a list) as ``{"result": ...}``; ``auto`` takes it out
+again. ``raw.structured`` has what the server sent. ``json`` force-parses the
+text content; on an ``is_error`` response it returns ``value: None`` instead of
+raising when the text isn't JSON (the error is still surfaced via
+``stderr``/``ok``). ``text`` always returns the raw joined text.
 
 ToolResult shape:
   - ``value``: structured content, parsed JSON, or text per ``parse``; for
@@ -102,6 +88,7 @@ from .. import http_conventions
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 if TYPE_CHECKING:
     from mcp import ClientSession
@@ -205,6 +192,38 @@ def _run_coroutine(coro: Coroutine[Any, Any, Any]) -> Any:
         return pool.submit(asyncio.run, coro).result()
 
 
+PARSE_MODES = ("auto", "json", "text")
+
+PARAMS = ToolParams(
+    group="Programs, agents and other tools",
+    about="Calls a tool on an MCP server.",
+    mode_param="operation",
+    modes=(
+        Mode("call", "Calls one of the server's tools."),
+        Mode("list_tools", "Gives the tools that the server has, each with what it takes."),
+    ),
+    default_mode="call",
+    takes=(
+        Param("server", "text", "Which server, by its name in your config.", needed=True),
+        Param("tool", "text", "Which of the server's tools.", modes=("call",), needed=True),
+        Param("arguments", "mapping", "What the server's tool takes, by name.", modes=("call",), default_about="none"),
+        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which takes data when there is some and text otherwise.", modes=("call",), values=PARSE_MODES, any_case=True, default="auto"),
+        Param("fail_on_error", "bool", "Fails the step when the server says that its tool failed. With `false` the step goes on, and `meta.raw.is_error` says it.", modes=("call",), default=True),
+    ),
+    setup="The server has to be in your config, under `runtime.plugins.mcp.servers`.",
+    example="""
+- type: tool
+  name: issues
+  provider: mcp
+  params:
+    server: github
+    tool: search_issues
+    arguments:
+      q: "is:open label:bug"
+""",
+)
+
+
 @dataclass(frozen=True)
 class McpPlugin:
     servers: dict[str, Any] = field(default_factory=dict)
@@ -238,7 +257,7 @@ class McpPlugin:
         transport = resolve_transport(cfg)
 
         operation = str(params.get("operation", "call")).strip().lower()
-        if operation not in ("call", "list_tools"):
+        if operation not in PARAMS.mode_names:
             raise ValueError(
                 f"Unknown MCP operation: {operation!r}. "
                 "Supported: call, list_tools."
@@ -258,7 +277,7 @@ class McpPlugin:
             raise ValueError("McpPlugin params['arguments'] must be an object.")
 
         parse = str(params.get("parse", "auto")).strip().lower()
-        if parse not in ("auto", "json", "text"):
+        if parse not in PARSE_MODES:
             raise ValueError(
                 f"Unknown parse mode: {parse!r}. Supported: auto, json, text."
             )
