@@ -982,6 +982,16 @@ pub(crate) fn setting_errors(document: &Value, runtime: Option<&Value>) -> Vec<S
     }
 }
 
+/// Each `group:` of *document* that *runtime* has no `concurrency_groups` for.
+pub(crate) fn unknown_groups_of(
+    document: &Value,
+    program: &Program,
+    runtime: Option<&Value>,
+) -> Vec<String> {
+    let known = concurrency_group_names(runtime);
+    messages(groups::unknown_group_findings(document, program, &known))
+}
+
 /// [`document_origin`] for a check: a document in the library cache is limited
 /// and stays in the folder that it came in, as in a run
 /// ([`Loaded::from_the_library_cache`]). *runtime* is the config's own.

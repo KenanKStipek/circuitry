@@ -264,6 +264,18 @@ def test_a_name_that_cannot_be_read_is_an_error() -> None:
     assert "name" in verdict["errors"][0]
 
 
+def test_a_group_that_is_not_configured_is_an_error() -> None:
+    """In the words of `cof check`. The configuration may have it, or the document."""
+    document = _prompt("hi", "    group: gpu\n")
+    (error,) = _verdict(yaml=document)["errors"]
+    assert error.startswith("group 'gpu' is not defined in runtime.concurrency_groups")
+    groups = {"concurrency_groups": {"gpu": 1}}
+    assert _verdict_in_a_run(document, groups)["ok"] is True
+    assert _verdict(yaml=f"runtime: {json.dumps(groups)}\n{document}")["ok"] is True
+    # Without the compiler, nobody has collected them.
+    assert _verdict(yaml=document, compile=False)["ok"] is True
+
+
 # ── `use: {ref: ...}` ──
 
 

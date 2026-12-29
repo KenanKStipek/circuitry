@@ -18,6 +18,24 @@ effects:
           - {type: prompt, name: a, template: x, prompt_type: number}
 
   - type: tool
+    name: group_of_the_config
+    provider: validate_yaml
+    params:
+      yaml: |-
+        effects:
+          - {type: prompt, name: a, template: x, group: gpu}
+
+  - type: tool
+    name: group_of_nobody
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {concurrency_groups: {tts: 1}}
+        effects:
+          - {type: prompt, name: a, template: x, group: gpu}
+          - {type: prompt, name: b, template: x, group: tts}
+
+  - type: tool
     name: own_library
     provider: validate_yaml
     params:

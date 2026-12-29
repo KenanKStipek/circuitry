@@ -58,6 +58,7 @@ fn errors_of(
         return messages(errors);
     }
 
+    let mut compiled = None;
     if run_compile {
         let origin = DocumentOrigin::Generated;
         let program = match compile_document(document, &origin) {
@@ -66,6 +67,7 @@ fn errors_of(
         };
         let siblings = compose::tree_sibling_warnings(document, &origin, &program.prompts);
         warnings.extend(messages(siblings));
+        compiled = Some(program);
     }
 
     // The settings that the document would run with: its own over the run's.
@@ -77,7 +79,10 @@ fn errors_of(
     let adapters = provider_names::misspelled_adapters(document, merged);
     warnings.extend(messages(adapters));
 
-    let errors = pipeline::setting_errors(document, merged);
+    let mut errors = pipeline::setting_errors(document, merged);
+    if let (true, Some(program)) = (errors.is_empty(), &compiled) {
+        errors = pipeline::unknown_groups_of(document, program, merged);
+    }
     if !errors.is_empty() {
         return errors;
     }

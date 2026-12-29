@@ -129,6 +129,7 @@ def _document_errors(
     if errors:
         return errors
 
+    compiled = None
     if run_compile:
         # The compiler enforces what the schema cannot: duplicate sibling
         # names, reserved iter_N names, per-type required-field combinations.
@@ -144,7 +145,14 @@ def _document_errors(
     merged = _runtime_of_a_run(orch, runtime)
     warnings += splitting_merge_warnings(orch, merged)
     warnings += [found for _name, found in misspelled_adapters(orch, merged)]
-    return _setting_errors(merged) or _missing_ref_errors(orch, merged, warnings)
+    errors = _setting_errors(merged)
+    if not errors and compiled is not None:
+        from ..core.compiler import unknown_concurrency_group_errors
+        from ..core.concurrency import parse_concurrency_groups
+
+        groups, _errors = parse_concurrency_groups(merged.get("concurrency_groups"))
+        errors = unknown_concurrency_group_errors(compiled, frozenset(groups), orch)
+    return errors or _missing_ref_errors(orch, merged, warnings)
 
 
 def _runtime_of_a_run(orch: dict[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
