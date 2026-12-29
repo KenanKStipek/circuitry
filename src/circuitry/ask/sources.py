@@ -57,7 +57,7 @@ class Answers:
         if key is not None:
             return Answer("answers", self._next(key))
         # What cleans up after a stop asks nobody.
-        stopped = get_token().is_set() and get_token().in_cleanup()
+        stopped = get_token().in_cleanup() and get_token().is_set()
         return Answer("default") if self.no_ask or stopped else None
 
     def _next(self, key: str) -> Any:
