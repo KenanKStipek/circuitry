@@ -255,13 +255,15 @@ def test_pdf_extract_text_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_mod = types.ModuleType("pdfplumber")
 
     class FakePage:
+        chars: ClassVar[list[dict[str, str]]] = []
+
         def __init__(self, text: str) -> None:
             self._text = text
 
         def extract_text(self) -> str:
             return self._text
 
-        def extract_tables(self) -> list:
+        def extract_tables(self, settings: dict[str, Any]) -> list:
             return [[["a", "b"], ["1", "2"]]]
 
     class FakePdf:
