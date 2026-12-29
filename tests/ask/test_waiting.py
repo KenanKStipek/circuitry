@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from circuitry.ask.folder import (
+    QuestionsOfRun,
     WaitingQuestion,
     WaitingRun,
     hold,
@@ -21,7 +22,9 @@ from circuitry.ask.folder import (
     send,
     waiting_runs,
 )
-from circuitry.ask.waiting import Countdown, PausedTime
+from circuitry.ask.form import read_form
+from circuitry.ask.terminal import Terminal
+from circuitry.ask.waiting import Countdown, PausedTime, People, Question
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
 from circuitry.core.cancellation import get_token
 
@@ -220,6 +223,22 @@ def test_a_folder_that_somebody_removes_fails_the_step(starts: Any) -> None:
     _found, [question] = going.waiting()
     (question.folder / "question.json").unlink()
     assert "somebody has removed the folder of this question" in going.ends().error
+
+
+def test_an_error_before_the_question_is_shown_is_the_one_that_is_told(questions: Path) -> None:
+    def fails(record: dict[str, Any]) -> None:
+        raise RuntimeError("the observer is broken")
+
+    form = read_form(GO["params"], step="go").form
+    assert form is not None
+    screen: list[str] = []
+    terminal = Terminal(None, screen.append)  # type: ignore[arg-type]
+    people = People(QuestionsOfRun("1f0c", dict), document="doc.yml", paused=PausedTime(), terminal=terminal)
+    with pytest.raises(RuntimeError, match="the observer is broken"):
+        people.wait("prime.go", Question(form, on_open=fails))
+    people.close()
+    assert screen == []
+    assert list(questions.iterdir()) == []
 
 
 def test_a_countdown_when_the_computer_sleeps() -> None:

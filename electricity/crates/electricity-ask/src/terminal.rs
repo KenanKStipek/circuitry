@@ -8,7 +8,7 @@
 //! question is then shown again.
 
 use crate::plain::{PlainForm, Reply};
-use electricity_platform::terminal::TypedLines;
+use electricity_platform::terminal::{TypedLines, without_controls};
 use electricity_value::Value;
 use std::cell::RefCell;
 use std::io::{self, IsTerminal, Write};
@@ -182,7 +182,10 @@ impl Terminal {
         if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
             return None;
         }
-        let write = |text: &str| io::stderr().write_all(text.as_bytes());
+        let write = |text: &str| {
+            let bell = if text.starts_with('\x07') { "\x07" } else { "" };
+            io::stderr().write_all(format!("{bell}{}", without_controls(text)).as_bytes())
+        };
         let start = Instant::now();
         let terminal = Terminal::new(
             Box::new(TypedLines::default()),

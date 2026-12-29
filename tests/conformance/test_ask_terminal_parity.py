@@ -116,6 +116,25 @@ def test_the_loop_of_the_notes_shows_the_same_on_both(start: Start) -> None:
     assert screens[0].endswith("\nprime.notes.iter_1.approve has its answer: what: Publish\n")
 
 
+def test_what_a_when_holds_does_nothing_to_the_terminal(start: Start) -> None:
+    """The person reads it once they have answered, if it gives neither true nor false."""
+    controls = "\x1b]0;title\x07\x9b2J\u202e"
+    fields = {"a": {"question": "A?"}, "b": {"question": "B?", "when": f"a == 'x' || a + '{controls}'"}}
+    screens = []
+    for run in start({"doc.yml": document(ask(fields=fields))}):
+        run.answer("A?\nText: ", "y")
+        run.answer("its 'when' gives neither true nor false here: a == 'x' || a + ']0;title2J'\n", "1")
+        run.answer("Text (Enter: y): ", "x")
+        run.answer("B?\nText: ", "z")
+        run.answer("a number changes that one: ", "")
+        assert run.ends()["code"] == 0
+        screens.append(run.screen)
+    assert screens[0] == screens[1]
+    assert screens[0].startswith("\a\ndoc.yml asks at prime.go:")
+    assert not {"\x1b", "\x9b", "\u202e"} & set(screens[0])
+    assert screens[0].count("\a") == 1
+
+
 def test_an_answer_from_elsewhere_is_shown_and_the_run_goes_on(start: Start) -> None:
     told, screens = [], []
     for run in start({"doc.yml": document(GO, ask("next", question="And now?"))}):

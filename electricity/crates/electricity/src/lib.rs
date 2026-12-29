@@ -36,6 +36,7 @@ use electricity_ask::folder::QuestionsOfRun;
 use electricity_ask::terminal::Terminal;
 pub use electricity_ask::terminal::others_write;
 use electricity_ask::{PausedTime, People};
+pub use electricity_platform::terminal::without_controls;
 pub use electricity_vm::CancellationToken;
 pub use run::{DocumentText, RunRequest, RunResult, Signal};
 
@@ -1090,16 +1091,6 @@ fn report_line_colors_enabled(
         return false;
     }
     true
-}
-
-/// `output.py::without_controls`: *text* so that a terminal can only show it.
-/// What a document says, a model answers or a file is called could otherwise
-/// hide a line, move the cursor, fill the clipboard, or have the text after it
-/// written the other way round.
-pub fn without_controls(text: &str) -> String {
-    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let shows = |c: &char| !(c.is_control() || turns(*c)) || matches!(c, '\n' | '\t');
-    text.chars().filter(shows).collect()
 }
 
 /// The report console line's text -- `▸ {message}`, wrapped in

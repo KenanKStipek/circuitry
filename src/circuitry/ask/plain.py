@@ -299,7 +299,9 @@ def shown_value(entry: Mapping[str, Any], value: Any) -> str:
 
 def _whole_value(entry: Mapping[str, Any], value: Any) -> str:
     if isinstance(value, list):
-        return ", ".join(_shown_one(entry, each) for each in value) or "nothing"
+        each = [_shown_one(entry, one) for one in value]
+        # A comma doesn't show where a sentence, or an entry with commas, ends.
+        return ("; " if any(char in one for one in each for char in " ,.") else ", ").join(each) or "nothing"
     return "nothing" if value is None else _shown_one(entry, value)
 
 

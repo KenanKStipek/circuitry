@@ -436,7 +436,11 @@ fn whole_value(field: &Field, value: &Value) -> String {
         Value::None => String::new(),
         Value::List(values) => {
             let each: Vec<String> = values.iter().map(|it| shown_one(field, it)).collect();
-            each.join(", ")
+            // A comma doesn't show where a sentence, or an entry with commas, ends.
+            match each.iter().any(|one| one.contains([' ', ',', '.'])) {
+                true => each.join("; "),
+                false => each.join(", "),
+            }
         }
         value => return shown_one(field, value),
     };
