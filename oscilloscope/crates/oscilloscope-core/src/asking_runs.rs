@@ -9,6 +9,7 @@ use electricity_ask::folder::{self, WaitingQuestion, WaitingRun};
 use electricity_ask::one_line;
 use electricity_value::{Dict, Value};
 
+use crate::discovery::DiscoveredRun;
 use crate::names;
 use crate::questions::epoch_ms;
 use crate::render::Header;
@@ -89,6 +90,34 @@ impl AskingRun {
                 .collect(),
             works_in,
         }
+    }
+
+    /// Whether it is the run that these say.
+    pub fn is(&self, run_id: Option<&str>, pid: Option<u32>) -> bool {
+        match run_id {
+            Some(run_id) => run_id == self.run_id,
+            None => pid.is_some() && pid.map(i64::from) == self.pid,
+        }
+    }
+
+    /// For whoever reads its files, if it was told to write any.
+    pub fn as_found(&self) -> Option<DiscoveredRun> {
+        let file = self.live_state.as_ref().or(self.events.as_ref())?;
+        Some(DiscoveredRun {
+            run_id: Some(self.run_id.clone()),
+            orchestration: self
+                .document
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            engine: self.engine.clone(),
+            pid: self.pid.and_then(|pid| pid.try_into().ok()),
+            run_dir: file.parent().map(Path::to_path_buf),
+            events: self.events.clone(),
+            live_state: self.live_state.clone(),
+            started_at: self.started_at.clone(),
+            label: self.label.clone(),
+            ..Default::default()
+        })
     }
 
     /// What the run is called everywhere.
@@ -200,6 +229,15 @@ impl Called {
         has_new
     }
 
+    /// Those of *run* have called somewhere else.
+    pub fn know(&mut self, run: Option<&AskingRun>) {
+        if let Some(run) = run {
+            let asked = run.questions.iter();
+            let asked = asked.map(|asked| (run.run_id.clone(), asked.step.clone()));
+            self.known.extend(asked);
+        }
+    }
+
     pub fn has_new_of(&mut self, header: &Header) -> bool {
         let run_id = header.run_id.as_deref().unwrap_or_default();
         let open = header.waits.open.iter();
@@ -254,11 +292,25 @@ impl OpenQuestion {
 
     /// What it asks, in one line: a form with several questions has a title.
     pub fn says(&self) -> String {
+        if self.is_of_a_newer_version {
+            return "asked by a newer version of Circuitry, which can answer it".to_string();
+        }
         let said = match self.fields {
             2.. => &self.title,
             _ => &self.question,
         };
         said.clone()
+    }
+
+    /// `1 Open It   2 Stop Here`, or how many questions there are.
+    pub fn choices(&self) -> Option<String> {
+        if self.fields > 1 {
+            return Some(format!("{} questions", self.fields));
+        }
+        let options = self.options.iter().enumerate();
+        let options = options.map(|(at, label)| format!("{} {label}", at + 1));
+        let options = options.collect::<Vec<_>>().join("   ");
+        Some(options).filter(|options| !options.is_empty())
     }
 
     /// Said wherever the question of a model is shown: it isn't the document's.

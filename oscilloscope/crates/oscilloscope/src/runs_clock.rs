@@ -74,6 +74,8 @@ fn per_column_text(cell_s: f64) -> String {
 fn end_label(view: &View, run: &RunBlock, marked: bool) -> (String, Style) {
     let style = view.state_style(run.state).1;
     match run.state {
+        _ if run.asks() => ("waits for you".to_string(), view.styles.secondary),
+        RunState::Waits => (String::new(), style),
         RunState::Running => {
             let eta = run.header.history_eta_ts.as_deref();
             let eta = eta.map(|ts| view.clock(ts)).unwrap_or_default();
@@ -98,7 +100,7 @@ fn end_label(view: &View, run: &RunBlock, marked: bool) -> (String, Style) {
 fn axis(view: &View, runs: &[&RunBlock]) -> Option<Axis> {
     let clocks = runs.iter().filter_map(|run| run.clock.as_ref());
     let first_s = clocks.map(|clock| clock.start_s).reduce(f64::min)?;
-    let running = runs.iter().any(|run| run.state == RunState::Running);
+    let running = runs.iter().any(|run| run.state.is_going());
     let reaches = runs.iter().filter_map(|run| {
         Some(Reach {
             end_s: run.clock.as_ref()?.end_s(),
@@ -163,7 +165,7 @@ pub fn draw(
     let lanes: Vec<LaneRows> = runs
         .iter()
         .map(|run| LaneRows {
-            running: run.state == RunState::Running,
+            running: run.state.is_going(),
             handled: failures(run, true).next().is_some(),
         })
         .collect();
@@ -380,7 +382,7 @@ impl Clock<'_> {
         if rows > 1 {
             let mut at: Spans = Vec::new();
             match run.state {
-                RunState::Running => {
+                RunState::Running | RunState::Waits => {
                     if let Some((name, time)) = place(&run.track, &run.header.history_phases).phase
                     {
                         at.push((format!("{name} "), styles.accent));
@@ -506,7 +508,7 @@ impl Clock<'_> {
     fn draw_beside_input(&self, canvas: &mut Canvas, y: usize, run: &RunBlock) {
         let styles = &self.view.styles;
         let (from, text, style) = match run.state {
-            RunState::Running => {
+            RunState::Running | RunState::Waits => {
                 let rarer = run.header.history_eta_rarer.iter();
                 let texts: Vec<String> = rarer
                     .map(|phase| {
@@ -676,6 +678,7 @@ mod tests {
         }]);
         let status = match state {
             RunState::Running => StatusKind::Running,
+            RunState::Waits => StatusKind::Asks,
             RunState::Ended => StatusKind::Done,
             RunState::Failed => StatusKind::Failed,
         };
@@ -696,6 +699,7 @@ mod tests {
         };
         let ended_s = if running { 100.0 } else { 40.0 };
         RunBlock {
+            is_only_asking: false,
             key: name.to_string(),
             name: name.to_string(),
             document: "run.yml".to_string(),

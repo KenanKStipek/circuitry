@@ -128,18 +128,6 @@ impl SelectedQuestion {
         })
     }
 
-    /// `1 Open It   2 Stop Here`, or how many questions there are.
-    fn choices(&self) -> Option<String> {
-        let form = self.form.as_ref()?;
-        if form.fields > 1 {
-            return Some(format!("{} questions", form.fields));
-        }
-        let options = form.options.iter().enumerate();
-        let options = options.map(|(at, label)| format!("{} {label}", at + 1));
-        let options = options.collect::<Vec<_>>().join("   ");
-        Some(options).filter(|options| !options.is_empty())
-    }
-
     /// For a pane with a column of names.
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let asks = if self.answered.is_some() {
@@ -152,7 +140,10 @@ impl SelectedQuestion {
         let fields = [
             (asks, form.map(OpenQuestion::says)),
             ("Author", form.and_then(OpenQuestion::author)),
-            ("Options", self.choices().filter(|_| waits)),
+            (
+                "Options",
+                form.and_then(OpenQuestion::choices).filter(|_| waits),
+            ),
             ("Answer", self.command.clone()),
             ("Answered", self.answered.clone()),
         ];
@@ -174,7 +165,8 @@ impl SelectedQuestion {
         let lines = [
             form.map(OpenQuestion::says),
             form.and_then(OpenQuestion::author),
-            self.choices().filter(|_| waits.is_some()),
+            form.and_then(OpenQuestion::choices)
+                .filter(|_| waits.is_some()),
             waits,
             answered.map(|answered| format!("answered {answered}")),
         ];

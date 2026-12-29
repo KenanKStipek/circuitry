@@ -1907,6 +1907,7 @@ dependencies = [
  "clap",
  "clap_mangen",
  "crossterm",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-value",
  "indexmap",

@@ -383,6 +383,7 @@ fn draw_tape_header_band(
 fn shared_run_chrome_status_spans(
     head: &oscilloscope_core::screens::TapeHead,
     header: &oscilloscope_core::render::Header,
+    width: u16,
     ctx: &DrawCtx,
 ) -> Option<Vec<Span<'static>>> {
     use oscilloscope_core::screens::TapeHead;
@@ -458,35 +459,45 @@ fn shared_run_chrome_status_spans(
                 Span::styled(format!("· {summary}"), Style::default().fg(ctx.theme.dim)),
             ])
         }
-        TapeHead::Normal => question_spans(header, ctx),
+        TapeHead::Normal => question_spans(header, None, width, ctx),
     }
 }
 
-/// The oldest question that is open, and how to answer it.
-fn question_spans(
+/// The oldest question that is open, and how to answer it, in at most *width* cells: how
+/// long ago it was asked goes first, then the end of the step's place. *run* is its name,
+/// where more than one is shown.
+pub(crate) fn question_spans(
     header: &oscilloscope_core::render::Header,
+    run: Option<&str>,
+    width: u16,
     ctx: &DrawCtx,
 ) -> Option<Vec<Span<'static>>> {
-    use oscilloscope_core::{format::format_duration, names, questions};
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    use oscilloscope_core::{format::format_duration, questions};
     let question = header.waits.open.first()?;
-    let place = questions::place(&question.path);
-    let place = names::truncate_display_width(&place, 36);
-    let ago = format_duration(question.waited_s);
-    let more = match header.waits.open.len() - 1 {
-        0 => String::new(),
-        more => format!("· and {more} more "),
-    };
-    let faint = Style::default().fg(ctx.theme.dim);
+    let mut place = questions::place(&question.path);
+    if let Some(run) = run {
+        place = format!("{run} · {place}");
+    }
+    let mut ago = format!(" · {} ago", format_duration(question.waited_s));
+    if header.waits.open.len() > 1 {
+        ago.push_str(&format!(" · {} more", header.waits.open.len() - 1));
+    }
     let command = header.run_id.as_deref().map(questions::answer_command);
-    let command = command.map_or(String::new(), |command| format!("· {command}"));
+    let command = command.map_or(String::new(), |command| format!(" · {command}"));
+    let room = (width as usize).saturating_sub(" ?  asks ".len() + display_width(&command));
+    if display_width(&place) + display_width(&ago) > room {
+        ago.clear();
+    }
+    let text = Style::default().fg(ctx.theme.text);
     Some(vec![
         Span::styled(" ? ", asks_style(ctx.theme)),
         Span::styled(
-            format!("{place} asks "),
-            Style::default().fg(ctx.theme.text),
+            format!("{} asks", truncate_display_width(&place, room)),
+            text,
         ),
-        Span::styled(format!("· {ago} ago {more}"), faint),
-        Span::styled(command, Style::default().fg(ctx.theme.text)),
+        Span::styled(ago, Style::default().fg(ctx.theme.dim)),
+        Span::styled(command, text),
     ])
 }
 
@@ -529,7 +540,7 @@ fn draw_tape_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -907,8 +918,8 @@ mod shared_run_chrome_status_spans_tests {
             duration_s: 5.0,
             handled_failure: Some(("flaky".to_string(), "exit 1".to_string())),
         };
-        let spans =
-            shared_run_chrome_status_spans(&head, &header, &ctx).expect("Ended has its own chrome");
+        let spans = shared_run_chrome_status_spans(&head, &header, 120, &ctx)
+            .expect("Ended has its own chrome");
         let text = spans_text(&spans);
         assert!(text.contains("run ok"), "{text}");
         assert!(text.contains("1 handled failure"), "{text}");
@@ -933,7 +944,7 @@ mod shared_run_chrome_status_spans_tests {
                 duration_s: 1.0,
                 handled_failure: None,
             };
-            let spans = shared_run_chrome_status_spans(&head, &header, &ctx)
+            let spans = shared_run_chrome_status_spans(&head, &header, 120, &ctx)
                 .expect("Ended has its own chrome");
             let text = spans_text(&spans);
             assert!(text.contains(word), "{status:?}: {text}");
@@ -952,7 +963,7 @@ mod shared_run_chrome_status_spans_tests {
         };
         let header = header_with_status(RunStatus::Running);
         assert_eq!(
-            shared_run_chrome_status_spans(&TapeHead::Normal, &header, &ctx),
+            shared_run_chrome_status_spans(&TapeHead::Normal, &header, 120, &ctx),
             None
         );
     }
@@ -1951,7 +1962,7 @@ fn detail_text_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static
 
 /// `text` line by line: only a line wider than `width` is wrapped, and
 /// it loses its indent.
-fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
     let fits = |line: &str| oscilloscope_core::names::display_width(line) <= width;
     text.lines()
         .map(|line| line.trim_end().replace('\t', "    "))
@@ -5012,7 +5023,7 @@ fn draw_signal_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -6770,7 +6781,7 @@ fn draw_store_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -8092,7 +8103,7 @@ fn draw_flow_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
