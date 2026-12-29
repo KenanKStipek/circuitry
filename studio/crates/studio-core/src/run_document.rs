@@ -77,6 +77,25 @@ impl RunDocument {
         in_its_branch.or(of_its_kind).or(steps.first()).copied()
     }
 
+    /// The step at *path*, or the nearest one around it, with its path: a pass is in its loop, and a
+    /// step of a used document, or one that a model wrote, is in the step that runs it.
+    pub fn nearest<'a>(&self, path: &'a str, state: &Value) -> Option<(&'a str, &Step)> {
+        let around = path.rmatch_indices('.').map(|(at, _)| &path[..at]);
+        let mut paths = std::iter::once(path).chain(around);
+        paths.find_map(|path| Some((path, self.step(path, state)?)))
+    }
+
+    /// The loop without a name around the step at *path* whose steps are written in *group*.
+    pub fn unnamed_loop_in(&self, group: &str, path: &str, state: &Value) -> Option<&Step> {
+        let (_, step) = self.nearest(path, state)?;
+        let (place, _) = without_passes(group);
+        let unnamed = self.unnamed.get(&place)?.iter();
+        let mut around = unnamed.filter_map(|id| self.steps.get(id));
+        around.find(|it| {
+            it.kind == "loop" && starts_with_place(&step.document_path, &it.document_path)
+        })
+    }
+
     /// Whether more than one step can write *path*.
     pub fn is_shared(&self, path: &str) -> bool {
         self.steps_at(path).len() > 1
@@ -160,26 +179,22 @@ impl RunDocument {
         }
     }
 
-    /// The steps of each `finally:` around the one at *path*: where each one is in *state*, and its
-    /// name.
-    pub fn cleaned_up_around(&self, path: &str, state: &Value) -> Vec<(String, String)> {
-        let Some(step) = self.step(path, state) else {
-            return Vec::new();
-        };
+    /// The steps of each `finally:` of the document around what is at *path*: where each one is in
+    /// *state*.
+    pub fn cleaned_up_around(&self, path: &str, state: &Value) -> Vec<String> {
+        let nearest = self.nearest(path, state);
+        let place = nearest.map_or("", |(_, step)| &step.document_path);
         let is_around = |holder: &str| {
-            holder.is_empty()
-                || starts_with_place(&step.document_path, holder.trim_end_matches('.'))
+            holder.is_empty() || starts_with_place(place, holder.trim_end_matches('.'))
         };
-        let mut found: Vec<(usize, (String, String))> = Vec::new();
+        let mut found: Vec<(usize, String)> = Vec::new();
         for (place, other) in &self.steps {
             let Some((holder, _)) = place.rsplit_once("finally[") else {
                 continue;
             };
             let at = other.state_path.as_deref().filter(|_| is_around(holder));
             let at = at.and_then(|at| in_the_same_pass(at, path, false, state));
-            if let (Some(at), Some(name)) = (at, &other.name) {
-                found.push((self.order[place], (at, name.text.clone())));
-            }
+            found.extend(at.map(|at| (self.order[place], at)));
         }
         found.sort();
         found.into_iter().map(|(_, it)| it).collect()

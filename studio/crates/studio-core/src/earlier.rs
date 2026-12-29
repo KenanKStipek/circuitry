@@ -1,6 +1,7 @@
 //! An earlier run that a new one starts from: what of it would be reused, and what a person has to
 //! know before that. The engine's own code says where a run can begin (`electricity_vm::rewind`).
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 use specta::Type;
 
 use crate::before_run::{Tools, tools_of};
+use crate::cleaned_up::{Cleanup, Runs, Used, in_used_documents, noting};
 use crate::keep_prompt::at_place;
 use crate::library_consent::run_place;
 use crate::run_document::{RunDocument, pass_index};
@@ -109,12 +111,18 @@ pub struct Start {
     now: [Option<String>; 2],
     /// What a try can run in the step, and in each group that starts again with it.
     again: Vec<Again>,
+    /// The steps of each `finally:` around the step in the documents that the document uses.
+    cleaned: Vec<Cleanup>,
 }
 
 /// A step or a group that a try runs.
 struct Again {
-    /// Its place in the state.
+    /// Its place in the state, or that of the group around a loop without a name.
     path: String,
+    /// The loop without a name, in the engine's words.
+    unnamed: Option<String>,
+    /// The `document_path`s of the document's steps that run with it.
+    places: BTreeSet<String>,
     /// The document's step that holds it, if it isn't one of the document's own.
     holder: Option<String>,
     is_group: bool,
@@ -219,7 +227,7 @@ impl Earlier {
         computer: &Computer,
     ) -> Result<Start, CannotStart> {
         Self::as_in_a_run(started_in, computer, |config| {
-            let rewound = self.rewind(text, begins, &config)?;
+            let (rewound, cleaned) = self.rewind(text, begins, &config)?;
             let runtime = config.runtime.as_ref();
             let now = [text, &self.text].map(|text| self.loaded(text, begins.is_try, runtime));
             Ok(Start {
@@ -227,6 +235,7 @@ impl Earlier {
                 files_changed: self.files_changed(runtime),
                 now: now.map(|loaded| loaded?.content_digest()),
                 again: self.again(text, &rewound, begins, runtime),
+                cleaned,
                 rewound,
             })
         })?
@@ -237,7 +246,7 @@ impl Earlier {
         text: &str,
         begins: Beginning<'_>,
         config: &CircuitryConfig,
-    ) -> Result<Rewound, CannotStart> {
+    ) -> Result<(Rewound, Vec<Cleanup>), CannotStart> {
         let options = CheckOptions {
             trust_document: true,
             skip_preflight: true,
@@ -265,8 +274,12 @@ impl Earlier {
             .collect();
         let from = set.is_empty().then_some(begins.step);
         let now = now_rfc3339();
-        let rewound = rewind::rewind(&program.root, &saved, from, &set, load.as_ref(), &now)
+        let used = Used::new(RefCell::default());
+        let noted = noting(load.clone(), used.clone());
+        let rewound = rewind::rewind(&program.root, &saved, from, &set, noted.as_ref(), &now)
             .map_err(|sentence| self.cannot(begins.step, &sentence))?;
+        let used = used.borrow();
+        let cleaned = in_used_documents(&program.root, &used, &rewound.cursor, &self.state);
         let start = rewind::Start::At {
             from_path: begins.step,
             prime: &rewound.prime,
@@ -277,7 +290,7 @@ impl Earlier {
             .then(|| rewind::until_error(&program.root, begins.step, &start, load.as_ref()));
         match ends.flatten() {
             Some(sentence) => Err(self.cannot(begins.step, &sentence)),
-            None => Ok(rewound),
+            None => Ok((rewound, cleaned)),
         }
     }
 
@@ -371,22 +384,27 @@ impl Earlier {
         let document = RunDocument::read(text, &self.document);
         let until = document.step(step, &self.state);
         let until = until.map(|it| it.document_path.as_str());
-        let mut paths: Vec<&str> = rewound.notes.iter().filter_map(|it| group_in(it)).collect();
-        if !paths.iter().any(|group| is_in(step, group)) {
-            paths.push(step);
+        let mut groups: Vec<Group> = rewound.notes.iter().filter_map(|it| group_in(it)).collect();
+        if !groups.iter().any(|group| is_in(step, group.path)) {
+            groups.push(Group {
+                path: step,
+                unnamed: None,
+            });
         }
-        let again = paths.into_iter().map(|path| {
-            let own = document.step(path, &self.state);
-            let mut around = path.rmatch_indices('.').map(|(at, _)| &path[..at]);
+        let again = groups.into_iter().map(|Group { path, unnamed }| {
+            let in_group = |_| document.unnamed_loop_in(path, step, &self.state);
+            let unnamed_loop = unnamed.and_then(in_group);
+            let own = unnamed_loop.or_else(|| document.step(path, &self.state));
             // A step in a used document, or one that a model wrote.
             let holder = match own {
                 Some(_) => None,
-                None => around.find_map(|path| Some((path, document.step(path, &self.state)?))),
+                None => document.nearest(path, &self.state),
             };
             let place = own.or(holder.map(|(_, step)| step));
             let until = until.filter(|_| path != step && holder.is_none());
+            let steps = place.map_or(Vec::new(), |it| document.inside(&it.document_path, until));
             let mut tools = Tools::default();
-            for it in place.map_or(Vec::new(), |it| document.inside(&it.document_path, until)) {
+            for it in &steps {
                 let value = at_place(&loaded.document, &it.document_path);
                 let value = value.and_then(Value::as_dict);
                 let of_it = value.map(|value| {
@@ -402,6 +420,8 @@ impl Earlier {
             }
             Again {
                 path: path.to_string(),
+                unnamed: unnamed_loop.and(unnamed).map(str::to_string),
+                places: steps.iter().map(|it| it.document_path.clone()).collect(),
                 holder: holder.map(|(path, _)| path.to_string()),
                 is_group: self.is_group(path, own),
                 tools,
@@ -483,13 +503,12 @@ impl Earlier {
         let rewound = &start.rewound;
         let mut notes = self.changes(text, start, until);
         let step = begins.step;
-        let mut groups = Vec::new();
         for sentence in &rewound.notes {
             // `prime.fix starts again from its first step, because ...`
             let text = sentence.strip_suffix('.').unwrap_or(sentence);
             let group = group_in(text);
-            let cost = group.and_then(|group| self.spent_under(group, until.then_some(step)));
-            groups.extend(group.map(str::to_string));
+            let last = until.then_some(step);
+            let cost = group.and_then(|group| self.spent_under(group.path, last, &rewound.steps));
             let text = match cost {
                 Some(cost) => format!("{text}. The last time that took {cost}"),
                 None => text.to_string(),
@@ -497,31 +516,64 @@ impl Earlier {
             notes.push(StartNote::new(StartNoteKind::Again, in_words(&text)));
         }
         let document = RunDocument::read(&self.text, &self.document);
-        for (path, name) in document.cleaned_up_around(step, &self.state) {
-            let node = self.node(&path).filter(|node| has_begun(node));
+        let own = document.cleaned_up_around(step, &self.state).into_iter();
+        let own = own.map(|path| Cleanup {
+            path,
+            group: None,
+            runs: Runs::Nothing,
+        });
+        let own = Vec::from_iter(own);
+        let cleaned = Vec::from_iter(start.cleaned.iter().chain(&own));
+        let is_listed = |path: &str| cleaned.iter().any(|it| it.path == path);
+        for Cleanup { path, group, runs } in &cleaned {
+            let (name, end) = match group {
+                Some(group) => (in_words(path), in_words(group)),
+                None => {
+                    let name = path.rsplit('.').next().unwrap_or(path);
+                    (name.to_string(), "the earlier run".to_string())
+                }
+            };
+            let node = self.node(path).filter(|node| has_begun(node));
             let since = match node.is_some_and(has_run) {
                 true => "has run since",
                 false => "has begun since",
             };
-            let did = node.and_then(does);
+            let did = node.and_then(|node| {
+                // What the tools in it did, but for those that have a note of their own.
+                let below = || {
+                    let mut tools = Vec::new();
+                    tools_in(node, path, &mut tools);
+                    tools.retain(|(path, _)| !is_listed(path));
+                    let mut did: Vec<String> =
+                        tools.iter().filter_map(|(_, it)| does(it)).collect();
+                    did.dedup();
+                    (!did.is_empty()).then(|| did.join(", "))
+                };
+                does(node).or_else(below)
+            });
             let did = did.map_or(String::new(), |does| format!(": {does}"));
             // The engine runs it whenever a run ends, also after one step.
             let (kind, text) = match (node.is_some(), until) {
                 (true, false) => (
                     StartNoteKind::Cleaned,
-                    format!("{name} {since}, at the end of the earlier run{did}"),
+                    format!("{name} {since}, at the end of {end}{did}"),
                 ),
                 (true, true) => (
                     StartNoteKind::Cleaned,
                     format!(
-                        "{name} {since}, at the end of the earlier run, and it runs at the \
-                         end of a try too{did}"
+                        "{name} {since}, at the end of {end}, and it runs at the end of a try \
+                         too{did}"
                     ),
                 ),
-                (false, true) => (
-                    StartNoteKind::Does,
-                    format!("{name} runs at the end of a try, as at the end of any run"),
-                ),
+                (false, true) => {
+                    let what = match runs {
+                        Runs::Tool(provider) => format!(": {provider}"),
+                        Runs::Unknown => ", and nobody knows yet what that does".to_string(),
+                        Runs::Nothing => String::new(),
+                    };
+                    let text = format!("{name} runs at the end of a try, as at the end of any run");
+                    (StartNoteKind::Does, text + &what)
+                }
                 (false, false) => continue,
             };
             notes.push(StartNote::new(kind, text));
@@ -532,7 +584,9 @@ impl Earlier {
             if again.is_group && path == step {
                 let node = self.node(path);
                 let has_steps = node.is_some_and(|node| children(node).next().is_some());
-                let cost = has_steps.then(|| self.spent_under(path, None)).flatten();
+                let cost = has_steps
+                    .then(|| self.spent_under(path, None, &[]))
+                    .flatten();
                 let cost = cost.map(|cost| format!(". The last time that took {cost}"));
                 let cost = cost.unwrap_or_default();
                 let text = format!("{path} runs again as a whole{cost}");
@@ -544,9 +598,10 @@ impl Earlier {
             if !again.is_group && (again.holder.is_some() || is_said()) {
                 continue;
             }
-            let who = match &again.holder {
-                None => path.clone(),
-                Some(holder) => format!("{path} is in {holder}, which"),
+            let who = match (&again.unnamed, &again.holder) {
+                (Some(unnamed), _) => unnamed.clone(),
+                (None, None) => path.clone(),
+                (None, Some(holder)) => format!("{path} is in {holder}, which"),
             };
             let who = in_words(&who);
             if !tools.named.is_empty() {
@@ -561,7 +616,13 @@ impl Earlier {
             }
         }
         let runs = |path: &str| {
-            let in_a_group = groups.iter().any(|group| is_in(path, group));
+            let nearest = document.nearest(path, &self.state);
+            let nearest = nearest.map(|(_, step)| &step.document_path);
+            // A try ends before what comes after the step.
+            let in_a_group = start.again.iter().any(|again| {
+                let runs = nearest.is_some_and(|it| again.places.contains(it));
+                is_in(path, &again.path) && (runs || again.holder.is_some())
+            });
             // A step whose value is given doesn't run.
             let is_it = is_in(path, step) && begins.value.is_none();
             is_it || in_a_group || !until && path != step
@@ -597,13 +658,19 @@ impl Earlier {
         notes
     }
 
-    /// What the steps in *group* have cost, up to the *last* one: `3 steps · 12.0s · 4.0 kt`.
-    fn spent_under(&self, group: &str, last: Option<&str>) -> Option<String> {
+    /// What the steps in *group* have cost, up to the *last* one, without those that are *reused*:
+    /// `3 steps · 12.0s · 4.0 kt`.
+    fn spent_under(&self, group: &str, last: Option<&str>, reused: &[String]) -> Option<String> {
         let ended = |path: &str| self.node(path)?.pointer("/meta/completed_at")?.as_str();
         let until = last.and_then(ended);
         let mut leaves = Vec::new();
         leaves_in(self.node(group)?, &mut leaves);
+        let reused = reused.iter().filter_map(|path| self.node(path));
+        let reused = Vec::from_iter(reused);
         leaves.retain(|node| {
+            if reused.iter().any(|reused| std::ptr::eq(*reused, *node)) {
+                return false;
+            }
             let ended = node.pointer("/meta/completed_at").and_then(Json::as_str);
             ended.is_some_and(|ended| until.is_none_or(|until| ended <= until))
         });
@@ -694,9 +761,23 @@ fn has_digest(loaded: Option<&Loaded>, ran: Option<&str>) -> bool {
     loaded.is_some_and(|it| is_it(it.content_digest()) || is_it(it.legacy_sha256()))
 }
 
-/// The group that a note of the engine is about.
-fn group_in(sentence: &str) -> Option<&str> {
-    sentence.split(' ').find(|word| word.starts_with("prime."))
+/// What the engine starts again from its first step.
+struct Group<'a> {
+    /// A group, or what a loop without a name is in, which can be the document itself: `prime`.
+    path: &'a str,
+    /// `the loop without a name in prime`
+    unnamed: Option<&'a str>,
+}
+
+/// The group that a note of the engine starts again.
+fn group_in(sentence: &str) -> Option<Group<'_>> {
+    let (what, _) = sentence.split_once(" starts again from its first step")?;
+    let path = what.rsplit(' ').next()?;
+    let is_path = path == "prime" || path.starts_with("prime.");
+    is_path.then_some(Group {
+        path,
+        unnamed: (what != path).then_some(what),
+    })
 }
 
 fn json_text(value: &Value) -> String {

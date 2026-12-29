@@ -2480,3 +2480,304 @@ fn a_prompt_file_that_is_not_what_ran_is_replaced_only_after_a_note() {
     // It says the new one already.
     assert_eq!(keep("Say two.\n"), (0, vec![]));
 }
+
+/// The notes before a run goes on at *step* anew. Without a yes to them it is refused.
+fn before_going_on(page: &Page, run: &str, step: &str) -> Vec<(StartNoteKind, String)> {
+    let nothing = GoOnWith::Nothing;
+    let asked = page.runs.before_go_on(run, step, &nothing).unwrap();
+    assert_eq!(asked.cannot, None);
+    let refused = page.runs.go_on(run, step, &nothing, &RunOptions::default());
+    assert_eq!(refused.unwrap_err(), asked.notes[0].text);
+    let notes = asked.notes.into_iter();
+    notes.map(|note| (note.kind, note.text)).collect()
+}
+
+/// A tool that runs *command* with *args*.
+fn shell(name: &str, command: &str, args: &str) -> String {
+    format!(
+        "{{type: tool, name: {name}, provider: shell, params: {{command: {command}, args: [{args}], \
+         allowed_commands: [{command}]}}}}"
+    )
+}
+
+fn cleaned(text: &str) -> (StartNoteKind, String) {
+    (StartNoteKind::Cleaned, text.to_string())
+}
+
+#[test]
+fn a_run_that_goes_on_from_a_pass_says_what_was_cleaned_up_since() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let notes = before_going_on(&page, &first, "prime.bug.fix.iter_1");
+    let clean_up = "clean_up has run since, at the end of the earlier run: rm -rf scratch";
+    assert_eq!(notes[0], cleaned(clean_up));
+    assert_eq!(notes[1].0, StartNoteKind::WritesOver);
+    assert_eq!(notes, before_going_on(&page, &first, REVIEW));
+}
+
+#[test]
+fn a_step_in_a_used_document_says_what_is_cleaned_up_around_it_and_in_that_document() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = format!(
+        "effects:
+  - {{type: tool, name: list, provider: cel, params: {{expr: \"['a', 'b']\"}}}}
+  - type: loop
+    name: twice
+    each: {{in: prime.list.value, as: it}}
+    body:
+      - type: dynamic
+        name: room
+        effects: [{{type: use, name: kept, path: child.yml}}]
+        finally: [{}]
+  - type: dynamic
+    name: other
+    effects: [{{type: yield, name: a, template: a}}]
+    finally: [{}]
+finally: [{}, {{type: use, name: sweep, path: sweep.yml}}]
+",
+        shell("close", "rm", "-rf, room"),
+        shell("not_around", "rm", "-rf, other"),
+        shell("clean_up", "rm", "-rf, scratch"),
+    );
+    let child = format!(
+        "effects:
+  - {{type: yield, name: said, template: hello}}
+  - type: if
+    if: {{mode: cel, expr: 'true'}}
+    then:
+      - type: dynamic
+        name: deep
+        effects: [{{type: use, name: more, path: grandchild.yml}}]
+        finally: [{}]
+finally:
+  - {}
+  - type: if
+    name: late
+    if: {{mode: cel, expr: 'false'}}
+    then: [{}, {{type: use, name: big, path: sweep.yml}}]
+",
+        shell("shut", "rm", "-rf, deep"),
+        shell("tidy", "touch", "tidy.txt"),
+        shell("wipe", "rm", "-rf, late"),
+    );
+    let grandchild = format!(
+        "effects: [{{type: yield, name: word, template: hello}}]\nfinally: [{}]\n",
+        shell("last", "rm", "-rf, last"),
+    );
+    let sweep = format!("effects: [{}]\n", shell("broom", "rm", "-rf, dust"));
+    let document = desk.document("outer.yml", &text);
+    let folder = document.parent().unwrap();
+    for (name, text) in [
+        ("child.yml", child),
+        ("grandchild.yml", grandchild),
+        ("sweep.yml", sweep),
+    ] {
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+
+    let too = "and it runs at the end of a try too";
+    let kept = "twice › pass 1 › room › kept";
+    let of_kept = [
+        cleaned(&format!(
+            "{kept} › tidy has run since, at the end of {kept}, {too}: touch tidy.txt"
+        )),
+        cleaned(&format!(
+            "{kept} › late has run since, at the end of {kept}, {too}"
+        )),
+        (
+            StartNoteKind::Does,
+            format!(
+                "{kept} › late › wipe runs at the end of a try, as at the end of any run: shell"
+            ),
+        ),
+        (
+            StartNoteKind::Does,
+            format!(
+                "{kept} › late › big runs at the end of a try, as at the end of any run, and nobody \
+                 knows yet what that does"
+            ),
+        ),
+    ];
+    let end = "at the end of the earlier run";
+    let of_outer = [
+        cleaned(&format!("close has run since, {end}, {too}: rm -rf room")),
+        cleaned(&format!(
+            "clean_up has run since, {end}, {too}: rm -rf scratch"
+        )),
+        cleaned(&format!("sweep has run since, {end}, {too}: rm -rf dust")),
+    ];
+    let said = "prime.twice.iter_0.room.kept.said";
+    let notes = before_a_try(&page, &first, said);
+    assert_eq!(notes, [&of_kept[..], &of_outer].concat());
+    // One that is deeper, in a document that the used one uses. What ends first comes first.
+    let word = "prime.twice.iter_0.room.kept.deep.more.word";
+    let deep = format!("{kept} › deep");
+    let of_deep = [
+        cleaned(&format!(
+            "{deep} › more › last has run since, at the end of {deep} › more, {too}: rm -rf last"
+        )),
+        cleaned(&format!(
+            "{deep} › shut has run since, at the end of {deep}, {too}: rm -rf deep"
+        )),
+    ];
+    let notes = before_a_try(&page, &first, word);
+    assert_eq!(notes, [&of_deep[..], &of_kept, &of_outer].concat());
+    // A new run is told what is gone, and not what it does at its end.
+    let notes = before_going_on(&page, &first, said);
+    let gone = [&of_kept[..2], &of_outer].concat().into_iter();
+    let gone = gone.map(|(kind, text)| (kind, text.replace(&format!(", {too}"), "")));
+    assert_eq!(notes, Vec::from_iter(gone));
+
+    // That is what a try does.
+    let tidied = folder.join("tidy.txt");
+    std::fs::remove_file(&tidied).unwrap();
+    let refused = page
+        .runs
+        .try_step(&first, said, &TryWith::default(), &RunOptions::default());
+    assert_eq!(refused.unwrap_err(), of_kept[0].1);
+    assert!(!tidied.exists());
+    let id = page.try_step(&first, said, &TryWith::default());
+    assert_eq!(page.end_of_try(&id).status, TryStatus::Done);
+    assert!(tidied.exists());
+}
+
+#[test]
+fn a_step_that_a_model_wrote_says_what_is_cleaned_up_around_it_and_in_its_plan() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = format!(
+        "effects:
+  - type: reflector
+    name: plan
+    plan_from_step: propose
+    allow_tools: [shell]
+    effects: [{{type: prompt, name: propose, template: Plan it}}]
+finally: [{}]
+",
+        shell("clean_up", "rm", "-rf, scratch"),
+    );
+    let replies = "\
+prime.plan.inner.propose:
+  - text: |
+      effects: [{type: yield, name: look, template: seen}]
+      finally: [{type: tool, name: tidy, provider: shell, params: {command: echo, args: [tidy]}}]
+";
+    let document = desk.scripted("plan.yml", &with_replies(&text), replies);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let clean_up = "clean_up has run since, at the end of the earlier run, and it runs at the end \
+                    of a try too: rm -rf scratch";
+    let tidy = "plan › pass 1 › tidy has run since, at the end of plan › pass 1, and it runs at \
+                the end of a try too: echo tidy";
+    let notes = before_a_try(&page, &first, "prime.plan.generated.iter_0.look");
+    assert_eq!(notes, [cleaned(tidy), cleaned(clean_up)]);
+    let notes = before_a_try(&page, &first, "prime.plan.inner.propose");
+    assert_eq!(notes, [cleaned(clean_up)]);
+}
+
+#[test]
+fn a_loop_without_a_name_that_starts_again_says_its_tools_and_what_it_took() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let steps = format!(
+        "- {{type: prompt, name: plan, template: Plan it}}
+- {{type: tool, name: list, provider: cel, params: {{expr: \"['a', 'b']\"}}}}
+- {}
+- type: loop
+  flow: tree
+  each: {{in: prime.list.value, as: it}}
+  body:
+    - {}
+    - {{type: prompt, name: work, template: Work}}
+    - {}
+- {}
+",
+        shell("before", "echo", "before"),
+        shell("open", "touch", "'open-{{_timestamp}}'"),
+        shell("leave", "echo", "leave"),
+        shell("after", "echo", "after"),
+    );
+    let in_a_room = format!(
+        "effects:\n- type: dynamic\n  name: room\n  effects:\n  {}\n",
+        steps
+            .trim_end()
+            .replace('\n', "\n  ")
+            .replace("prime.list", "prime.room.list")
+    );
+    for (name, text, path, of) in [
+        ("bare.yml", format!("effects:\n{steps}"), "prime", "prime"),
+        ("room.yml", in_a_room, "prime.room", "room"),
+    ] {
+        let replies = format!(
+            "{path}.plan: [{{text: a plan, tokens_sent: 1000, tokens_received: 1}}]\n\
+             {path}.work: [{{text: one, tokens_sent: 200, tokens_received: 20}}, \
+             {{text: one, tokens_sent: 200, tokens_received: 20}}]\n"
+        );
+        let document = desk.scripted(name, &with_replies(&text), &replies);
+        let mut page = desk.open();
+        let first = page.start(&document);
+        page.run_to_its_end(&first);
+        assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+        let words = |step: &str| match of {
+            "prime" => step.to_string(),
+            of => format!("{of} › {step}"),
+        };
+        let notes = before_a_try(&page, &first, &format!("{path}.work"));
+        let again = &notes[0].1;
+        let start = format!("the loop without a name in {of} starts again from its first step, ");
+        assert!(again.starts_with(&start), "{notes:?}");
+        // Without the plan, which is reused.
+        assert!(again.contains(". The last time that took "), "{again}");
+        assert!(again.ends_with(" · 220 t"), "{again}");
+        let stamp = desk.saved(&first)["_timestamp"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let expected = [
+            (
+                StartNoteKind::Does,
+                format!(
+                    "the loop without a name in {of} can run these tools: open · shell, leave · \
+                     shell"
+                ),
+            ),
+            (
+                StartNoteKind::Does,
+                format!("{} does this again: echo leave", words("leave")),
+            ),
+            (
+                StartNoteKind::Does,
+                format!("{} does this again: touch open-{stamp}", words("open")),
+            ),
+            (
+                StartNoteKind::WritesOver,
+                format!(
+                    "open runs again and uses the same name as the earlier run: open-{stamp}. What \
+                     is there can be written over"
+                ),
+            ),
+        ];
+        assert_eq!(notes[1..], expected, "{name}");
+        let id = page.try_step(&first, &format!("{path}.work"), &TryWith::default());
+        assert_eq!(page.end_of_try(&id).status, TryStatus::Done);
+    }
+}
