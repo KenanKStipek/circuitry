@@ -215,7 +215,9 @@ osi knows of on one screen, also when only one is going or none is.
   cost, effects done of all, and when it ends or how it ended. The name is
   the run's label; a run without one has its document's file name and its
   generated name (`change · misty-spruce`), and runs that share a label
-  each add their generated name.
+  each add their generated name. The effects are those of
+  `runtime.last_run.totals.effects_run`, here and on the other screens: the
+  document itself is one, which `cof run` leaves out of its `Totals:`.
 - **Under a running run:** its phases, then a row per running lane with the
   call running longest. At 150 columns and up the phases are the Flow's
   track, and a single running run opens to its calls.

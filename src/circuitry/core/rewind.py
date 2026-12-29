@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Any, TypeGuard
 
 from .conditional import ConditionalDefinition
-from .disabled import is_enabled
+from .disabled import DISABLED_META_KEY, is_enabled
 from .dynamic import DynamicDefinition, region_effect_names
 from .library_ref import same_entry
 from .loop import PASS_KEY, LoopDefinition
@@ -111,6 +111,8 @@ class Rewound:
     reused: dict[str, Any]
     #: The paths of the steps, not of the groups around them, that are reused.
     steps: list[str]
+    #: How many effects are reused, counted as ``cof run`` counts those that ran.
+    effects: int
     notes: list[str]
 
 
@@ -207,12 +209,13 @@ def rewind(
                     f"--set {path}: The run starts at {from_path}, and this step "
                     "comes after it or is it. Set a step before it."
                 ) from None
-    reused, reused_steps = _what_is_reused(root.name, prime, decisions)
+    reused, reused_steps, effects = _what_is_reused(root.name, prime, decisions)
     return Rewound(
         state=rewound,
         cursor=cursor,
         reused=reused,
         steps=reused_steps,
+        effects=effects,
         notes=notes,
     )
 
@@ -1223,9 +1226,9 @@ def _milliseconds(meta: Mapping[str, Any]) -> int:
 
 def _what_is_reused(
     root_name: str, prime: Mapping[str, Any], decisions: Iterable[Mapping[str, Any]]
-) -> tuple[dict[str, Any], list[str]]:
-    """What is reused, with the fields of ``runtime.last_run.totals``, and the
-    paths of the steps.
+) -> tuple[dict[str, Any], list[str], int]:
+    """What is reused, with the fields of ``runtime.last_run.totals``, the paths of
+    the steps, and the number without a reflector's documents and disabled effects.
 
     Every node that finished counts, as it does in a run's own totals. The time
     is that of the steps themselves, not of the groups around them. *decisions*
@@ -1234,14 +1237,21 @@ def _what_is_reused(
     from ..cli.events import _effect_totals_fields, _merge_totals_fields
 
     effects = 0
+    counted = 0
+    documents: set[str] = set()
     ms = 0
     fields: dict[str, Any] = {}
     steps: list[str] = []
 
     def visit(node: Mapping[str, Any], path: str) -> bool:
         """True if *node* is or holds an effect that finished."""
-        nonlocal effects, ms, fields
+        nonlocal effects, counted, ms, fields
         meta = node.get("meta")
+        if isinstance(meta, Mapping) and isinstance(meta.get("iterations"), list):
+            documents.add(f"{path}.inner")
+            for key, plans in node.items():
+                if isinstance(plans, Mapping) and "meta" not in plans:
+                    documents.update(f"{path}.{key}.{plan}" for plan in plans)
         inner = False
         for key, value in node.items():
             if key in ("meta", "value", "collected") or not isinstance(value, Mapping):
@@ -1252,6 +1262,7 @@ def _what_is_reused(
         if not (isinstance(meta, Mapping) and meta.get("completed_at")):
             return inner
         effects += 1
+        counted += path not in documents and not meta.get(DISABLED_META_KEY)
         fields = _merge_totals_fields(fields, _effect_totals_fields(dict(meta)))
         if not inner:
             ms += _milliseconds(meta)
@@ -1272,7 +1283,7 @@ def _what_is_reused(
         "tokens_received": fields.pop("tokens_received", 0),
         **fields,
     }
-    return totals, steps
+    return totals, steps, counted
 
 
 def still_runs(document: Mapping[str, Any], cursor: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
