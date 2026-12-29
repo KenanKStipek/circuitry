@@ -1052,7 +1052,7 @@ A planning-time effect. Instead of executing a fixed set of effects, the reflect
 
 The built-in prime constrains the plan's step descriptions and every generated effect's `template` to ASD-STE100 Simplified Technical English — short, imperative, unambiguous sentences — so generated steps read consistently for the small models and humans that consume them next. A custom `prime_template` opts out of this constraint; it is the author's choice to keep it or not.
 
-**State output paths:** `prime.<name>.generated.iter_<cycle>.<effect>.value` for what an effect of a plan left, `prime.<name>.inner.<plan_from_step>.value` for the last plan as the model wrote it, and `prime.<name>.meta.iterations` for one record per cycle (`done`, `stop`, `parsed`, `plan_text`, `error`). `prime.<name>.value` is `true` when planning finished, and `false` when a cycle failed, which fails the reflector and with it the run: it has no `on_error` of its own.
+**State output paths:** `prime.<name>.generated.iter_<cycle>.<effect>.value` for what an effect of a plan left, `prime.<name>.inner.<plan_from_step>.value` for the last plan as the model wrote it, and `prime.<name>.meta.iterations` for one record per cycle (`done`, `stop`, `parsed`, `plan_text`, `error`, and `repairs` if a plan was [refused](#refused-plans)). `prime.<name>.value` is `true` when planning finished, and `false` when a cycle failed, which fails the reflector and with it the run: it has no `on_error` of its own.
 
 | Field | Type | Required | Default | Constraints |
 |-------|------|----------|---------|-------------|
@@ -1066,6 +1066,7 @@ The built-in prime constrains the plan's step descriptions and every generated e
 | `stop_on_done` | boolean | no | `true` | Stop when plan signals completion |
 | `max_effects` | integer | no | `8` | Max top-level effects per planning cycle. Enforced: a generated plan over the cap is an invalid plan (same path as a plan that fails to parse), with an error naming the count and the cap. Never truncated. |
 | `max_steps` | integer | no | `8` | Alias for `max_effects` |
+| `max_repairs` | integer | no | `3` | How often the planner is asked again when its plan is [refused](#refused-plans), 0 to 10, for each planning cycle. `0`: a refused plan fails the reflector at once |
 | `prime_template` | string | no | built-in | Custom prime template for planning, rendered with Mustache (see below). The built-in prime enforces ASD-STE100 Simplified Technical English on generated plan text; supplying your own opts out |
 | `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
 | `label` | string | no | — | Mustache template rendered when this reflector starts, against the run's own state — see [Labelling an effect](#labelling-an-effect) |
@@ -1108,8 +1109,7 @@ only the plan.
 **A plan is checked before it runs.** One that isn't a valid orchestration, that
 names a tool there isn't (`prime.look: Unknown plugin: 'grepp'. Supported plugins:
 ...`), or that has a `use` of a document that can't be found (`ref:`, `path:` or
-`orchestration:`), fails the reflector before any of the plan's steps runs. The
-reason is in the reflector's `meta.error` and `meta.iterations`. The document is
+`orchestration:`), is refused before any of its steps runs. The document is
 looked up where the step itself would look, wherever in the plan the `use` is,
 also in an `inline:` child or a branch that wouldn't be taken. Nothing is
 downloaded for it: a library source that was never fetched is named with the
@@ -1118,6 +1118,32 @@ one whose name still has a Mustache tag in it, and one whose failure an
 `on_error` absorbs, its own (`skip` or `continue`) or that of a `dynamic` or
 `loop` around it. So a plan can't write a document in one step and use it by its
 path in a later one, unless that `use` has such an `on_error`.
+
+<a id="refused-plans"></a>
+**A refused plan is written again.** Refused is a plan of which no step has run: it
+can't be read as YAML, breaks a rule of the language, has more steps than
+`max_effects`, uses a tool or a document that doesn't exist, or a tool that it
+[isn't allowed](#generated-documents-and-tools). The prompt that wrote it
+(`plan_from_step`) is then asked again, up to `max_repairs` times: with everything that
+it was asked at first, the refused plan, and the reasons. The question has the first
+20,000 characters of the plan and at most 20 reasons. The other steps beside the prompt
+don't run again. The new plan is checked in the same way.
+
+- If the last one is refused, too, the reflector fails: `4 plans were refused. The last
+  one: ...` With `max_repairs: 0`, or if nobody can be asked again, the error is the
+  reason alone.
+- The refused plans are in `meta.iterations[].repairs`, the oldest first, each with its
+  `plan_text` and `error`. The other fields of the record are those of the last plan.
+- A plan of which a step ran, and failed, isn't refused. It fails the reflector.
+- Repairs aren't cycles: each cycle of `max_iterations` has `max_repairs` of its own. The
+  prompt's own `retries`, and what it does about an answer that doesn't fit its `schema`,
+  belong to one question, and each repair has them, too.
+- Each question is a call of the model. It counts towards the totals of the run and
+  towards its [limits](#limits-for-a-whole-run), and a limit that is reached ends the run between two
+  repairs, too. The events have a `start` and an `end` of the planning step for each.
+  With `--verbose`, `cof` prints a line for each refused plan, with the reasons.
+- Only a `prompt` is asked again. If the plan comes from another kind of step, such as a
+  `tool` (the `agent` tool, too) or a group, a refused plan fails the reflector at once.
 
 A reflector is the effect most worth switching off for a single run: a profile
 with `effects.research.enabled: false` turns agentic planning off while leaving the

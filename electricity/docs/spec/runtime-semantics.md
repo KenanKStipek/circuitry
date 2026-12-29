@@ -352,7 +352,8 @@ Per-effect-type `meta` (confirmed field sets from live runs):
   `{"result": bool, "branch": "then"|"else", "effects": [{"index","type","name"}]}`.
 - **reflector** (`core/reflector.py:72`): `meta.iterations` — a list of one
   record per iteration (`{i, plan_from_step, done, stop, parsed, error,
-  plan_text}`). Node `value`: `True`/`False`. Generated effects run under
+  plan_text, repairs?}`; `repairs` has the refused plans before the last one,
+  `{plan_text, error}` each, and is absent if there was none). Node `value`: `True`/`False`. Generated effects run under
   `prime.<reflector>.<generated_key>.iter_<i>.*` (`generated_key` default
   `"generated"`).
 
@@ -1506,6 +1507,21 @@ every `use` in it that names a document is looked up as its own dispatch would
 (§5.3), in `inline:` children too, and the plan fails with every lookup's error,
 joined with `; `. Left out: a name that still holds `{{`, and a `use` whose
 failure its own or an enclosing `on_error` absorbs.
+
+A plan that is refused, which means that none of its effects has begun, goes back
+to the `prompt` that wrote it, `max_repairs` times (default 3) in each iteration:
+the prompt as it was first sent, and behind it `REFLECTOR_REPAIR_V1` with the plan
+(cut at 20,000 characters) and the reasons (at most 20, one per line). Whether a
+plan was refused is told by whether its child began, never by the text of an error.
+Only the planning prompt runs again. `inner` starts and ends around it, so each
+repair adds two to `effects_run`, and `generated.iter_<i>` of the refused plan is
+taken out first. When the last plan is refused, too, and there was more than one,
+`meta.error` is `<n> plans were refused. The last one: <error>`. The reasons are on
+the record before the question is sent, so a run that ends there has them.
+`--until` a step of the planning ends the run after the first answer, and `--until`
+a step of the plan waits for the plan that runs. Without a prompt of this run that
+wrote the plan (another kind of step, or a plan that a saved state had), nobody is
+asked.
 
 **Decomposition/routing/scoring are not forced off** for the reflector's own
 planning prompt — it runs with nothing special at all, the ordinary
