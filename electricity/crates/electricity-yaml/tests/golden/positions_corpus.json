@@ -440,7 +440,7 @@
   },
   "agents/wizard.yml": {
    "nodes": 472,
-   "sha256": "8f1c7833c060a14c9c1f116ba75576de2d652abd8696a6e4808b6d944e796871"
+   "sha256": "9751c3a7c75e040d90df2b5b7dd5e55efa01272fec8d17e025e5d6a3844d7e87"
   },
   "learn/cel_showcase.yml": {
    "nodes": 427,

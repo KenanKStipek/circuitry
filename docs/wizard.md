@@ -95,8 +95,8 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
 
 1. **interpret** — reads the transcript and reports the intent, what is still
    unknown, whether it could draft right now, and which of Circuitry's tools the
-   orchestration will need, at most eight. Separate from the answer so the
-   branch below has something concrete to weigh.
+   orchestration will need, the most important first. The first eight count.
+   Separate from the answer so the branch below has something concrete to weigh.
 2. **decide** — a model conditional. One question, or a draft? The prompt is
    biased toward drafting: a draft the human can react to beats an interrogation.
    With the input `always_draft: true` (what `cof gen` sets) the model is not

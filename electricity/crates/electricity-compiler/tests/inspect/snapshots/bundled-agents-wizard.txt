@@ -43,7 +43,8 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-937:31
                       field name 197:17-197:21 = 197:23-197:29
                       field provider 198:17-198:25 = 198:27-198:30
                       field params 199:17-199:23 = 200:19-214:45
-                      reads prime.turn.interpret.value.tools 212:43-212:81 in effects[0].effects[1].then[0].effects[0].params.expr -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.tools 212:79-212:117 in effects[0].effects[1].then[0].effects[0].params.expr -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.tools 212:122-212:160 in effects[0].effects[1].then[0].effects[0].params.expr -> effects[0].effects[0]
                       reads input.draft 213:29-213:46 in effects[0].effects[1].then[0].effects[0].params.expr -> -
                       reads input.draft 213:51-213:68 in effects[0].effects[1].then[0].effects[0].params.expr -> -
                       reads input.draft 213:80-213:97 in effects[0].effects[1].then[0].effects[0].params.expr -> -
@@ -105,7 +106,8 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-937:31
                             field name 708:21-708:25 = 708:27-708:33
                             field provider 709:21-709:29 = 709:31-709:34
                             field params 710:21-710:27 = 711:23-725:49
-                            reads prime.turn.interpret.value.tools 723:47-723:85 in effects[0].effects[1].then[0].effects[5].body[0].params.expr -> effects[0].effects[0]
+                            reads prime.turn.interpret.value.tools 723:83-723:121 in effects[0].effects[1].then[0].effects[5].body[0].params.expr -> effects[0].effects[0]
+                            reads prime.turn.interpret.value.tools 723:126-723:164 in effects[0].effects[1].then[0].effects[5].body[0].params.expr -> effects[0].effects[0]
                             reads prime.turn.decide.check.value.yaml 724:28-724:68 in effects[0].effects[1].then[0].effects[5].body[0].params.expr -> effects[0].effects[1].then[0].effects[3]
                       Body
                         yield wanted_params 728:27-728:40 [effects[0].effects[1].then[0].effects[5].body[1]] 727:21-729:50
@@ -244,6 +246,7 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-937:31
                       field provider 937:19-937:31 = 937:19-937:31 alias
                       field params 937:19-937:31 = 937:19-937:31 alias
                       reads prime.turn.interpret.value.tools 937:19-937:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.tools 937:19-937:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
                       reads input.draft 937:19-937:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
                       reads input.draft 937:19-937:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
                       reads input.draft 937:19-937:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
@@ -305,6 +308,7 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-937:31
                             field name 937:19-937:31 = 937:19-937:31 alias
                             field provider 937:19-937:31 = 937:19-937:31 alias
                             field params 937:19-937:31 = 937:19-937:31 alias
+                            reads prime.turn.interpret.value.tools 937:19-937:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
                             reads prime.turn.interpret.value.tools 937:19-937:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
                             reads prime.turn.decide.check.value.yaml 937:19-937:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[1].then[0].effects[3]
                       Body

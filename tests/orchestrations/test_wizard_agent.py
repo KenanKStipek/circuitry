@@ -411,6 +411,20 @@ def test_the_draft_gets_the_params_of_the_tools_that_were_named() -> None:
     assert _tools_described(prompt) == ["fs", "git"]
 
 
+def test_the_draft_gets_the_params_of_eight_tools_at_most() -> None:
+    named = ("git", "fs", "csv", "json", "http", "pandoc", "ocr", "xml", "slack", "notion")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=named)]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert set(_tools_described(prompt)) == set(named[:8])
+
+
 def test_a_turn_without_tools_has_no_word_of_them() -> None:
     adapter = _drafting_adapter(
         drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
@@ -433,6 +447,28 @@ def test_the_tools_of_an_earlier_draft_are_described_too(always_draft: bool) -> 
 
     (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
     assert _tools_described(prompt) == ["csv", "fs", "git"]
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ["provider: github", 'provider: "github"', "provider:  'github'", '"provider": "github"'],
+)
+def test_the_tools_of_a_draft_are_found_however_it_writes_them(provider: str) -> None:
+    """And `git` isn't one of them, though the name begins with it."""
+    step = f"  - {{type: tool, name: a, {provider}, params: {{mode: get_repo, repo: ada/notes}}}}\n"
+    wrong = "effects:\n" + step.replace("repo:", "rpo:")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Revised.", yaml_text=wrong, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text="effects:\n" + step, done=True)],
+    )
+
+    result = _run_turn(adapter, draft="effects:\n" + step)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["github"]
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert _tools_described(repair) == ["github"]
 
 
 def test_a_wrong_param_is_repaired_with_the_params_of_the_drafts_tools() -> None:

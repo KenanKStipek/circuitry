@@ -191,8 +191,8 @@ effects:
             effects: &draft_steps
               # ── What the tools take ─────────────────────────────────────
               # The model has named the tools that it wants to use, and gets
-              # exactly their parameters, so that it doesn't have to guess any.
-              # A draft that is there can name more.
+              # exactly their parameters, so that it doesn't have to guess any:
+              # those of the first eight. A draft that is there can name more.
               - type: tool
                 name: wanted
                 provider: cel
@@ -209,8 +209,8 @@ effects:
                     'pandoc', 'pdf_extract', 'pdf_render', 'xml', 'embed', 'rerank', 'systemone',
                     'vector_search', 'dns', 'env_vars', 'gpg', 'ping', 'port_check', 'process_list',
                     'system_info', 'traceroute', 'whois']
-                    .filter(tool, tool in state.prime.turn.interpret.value.tools
-                    || (has(state.input.draft) && state.input.draft != null && state.input.draft.contains('provider: ' + tool)))
+                    .filter(tool, [0, 1, 2, 3, 4, 5, 6, 7].exists(n, n < size(state.prime.turn.interpret.value.tools) && state.prime.turn.interpret.value.tools[n] == tool)
+                    || (has(state.input.draft) && state.input.draft != null && state.input.draft.matches('provider[\'\"]? *: *[\'\"]?' + tool + '\\b')))
                     .map(tool, {tool: true})
 
               - type: yield
@@ -720,8 +720,8 @@ effects:
                         'pandoc', 'pdf_extract', 'pdf_render', 'xml', 'embed', 'rerank', 'systemone',
                         'vector_search', 'dns', 'env_vars', 'gpg', 'ping', 'port_check', 'process_list',
                         'system_info', 'traceroute', 'whois']
-                        .filter(tool, tool in state.prime.turn.interpret.value.tools
-                        || state.prime.turn.decide.check.value.yaml.contains('provider: ' + tool))
+                        .filter(tool, [0, 1, 2, 3, 4, 5, 6, 7].exists(n, n < size(state.prime.turn.interpret.value.tools) && state.prime.turn.interpret.value.tools[n] == tool)
+                        || state.prime.turn.decide.check.value.yaml.matches('provider[\'\"]? *: *[\'\"]?' + tool + '\\b'))
                         .map(tool, {tool: true})
 
                   - type: yield
