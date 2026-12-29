@@ -1546,6 +1546,19 @@ the Flow's card and Selected pane follow the same rule, and a quiet agent still 
 header's `N agents`. When an engine dies without an end line and osi
 can't tell (a watch without an events stream has no pid to check),
 its agent keeps reading `quiet`, never `stopped`.
+
+**A prompt whose model is silent** (issue #1183). `silence::ModelWait` reads
+it from the prompt's `meta.live`: 30 seconds after `updated_at`, or after
+`started_at` before the first sign, the row reads `nothing for 2m 10s`
+(`track::prompt_doing`) in place of what it was doing, and the pane has the
+sentences: what the silence can mean for this adapter, when the call ends by
+itself (`meta.live.limit`), and for `pi` that a lower thinking level answers
+sooner. The time is osi's own clock against the engine's, so nothing counts
+down to the end: a computer that slept would make it wrong. Nothing is said
+while the step waits for its turn (`meta.waiting_for`), when the clock runs
+backwards, or for a step that can't be running. For `streaming: false` only
+the end of the call is said. The Studio uses the same function.
+
 A finished agent's own row (`record::result_of`)
 reads its turns, tool calls and files/lines changed from
 `meta.raw`, same cut-from-the-right rule; a failed session keeps
@@ -3033,7 +3046,8 @@ rule points up at the phase when the phase is on the track's last row. Below the
 - a **call** is a row for each prompt, tool or agent: its kind and what it is at. Steps that run one
   after the other, in the phase itself or in a sequential loop's running pass, all have their row
   (`track::step_rows`); a lane names its own steps in its row, so only the running one has another.
-  A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
+  A prompt reads `thinking 2.0s` or `writing · 210 t`, and `nothing for 2m 10s` alone, without the
+  word `prompt`, when its model has been silent (issue #1183); a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
   `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A

@@ -3823,8 +3823,11 @@ fn tape_normal_detail_lines_and_end(
         _ => lines.extend(detail_field_lines(&fields, key_width, width, ctx)),
     }
 
-    if let oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } = &step.detail {
-        let said = wait_lines(wait, width.saturating_sub(1)).into_iter();
+    if let oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } = &step.detail
+        && !wait.is_empty()
+    {
+        lines.push(tape_detail_line(Vec::new(), width));
+        let said = wait_lines(wait, width.saturating_sub(1), ctx.theme).into_iter();
         lines.extend(said.map(|line| tape_detail_line(line.spans, width)));
     }
 
@@ -7622,9 +7625,12 @@ fn flow_selected_step_head(
 
 /// What there is to say about the wait for a model, a sentence each. It is
 /// news, not an error: it has the color of any other text.
-fn wait_lines(wait: &[String], width: usize) -> Vec<Line<'static>> {
+fn wait_lines(wait: &[String], width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let text = Style::default().fg(theme.text);
     let lines = wait.iter().flat_map(|said| wrap_each_line(said, width));
-    lines.map(Line::from).collect()
+    lines
+        .map(|line| Line::from(Span::styled(line, text)))
+        .collect()
 }
 
 /// The selected pane's own asked/doing/produced sections (issue
@@ -7709,6 +7715,11 @@ fn flow_selected_step_lines(
             .collect();
     }
 
+    // First, because the pane has few rows.
+    if let FocusDetail::Prompt { wait, .. } = &step.detail {
+        lines.extend(wait_lines(wait, content_width, ctx.theme));
+    }
+
     let asked = match &step.detail {
         FocusDetail::Prompt { snippet, .. } => snippet.clone(),
         FocusDetail::Tool { command, .. } => command.clone(),
@@ -7722,10 +7733,7 @@ fn flow_selected_step_lines(
     let mut doing = Vec::new();
     match &step.detail {
         FocusDetail::Prompt {
-            tokens,
-            estimated,
-            wait,
-            ..
+            tokens, estimated, ..
         } if running => {
             let mut text = "waiting for the reply".to_string();
             if let Some(tokens) = tokens {
@@ -7736,7 +7744,6 @@ fn flow_selected_step_lines(
                 ));
             }
             doing.push(Line::from(text));
-            doing.extend(wait_lines(wait, content_width));
         }
         FocusDetail::Tool { .. } if running => {
             let text = match step.elapsed_s {
@@ -13039,6 +13046,7 @@ mod tape_frame_goldens {
     use ratatui::backend::TestBackend;
 
     use crate::theme::{Theme, ThemeName};
+    use oscilloscope_core::model::ProcessState;
 
     fn frames_dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/frames")
@@ -13326,6 +13334,90 @@ mod tape_frame_goldens {
             height,
             cells,
         }
+    }
+
+    /// The role of a cell's color, the text's or its ground's.
+    fn color_role(color: Color, is_ground: bool, theme: &Theme) -> &'static str {
+        let roles: &[&str] = match is_ground {
+            true => &[
+                "bg.base",
+                "statusbar.bg",
+                "selection.bg",
+                "accent.secondary",
+            ],
+            false => &[
+                "fg.default",
+                "fg.muted",
+                "fg.faint",
+                "accent.primary",
+                "accent.secondary",
+                "border.default",
+                "border.focus",
+                "status.success",
+                "status.warning",
+                "status.error",
+                "status.info",
+                "statusbar.fg",
+                "fg.on-accent",
+            ],
+        };
+        let is_it = |role: &&&str| role_color(role, theme) == color;
+        roles.iter().find(is_it).expect("a color with a role")
+    }
+
+    /// Writes the frame `name` from what osi drew, when
+    /// `OSI_UPDATE_FRAMES` asks for it. Only frames that osi draws itself
+    /// are written so; the others were drawn before osi was.
+    fn update_frame(name: &str, head: &str, buffer: &ratatui::buffer::Buffer, theme: &Theme) {
+        if std::env::var_os("OSI_UPDATE_FRAMES").is_none() {
+            return;
+        }
+        let area = buffer.area;
+        let mut text = format!(
+            "#! tui-mockup 1\n#! size: {}x{}\n#! caps: attrs=bold,dim,italic,underline,inverse \
+             colors=truecolor glyphs=unicode source=docs\n{head}",
+            area.width, area.height
+        );
+        for y in 0..area.height {
+            let mut open = String::new();
+            for x in 0..area.width {
+                let cell = &buffer[(x, y)];
+                let mut tag = color_role(cell.fg, false, theme).to_string();
+                for (modifier, word) in [(Modifier::BOLD, " bold"), (Modifier::DIM, " dim")] {
+                    if cell.modifier.contains(modifier) {
+                        tag.push_str(word);
+                    }
+                }
+                let ground = color_role(cell.bg, true, theme);
+                if ground != "bg.base" {
+                    tag.push_str(&format!(" on:{ground}"));
+                }
+                // A blank's own text color can't be seen.
+                let ground_of = |tag: &str| tag.split_once(" on:").map(|on| on.1.to_string());
+                let is_blank = cell.symbol() == " " && !open.is_empty();
+                if tag != open && !(is_blank && ground_of(&tag) == ground_of(&open)) {
+                    let close = if open.is_empty() { "" } else { "{/}" };
+                    text.push_str(&format!("{close}{{{tag}}}"));
+                    open = tag;
+                }
+                let glyph = cell.symbol();
+                text.push_str(&glyph.replace('{', "{{").replace('}', "}}"));
+            }
+            text.push_str("{/}\n");
+        }
+        std::fs::write(frames_dir().join(format!("{name}.mock")), text).unwrap();
+    }
+
+    /// The lines that say what a `silent` frame shows.
+    fn silent_frame_head(screen: &str) -> String {
+        format!(
+            "#! title: osi — {screen} · a model that has been silent since it was asked\n\
+             #! state: silent\n\
+             #! note: data: oscilloscope/design/fixtures/lanes/cof/build 130 seconds later: the \
+             followed call has been silent since it was asked, the others have just begun\n\
+             #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo \
+             test -p oscilloscope silent writes it\n"
+        )
     }
 
     /// How a drawn cell differs from the frame's, if it does.
@@ -14899,11 +14991,60 @@ mod tape_frame_goldens {
         }
     }
 
+    /// `build` 130 seconds later: the call it follows has been silent
+    /// since it was asked, and the others have only just begun.
+    fn make_silent(state: &mut serde_json::Value) {
+        fn later(value: &mut serde_json::Value) {
+            let Some(at) = value.as_str() else { return };
+            let at = chrono::DateTime::parse_from_rfc3339(at).unwrap() + SILENT_FOR;
+            *value = at.to_rfc3339().into();
+        }
+        fn walk(node: &mut serde_json::Value, path: &str) {
+            let Some(node) = node.as_object_mut() else {
+                return;
+            };
+            for (key, child) in node.iter_mut().filter(|(key, _)| *key != "meta") {
+                walk(child, &format!("{path}.{key}"));
+            }
+            let Some(meta) = node.get_mut("meta").filter(|m| m["live"].is_object()) else {
+                return;
+            };
+            if path.ends_with(SILENT_STEP) {
+                let asked = &meta["live"];
+                meta["live"] = serde_json::json!({
+                    "v": 1, "attempt": 0, "adapter": "pi", "model": asked["model"],
+                    "started_at": asked["started_at"], "updated_at": asked["started_at"],
+                    "streaming": true, "first_token_at": null,
+                    "limit": {"first_byte_s": 600, "silence_s": 1800},
+                    "tokens_sent_estimate": asked["tokens_sent_estimate"],
+                });
+                return;
+            }
+            later(&mut meta["created_at"]);
+            for key in [
+                "started_at",
+                "updated_at",
+                "first_token_at",
+                "phase_started_at",
+            ] {
+                later(&mut meta["live"][key]);
+            }
+        }
+        walk(state, "");
+    }
+
+    const SILENT_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(130);
+    const SILENT_STEP: &str = "prime.build.repos.iter_0.edit_files.iter_2.edit";
+
+    /// The moment `which` of the fixture, or `silent`, which is made of `build`.
     fn lanes_moment(which: &str) -> LanesMoment {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
         let (plan, _history_dir, history) = lanes_plan_and_history();
-        let moment = dir.join("cof").join(which);
+        let is_silent = which == "silent";
+        let moment = dir
+            .join("cof")
+            .join(if is_silent { "build" } else { which });
         let live = moment.join("state.live.json");
         let (state, process) = if live.exists() {
             (live, ProcessState::Running)
@@ -14917,9 +15058,13 @@ mod tape_frame_goldens {
             .trim()
             .parse()
             .unwrap();
-        let now = chrono::DateTime::from_timestamp_millis((taken * 1000.0).round() as i64)
-            .unwrap()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let mut now =
+            chrono::DateTime::from_timestamp_millis((taken * 1000.0).round() as i64).unwrap();
+        if is_silent {
+            make_silent(&mut state);
+            now += SILENT_FOR;
+        }
+        let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let events: Vec<serde_json::Value> = std::fs::read_to_string(moment.join("events.jsonl"))
             .unwrap()
             .lines()
@@ -15262,8 +15407,15 @@ mod tape_frame_goldens {
     /// Compares the whole Tape with a frame.
     fn assert_lanes_tape_frame(size: &str, which: &str) {
         let name = format!("tape--{which}--{size}");
-        let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
-        let buffer = draw_lanes_tape(which, None, (mock.width, mock.height), |_| {});
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let (width, height) = size.split_once('x').unwrap();
+        let area = (width.parse().unwrap(), height.parse().unwrap());
+        let selected = (which == "silent").then_some(SILENT_STEP);
+        let buffer = draw_lanes_tape(which, selected, area, |_| {});
+        if which == "silent" {
+            update_frame(&name, &silent_frame_head("tape"), &buffer, &theme);
+        }
+        let mock = parse_mock(&name, &theme);
         let mut wrong = Vec::new();
         for y in 0..mock.height {
             let row = &mock.cells[y as usize];
@@ -15320,6 +15472,98 @@ mod tape_frame_goldens {
     #[test]
     fn tape_build_80x24_matches_the_frame() {
         assert_lanes_tape_frame("80x24", "build");
+    }
+
+    /// Where osi says how long the model of [`SILENT_STEP`] has been silent.
+    fn silences(state: &serde_json::Value, now: &str, process: ProcessState) -> Vec<String> {
+        let (plan, _history_dir, _) = lanes_plan_and_history();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build_folded(
+            "change.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            process,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        let screen = oscilloscope_core::screens::build_tape(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &oscilloscope_core::model::flatten_state(state),
+            &plan,
+            &model,
+            Some(state),
+            Some(SILENT_STEP),
+            false,
+            now,
+        );
+        let step = screen.selected.unwrap();
+        let oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } = step.detail else {
+            panic!("not a prompt");
+        };
+        let steps = format!("{:?}", screen.record);
+        let in_rows = steps.matches("nothing for ").count();
+        wait.into_iter()
+            .take(1)
+            .chain((in_rows > 0).then(|| format!("{in_rows} row")))
+            .collect()
+    }
+
+    #[test]
+    fn a_silence_ends_with_the_next_word_and_with_the_run() {
+        let LanesMoment { mut state, now, .. } = lanes_moment("silent");
+        let running = || ProcessState::Running;
+        let silent = ["Nothing has come from the model for 2m 19s.", "1 row"];
+        assert_eq!(silences(&state, &now, running()), silent);
+        // Killed: its last state still has the call's `meta.live`.
+        let killed = ProcessState::exited(true);
+        assert!(silences(&state, &now, killed).is_empty());
+        let step = SILENT_STEP
+            .split('.')
+            .fold(&mut state, |at, key| &mut at[key]);
+        step["meta"]["live"]["first_token_at"] = now.clone().into();
+        step["meta"]["live"]["updated_at"] = now.clone().into();
+        assert!(silences(&state, &now, running()).is_empty());
+    }
+
+    /// It is news, not an error.
+    #[test]
+    fn a_silence_has_the_color_of_any_other_text() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let buffer = draw_lanes_tape("silent", Some(SILENT_STEP), (120, 30), |_| {});
+        let mut seen = 0;
+        for y in 0..30 {
+            let row: Vec<&str> = (0..120).map(|x| buffer[(x, y)].symbol()).collect();
+            for said in [
+                "nothing for 2m 19s",
+                "Nothing has come",
+                "The call ends by itself",
+            ] {
+                let length = said.chars().count();
+                let starts = (0..120 - length).filter(|&x| row[x..x + length].concat() == said);
+                for x in starts {
+                    seen += 1;
+                    assert_eq!(buffer[(x as u16, y)].fg, theme.text, "{said}");
+                }
+            }
+        }
+        assert_eq!(seen, 3);
+    }
+
+    #[test]
+    fn tape_silent_120x30_matches_the_frame() {
+        assert_lanes_tape_frame("120x30", "silent");
+    }
+
+    #[test]
+    fn tape_silent_80x24_matches_the_frame() {
+        assert_lanes_tape_frame("80x24", "silent");
     }
 
     #[test]
@@ -15653,7 +15897,11 @@ mod tape_frame_goldens {
     fn assert_lanes_frame(name: &str, (which, selected): (&str, Option<&str>)) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
+        let size = name
+            .rsplit_once("--")
+            .and_then(|(_, size)| size.split_once('x'));
+        let (width, height) = size.expect("a frame's name ends with its size");
+        let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -15664,7 +15912,7 @@ mod tape_frame_goldens {
         let mut app = App::new(false);
         app.follow = selected.is_none();
         app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|f| {
                 draw(
@@ -15686,6 +15934,10 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
+        if which == "silent" {
+            update_frame(name, &silent_frame_head("flow"), buffer, &theme);
+        }
+        let mock = parse_mock(name, &theme);
         for y in [0, mock.height - 1] {
             let want: String = mock.cells[y as usize].iter().map(|c| c.0).collect();
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
@@ -16315,6 +16567,17 @@ mod tape_frame_goldens {
         assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
         let (selected, _) = press(Some(KeyCode::Down));
         assert!(selected.starts_with("│ ❯ ╠═ ✓ repo-a"), "{selected}");
+    }
+
+    /// The Flow of `silent`, with the call that is silent selected.
+    #[test]
+    fn flow_silent_120x30_matches_the_frame() {
+        assert_lanes_frame("flow--silent--120x30", ("silent", Some(SILENT_STEP)));
+    }
+
+    #[test]
+    fn flow_silent_80x24_matches_the_frame() {
+        assert_lanes_frame("flow--silent--80x24", ("silent", Some(SILENT_STEP)));
     }
 
     #[test]

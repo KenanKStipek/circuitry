@@ -1,0 +1,31 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — flow · a model that has been silent since it was asked
+#! state: silent
+#! note: data: oscilloscope/design/fixtures/lanes/cof/build 130 seconds later: the followed call has been silent since it was asked, the others have just begun
+#! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope silent writes it
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}2m46s             {/}{fg.on-accent on:accent.secondary}  FLOW  {/}{statusbar.fg on:statusbar.bg}  17:50:12 {/}
+{border.focus}╭─ {/}{fg.default bold}Flow · 20/50 · ▰ = 500 t {/}{border.focus}───────────────────────────────────────────────────╮{/}
+{border.focus}│ {/}{fg.muted}run  {/}{status.success}✓✓✓{/}{accent.primary bold}●{/}{fg.faint}······ {/}{fg.default bold}4/10 {/}{accent.primary bold}build {/}{fg.default}2m24s of ~46s                                     {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.muted}ahead  check {/}{fg.default}~24s {/}{fg.faint}· {/}{fg.muted}fix {/}{fg.default}~17s in 4 of 10 {/}{fg.faint}· {/}{fg.muted}verify {/}{fg.default}~30s {/}{fg.faint}· {/}{fg.muted}ship {/}{fg.default}<1s {/}{fg.muted}· 2 more    {/}{border.focus}│{/}
+{border.focus}│ ╶─ {/}{accent.primary bold}build  {/}{fg.muted}⟳ repos · 2 at once · 8 running {/}{border.focus}─────────────────────────────────╴ │{/}
+{border.focus}│ ╠═ {/}{accent.primary bold}● repo-a                                {/}{fg.default}2m24s  {/}{accent.primary bold}● edit_files {/}{fg.default}3 of 10       {/}{border.focus}│{/}
+{border.focus}│ ║  ╠═ {/}{accent.primary bold}● {/}{fg.default}src/orders/guard.cs                2m20s  nothing for 2m 19s         {/}{border.focus}│{/}
+{border.focus}│ ║  ╠═ {/}{accent.primary bold}● {/}{fg.default}src/api/orders_controller.cs        2.2s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}thinking 2.0s     {/}{border.focus}│{/}
+{border.focus}│ ║  ╠═ {/}{accent.primary bold}● {/}{fg.default}src/api/contracts/order.cs          2.0s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}thinking 1.8s     {/}{border.focus}│{/}
+{border.focus}│ ║  ╚═ {/}{fg.muted}+ 1 more running · 3 more done · 3 waiting                             {/}{border.focus}│{/}
+{border.focus}│ ╚═ {/}{accent.primary bold}● repo-b                                {/}{fg.default}2m24s  {/}{accent.primary bold}● edit_files {/}{fg.default}2 of 12       {/}{border.focus}│{/}
+{border.focus}│    ╠═ {/}{accent.primary bold}● {/}{fg.default}ui/cart/controller.ts              10.1s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}writing · 246 t   {/}{border.focus}│{/}
+{border.focus}│    ╠═ {/}{accent.primary bold}● {/}{fg.default}ui/orders/list.ts                  10.1s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}writing · 228 t   {/}{border.focus}│{/}
+{border.focus}│    ╠═ {/}{accent.primary bold}● {/}{fg.default}ui/orders/detail.ts                 1.6s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}thinking 1.4s     {/}{border.focus}│{/}
+{border.focus}│    ╚═ {/}{fg.muted}+ 1 more running · 2 more done · 6 waiting                             {/}{border.focus}│{/}
+{border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k ↓3.2k · 411 kt  {/}{accent.primary bold}-2% {/}{fg.muted}Usual  ETA {/}{fg.default}17:51:07  {/}{fg.muted}Cost {/}{fg.default}≥$0.40           {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{border.default}╭─ {/}{fg.default bold}iter_2 › edit · Selected {/}{border.default}───────────────────────────────────────────────────╮{/}
+{border.default}│ iter_2 › edit                                                                │{/}
+{border.default}│ prompt · staged/writer                                                       │{/}
+{border.default}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}build › ⋯ › src/orders/mapper.cs › edit finished {/}{fg.faint}· ↑28.5k ↓238 · 2m10s ago   {/}
+{accent.primary bold on:statusbar.bg} ←→ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}In  {/}{accent.primary bold on:statusbar.bg}esc {/}{fg.default on:statusbar.bg}Out  {/}{accent.primary bold on:statusbar.bg}[/] {/}{fg.default on:statusbar.bg}Pass  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Timeline  ⋯ {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

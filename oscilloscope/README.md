@@ -420,6 +420,16 @@ in place of the Tokens line, which has nothing exact to show yet.
 `osi watch` on `--events` alone drives the same figures from the
 latest `progress` line, with no live state to read at all.
 
+When a model has given no sign for 30 seconds, the row says so and counts
+on: `nothing for 2m 10s`, on the Flow and in Runs too. In a narrow list it
+stands in the place of the time. The step's pane says what that can mean:
+`pi` and Claude Code print nothing while a model thinks without showing it,
+and a model on this computer may still have to be loaded. It also says when
+the call ends by itself, such as after 30 minutes without a sign, or 60
+seconds after its start because of the prompt's `timeout_ms`. It isn't an
+error, and it goes with the next word. For a prompt whose reply comes in one
+piece (`streaming: false`) only the end of the call is said.
+
 A running agent tool's own row reads its turn, the current tool and its
 context usage: `turn 4 · bash · ctx 41k`. A finished agent's own row
 reads its turns, tool calls and files changed instead -- `3 turns · 12
@@ -584,7 +594,8 @@ with its name and how many calls run in it
   (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`), or only the
   running one at 80–99 columns;
 - a row per **call** under its lane: a prompt with what it is doing
-  (`thinking 2.0s`, `writing · 210 t`), a tool with the last line it
+  (`thinking 2.0s`, `writing · 210 t`, or `nothing for 2m 10s` when its
+  model has been silent), a tool with the last line it
   wrote, or its command, an agent with its turn, its open tool and what
   that tool is working on, and its context size;
 - when there isn't room for them all, a last row that counts the others
