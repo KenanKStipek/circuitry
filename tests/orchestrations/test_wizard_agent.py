@@ -1264,10 +1264,105 @@ def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
     assert "allow_tools: [web_fetch]. The default is none." in reflector
 
 
-def test_prime_says_what_a_run_cannot_do_yet() -> None:
-    section = _prime_section("NOT POSSIBLE YET")
-    assert "A run that waits for a person" in section
-    assert "Say so in `say`" in section
+ASK_CASE = Path("tests/conformance/cases/wizard-rules-ask-loop/orchestration.yml")
+
+
+def _ask_example() -> str:
+    """The document in ASKING A PERSON, as a file has it."""
+    section = _prime_section("ASKING A PERSON")
+    example = section.split("Until the person is content:\n", 1)[1].split("\n- ", 1)[0]
+    return "".join(f"{line.removeprefix('  ')}\n" for line in example.splitlines())
+
+
+def _run_text(text: str, tmp_path: Path, **request: Any) -> RunResult:
+    document = tmp_path / "doc.yml"
+    document.write_text(text, encoding="utf-8")
+    return run(
+        RunRequest(
+            orchestration_path=document,
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            config=CircuitryConfig(default_adapter="scripted", default_model="test"),
+            skip_preflight=True,
+            **request,
+        )
+    )
+
+
+def test_prime_no_longer_says_that_a_run_cannot_ask() -> None:
+    assert "NOT POSSIBLE" not in WIZARD_PRIME_V1
+    section = _prime_section("ASKING A PERSON")
+    assert "DURING the run" in section
+    assert "`default` in every field and a `countdown`" in section
+
+
+def test_the_example_of_a_question_is_valid_and_runs_on_both_engines() -> None:
+    """The conformance case runs the example's steps, so it has to be the same."""
+    verdict = ValidateYamlPlugin().execute(params={"yaml": _ask_example()}).value
+    assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])
+    case = yaml.safe_load(ASK_CASE.read_text(encoding="utf-8"))
+    assert case["effects"] == yaml.safe_load(_ask_example())["effects"]
+
+
+def test_the_example_of_a_question_gives_the_answer_to_the_next_prompt(tmp_path: Path) -> None:
+    adapter = ScriptedAdapter(replies={"Write a post": ["First <b>", "Second"]})
+    answers = [{"what": "change", "change": "Shorter & clearer"}, {"what": "good"}]
+    result = _run_text(
+        _ask_example(),
+        tmp_path,
+        adapter=adapter,
+        initial_state={"topic": "bees & hives"},
+        answers={"prime.review.answer": answers},
+    )
+    first, second = adapter.prompts
+    assert "Your last version" not in first
+    assert "about bees & hives." in second
+    assert "Your last version: First <b>" in second
+    assert "Change this in it: Shorter & clearer" in second
+    assert result.state["prime"]["post"]["value"] == "Second"
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("      min_iterations: 1\n", ""),
+        ("'change'\"}", "'change'\", max_iterations: 50}"),
+        ("state.prime.answer", "prime.answer"),
+    ],
+    ids=["no min_iterations", "max_iterations in while", "prime in cel"],
+)
+def test_prime_warns_of_what_breaks_a_loop_around_a_question(
+    right: str, wrong: str, tmp_path: Path
+) -> None:
+    """What the `loop` primitive and CEL tell the model not to write is refused,
+    or ends the loop before its first question."""
+    loop = _prime_section("THE NINE PRIMITIVES")
+    loop = loop[loop.index("\n4) loop ") : loop.index("\n5) tool ")]
+    assert "beside it, never in it" in loop and "it needs min_iterations: 1" in loop
+    right = right.removeprefix("  ") if right.startswith("  ") else right
+    broken = _ask_example().replace(right, wrong)
+    assert broken != _ask_example()
+    if wrong:
+        assert not ValidateYamlPlugin().execute(params={"yaml": broken}).value["ok"]
+        return
+    adapter = ScriptedAdapter(replies={})
+    _run_text(broken, tmp_path, adapter=adapter, initial_state={"topic": "bees"}, no_ask=True)
+    assert adapter.prompts == []
+
+
+def test_prime_shows_a_way_on_after_a_step_that_failed(tmp_path: Path) -> None:
+    """HOUSE STYLE's expression takes the place of a value that a skipped step hasn't."""
+    house_style = _prime_section("HOUSE STYLE")
+    (way_on,) = re.findall(r'^  "(has\(state\.prime\.look\..*)"$', house_style, re.MULTILINE)
+    look = {
+        "type": "tool", "name": "look", "provider": "json", "params": {"input": "{"},
+        "on_error": "skip",
+    }  # fmt: skip
+    found = {"type": "tool", "name": "found", "provider": "cel", "params": {"expr": way_on}}
+    result = _run_text(yaml.safe_dump({"effects": [look, found]}), tmp_path)
+    assert result.state["prime"]["found"]["value"] == []
 
 
 def test_prime_forbids_fences_and_multiple_documents() -> None:

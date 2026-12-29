@@ -1,0 +1,15 @@
+{
+  "spec_case": "core/primes.py, issue #1052",
+  "description": "The example in the wizard's rules of a loop that asks until the person is content: the second draft gets the first one and what the person wants changed, and the answer of the second pass ends the loop. tests/orchestrations/test_wizard_agent.py compares the document with the rules.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "cli_args": [
+    "-e",
+    "topic=bees & <hives>"
+  ],
+  "stdin": "{\"what\": \"change\", \"change\": \"Shorter & <clearer>\"}\n{\"what\": \"Go On\"}\n",
+  "expect": "success"
+}
