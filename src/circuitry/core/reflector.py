@@ -303,6 +303,8 @@ class ReflectorRuntime:
             prime_text=prime_text,
         )
 
+        # Not one in an unnamed `if` or loop, which writes to the same path.
+        planner = _plan_prompt(inner, self.defn.plan_from_step)
         question_at = f"{call_path(store, self.defn.name)}.{inner.name}.{self.defn.plan_from_step}"
         questions: dict[str, str | None] = {question_at: None}
         planning = DynamicRuntime(
@@ -336,7 +338,7 @@ class ReflectorRuntime:
                 return rec
             # None: no prompt of this run wrote the plan, so there is nobody to ask.
             question = questions[question_at]
-            if question is None or len(repairs) >= self.defn.max_repairs:
+            if planner is None or question is None or len(repairs) >= self.defn.max_repairs:
                 self._refused_in_a_row = len(repairs) + 1
                 return rec
 
@@ -353,7 +355,7 @@ class ReflectorRuntime:
             _store_root(reflector_store)[self.defn.generated_key].pop(f"iter_{i}", None)
             # An interrupt or a limit for the whole run ends it here.
             get_token().check()
-            index, step = _plan_prompt(inner, self.defn.plan_from_step)
+            index, step = planner
             asked = _repair_question(question, refused["plan_text"], reasons)
             try:
                 planning.ask_again(
@@ -665,12 +667,15 @@ def _prepend_prime_to_plan_prompt(
 
 def _plan_prompt(
     inner: DynamicDefinition, plan_from_step: str
-) -> tuple[int, PromptDefinition]:
+) -> tuple[int, PromptDefinition] | None:
     """The prompt that writes the plan, and its place among the inner effects."""
     return next(
-        (index, effect)
-        for index, effect in enumerate(inner.effects)
-        if isinstance(effect, PromptDefinition) and effect.name == plan_from_step
+        (
+            (index, effect)
+            for index, effect in enumerate(inner.effects)
+            if isinstance(effect, PromptDefinition) and effect.name == plan_from_step
+        ),
+        None,
     )
 
 

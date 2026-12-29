@@ -379,6 +379,8 @@ async fn run_iteration(
     let inner_frame = frame
         .rebased(&op.path, &op.path.push_name("inner"))
         .with_display_depth(crate::complexity::depth::REFLECTOR_RESET);
+    // Not one in an unnamed `if` or loop, which writes to the same path.
+    let planner = plan_prompt(&inner_op, &reflector.plan_from_step);
     let asked = Rc::new(PlanQuestion {
         path: inner_frame.effect_path(&op.path.push_name(reflector.plan_from_step.clone())),
         sent: RefCell::new(None),
@@ -454,7 +456,7 @@ async fn run_iteration(
         // `None`: no prompt of this run wrote the plan, so there is nobody to ask.
         let question = asked.sent.borrow().clone();
         let may_ask = rec.repairs.len() < reflector.max_repairs as usize;
-        let Some(question) = question.filter(|_| may_ask) else {
+        let (Some(question), Some(planner)) = (question.filter(|_| may_ask), planner) else {
             rec.refused = rec.repairs.len() + 1;
             return Ok(rec);
         };
@@ -486,7 +488,7 @@ async fn run_iteration(
         if token.is_set() {
             return Err(VmError::Cancelled);
         }
-        let again = plan_prompt_asking(&inner_op, &reflector.plan_from_step, &again);
+        let again = plan_prompt_asking(planner, &again);
         match ask_again(
             &inner_op,
             &again,
@@ -609,13 +611,14 @@ async fn check_and_run(
 }
 
 /// *rec* ends with *error*, which nothing that ran has raised. As a tool's
-/// failure: once the signal is there, it is the interrupt's.
+/// failure: once the signal is there, it is the interrupt's. A limit is asked for
+/// before the next step, and this error is on the record then.
 fn failed_planning(
     rec: &mut IterationRecord,
     error: String,
     token: &CancellationToken,
 ) -> Result<(), VmError> {
-    if token.is_set() {
+    if token.is_signalled() {
         return Err(VmError::Cancelled);
     }
     rec.error = Some(error);
@@ -1022,13 +1025,11 @@ fn with_template(op: &Op, prompt_op: &PromptOp, template: String) -> Op {
     }
 }
 
-/// `_plan_prompt`, which asks *question*: the prompt that writes the plan, in a
-/// planning that has run.
-fn plan_prompt_asking(inner: &Op, plan_from_step: &str, question: &str) -> Op {
+/// `_plan_prompt`: the prompt that writes the plan, among the planning's own steps.
+fn plan_prompt<'a>(inner: &'a Op, plan_from_step: &str) -> Option<(&'a Op, &'a PromptOp)> {
     let NodeKind::Control(region) = &inner.kind else {
         unreachable!("a reflector's planning is a dynamic")
     };
-    let template = electricity_template::as_template(question, false);
     super::dynamic::region_ops(region)
         .iter()
         .find_map(|op| match &op.kind {
@@ -1040,8 +1041,15 @@ fn plan_prompt_asking(inner: &Op, plan_from_step: &str, question: &str) -> Op {
             }
             _ => None,
         })
-        .map(|(op, prompt_op)| with_template(op, prompt_op, template))
-        .expect("only a prompt of the planning leaves its question")
+}
+
+/// The planner, a prompt, which asks *question*.
+fn plan_prompt_asking((op, prompt_op): (&Op, &PromptOp), question: &str) -> Op {
+    with_template(
+        op,
+        prompt_op,
+        electricity_template::as_template(question, false),
+    )
 }
 
 /// `_in_one_line`: YAML's own errors point into a line of text with a "^", which

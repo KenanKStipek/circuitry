@@ -1520,8 +1520,8 @@ taken out first. When the last plan is refused, too, and there was more than one
 the record before the question is sent, so a run that ends there has them.
 `--until` a step of the planning ends the run after the first answer, and `--until`
 a step of the plan waits for the plan that runs. Without a prompt of this run that
-wrote the plan (another kind of step, or a plan that a saved state had), nobody is
-asked.
+wrote the plan (another kind of step, a prompt in an unnamed `if` or loop, or a plan
+that a saved state had), nobody is asked.
 
 **Decomposition/routing/scoring are not forced off** for the reflector's own
 planning prompt — it runs with nothing special at all, the ordinary

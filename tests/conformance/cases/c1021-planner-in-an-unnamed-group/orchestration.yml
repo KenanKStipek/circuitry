@@ -1,0 +1,30 @@
+name: c1021-planner-in-an-unnamed-group
+adapter: scripted
+model: test
+effects:
+  - type: dynamic
+    name: in_an_if
+    on_error: continue
+    effects:
+      - type: reflector
+        name: plan_it
+        prime_template: "Plan it."
+        effects:
+          - type: if
+            if: {mode: cel, expr: "true"}
+            then:
+              - {type: prompt, name: propose_steps, template: "Propose steps."}
+  - type: dynamic
+    name: in_a_loop
+    on_error: continue
+    effects:
+      - type: reflector
+        name: plan_it
+        prime_template: "Plan it."
+        effects:
+          - type: loop
+            min_iterations: 1
+            max_iterations: 2
+            while: {mode: cel, expr: "false"}
+            body:
+              - {type: prompt, name: propose_steps, template: "Propose steps."}

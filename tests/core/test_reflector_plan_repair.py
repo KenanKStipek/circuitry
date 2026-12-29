@@ -257,6 +257,7 @@ def test_the_retries_of_the_prompt_are_no_repairs(tmp_path: Path) -> None:
         "{type: tool, name: propose_steps, provider: cel, params: {expr: \"'effects: ['\"}}",
         "{type: yield, name: propose_steps, template: 'effects: ['}",
     ],
+    ids=["tool", "yield"],
 )
 def test_a_planner_that_is_no_prompt_is_not_asked_again(tmp_path: Path, planning: str) -> None:
     document = REFLECTOR.replace(
@@ -268,6 +269,28 @@ def test_a_planner_that_is_no_prompt_is_not_asked_again(tmp_path: Path, planning
     assert node["meta"]["error"].startswith("parse_failed: ")
     assert "repairs" not in node["meta"]["iterations"][0]
     assert planner.asked == ["Look."]
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        "{type: if, if: {mode: cel, expr: 'true'}, then: [PLANNER]}",
+        "{type: loop, min_iterations: 1, max_iterations: 2, while: {mode: cel, expr: 'false'}, body: [PLANNER]}",
+        "{type: if, if: {mode: cel, expr: 'true'}, then: [{type: if, if: {mode: cel, expr: 'true'}, then: [PLANNER]}]}",
+    ],
+    ids=["if", "loop", "if in an if"],
+)
+def test_a_planner_in_an_unnamed_group_is_not_asked_again(tmp_path: Path, around: str) -> None:
+    """It writes to the path of a planner that stands by itself, and isn't one."""
+    planning = '{type: prompt, name: propose_steps, template: "PLAN it."}'
+    document = REFLECTOR.replace(planning, around.replace("PLANNER", planning))
+    result = _run(tmp_path, planner := Planner("effects: ["), document)
+    assert not result.ok and len(planner.planned) == 1
+    node = _plan(result)
+    assert node["meta"]["error"].startswith("parse_failed: while parsing")
+    assert node["meta"]["error"] in str(result.error)
+    (record,) = node["meta"]["iterations"]
+    assert record["plan_text"] == "effects: [" and "repairs" not in record
 
 
 def test_a_limit_between_two_repairs_ends_the_run(tmp_path: Path) -> None:

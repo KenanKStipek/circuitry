@@ -1144,6 +1144,7 @@ don't run again. The new plan is checked in the same way.
   With `--verbose`, `cof` prints a line for each refused plan, with the reasons.
 - Only a `prompt` is asked again. If the plan comes from another kind of step, such as a
   `tool` (the `agent` tool, too) or a group, a refused plan fails the reflector at once.
+  A `prompt` in an `if` or a `loop` without a name counts as one from a group.
 
 A reflector is the effect most worth switching off for a single run: a profile
 with `effects.research.enabled: false` turns agentic planning off while leaving the
