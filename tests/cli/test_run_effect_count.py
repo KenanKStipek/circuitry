@@ -146,7 +146,7 @@ CASES: list[tuple[str, list[Effect], dict[str, Any], int, int]] = [
         "a prompt that a planner splits",
         [asks("hard", template="Analyze, compare and justify every step in depth. " * 9)],
         {"prime.hard.plan": [{"text": CHUNKS}]},
-        8, 9,  # The prompt, the planner's four steps, and the three of its plan.
+        11, 12,  # The prompt, the planner's seven steps, and the three of its plan.
     ),
     ("a disabled step", [says("idle"), says("b")], {}, 1, 3),
     ("a disabled group", [group("idle", says("a")), says("b")], {}, 1, 3),
