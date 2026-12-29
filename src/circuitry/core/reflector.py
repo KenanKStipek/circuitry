@@ -126,7 +126,7 @@ class ReflectorRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the inner and generated runs.

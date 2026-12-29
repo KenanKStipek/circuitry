@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, Union
 from rich.markup import escape
 
 from ..adapters import Adapter
+from ..adapters.base import call_generate
 from ..capability_gate import without_the_users_addresses
 from ..default_models import model_argument
 from ..output import console as _console
@@ -272,7 +273,7 @@ class LoopRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See core.dynamic.DynamicRuntime: gates the single updating progress
         # line this loop itself may print (``shots 7/32, ~4 min left``) as
@@ -1735,7 +1736,8 @@ Answer (yes/no):"""
         # (#370). Each re-check re-asks at the same path, consumed
         # in order like any other retry/re-ask.
         with model_call(store, None), without_the_users_addresses(self.runtime_config):
-            res = self.adapter.generate(
+            res = call_generate(
+                self.adapter,
                 model=model_argument(self.adapter, self.model, self.runtime_config),
                 prompt=prompt,
                 timeout_seconds=self.timeout_seconds,

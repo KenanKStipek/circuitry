@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._retry import AdapterCallError, classify_litellm_exception
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
@@ -82,14 +84,14 @@ class LiteLLMAdapter:
     name: str = "litellm"
     default_model: str = DEFAULT_MODELS["litellm"]
     api_base: str = ""
-    timeout: int = 120
+    timeout: int | None = None
 
     def generate(
         self,
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         try:
@@ -102,22 +104,28 @@ class LiteLLMAdapter:
         asked_for = model
         model = model or self.default_model
         _check_model_name(model)
-        timeout = timeout_seconds or self.timeout
+        limit = reply_limit(self.name, timeout_seconds or self.timeout, streamed=False)
 
         # Build kwargs
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            "timeout": timeout,
+            "timeout": limit.whole,
         }
 
         if self.api_base:
             kwargs["api_base"] = self.api_base
 
+        started_at = time.monotonic()
         try:
             response = litellm.completion(**kwargs)
         except Exception as e:
             retry_info = classify_litellm_exception(e)
+            assert limit.whole is not None
+            ended_by_limit = (
+                type(e).__name__ == "Timeout" and time.monotonic() - started_at >= limit.whole
+            )
+            reason = limit.whole_words() if ended_by_limit else e
             hint = unknown_default_model_hint(
                 self.name,
                 asked_for=asked_for,
@@ -126,7 +134,7 @@ class LiteLLMAdapter:
                 body=str(e),
             )
             raise AdapterCallError(
-                f"LiteLLM request failed: {e}" + (f" {hint}" if hint else ""),
+                f"LiteLLM request failed: {reason}" + (f" {hint}" if hint else ""),
                 retry_info=retry_info,
                 error_code=_litellm_error_code(e),
             ) from e

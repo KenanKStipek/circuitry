@@ -253,6 +253,19 @@ def test_finish_reason_is_recorded_and_truncation_warned() -> None:
     ]
 
 
+def test_a_full_context_window_is_warned_about_with_its_own_advice() -> None:
+    reason = "model_context_window_exceeded"
+    node = _run({"template": "hi"}, RecordingAdapter(finish_reason=reason))
+    assert node["meta"]["finish_reason"] == reason
+    assert node["meta"]["warnings"] == [
+        (
+            "the reply was cut off because the model's context window is full "
+            f"(finish_reason: {reason}); shorten the prompt or use a model with a "
+            "larger context, a higher params.max_tokens doesn't help"
+        )
+    ]
+
+
 def test_a_normal_stop_records_finish_reason_without_a_warning() -> None:
     node = _run({"template": "hi"}, RecordingAdapter(finish_reason="end_turn"))
     assert node["meta"]["finish_reason"] == "end_turn"

@@ -30,6 +30,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._openai_compat import OpenAICompatibleConfig, chat_messages, check_dependencies
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
@@ -354,7 +355,7 @@ class PerplexityAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         asked_for = model
@@ -408,18 +409,19 @@ class PerplexityAdapter:
             )
 
         progress = _StreamProgress(options.on_progress)
+        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
         try:
             if self.streams:
                 proc = run_curl_streaming(
                     url=url,
                     headers=headers,
                     data=data,
-                    timeout_seconds=timeout_seconds,
+                    limit=limit,
                     on_line=progress.on_line,
                 )
             else:
                 proc = run_curl(
-                    url=url, headers=headers, data=data, timeout_seconds=timeout_seconds
+                    url=url, headers=headers, data=data, timeout_seconds=limit
                 )
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e

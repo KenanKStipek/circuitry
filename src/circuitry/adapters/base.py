@@ -19,6 +19,10 @@ DETERMINISTIC_SEED = 0
 #: ``finish_reason`` values that mean the provider stopped at its token cap.
 TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
 
+#: ``finish_reason`` values that mean prompt and reply together filled the
+#: model's context window, where a higher token cap doesn't help (#1165).
+CONTEXT_WINDOW_FINISH_REASONS = frozenset({"model_context_window_exceeded"})
+
 
 @dataclass(frozen=True)
 class GenerateResult:
@@ -264,22 +268,23 @@ def call_generate(
     *,
     model: str,
     prompt: str,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     options: GenerateOptions | None = None,
 ) -> GenerateResult:
-    """Invoke ``adapter.generate``, passing ``options`` only if it takes them.
+    """Invoke ``adapter.generate``, passing ``options`` only if it takes them,
+    and ``timeout_seconds`` only if somebody set one: without it the adapter's
+    own default holds, which for ours is :mod:`circuitry.reply_limit`'s.
 
     Backwards-compat shim, like :func:`~circuitry.preflight.call_check`: an
     adapter written before ``options`` existed is called exactly as before,
     and its result carries one warning naming what it never received.
     """
+    limit = {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
     if options is None or options.is_empty():
-        return adapter.generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+        return adapter.generate(model=model, prompt=prompt, **limit)
     if _accepts_options(adapter.generate):
-        return adapter.generate(
-            model=model, prompt=prompt, timeout_seconds=timeout_seconds, options=options
-        )
-    result = adapter.generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+        return adapter.generate(model=model, prompt=prompt, options=options, **limit)
+    result = adapter.generate(model=model, prompt=prompt, **limit)
     warnings = ignored_options_warning(getattr(adapter, "name", "unknown"), options)
     if not warnings:
         return result

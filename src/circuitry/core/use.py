@@ -931,7 +931,7 @@ class _ChildModel:
     adapter: Adapter
     model: str
     model_locked: bool
-    timeout_seconds: int
+    timeout_seconds: int | None
 
 
 class UseRuntime:
@@ -949,7 +949,7 @@ class UseRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the composed child orchestration.
@@ -1699,9 +1699,7 @@ class UseRuntime:
         if adapter_name and adapter_name != getattr(adapter, "name", ""):
             require_adapter(adapter_name, allowed_adapters(child_runtime_config))
             adapter = build_adapter(adapter_name=adapter_name, runtime=child_runtime_config)
-            timeout_seconds = (
-                configured_timeout_seconds(adapter_name, child_runtime_config) or 120
-            )
+            timeout_seconds = configured_timeout_seconds(adapter_name, child_runtime_config)
             global_default = child_runtime_config.get(UNCHOSEN_MODEL_KEY)
             if global_default is not None:
                 model = unchosen_model(
@@ -2532,7 +2530,7 @@ def use_rerun_for_changed_inputs(
     model_locked: bool,
     runtime_config: dict[str, Any],
     dry_run: bool,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
 ) -> bool:
     """True when a finished ``use`` *effect*'s inputs, resolved now, no
     longer match *node*'s recorded ``meta.inputs`` (#584) -- the one extra
