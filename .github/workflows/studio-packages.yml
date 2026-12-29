@@ -1,9 +1,11 @@
 name: studio packages
 
 # The Studio's packages, built and tried as release.yml does it, for a change of
-# what they are made of. Nothing is published.
+# what they are made of, or by hand, to try the Studio of any commit before a
+# release: `gh workflow run studio-packages.yml --ref main`. Nothing is published.
 
 on:
+  workflow_dispatch:
   pull_request:
     # Not on a draft PR; ready_for_review runs them once the PR is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
