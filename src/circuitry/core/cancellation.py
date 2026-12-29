@@ -13,7 +13,8 @@ branch").
 `cof run`/`run-library` invocation, installed by
 ``cli.interrupts.sigterm_as_interrupt``. Its ``_SignalWatcher`` thread
 calls :meth:`request` first, directly off the raw SIGINT/SIGTERM/SIGHUP
-itself (#404) — the main-thread handler also calls it, idempotently, but
+itself (#404), or a branch that asks the token before that thread gets its
+turn does (#1152) — the main-thread handler also calls it, idempotently, but
 no longer relies on its return value to tell a first signal from a
 second (``cli.interrupts._SignalCount`` does that instead). Worker-thread
 code that would otherwise block
@@ -362,6 +363,8 @@ class CancellationToken:
         self._mp_processes: dict[BaseProcess, _Tracked] = {}
         self._signum: int | None = None
         self._armed = False
+        #: See :meth:`take_signals_with`.
+        self._take_signals: Callable[[], object] | None = None
         #: There once a second signal is ending this process; what
         #: :meth:`_wait_for_the_end` waits for, which only :meth:`reset` sets.
         self._ending: threading.Event | None = None
@@ -541,8 +544,12 @@ class CancellationToken:
         On the main thread the signal's handler can't wait for this to be
         over, since it runs in the middle of it, so it only leaves word here.
         Another thread starts nothing any more once a second signal has come.
+
+        Raises as :meth:`check` does, right before the start: a first signal
+        may have come since the step began, while it waited for a lock, say.
         """
         if threading.current_thread() is threading.main_thread():
+            self.check()
             self._main_starting += 1
             try:
                 yield
@@ -559,6 +566,7 @@ class CancellationToken:
             ending.wait()
             self._others_starting.add(this_start)
         try:
+            self.check()
             yield
         finally:
             self._others_starting.discard(this_start)
@@ -568,7 +576,38 @@ class CancellationToken:
         """The signal that triggered cancellation, or ``None`` if none has."""
         return self._signum
 
+    def take_signals_with(self, take: Callable[[], object] | None) -> None:
+        """Have a thread that asks this token call *take* first, or nothing
+        any more (``None``).
+
+        *take* calls :meth:`request` for a signal that has reached the process
+        and that no thread has acted on yet
+        (``cli.interrupts._SignalWatcher.take``). Without one -- the SDK, the
+        MCP server, the REST host, Windows -- the token knows only what
+        somebody has requested.
+        """
+        self._take_signals = take
+
     def is_set(self) -> bool:
+        """Whether cancellation has been requested, or a signal is there that
+        requests it.
+
+        A signal counts from the moment it arrives, not from the moment the
+        thread that waits for it gets its turn: a branch that runs on until
+        then would start its next step (#1152). So the one that asks looks for
+        itself.
+
+        Never on the main thread. A signal's own handler runs there before
+        anything that comes after it, this call included, and has requested
+        the cancellation by then. It could also interrupt the look, which holds
+        a lock that a handler must never wait for.
+        """
+        if self._event.is_set():
+            return True
+        take = self._take_signals
+        if take is None or threading.current_thread() is threading.main_thread():
+            return False
+        take()
         return self._event.is_set()
 
     @property
@@ -598,7 +637,7 @@ class CancellationToken:
         """Raise :class:`RunCancelledBySignal` if cancellation has been
         requested — unless the current context is inside :meth:`cleanup`.
         """
-        if self._event.is_set() and not self.in_cleanup():
+        if not self.in_cleanup() and self.is_set():
             raise RunCancelledBySignal("run cancelled")
 
     def sleep_or_raise(self, seconds: float) -> None:
@@ -659,10 +698,10 @@ class CancellationToken:
             slice_seconds = min(remaining, _SIGNAL_POLL_SECONDS)
             if on_main_thread:
                 time.sleep(slice_seconds)
-                cancelled = self._event.is_set()
             else:
-                cancelled = self._event.wait(timeout=slice_seconds)
-            if cancelled:
+                self._event.wait(timeout=slice_seconds)
+            # Asked after the last slice too: what follows it is an attempt.
+            if self.is_set():
                 raise RunCancelledBySignal("run cancelled during backoff")
             remaining -= _SIGNAL_POLL_SECONDS
             if remaining <= 0:
@@ -735,7 +774,7 @@ class CancellationToken:
         interpreter's own process group would mean a group-kill took this
         process down with it too (#357).
 
-        :func:`run_tracked` already calls :meth:`check` before ``Popen``,
+        :meth:`starting` already calls :meth:`check` before ``Popen``,
         but cancellation can still be requested in the gap between that
         check and this registration -- :meth:`request` only kills the
         processes it can already see, so a process added right after it
@@ -2054,8 +2093,8 @@ def run_tracked(
     config over an inherited pipe fd rather than argv or a temp file.
 
     Also refuses to even start a new child once cancellation has already
-    been requested — ``get_token().check()`` before the ``Popen`` —
-    unless called from inside :meth:`CancellationToken.cleanup` (a
+    been requested — :meth:`CancellationToken.starting` asks right before
+    the ``Popen`` — unless called from inside :meth:`CancellationToken.cleanup` (a
     ``finally:`` block must still be able to run its own subprocess
     steps after the run it's cleaning up from was cancelled).
 
@@ -2100,7 +2139,6 @@ def run_tracked(
     (a coding agent's session) is not: its lines are read, not brought back.
     """
     token = get_token()
-    token.check()
     limit = None if on_line is not None else step_output_limit()
     # `None` when *timeout* is: the wait for an `on_line` reader in the
     # finally block below then has no deadline of its own.
