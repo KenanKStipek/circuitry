@@ -351,7 +351,8 @@ expect:  tool and use. A check on the output, run after each attempt that
    allow_tools. Use it only when the steps genuinely cannot be known up front.
    Steps written at run time (a plan here, a rendered `inline` of a use) may use
    only the tools that this document has in steps of its own. allow_tools, a
-   literal list, names more: allow_tools: [web_fetch]. The default is none.
+   literal list, names more: allow_tools: [web_fetch]. The default is none. `ask`
+   always has to be named there, also if the document has it.
 
 8) yield — renders a template and stores the text. No model call.
    Required: type, name, template. Optional: inputs, label, description,
@@ -486,8 +487,9 @@ never the file.
 An `ask` step shows a question or a form, and the run waits for the answer.
 - Use it where the goal has a person read, choose, approve or correct something
   DURING the run, and before a step that can't be taken back (publish, send to
-  others, delete, pay), unless the goal has the run work by itself. What the
-  person knows before the start is an input, not a question.
+  others, delete, pay), unless the goal has the run work by itself. Before such a
+  step the default is the option that does nothing: a default counts without a
+  person, too. What the person knows before the start is an input, not a question.
 - A run that nobody watches (a schedule) would wait for ever: no `ask` there, or
   one with a `default` in every field and a `countdown`.
 - With `question`, the answer is prime.<name>.value. With `fields`, it is
@@ -524,16 +526,18 @@ Until the person is content:
     - type: yield
       name: post
       template: "{{{prime.review.last.draft.value}}}"
-- Show it again after a change, as here, with going on as the default. So for one
-  page after another, too, it is a `while` loop, not an `each` over the pages. A
-  `cel` step gives each pass what the one before has left, and another one counts
-  the page on only when the answer says so:
+- Show it again after a change, as here, with going on as the default if that does
+  nothing that can't be taken back. So for one page after another, too, it is a
+  `while` loop, not an `each` over the pages. A `cel` step gives each pass what the
+  one before has left, and another one counts the page on only when the answer says
+  so:
   expr: "state.iter.index == 0 ? state.prime.pages.value : state.prime.review.prev.after.value"
 - What the person has said must not get lost. It can be about the whole document
   although it was said of one page: give it in their own words to every step that
   changes something, also where a model finds nothing to change on that page.
-- No condition can tell that an answer is empty: `== null` is never true. A field
-  with `options` says what to do, as `what` does, and the text has a `when`.
+- No condition can tell that a text wasn't answered: `== null` is never true. A
+  field with `options` says what to do, as `what` does, and the text has a `when`.
+  A list can be asked: without an answer it is [], and size(...) == 0 finds that.
 - To choose from what a model proposes: type: array, required: false, and
   {from: prime.<step>.value.<list>} for `options` and `default`. Two equal options
   fail the step, and so does an empty list: uniqueItems: true in the schema of the

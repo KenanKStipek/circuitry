@@ -1262,6 +1262,7 @@ def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
     assert having == {"UseEffect", "ReflectorEffect"}
     assert "allow_tools" in use
     assert "allow_tools: [web_fetch]. The default is none." in reflector
+    assert "`ask` always has to be named there" in " ".join(reflector.split())
 
 
 ASK_CASE = Path("tests/conformance/cases/wizard-rules-ask-loop/orchestration.yml")
@@ -1341,15 +1342,51 @@ def test_prime_warns_of_what_breaks_a_loop_around_a_question(
     loop = _prime_section("THE NINE PRIMITIVES")
     loop = loop[loop.index("\n4) loop ") : loop.index("\n5) tool ")]
     assert "beside it, never in it" in loop and "it needs min_iterations: 1" in loop
-    right = right.removeprefix("  ") if right.startswith("  ") else right
+    right = right.removeprefix("  ")
     broken = _ask_example().replace(right, wrong)
     assert broken != _ask_example()
     if wrong:
         assert not ValidateYamlPlugin().execute(params={"yaml": broken}).value["ok"]
         return
     adapter = ScriptedAdapter(replies={})
-    _run_text(broken, tmp_path, adapter=adapter, initial_state={"topic": "bees"}, no_ask=True)
+    result = _run_text(
+        broken, tmp_path, adapter=adapter, initial_state={"topic": "bees"}, no_ask=True
+    )
+    assert result.state["prime"]["review"]["value"]["iterations"] == 0
     assert adapter.prompts == []
+
+
+def test_prime_makes_doing_nothing_the_default_before_what_cannot_be_undone() -> None:
+    """A default counts without a person: with `--no-ask`, after a countdown, and in
+    runs from the SDK, MCP or `cof tui`."""
+    section = " ".join(_prime_section("ASKING A PERSON").split())
+    assert "Before such a step the default is the option that does nothing" in section
+    assert "going on as the default if that does nothing that can't be taken back" in section
+
+
+def test_prime_says_which_empty_answers_a_condition_finds(tmp_path: Path) -> None:
+    section = " ".join(_prime_section("ASKING A PERSON").split())
+    assert "No condition can tell that a text wasn't answered" in section
+    assert "size(...) == 0 finds that" in section
+    fields = {
+        "text": {"required": False},
+        "list": {"type": "array", "options": ["a", "b"], "required": False},
+    }
+    form = {"type": "tool", "name": "form", "provider": "ask", "params": {"fields": fields}}
+    tests = {
+        "text_is_null": "state.prime.form.value.text == null",
+        "list_is_empty": "size(state.prime.form.value.list) == 0",
+    }
+    found = [
+        {
+            "type": "if", "name": name, "if": {"mode": "cel", "expr": expr},
+            "then": [{"type": "yield", "name": "said", "template": "yes"}],
+        }
+        for name, expr in tests.items()
+    ]  # fmt: skip
+    result = _run_text(yaml.safe_dump({"effects": [form, *found]}), tmp_path, no_ask=True)
+    said = {name: "said" in result.state["prime"][name] for name in tests}
+    assert said == {"text_is_null": False, "list_is_empty": True}
 
 
 def test_the_example_of_a_json_prompt_names_every_key_of_its_schema() -> None:
