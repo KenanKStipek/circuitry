@@ -7,17 +7,6 @@ Runs a small Python expression or statement block under
 RestrictedPython's compile_restricted, with a curated builtins map and
 no access to file/network/process APIs.
 
-Params:
-  - ``code`` (required): Python source to execute.
-  - ``inputs`` (optional, dict): variables made available to the code.
-    Names must be valid identifiers and not start with ``_``. Mirrored
-    into both globals and locals, so they're visible inside comprehension
-    bodies too (see note below).
-  - ``mode`` (optional, default ``"eval"``):
-    * ``"eval"`` — evaluates a single expression; ``value`` = its result.
-    * ``"exec"`` — executes a statement block; ``value`` = the
-      ``result`` variable from the local namespace, or None if absent.
-
 Subscript assignment (``x[k] = v``) and augmented assignment of names
 (``n += 1``) are supported: RestrictedPython rewrites these to calls
 against ``_write_``/``_inplacevar_`` guards, which this plugin wires up.
@@ -103,6 +92,7 @@ from typing import Any, Literal
 from ..core.cancellation import deferred_signal_region, get_token, poll_promptly
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 try:
     import resource
@@ -374,6 +364,31 @@ def _run_sandboxed_inner(
         return
 
     _put_result(result_conn, "ok", value)
+
+
+PARAMS = ToolParams(
+    group="Programs, agents and other tools",
+    about="Evaluates restricted Python.",
+    modes=(
+        Mode("eval", "Works out one expression, and gives its value."),
+        Mode("exec", "Runs several lines, and gives what they put in the variable `result`."),
+    ),
+    default_mode="eval",
+    takes=(
+        Param("code", "text", "The Python. It can't import anything, and can't reach files, the network or other programs.", needed=True),
+        Param("inputs", "mapping", "Values for the code, by the name of the variable. A name can't start with `_`.", default_about="none"),
+    ),
+    extra="python_eval",
+    example="""
+- type: tool
+  name: longest
+  provider: python_eval
+  params:
+    code: "max(words, key=len)"
+    inputs:
+      words: [sun, moon, star]
+""",
+)
 
 
 @dataclass(frozen=True)

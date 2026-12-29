@@ -2,14 +2,6 @@
 
 Optional dep: ``pdfplumber``. Install with
 ``pip install circuitry-cof[pdf_extract]``.
-
-Params:
-  - ``path`` (required): PDF file path.
-  - ``mode`` (optional, default ``"text"``): ``"text"`` returns the full
-    document as a single string; ``"per_page"`` returns a list of page
-    strings; ``"tables"`` returns a list-of-lists per page.
-  - ``pages`` (optional, list[int]): 1-indexed pages to include
-    (default: all pages).
 """
 
 from __future__ import annotations
@@ -22,6 +14,31 @@ from typing import Any
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Pictures, sound and documents",
+    about="Reads the text of a PDF.",
+    modes=(
+        Mode("text", "Gives the whole text."),
+        Mode("per_page", "Gives a list with the text of each page."),
+        Mode("tables", "Gives the tables on each page."),
+    ),
+    default_mode="text",
+    takes=(
+        Param("path", "text", "The path of the PDF.", needed=True),
+        Param("pages", "list[int]", "Which pages. The first one is 1.", default_about="all of them"),
+    ),
+    extra="pdf_extract",
+    example="""
+- type: tool
+  name: first_page
+  provider: pdf_extract
+  params:
+    path: invoice.pdf
+    pages: [1]
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -47,7 +64,7 @@ class PdfExtractPlugin:
         if not isinstance(path, str) or not path:
             raise ValueError("pdf_extract requires params['path'].")
         mode = str(params.get("mode") or "text").lower()
-        if mode not in ("text", "per_page", "tables"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(
                 f"pdf_extract: mode must be text|per_page|tables, got {mode!r}"
             )

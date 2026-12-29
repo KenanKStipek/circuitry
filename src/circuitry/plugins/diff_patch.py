@@ -5,16 +5,6 @@ Two modes:
     using stdlib ``difflib`` (no external binary required).
   - ``patch``: apply a unified-diff patch to a target file via the
     ``patch`` binary.
-
-Params:
-  - ``mode``: ``"diff"`` (default) or ``"patch"``.
-  - ``from``: source string or path. Required for diff mode.
-  - ``to``: target string or path. Required for diff mode.
-  - ``from_path`` / ``to_path`` (bool, default False): when true, treat
-    the corresponding param as a file path to read.
-  - ``context`` (diff, int, default 3): unified-diff context lines.
-  - ``patch`` (patch mode, str): the diff payload to apply.
-  - ``target`` (patch mode, str): file path to patch.
 """
 
 from __future__ import annotations
@@ -29,6 +19,7 @@ from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, resolve_binary
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 _PATCH_CANDIDATES = ("patch",)
 
@@ -39,6 +30,38 @@ def _read_or_str(value: Any, *, is_path: bool, field: str) -> str:
     if is_path:
         return Path(value).expanduser().read_text(encoding="utf-8")
     return value
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Compares two texts, or applies a patch.",
+    modes=(
+        Mode("diff", "Compares two texts, and gives the lines that differ as a unified diff."),
+        Mode("patch", "Changes a file as a diff says. It runs the program `patch`."),
+    ),
+    default_mode="diff",
+    takes=(
+        Param("from", "text", "The old text, or the path of its file (see `from_path`).", modes=("diff",), needed=True),
+        Param("to", "text", "The new text, or the path of its file (see `to_path`).", modes=("diff",), needed=True),
+        Param("from_path", "bool", "`from` is the path of a file to read.", modes=("diff",), default=False),
+        Param("to_path", "bool", "`to` is the path of a file to read.", modes=("diff",), default=False),
+        Param("context", "int", "How many unchanged lines to show around each change.", modes=("diff",), default=3),
+        Param("from_label", "text", "What the diff calls the old text.", modes=("diff",), default="a"),
+        Param("to_label", "text", "What the diff calls the new text.", modes=("diff",), default="b"),
+        Param("patch", "text", "The diff to apply.", modes=("patch",), needed=True),
+        Param("target", "text", "The path of the file to change.", modes=("patch",), needed=True),
+    ),
+    setup="`patch` needs the program `patch`; `diff` needs nothing.",
+    electricity=True,
+    example="""
+- type: tool
+  name: changes
+  provider: diff_patch
+  params:
+    from: "one\\ntwo\\n"
+    to: "one\\nthree\\n"
+""",
+)
 
 
 @dataclass(frozen=True)

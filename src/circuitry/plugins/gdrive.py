@@ -6,18 +6,6 @@ with ``pip install circuitry-cof[gdrive]``.
 Auth: ``GOOGLE_APPLICATION_CREDENTIALS`` pointing to a service-account
 JSON file. Drive scope:
 ``https://www.googleapis.com/auth/drive``.
-
-Params:
-  - ``mode``: ``"list" | "upload" | "download" | "delete"``.
-  - ``query`` (list, optional, str): Drive query syntax (e.g.
-    ``"'parent_id' in parents"``). Default lists root.
-  - ``page_size`` (list, optional, int).
-  - ``path`` (upload, str): local file to upload.
-  - ``name`` (upload, optional, str): override remote name.
-  - ``parent_id`` (upload, optional, str): destination folder.
-  - ``mime_type`` (upload, optional, str): override detected type.
-  - ``file_id`` (download / delete, str).
-  - ``destination`` (download, str): local target path.
 """
 
 from __future__ import annotations
@@ -31,6 +19,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/drive",)
 
@@ -46,6 +35,40 @@ def _service(timeout_seconds: int) -> Any:
         creds_path, scopes=list(_SCOPES)
     )
     return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Reads and writes Google Drive.",
+    modes=(
+        Mode("list", "Gives the names and ids of files."),
+        Mode("upload", "Puts a file from this computer into Drive."),
+        Mode("download", "Saves a file from Drive on this computer."),
+        Mode("delete", "Deletes a file in Drive."),
+    ),
+    default_mode="list",
+    takes=(
+        Param("query", "text", "Which files, in Drive's own search language, such as `name contains 'report'`.", modes=("list",), default_about="all that the account can see"),
+        Param("page_size", "int", "How many files to give at most.", modes=("list",), default=50),
+        Param("path", "text", "The path of the file to upload.", modes=("upload",), needed=True),
+        Param("name", "text", "What to call it in Drive.", modes=("upload",), default_about="its own name"),
+        Param("parent_id", "text", "The id of the folder in Drive to put it in.", modes=("upload",), default_about="the top folder"),
+        Param("mime_type", "text", "What kind of file it is, such as `application/pdf`.", modes=("upload",), default_about="found out from its name"),
+        Param("file_id", "text", "Which file: the `id` that `list` gives.", modes=("download", "delete"), needed=True),
+        Param("destination", "text", "The path to save the file at.", modes=("download",), needed=True),
+    ),
+    extra="gdrive",
+    keys=("GOOGLE_APPLICATION_CREDENTIALS",),
+    setup="The variable has the path of the key file of a Google service account, and the files have to be shared with that account.",
+    example="""
+- type: tool
+  name: put_in_drive
+  provider: gdrive
+  params:
+    mode: upload
+    path: report.pdf
+""",
+)
 
 
 @dataclass(frozen=True)

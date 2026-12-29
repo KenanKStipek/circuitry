@@ -7,43 +7,18 @@ library is sufficient for the plugin's contract (single request, JSON
 or text body, basic auth headers) and keeps the dependency footprint
 narrow.
 
-Params:
-  - ``url`` (required): full URL.
-  - ``method`` (optional, default ``"GET"``): HTTP verb.
-  - ``headers`` (optional): mapping of header name → value.
-  - ``json`` (optional): dict serialised as the request body and a
-    ``Content-Type: application/json`` header is added if not present.
-  - ``body`` (optional): raw string body, sent as-is (mutually exclusive
-    with ``json``).
-  - ``params`` (optional): mapping appended as the query string.
-  - ``parse`` (optional, ``"json"`` | ``"text"`` | ``"auto"``, default
-    ``"auto"``): controls how the response body becomes ``ToolResult.value``.
-    ``auto`` parses JSON when the response Content-Type advertises it,
-    otherwise returns text.
-  - ``fail_on_error`` (optional, bool, default ``True``): a 4xx/5xx response
-    sets ``ToolResult.ok = False``, which fails the effect (``meta.error``,
-    ``on_error`` applies) exactly like a raised exception. Set ``false`` to
-    restore the old behaviour of always succeeding and letting the
-    orchestration branch on ``meta.status_code`` itself.
-  - ``redirects`` (optional, ``"follow"`` | ``"never"`` | ``"strip_auth"``):
-    ``follow`` follows a redirect with the same headers (urllib's own rule);
-    ``never`` follows none, and a 3xx response fails like a 4xx;
-    ``strip_auth`` follows only to ``https``, and to another origin (scheme,
-    host or port) without ``Authorization`` or a header that came from a
-    secret. A redirect it refuses fails like a 4xx. The default is
-    ``strip_auth`` when a header came from a secret (``secret_headers``),
-    ``follow`` otherwise.
-  - ``save_to`` (optional, a relative path): write a 2xx body to this file
-    as raw bytes instead of decoding it (#602). It resolves against
-    ``within`` (an absolute directory; only a document run by path may name
-    one) or else the working directory, and must stay inside it once
-    symlinks are resolved; missing directories inside it are created. Every
-    path problem is refused before the request. ``overwrite`` (default
-    ``False``) replaces an existing file; ``max_bytes`` (default
-    :data:`DEFAULT_SAVE_TO_MAX_BYTES`) caps the body. The body goes to a
-    temporary file next to the target, moved into place only once it is
-    complete, so a failure leaves no partial file. A non-2xx response writes
-    nothing.
+``redirects``: ``follow`` follows a redirect with the same headers (urllib's
+own rule); ``never`` follows none, and a 3xx response fails like a 4xx;
+``strip_auth`` follows only to ``https``, and to another origin (scheme, host or
+port) without ``Authorization`` or a header that came from a secret. A redirect
+it refuses fails like a 4xx.
+
+``save_to`` writes a 2xx body to a file as raw bytes instead of decoding it
+(#602). It resolves against ``within`` or else the working directory, and must
+stay inside it once symlinks are resolved; missing directories inside it are
+created. Every path problem is refused before the request. The body goes to a
+temporary file next to the target, moved into place only once it is complete, so
+a failure leaves no partial file. A non-2xx response writes nothing.
 
 ToolResult shape:
   - ``value``: parsed body per ``parse`` (dict/list for JSON, str for text).
@@ -86,6 +61,7 @@ from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
 from .systemone import param_reference, within_param_errors
+from .tool_params import OneOf, Param, ToolParams, When
 
 REDIRECT_MODES = ("follow", "never", "strip_auth")
 
@@ -513,6 +489,37 @@ def _replace_exclusively(temp: Path, path: Path) -> None:
         with contextlib.suppress(OSError):
             os.unlink(path)
         raise
+
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Sends a request, or downloads a file.",
+    takes=(
+        Param("url", "text", "The address, with `http://` or `https://`.", needed=True),
+        Param("method", "text", "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.", default="GET"),
+        Param("headers", "mapping", "Headers to send along, by name. A key goes here as `{secret: {env: NAME}}`, so that it never stands in the document.", default_about="none"),
+        Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing"),
+        Param("json", "any", "What to send, as JSON."),
+        Param("body", "text", "What to send, as it is."),
+        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is.", values=("auto", "json", "text"), any_case=True, default="auto"),
+        Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
+        Param("redirects", "text", "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.", values=REDIRECT_MODES, default_about="`strip_auth` when a header has a secret, otherwise `follow`"),
+        Param("save_to", "text", "The file to save the answer in, as a path inside the working folder (or inside `within`).", trusted_only="A document from a library, and one that a model wrote, can't save a file with this tool."),
+        Param("within", "text", "The full path of the folder that `save_to` is in.", only_with=When("save_to"), default_about="the working folder", trusted_only="The same is true here, and `params_json` can't set it either."),
+        Param("overwrite", "bool", "Replaces the file when it is already there. Without it, the step fails then.", only_with=When("save_to"), default=False),
+        Param("max_bytes", "int", "The largest answer to save, in bytes. A larger one fails the step.", only_with=When("save_to"), default=DEFAULT_SAVE_TO_MAX_BYTES),
+    ),
+    one_of=(OneOf(("json", "body"), needed=False),),
+    electricity=True,
+    example="""
+- type: tool
+  name: repo
+  provider: http
+  params:
+    url: https://api.github.com/repos/kenankstipek/circuitry
+    parse: json
+""",
+)
 
 
 @dataclass(frozen=True)

@@ -3,23 +3,6 @@
 Multi-mode wrapper rather than a raw pass-through: each mode constructs
 a sensible argument list so YAML callers don't need to memorise GPG's
 flag conventions.
-
-Params:
-  - ``mode``: ``"encrypt" | "decrypt" | "sign" | "verify"``.
-  - ``input``: payload (string) when ``from_path`` is False (default),
-    else a path to read.
-  - ``output`` (optional): path to write result to.
-  - ``recipient`` (encrypt): public-key UID.
-  - ``signer`` (sign): private-key UID (omit for default key).
-  - ``armor`` (encrypt/sign, bool, default True): produce ASCII-armored
-    output.
-  - ``detached`` (sign, bool, default False): produce a detached
-    signature.
-  - ``signature`` (verify, str|path): signature to verify against.
-  - ``passphrase`` (optional): for non-interactive operations. Passed
-    via ``--passphrase``; errors, ``meta.stderr`` and the arguments in
-    ``meta.raw`` show ``***`` in its place.
-  - ``from_path`` (bool, default False).
 """
 
 from __future__ import annotations
@@ -34,9 +17,9 @@ from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, check_binary, resolve_binary
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
-_VALID_MODES = ("encrypt", "decrypt", "sign", "verify")
 _MASK = "***"
 
 
@@ -52,6 +35,41 @@ def _masked(text: str, passphrase: Any) -> str:
     return text.replace(str(passphrase), _MASK) if passphrase else text
 
 
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Encrypts, decrypts, signs and verifies.",
+    modes=(
+        Mode("encrypt", "Encrypts something, so that only one person can read it."),
+        Mode("decrypt", "Makes it readable again."),
+        Mode("sign", "Signs something, so that others can tell that it is from you."),
+        Mode("verify", "Says whether a signature is right."),
+    ),
+    default_mode="encrypt",
+    takes=(
+        Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.", default=""),
+        Param("from_path", "bool", "`input` is the path of a file, and so is `signature`.", default=False),
+        Param("output", "text", "The file to write the result to.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`"),
+        Param("recipient", "text", "Who can read it: the name, address or id of their key.", modes=("encrypt",), needed=True),
+        Param("signer", "text", "Whose key to sign with.", modes=("sign",), default_about="your default key"),
+        Param("armor", "bool", "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.", modes=("encrypt", "sign"), default=True),
+        Param("detached", "bool", "Gives only the signature, without what was signed.", modes=("sign",), default=False),
+        Param("signature", "text", "The signature, or the path of its file (see `from_path`).", modes=("verify",), needed=True),
+        Param("passphrase", "text", "The password of the key.", default_about="none"),
+    ),
+    programs=_GPG_CANDIDATES,
+    electricity=True,
+    example="""
+- type: tool
+  name: secret
+  provider: gpg
+  params:
+    mode: encrypt
+    recipient: ann@example.com
+    input: "The code is 1234."
+""",
+)
+
+
 @dataclass(frozen=True)
 class GpgPlugin:
     name: str = "gpg"
@@ -63,9 +81,9 @@ class GpgPlugin:
         timeout_seconds: int = 300,
     ) -> ToolResult:
         mode = str(params.get("mode") or "encrypt").lower()
-        if mode not in _VALID_MODES:
+        if mode not in PARAMS.mode_names:
             raise ValueError(
-                f"gpg: mode must be one of {_VALID_MODES}, got {mode!r}"
+                f"gpg: mode must be one of {PARAMS.mode_names}, got {mode!r}"
             )
 
         binary = resolve_binary(_GPG_CANDIDATES)

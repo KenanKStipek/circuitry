@@ -1,10 +1,5 @@
 """TCP port-reachability tool plugin via stdlib socket.
 
-Params:
-  - ``host`` (required, str)
-  - ``port`` (required, int)
-  - ``timeout_ms`` (optional, default 2000)
-
 Returns ``value`` = bool (open/closed). A closed port is not a tool
 failure — ``ok`` stays ``True`` regardless of open/closed; check ``value``.
 ``exit_code`` is always ``None``; this plugin issues no process.
@@ -18,6 +13,25 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
+
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Checks whether a port is open.",
+    takes=(
+        Param("host", "text", "Which computer, by name or address.", needed=True),
+        Param("port", "int", "Which port, from 1 to 65535.", needed=True),
+        Param("timeout_ms", "ms", "How long to wait for an answer.", default=2000),
+    ),
+    example="""
+- type: tool
+  name: database_is_up
+  provider: port_check
+  params:
+    host: localhost
+    port: 5432
+""",
+)
 
 
 @dataclass(frozen=True)

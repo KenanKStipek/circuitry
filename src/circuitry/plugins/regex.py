@@ -1,14 +1,4 @@
 """Regex tool plugin — match / search / findall / sub on a string.
-
-Params:
-  - ``pattern`` (required, str)
-  - ``input`` (required, str)
-  - ``mode`` (optional, default ``"findall"``): one of ``"match"``,
-    ``"search"``, ``"findall"``, ``"sub"``.
-  - ``flags`` (optional, list[str]): subset of
-    ``["IGNORECASE", "MULTILINE", "DOTALL", "VERBOSE", "ASCII"]``.
-  - ``replacement`` (required when mode=="sub"): replacement string.
-  - ``count`` (optional, int): max replacements when mode=="sub" (0 = all).
 """
 
 from __future__ import annotations
@@ -19,6 +9,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 _FLAG_MAP = {
     "IGNORECASE": re.IGNORECASE,
@@ -43,6 +34,35 @@ def _resolve_flags(flag_names: Any) -> int:
     return flags
 
 
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Searches or replaces with a regular expression.",
+    modes=(
+        Mode("findall", "Gives everything that fits, as a list."),
+        Mode("search", "Gives the first thing that fits, anywhere in the text, or `null`."),
+        Mode("match", "Like `search`, but only at the start of the text."),
+        Mode("sub", "Replaces what fits, and gives the new text."),
+    ),
+    default_mode="findall",
+    takes=(
+        Param("pattern", "text", "The regular expression, as Python writes them.", needed=True),
+        Param("input", "text", "The text to search.", needed=True),
+        Param("flags", "list[text]", "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\\\w` and the like to plain English letters.", values=tuple(_FLAG_MAP), any_case=True, default_about="none"),
+        Param("replacement", "text", "What to put in place of what fits. `\\\\1` is the first group of the pattern.", modes=("sub",), needed=True),
+        Param("count", "int", "How many to replace at most; `0` is all of them.", modes=("sub",), default=0),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: numbers
+  provider: regex
+  params:
+    pattern: "[0-9]+"
+    input: "3 apples and 12 pears"
+""",
+)
+
+
 @dataclass(frozen=True)
 class RegexPlugin:
     name: str = "regex"
@@ -62,7 +82,7 @@ class RegexPlugin:
             raise ValueError("RegexPlugin requires params['pattern'].")
         if not isinstance(text, str):
             raise ValueError("RegexPlugin requires params['input'] as a string.")
-        if mode not in ("match", "search", "findall", "sub"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(
                 f"regex: unknown mode {mode!r}; "
                 "expected match|search|findall|sub."

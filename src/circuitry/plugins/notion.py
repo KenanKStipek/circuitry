@@ -11,22 +11,6 @@ sources, and rows are read from and added to a data source. notion-client
 speaks that version from 2.6 on; older releases query the database itself.
 Both work here: which one is installed is told by whether the client has a
 ``data_sources`` endpoint, never by its version.
-
-Params (see ``docs/plugins/notion.md``):
-  - ``mode``: ``"query_database" | "get_page" | "create_page" |
-    "search"``.
-  - ``database_id`` (query_database): its only data source is looked up; a
-    database with several needs ``data_source_id``.
-  - ``data_source_id`` (query_database, create_page): the data source to use,
-    instead of ``database_id`` / ``parent_id``. Needs notion-client 2.6 or
-    later.
-  - ``page_id`` (get_page).
-  - ``parent_id`` (create_page): parent database id, looked up the same way.
-  - ``properties`` (create_page): properties dict in Notion's format.
-  - ``query`` (search, optional): substring filter.
-  - ``filter`` (query_database, optional): filter object.
-  - ``sorts`` (query_database, optional).
-  - ``page_size`` (query_database / search, optional, default 100).
 """
 
 from __future__ import annotations
@@ -38,6 +22,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, OneOf, Param, ToolParams
 
 
 def _only_data_source_id(client: Any, database_id: str) -> str:
@@ -80,6 +65,49 @@ def _row_container(
     if not has_data_sources:
         return {"database_id": database_id}
     return {"data_source_id": _only_data_source_id(client, database_id)}
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Reads and writes Notion.",
+    modes=(
+        Mode("query_database", "Gives the rows of a database."),
+        Mode("get_page", "Gives one page."),
+        Mode("create_page", "Adds a row to a database."),
+        Mode("search", "Looks for pages and databases by their title."),
+    ),
+    default_mode="query_database",
+    takes=(
+        Param("database_id", "text", "Which database, by its id: the long number in its address.", modes=("query_database",)),
+        Param("parent_id", "text", "Which database to add the row to, by its id.", modes=("create_page",)),
+        Param("data_source_id", "text", "Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later.", modes=("query_database", "create_page")),
+        Param("page_id", "text", "Which page, by its id.", modes=("get_page",), needed=True),
+        Param("properties", "mapping", "What to write in each column, in the form that Notion's API has for it.", modes=("create_page",), needed=True),
+        Param("query", "text", "What the title has in it.", modes=("search",), default_about="everything"),
+        Param("filter", "mapping", "Which rows to give, in the form that Notion's API has for it.", modes=("query_database",), default_about="all of them"),
+        Param("sorts", "list[mapping]", "In what order, in the form that Notion's API has for it.", modes=("query_database",), default_about="Notion's own"),
+        Param("page_size", "int", "How many to give at most; Notion allows 100.", modes=("query_database", "search"), default=100),
+    ),
+    one_of=(
+        OneOf(("data_source_id", "database_id"), modes=("query_database",), more="first"),
+        OneOf(("data_source_id", "parent_id"), modes=("create_page",), more="first"),
+    ),
+    extra="notion",
+    keys=("NOTION_TOKEN",),
+    setup="The key is from an integration of yours, and the database has to be shared with it.",
+    example="""
+- type: tool
+  name: new_row
+  provider: notion
+  params:
+    mode: create_page
+    parent_id: "{{{input.database}}}"
+    properties:
+      Name:
+        title:
+          - text: {content: "Write the report"}
+""",
+)
 
 
 @dataclass(frozen=True)

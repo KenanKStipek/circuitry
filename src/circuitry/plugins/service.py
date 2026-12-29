@@ -4,36 +4,12 @@ Tools are synchronous calls; this one starts a process that outlives the
 call (a dev server, a local API), waits until it is ready, and later stops
 exactly what it started — never anything else on the machine.
 
-Params:
-  - ``action`` (required): ``start`` | ``stop`` | ``status``.
-  - ``name`` (required, str): the service's name. Letters, digits, ``_``,
-    ``.`` and ``-``.
-  - ``namespace`` (optional, str): same pattern as ``name``. Keys the
-    record by ``<namespace>@<name>`` instead of bare ``name``, so two
-    namespaces using the same ``name`` keep separate records and
-    processes. Ports stay machine-wide: a port held by another
-    namespace's service is still refused at ``start``.
-
-``start`` also takes:
-  - ``command`` (required): an argv list, or with ``shell: true`` a string
-    run by ``/bin/sh -c``.
-  - ``shell`` (optional, bool, default false).
-  - ``cwd`` (optional, str), ``env`` (optional, mapping merged over the
-    inherited environment).
-  - ``ports`` (optional, list[int]): ports the service will listen on.
-  - ``ready`` (optional): an ``http(s)://`` URL (ready on any response
-    below 500; certificate verification is off, for local dev
-    certificates) or a TCP port on localhost. Its port is claimed like
-    ``ports`` when it is a port or a localhost URL.
-  - ``ready_timeout_ms`` (optional, default 60000, never longer than the
-    effect's own timeout).
-  - ``log`` (optional, str, default ``<state_dir>/<key>.log``, where
-    ``<key>`` is ``name`` or ``<namespace>@<name>``): stdout and stderr
-    are appended here.
-  - ``grace_ms`` (optional, default 5000): SIGTERM-to-SIGKILL grace when a
-    failed or cancelled start tears the process group down again.
-
-``stop`` takes ``grace_ms`` (same default); ``status`` takes nothing else.
+Two namespaces using the same ``name`` keep separate records and processes
+(``<namespace>@<name>``). Ports stay machine-wide: a port held by another
+namespace's service is still refused at ``start``. ``ready`` as a URL counts any
+response below 500, and certificate verification is off, for local dev
+certificates; its port is claimed like ``ports`` when it is a port or a
+localhost URL.
 
 A host may pin ``runtime.plugins.service.allowed_commands`` in config: a
 list of bare command names (see ``shell.is_bare_command_name``).
@@ -85,8 +61,8 @@ from ..core.cancellation import deferred_signal_region, get_token
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 from .shell import is_bare_command_name
+from .tool_params import Mode, Param, ToolParams
 
-_ACTIONS = ("start", "stop", "status")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -426,6 +402,43 @@ def _format_holder(holder: dict[str, Any]) -> str:
     )
 
 
+PARAMS = ToolParams(
+    group="Programs, agents and other tools",
+    about="Starts a background process, and stops it.",
+    mode_param="action",
+    modes=(
+        Mode("start", "Starts a program that keeps running, and waits until it is ready."),
+        Mode("stop", "Stops it again."),
+        Mode("status", "Says whether it is running."),
+    ),
+    takes=(
+        Param("name", "text", "What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`.", needed=True),
+        Param("namespace", "text", "Keeps two services with the same `name` apart, for instance one for each project.", default_about="none"),
+        Param("command", "list[text] | text", "The program and what comes after it, one text for each word. With `shell: true`, one text.", modes=("start",), needed=True),
+        Param("shell", "bool", "Has `/bin/sh` run the `command`, so that it can have pipes and the like.", modes=("start",), default=False),
+        Param("cwd", "text", "The folder to run it in.", modes=("start",), default_about="the working folder"),
+        Param("env", "mapping", "Environment variables to set for it.", modes=("start",), default_about="none"),
+        Param("ports", "list[int]", "The ports it will listen on. The step fails when one is taken.", modes=("start",), default_about="none"),
+        Param("ready", "text | int", "How to tell that it is ready: an address that answers, or a port on this computer that is open.", modes=("start",), default_about="ready as soon as it has started"),
+        Param("ready_timeout_ms", "ms", "How long to wait for `ready`.", modes=("start",), default=_DEFAULT_READY_TIMEOUT_MS),
+        Param("log", "text", "The file for what it prints.", modes=("start",), default_about="a file in the tool's own folder"),
+        Param("grace_ms", "ms", "How long it has to end by itself before it is made to. With `start`, this is for a service that didn't get ready.", modes=("start", "stop"), default=_DEFAULT_GRACE_MS),
+    ),
+    setup="It works on Linux and macOS, not on Windows.",
+    electricity=True,
+    example="""
+- type: tool
+  name: server
+  provider: service
+  params:
+    action: start
+    name: docs
+    command: [python3, -m, http.server, "8000"]
+    ready: http://localhost:8000
+""",
+)
+
+
 @dataclass(frozen=True)
 class ServicePlugin:
     name: str = "service"
@@ -532,9 +545,9 @@ class ServicePlugin:
         if os.name != "posix":
             raise RuntimeError("service: requires a POSIX system (process groups, flock).")
         action = str(params.get("action") or "").strip().lower()
-        if action not in _ACTIONS:
+        if action not in PARAMS.mode_names:
             raise ValueError(
-                f"service: params['action'] must be one of {', '.join(_ACTIONS)}, got {action!r}."
+                f"service: params['action'] must be one of {', '.join(PARAMS.mode_names)}, got {action!r}."
             )
         name = str(params.get("name") or "").strip()
         if not _NAME_RE.match(name):

@@ -14,14 +14,6 @@ Host settings (``runtime.plugins.systemone``, never an effect param):
   - ``allow_remote`` (optional, default ``false``): unless true, only a
     loopback host is accepted (``localhost``, ``127.0.0.0/8``, ``[::1]``).
 
-Params:
-  - ``model`` (required).
-  - ``questions`` (required): ``{id: {type, instructions, criteria}}``.
-  - exactly one of ``state`` (any JSON value) or ``state_file`` (a file read
-    at dispatch: ``.json`` is parsed, anything else is sent as a string).
-  - ``within`` (required with ``state_file``): an absolute path the file must
-    be inside once symlinks are resolved.
-
 ToolResult shape:
   - ``value``: the response's ``answers`` map, as returned.
   - ``raw``: ``{model, usage, status, state_sha256, state_bytes,
@@ -58,6 +50,7 @@ from ..core.prompt_files import (
 )
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
+from .tool_params import OneOf, Param, ToolParams, When
 
 ENDPOINT_PATH = "/v1/systemone"
 
@@ -623,6 +616,34 @@ def _error_kind(status: int, body_text: str) -> str:
     if status in named:
         return named[status]
     return "server_error" if 500 <= status < 600 else "http_error"
+
+
+PARAMS = ToolParams(
+    group="Meaning and decisions",
+    about="Makes a typed decision about a piece of state.",
+    takes=(
+        Param("model", "text", "Which model. It can also stand beside `params`, as the step's own `model`.", needed=True),
+        Param("questions", "mapping", "What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means.", needed=True),
+        Param("state", "any", "What to decide about."),
+        Param("state_file", "text", "The path of a file with what to decide about. A `.json` file is read as data."),
+        Param("within", "text", "The full path of a folder that `state_file` has to be in. `params_json` can't set it.", only_with=When("state_file"), needed_with=When("state_file")),
+    ),
+    one_of=(OneOf(("state", "state_file")),),
+    setup="It needs a server that can do this, whose address is in your config as `runtime.plugins.systemone.base_url`.",
+    electricity=True,
+    example="""
+- type: tool
+  name: triage
+  provider: systemone
+  params:
+    model: small
+    state: "{{{prime.message.value}}}"
+    questions:
+      urgent:
+        type: noul
+        instructions: Does this need an answer today?
+""",
+)
 
 
 @dataclass(frozen=True)

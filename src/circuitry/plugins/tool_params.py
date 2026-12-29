@@ -1,0 +1,207 @@
+"""What each tool takes: one table, beside each tool's code.
+
+Every tool's module has a ``PARAMS``, a :class:`ToolParams`, that says what the
+tool is for, its modes, and for each parameter its name, what kind of value it
+is, what it does, its default, and when it is needed. Everything that tells
+about a tool's parameters reads it: ``docs/tools.md``, the tables in
+``docs/plugins/``, ``cof info tool:<name>``, ``cof list --extensions --json``,
+and ``schema/tool-params.json``, the same table for what isn't Python
+(``scripts/generate-tool-params.py`` writes the files).
+
+``tests/plugins/test_tool_params.py`` runs each tool against its table: what
+the code reads and the table doesn't have fails, and the other way round.
+"""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass, field
+from typing import Any
+
+#: The kinds of values, and how a person says them.
+KINDS: dict[str, str] = {
+    "text": "text",
+    "int": "whole number",
+    "number": "number",
+    "bool": "true or false",
+    "ms": "milliseconds",
+    "mapping": "mapping",
+    "list": "list",
+    "list[text]": "list of texts",
+    "list[int]": "list of whole numbers",
+    "list[number]": "list of numbers",
+    "list[mapping]": "list of mappings",
+    "any": "anything",
+}
+
+#: What the tools are for, in the order that a person reads them.
+GROUPS: tuple[str, ...] = (
+    "Values and text",
+    "Files and archives",
+    "Code",
+    "Programs, agents and other tools",
+    "The internet",
+    "Messages and services",
+    "Databases and storage",
+    "Pictures, sound and documents",
+    "Meaning and decisions",
+    "This computer and the network",
+)
+
+#: The ``default`` of a parameter that has none, as ``None`` can be one.
+NO_DEFAULT: Any = object()
+
+
+@dataclass(frozen=True)
+class Mode:
+    """One of the things a tool can do."""
+
+    name: str
+    #: One sentence.
+    about: str
+
+
+@dataclass(frozen=True)
+class When:
+    """Another parameter that decides: it has one of *values*, or, without
+    *values*, it is there at all."""
+
+    param: str
+    values: tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class Param:
+    """One parameter of a tool."""
+
+    name: str
+    #: What it can be, from :data:`KINDS`; more than one with `` | `` between.
+    kind: str
+    #: What it does, in a sentence or two, for someone who sees it first.
+    about: str
+    #: It has to be there: in every mode that it counts in, or only in these.
+    needed: bool | tuple[str, ...] = False
+    #: The modes it counts in; empty is all of them.
+    modes: tuple[str, ...] = ()
+    #: What the tool takes without it, as the code has it.
+    default: Any = NO_DEFAULT
+    #: The same in words, where it isn't one value.
+    default_about: str = ""
+    #: The values that are possible, if they are few.
+    values: tuple[Any, ...] = ()
+    #: Whether upper and lower case are the same in *values*.
+    any_case: bool = False
+    #: It only counts then.
+    only_with: When | None = None
+    #: It has to be there then.
+    needed_with: When | None = None
+    #: What only a document that you run by its path may set, in a sentence.
+    trusted_only: str = ""
+
+    @property
+    def kinds(self) -> tuple[str, ...]:
+        return tuple(self.kind.split(" | "))
+
+    def counts_in(self, mode: str | None) -> bool:
+        return not self.modes or mode in self.modes
+
+    def needed_in(self, mode: str | None) -> bool:
+        if isinstance(self.needed, tuple):
+            return mode in self.needed
+        return self.needed and self.counts_in(mode)
+
+
+@dataclass(frozen=True)
+class OneOf:
+    """Parameters that belong together: a step gives one of them."""
+
+    #: In the order in which the tool looks for them.
+    names: tuple[str, ...]
+    #: The modes it is so in; empty is all of them.
+    modes: tuple[str, ...] = ()
+    #: One of them has to be there.
+    needed: bool = True
+    #: What becomes of more than one: ``refused``, ``first`` (only the first
+    #: one counts), or ``all`` (each of them counts).
+    more: str = "refused"
+    #: They are names for the same thing.
+    same: bool = False
+
+    def counts_in(self, mode: str | None) -> bool:
+        return not self.modes or mode in self.modes
+
+
+@dataclass(frozen=True)
+class ToolParams:
+    """A tool, and all that a step can give it."""
+
+    #: What it is for, from :data:`GROUPS`.
+    group: str
+    #: What it does, in one sentence.
+    about: str
+    #: One short step that uses it, as YAML.
+    example: str
+    #: Without the one that chooses the mode: :attr:`params` has it.
+    takes: tuple[Param, ...] = ()
+    modes: tuple[Mode, ...] = ()
+    #: The mode of a step that names none; ``None`` when it has to name one.
+    default_mode: str | None = None
+    #: The parameter that chooses the mode.
+    mode_param: str = "mode"
+    one_of: tuple[OneOf, ...] = ()
+    #: The extra of ``circuitry-cof`` to install.
+    extra: str = ""
+    #: The programs it runs: the first one that is there.
+    programs: tuple[str, ...] = ()
+    #: The environment variables that hold its key.
+    keys: tuple[str, ...] = ()
+    #: What else it needs, in a sentence or two.
+    setup: str = ""
+    #: Whether electricity, the runner in Rust, has it too.
+    electricity: bool = False
+    #: All of its parameters, the one that chooses the mode first.
+    params: tuple[Param, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        params = self.takes
+        if self.modes:
+            chooses = Param(
+                self.mode_param,
+                "text",
+                "What to do.",
+                needed=self.default_mode is None,
+                default=NO_DEFAULT if self.default_mode is None else self.default_mode,
+                values=self.mode_names,
+                any_case=True,
+            )
+            params = (chooses, *params)
+        object.__setattr__(self, "params", params)
+
+    @property
+    def mode_names(self) -> tuple[str, ...]:
+        return tuple(mode.name for mode in self.modes)
+
+    def param(self, name: str) -> Param:
+        return next(param for param in self.params if param.name == name)
+
+
+#: The modules that aren't called like their tool.
+_MODULES = {"7z": "sevenz", "mcp": "mcp_client", "s3": "s3_tool"}
+
+
+def params_of(tool: str) -> ToolParams:
+    """The table of *tool*, one of ``PLUGIN_REGISTRY``'s names."""
+    module = importlib.import_module(f".{_MODULES.get(tool, tool)}", __package__)
+    table: ToolParams = module.PARAMS
+    return table
+
+
+def tools_by_group() -> dict[str, dict[str, ToolParams]]:
+    """Each tool's table, by what the tools are for."""
+    from .factory import PLUGIN_REGISTRY
+
+    tables = {name: params_of(name) for name in sorted(PLUGIN_REGISTRY)}
+    return {
+        group: {name: table for name, table in tables.items() if table.group == group}
+        for group in GROUPS
+    }

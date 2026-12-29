@@ -8,14 +8,6 @@ A retrieve-then-rerank pipeline first uses an embedding model
 plugin scores each candidate against the query with a more expensive
 cross-encoder. Returns candidates sorted by descending relevance score.
 
-Params:
-  - ``query`` (required, str).
-  - ``candidates`` (required, list[str]): documents to score.
-  - ``top_k`` (optional, int): cap result count.
-  - ``model`` (optional, str). Default
-    ``"cross-encoder/ms-marco-MiniLM-L-6-v2"``.
-  - ``device`` (optional, str): ``"cpu"`` / ``"cuda"`` / ``"mps"``.
-
 Returns ``value`` = list of ``{"text", "score", "index"}`` dicts where
 ``index`` references the position in the original ``candidates`` list.
 """
@@ -28,6 +20,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 _DEFAULT_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
@@ -41,6 +34,31 @@ def _resolve_model(model_name: str, device: str | None) -> Any:
 
         _MODEL_CACHE[cache_key] = CrossEncoder(model_name, device=device)
     return _MODEL_CACHE[cache_key]
+
+
+PARAMS = ToolParams(
+    group="Meaning and decisions",
+    about="Orders texts by how well they answer.",
+    takes=(
+        Param("query", "text", "The question.", needed=True),
+        Param("candidates", "list[text]", "The texts to put in order.", needed=True),
+        Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them"),
+        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL),
+        Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there"),
+    ),
+    extra="rerank",
+    example="""
+- type: tool
+  name: best
+  provider: rerank
+  params:
+    query: "How do I reset my password?"
+    candidates:
+      - "Our offices are open from nine to five."
+      - "Click on 'Forgot password' to get a new one."
+    top_k: 1
+""",
+)
 
 
 @dataclass(frozen=True)

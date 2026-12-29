@@ -7,27 +7,6 @@ return only the article content.
 Optional deps: ``requests``, ``trafilatura``. Install with
 ``pip install circuitry-cof[web_fetch]``.
 
-Params:
-  - ``url`` (required, str)
-  - ``mode`` (optional, default ``"text"``):
-    * ``"text"`` — main body text via trafilatura.
-    * ``"markdown"`` — main body as Markdown.
-    * ``"html"`` — raw response HTML (no extraction).
-    * ``"json"`` — parse JSON response body.
-  - ``timeout_ms`` (optional): shortens the effect's own ``timeout_ms`` /
-    ``runtime.tools.timeout_seconds`` budget for this request specifically;
-    a value larger than the effect's budget is clamped down to it, never
-    extends it. ``requests``' own timeout applies per socket operation
-    (connect, then each read), not to the request as a whole.
-  - ``user_agent`` (optional): override the default UA.
-  - ``include_images`` (markdown mode, bool, default False).
-  - ``fail_on_error`` (optional, bool, default ``True``): a 4xx/5xx response
-    sets ``ToolResult.ok = False``, which fails the effect (``meta.error``,
-    ``on_error`` applies). Set ``false`` to restore the old behaviour of
-    always succeeding and letting the orchestration branch on
-    ``meta.status_code`` itself (the 404 case's extracted body, often an
-    error page, still lands on ``value``).
-
 ToolResult's ``exit_code`` is always ``None`` — this plugin issues no
 process. The HTTP status lands on ``meta.status_code`` (from
 ``raw["status"]``), not ``exit_code``.
@@ -42,8 +21,38 @@ from typing import Any
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
+from .tool_params import Mode, Param, ToolParams
 
 _DEFAULT_UA = "circuitry/0.1 (+https://github.com/kenankstipek/circuitry)"
+
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Reads the main text of a web page.",
+    modes=(
+        Mode("text", "Gives the main text, without menus and ads."),
+        Mode("markdown", "The same, with its headings and links as Markdown."),
+        Mode("html", "Gives the whole page as the server sent it."),
+        Mode("json", "Reads the answer as JSON."),
+    ),
+    default_mode="text",
+    takes=(
+        Param("url", "text", "The address of the page.", needed=True),
+        Param("timeout_ms", "ms", "How long to wait for the server, each time that it is quiet. It can't be longer than the step has.", default_about="as long as the step has"),
+        Param("user_agent", "text", "What to tell the server about who asks.", default=_DEFAULT_UA),
+        Param("include_images", "bool", "Keeps the links to pictures.", modes=("text", "markdown"), default=False),
+        Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
+    ),
+    extra="web_fetch",
+    example="""
+- type: tool
+  name: article
+  provider: web_fetch
+  params:
+    url: https://example.com
+    mode: markdown
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -68,7 +77,7 @@ class WebFetchPlugin:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("web_fetch requires params['url'].")
         mode = str(params.get("mode") or "text").lower()
-        if mode not in ("text", "markdown", "html", "json"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(
                 f"web_fetch: mode must be text|markdown|html|json, got {mode!r}"
             )

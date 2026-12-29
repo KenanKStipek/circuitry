@@ -6,25 +6,6 @@ Optional dep: ``chromadb``. Install with
 Persistent storage is on by default — collections survive across runs.
 Override ``persist_path`` to share the store across orchestrations or
 point at an existing index.
-
-Params:
-  - ``mode``: ``"add" | "query" | "delete" | "count"``.
-  - ``collection`` (required, str): logical namespace inside the store.
-  - ``persist_path`` (optional, str): chromadb storage directory.
-    Defaults to ``./.chromadb`` next to the working directory.
-  - ``documents`` (add, list[str]).
-  - ``embeddings`` (add, optional list[list[float]]): when omitted,
-    chromadb computes embeddings via its default-embedded model
-    (downloaded on first use).
-  - ``ids`` (add, optional list[str]): one per document. Auto-generated
-    when absent (UUID4).
-  - ``metadatas`` (add, optional list[dict]).
-  - ``query_text`` (query, str): natural-language query.
-  - ``query_embedding`` (query, list[float]): explicit vector
-    (mutually exclusive with query_text).
-  - ``top_k`` (query, int, default 5).
-  - ``where`` (query / delete, optional dict): metadata filter.
-  - ``ids_to_delete`` (delete, optional list[str]).
 """
 
 from __future__ import annotations
@@ -37,6 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, OneOf, Param, ToolParams
 
 _DEFAULT_PERSIST = "./.chromadb"
 
@@ -47,6 +29,47 @@ def _client(persist_path: str) -> Any:
     persist_dir = Path(persist_path).expanduser()
     persist_dir.mkdir(parents=True, exist_ok=True)
     return chromadb.PersistentClient(path=str(persist_dir))
+
+
+PARAMS = ToolParams(
+    group="Meaning and decisions",
+    about="Searches by meaning.",
+    modes=(
+        Mode("add", "Puts texts into a collection."),
+        Mode("query", "Gives the texts whose meaning is closest."),
+        Mode("delete", "Takes texts out of a collection."),
+        Mode("count", "Says how many texts there are."),
+    ),
+    default_mode="query",
+    takes=(
+        Param("collection", "text", "The name of the collection. It is made when it isn't there.", needed=True),
+        Param("persist_path", "text", "The folder that the collections are kept in.", default=_DEFAULT_PERSIST),
+        Param("documents", "list[text]", "The texts to add.", modes=("add",), needed=True),
+        Param("ids", "list[text]", "A name for each of the `documents`, in the same order.", modes=("add",), default_about="made up"),
+        Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time"),
+        Param("metadatas", "list[mapping]", "Facts about each of the `documents`, which `where` can then ask for.", modes=("add",), default_about="none"),
+        Param("query_text", "text", "What to look for.", modes=("query",)),
+        Param("query_embedding", "list[number]", "What to look for, as a vector.", modes=("query",)),
+        Param("top_k", "int", "How many to give at most, the closest first.", modes=("query",), default=5),
+        Param("where", "mapping", "Only texts with these facts, such as `{year: 2026}`.", modes=("query", "delete"), default_about="all of them"),
+        Param("ids_to_delete", "list[text]", "The names of the texts to take out.", modes=("delete",)),
+    ),
+    one_of=(
+        OneOf(("query_text", "query_embedding"), modes=("query",), more="first"),
+        OneOf(("ids_to_delete", "where"), modes=("delete",), more="all"),
+    ),
+    extra="vector_search",
+    example="""
+- type: tool
+  name: closest
+  provider: vector_search
+  params:
+    mode: query
+    collection: notes
+    query_text: "how to reset a password"
+    top_k: 3
+""",
+)
 
 
 @dataclass(frozen=True)

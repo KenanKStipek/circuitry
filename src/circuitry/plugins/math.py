@@ -6,9 +6,6 @@ types is permitted: numeric literals, the standard binary/unary
 operators, and parentheses. Anything else (function calls, attribute
 access, names) is rejected.
 
-Params:
-  - ``expression`` (required, str): the math expression to evaluate.
-
 Returns the numeric result as ``ToolResult.value`` (int when the
 result is exactly representable as an integer, else float).
 """
@@ -22,6 +19,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 _BIN_OPS: dict[type, Any] = {
     ast.Add: _op.add,
@@ -61,6 +59,22 @@ def _eval(node: ast.AST) -> Any:
     raise ValueError(
         f"math: disallowed expression node {type(node).__name__}"
     )
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Works out an arithmetic expression.",
+    takes=(
+        Param("expression", "text", "Numbers, brackets, and `+`, `-`, `*`, `/`, `//` (without the rest), `%` (only the rest) and `**` (to the power of).", needed=True),
+    ),
+    example="""
+- type: tool
+  name: price
+  provider: math
+  params:
+    expression: "(19.90 * 3) * 1.19"
+""",
+)
 
 
 @dataclass(frozen=True)
