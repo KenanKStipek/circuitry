@@ -117,6 +117,31 @@ export const commands = {
 	runDocument: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<RunDocument_Serialize | null>("run_document", { run }, options),
 	/** What each step of a document of the open folder did in the latest run of it. */
 	lastRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<LastRun_Serialize | null>("last_run", { document }, options),
+	/** What there is to say and to ask before a new run goes on from `step`, a row of `run`. */
+	beforeGoOn: (run: string, step: string, value: GoOnWith, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_go_on", { run, step, value }, options),
+	/** Starts a new run from `step`, a row of `run`, which stays as it is. Answers with the new run's id. */
+	goOn: (run: string, step: string, value: GoOnWith, options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("go_on", { run, step, value, options }, _options),
+	/** The timeline of the run that the open one goes on in, if that is still there. */
+	earlierLine: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<EarlierLine_Serialize | null>("earlier_line", { run }, options),
+	/** What there is to try at `step`, a row of `run`. */
+	tryStepOf: (run: string, step: string, options?: InvokeOptions) => __TAURI_INVOKE<TryStep_Serialize>("try_step_of", { run, step }, options),
+	/** The models to choose from for a try in `run`. It takes a moment: Ollama is asked. */
+	models: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<ModelChoice[]>("models", { run }, options),
+	/** What there is to say and to ask before `step`, a row of `run`, is tried. */
+	beforeTry: (run: string, step: string, changed: TryWith_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_try", { run, step, changed }, options),
+	/** Tries `step`, a row of `run`. Answers with the try's id, and `RunNews` tells how it goes. */
+	tryStep: (run: string, step: string, changed: TryWith_Deserialize, options: RunOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<string>("try_step", { run, step, changed, options }, _options),
+	/** The tries of `run` that nobody has closed, the first one first. */
+	tries: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<TryView_Serialize[]>("tries", { run }, options),
+	/** Asks a try to stop. The second time it ends at once. */
+	stopTry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("stop_try", { id }, options),
+	/** Deletes a try. One that goes is stopped first. */
+	closeTry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("close_try", { id }, options),
+	/**
+	 * The files of the open folder with what was tried at `step`, a row of `run`, in them. `open` is
+	 * what the page has in its editors. Nothing is written.
+	 */
+	keep: (run: string, step: string, changed: TryWith_Deserialize, open: OpenText[], options?: InvokeOptions) => __TAURI_INVOKE<Keep>("keep", { run, step, changed, open }, options),
 };
 
 /** Events */
@@ -317,8 +342,93 @@ export type BeforeRun_Serialize = {
 	last: { [key in string]: string },
 };
 
+/**  What there is to say and to ask before a run starts from a step of an earlier one. */
+export type BeforeStart = BeforeStart_Serialize | BeforeStart_Deserialize;
+
+/**  What there is to say and to ask before a run starts from a step of an earlier one. */
+export type BeforeStart_Deserialize = {
+	/**  What there is before any run of the document. */
+	run: BeforeRun_Deserialize,
+	/**  What doesn't run again. Nothing when it can't start there. */
+	reused?: Reused_Deserialize | null,
+	notes: StartNote[],
+	/**
+	 *  Everything that nobody has said yes to yet, for `RunOptions::allow`: `run.asks`, and the
+	 *  key of each note.
+	 */
+	asks: string[],
+	/**  Why it can't start there, and where it can. */
+	cannot?: CannotStart_Deserialize | null,
+};
+
+/**  What there is to say and to ask before a run starts from a step of an earlier one. */
+export type BeforeStart_Serialize = {
+	/**  What there is before any run of the document. */
+	run: BeforeRun_Serialize,
+	/**  What doesn't run again. Nothing when it can't start there. */
+	reused: Reused_Serialize | null,
+	notes: StartNote[],
+	/**
+	 *  Everything that nobody has said yes to yet, for `RunOptions::allow`: `run.asks`, and the
+	 *  key of each note.
+	 */
+	asks: string[],
+	/**  Why it can't start there, and where it can. */
+	cannot: CannotStart_Serialize | null,
+};
+
 /**  Which list of the step around it (or of the document) a step is in. */
 export type Branch = "effects" | "finally" | "then" | "else" | "body";
+
+/**  Where a run comes from that started from a step of an earlier one. */
+export type CameFrom = CameFrom_Serialize | CameFrom_Deserialize;
+
+/**  Where a run comes from that started from a step of an earlier one. */
+export type CameFrom_Deserialize = {
+	/**  The engine's own id of the earlier run. */
+	run_id: string,
+	/**  The name that every run with this id has, `misty-spruce`, for one that has no label. */
+	name: string,
+	/**  The row that it started at. */
+	step: string,
+	/**  `pass 2 › review` */
+	place: string,
+	/**  The person wrote the step's value. */
+	is_edited: boolean,
+	reused: Reused_Deserialize,
+};
+
+/**  Where a run comes from that started from a step of an earlier one. */
+export type CameFrom_Serialize = {
+	/**  The engine's own id of the earlier run. */
+	run_id: string,
+	/**  The name that every run with this id has, `misty-spruce`, for one that has no label. */
+	name: string,
+	/**  The row that it started at. */
+	step: string,
+	/**  `pass 2 › review` */
+	place: string,
+	/**  The person wrote the step's value. */
+	is_edited: boolean,
+	reused: Reused_Serialize,
+};
+
+/**  Why no run can start there. */
+export type CannotStart = CannotStart_Serialize | CannotStart_Deserialize;
+
+/**  Why no run can start there. */
+export type CannotStart_Deserialize = {
+	text: string,
+	/**  The row that the sentence names instead. */
+	start_at?: string | null,
+};
+
+/**  Why no run can start there. */
+export type CannotStart_Serialize = {
+	text: string,
+	/**  The row that the sentence names instead. */
+	start_at: string | null,
+};
 
 export type ChangedFile = ChangedFile_Serialize | ChangedFile_Deserialize;
 
@@ -479,6 +589,29 @@ export type Each_Serialize = {
 	as: string,
 };
 
+/**  The earlier run beside the one that goes on in it. */
+export type EarlierLine = EarlierLine_Serialize | EarlierLine_Deserialize;
+
+/**  The earlier run beside the one that goes on in it. */
+export type EarlierLine_Deserialize = {
+	/**  What it is opened by. */
+	id: string,
+	name: string,
+	timeline: Bar_Deserialize[],
+	/**  Up to here both are the same, in milliseconds after the start of the earlier one. */
+	parts_at: number,
+};
+
+/**  The earlier run beside the one that goes on in it. */
+export type EarlierLine_Serialize = {
+	/**  What it is opened by. */
+	id: string,
+	name: string,
+	timeline: Bar_Serialize[],
+	/**  Up to here both are the same, in milliseconds after the start of the earlier one. */
+	parts_at: number,
+};
+
 /**  What the Studio found when it looked for electricity, and what it did about it. */
 export type ElectricityReport = ElectricityReport_Serialize | ElectricityReport_Deserialize;
 
@@ -633,6 +766,15 @@ export type FromLibrary = {
 	place: string,
 };
 
+/**  What a run goes on with that starts from a step of an earlier one. */
+export type GoOnWith = 
+/**  The step runs again, and what comes after it. */
+"nothing" | 
+/**  The step counts as finished with this value, and what comes after it runs. */
+({ value: string }) & { try?: never } | 
+/**  The same with the whole reply of a try of this step, by the try's id. */
+({ try: string }) & { value?: never };
+
 export type Input = Input_Serialize | Input_Deserialize;
 
 export type Input_Deserialize = {
@@ -679,6 +821,21 @@ export type Inspection_Serialize = {
 	problems: Problem_Serialize[],
 	/**  What `cof` runs and electricity can't. */
 	unsupported: Unsupported_Serialize[],
+};
+
+/**  What the files are once a prompt or a model is kept. Only the prompt or the model is different. */
+export type Keep = {
+	/**  Empty when they already say it. */
+	files: KeptFile[],
+	/**  What isn't as it was when the step ran. Somebody has to say yes to it first. */
+	notes: string[],
+};
+
+export type KeptFile = {
+	/**  Its path in the open folder. */
+	path: string,
+	/**  The whole new text of the editor. */
+	text: string,
 };
 
 export type Key = Key_Serialize | Key_Deserialize;
@@ -735,6 +892,8 @@ export type LastStep = LastStep_Serialize | LastStep_Deserialize;
 export type LastStep_Deserialize = {
 	/**  Its place in the document as it was then: its `document_path`. */
 	step: string,
+	/**  The row of its last pass: what a try of it, or a run that goes on from it, names. */
+	row: string,
 	name: string,
 	kind: string,
 	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
@@ -747,6 +906,8 @@ export type LastStep_Deserialize = {
 export type LastStep_Serialize = {
 	/**  Its place in the document as it was then: its `document_path`. */
 	step: string,
+	/**  The row of its last pass: what a try of it, or a run that goes on from it, names. */
+	row: string,
 	name: string,
 	kind: string,
 	/**  `3 passes · 21.1s`, and `13.4 kt · $0.05`. */
@@ -829,6 +990,15 @@ export type MenuPlace =
 /**  The app's own menu on macOS, and File elsewhere. */
 "app" | "file" | "view" | "help";
 
+export type ModelChoice = {
+	provider: string,
+	model: string,
+	/**  `ollama / qwen4, on this Mac` */
+	line: string,
+	/**  It runs on this computer, and costs nothing. */
+	is_here: boolean,
+};
+
 /**  Something that a document needs besides a model. */
 export type Need = {
 	/**  The word that `cof trust` has for it, `fs-write`. */
@@ -848,16 +1018,20 @@ export type News = News_Serialize | News_Deserialize;
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News_Deserialize = 
 /**  The run that was opened. */
-({ run: RunView_Deserialize }) & { run_change?: never; runs?: never; runs_change?: never } | ({ run_change: RunChange_Deserialize }) & { run?: never; runs?: never; runs_change?: never } | 
+({ run: RunView_Deserialize }) & { run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Deserialize }) & { run?: never; runs?: never; runs_change?: never; try?: never } | 
 /**  The list that was asked for. */
-({ runs: RunList_Deserialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Deserialize }) & { run?: never; run_change?: never; runs?: never };
+({ runs: RunList_Deserialize }) & { run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Deserialize }) & { run?: never; run_change?: never; runs?: never; try?: never } | 
+/**  A try as it is now, whenever something about it is new. */
+({ try: TryView_Deserialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never };
 
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News_Serialize = 
 /**  The run that was opened. */
-({ run: RunView_Serialize }) & { run_change?: never; runs?: never; runs_change?: never } | ({ run_change: RunChange_Serialize }) & { run?: never; runs?: never; runs_change?: never } | 
+({ run: RunView_Serialize }) & { run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Serialize }) & { run?: never; runs?: never; runs_change?: never; try?: never } | 
 /**  The list that was asked for. */
-({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never };
+({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never; try?: never } | 
+/**  A try as it is now, whenever something about it is new. */
+({ try: TryView_Serialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never };
 
 /**  Somebody else's electricity, which the Studio's own could replace. */
 export type OlderElectricity = OlderElectricity_Serialize | OlderElectricity_Deserialize;
@@ -886,6 +1060,13 @@ export type OlderElectricity_Serialize = {
 export type OpenFile = {
 	path: string,
 	version: Version,
+};
+
+/**  A file as it is in the page's editor, which can be newer than the one on the disk. */
+export type OpenText = {
+	/**  Its path in the open folder. */
+	path: string,
+	text: string,
 };
 
 export type OpenedFolder = OpenedFolder_Serialize | OpenedFolder_Deserialize;
@@ -1102,6 +1283,49 @@ export type Put_Serialize<T> = {
 	item: T,
 };
 
+/**  The question that comes right after a step. */
+export type QuestionAfter = QuestionAfter_Serialize | QuestionAfter_Deserialize;
+
+/**  The question that comes right after a step. */
+export type QuestionAfter_Deserialize = {
+	/**  The question or the expression, as the document has it. */
+	text?: string | null,
+	/**  Of the `if` or the loop that asks. */
+	name: string,
+	row: string,
+	/**  What a yes leads to: `again`, or the steps in `then`. */
+	yes: string,
+	/**  `go on`, or the steps in `else`. */
+	no: string,
+	/**  `yes`, `no`, `true`, `false`, once it was asked. */
+	answer?: string | null,
+	is_yes?: boolean | null,
+	/**  The one of `yes` and `no` that the answer leads to. */
+	leads?: string | null,
+	/**  `0.83`, from a decision model. */
+	probability?: string | null,
+};
+
+/**  The question that comes right after a step. */
+export type QuestionAfter_Serialize = {
+	/**  The question or the expression, as the document has it. */
+	text: string | null,
+	/**  Of the `if` or the loop that asks. */
+	name: string,
+	row: string,
+	/**  What a yes leads to: `again`, or the steps in `then`. */
+	yes: string,
+	/**  `go on`, or the steps in `else`. */
+	no: string,
+	/**  `yes`, `no`, `true`, `false`, once it was asked. */
+	answer: string | null,
+	is_yes: boolean | null,
+	/**  The one of `yes` and `no` that the answer leads to. */
+	leads: string | null,
+	/**  `0.83`, from a decision model. */
+	probability: string | null,
+};
+
 export type Read = Read_Serialize | Read_Deserialize;
 
 export type ReadValue = ReadValue_Serialize | ReadValue_Deserialize;
@@ -1153,6 +1377,35 @@ export type RecentDocument = {
 	/**  One of `recent_folders`. */
 	folder: string,
 	folder_name: string,
+};
+
+/**  What a new run doesn't do again, and doesn't pay again. */
+export type Reused = Reused_Serialize | Reused_Deserialize;
+
+/**  What a new run doesn't do again, and doesn't pay again. */
+export type Reused_Deserialize = {
+	steps: number,
+	/**  `32.0s` */
+	time: string,
+	/**  `21.4 kt` */
+	tokens: string,
+	/**  `≥$0.06` when not every call said its price. */
+	cost?: string | null,
+	/**  `9 steps · 32.0s · 21.4 kt · ≥$0.06` */
+	line: string,
+};
+
+/**  What a new run doesn't do again, and doesn't pay again. */
+export type Reused_Serialize = {
+	steps: number,
+	/**  `32.0s` */
+	time: string,
+	/**  `21.4 kt` */
+	tokens: string,
+	/**  `≥$0.06` when not every call said its price. */
+	cost: string | null,
+	/**  `9 steps · 32.0s · 21.4 kt · ≥$0.06` */
+	line: string,
 };
 
 export type RoleColor = RoleColor_Serialize | RoleColor_Deserialize;
@@ -1250,7 +1503,10 @@ export type RunHead_Deserialize = {
 	/**  How long it took, once it has ended. */
 	time?: string | null,
 	error?: string | null,
+	/**  The totals are of this run alone, without what `from` has reused. */
 	totals: Totals_Deserialize,
+	/**  The earlier run that it goes on in. */
+	from?: CameFrom_Deserialize | null,
 };
 
 /**  The run itself. Every other time is in milliseconds after `started`. */
@@ -1269,7 +1525,10 @@ export type RunHead_Serialize = {
 	/**  How long it took, once it has ended. */
 	time: string | null,
 	error: string | null,
+	/**  The totals are of this run alone, without what `from` has reused. */
 	totals: Totals_Serialize,
+	/**  The earlier run that it goes on in. */
+	from: CameFrom_Serialize | null,
 };
 
 /**  An input's name and its value, as text. */
@@ -1555,6 +1814,28 @@ export type Span = {
 	end: Position,
 };
 
+/**
+ *  Something to know before a run starts from a step of an earlier one. The start is refused until
+ *  somebody said yes to each: its `key` is in `asks`.
+ */
+export type StartNote = {
+	key: string,
+	kind: StartNoteKind,
+	text: string,
+};
+
+export type StartNoteKind = 
+/**  The document isn't the one that ran, or a file with a prompt of it isn't. */
+"changed" | 
+/**  More runs again than the step. */
+"again" | 
+/**  A `finally:` of the earlier run has ended what the step may need. */
+"cleaned" | 
+/**  What runs again has the earlier run's time or id in a name. */
+"writes-over" | 
+/**  What a step that isn't a prompt does, or can do. */
+"does";
+
 export type Step = Step_Serialize | Step_Deserialize;
 
 /**  All of one step. */
@@ -1656,6 +1937,10 @@ export type StepRow_Deserialize = {
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line?: string | null,
 	error?: string | null,
+	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
+	is_reused: boolean,
+	/**  The person wrote its value. */
+	is_edited: boolean,
 };
 
 /**  One step, in the order of the document. A pass is a row too. */
@@ -1685,6 +1970,10 @@ export type StepRow_Serialize = {
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line: string | null,
 	error: string | null,
+	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
+	is_reused: boolean,
+	/**  The person wrote its value. */
+	is_edited: boolean,
 };
 
 export type StepStatus = "waiting" | "running" | "done" | "failed" | 
@@ -1927,6 +2216,194 @@ export type Totals_Serialize = {
 	usual: string | null,
 	/**  When it is likely to end, by the clock. */
 	eta: string | null,
+};
+
+/**  A value that the step read, as it is in the run. */
+export type TryInput = TryInput_Serialize | TryInput_Deserialize;
+
+/**  A value that the step read, as it is in the run. */
+export type TryInput_Deserialize = {
+	/**  `prime.patch.value` */
+	reference: string,
+	row?: string | null,
+	value?: Shown | null,
+	/**  `1.2 kB` */
+	size: string,
+};
+
+/**  A value that the step read, as it is in the run. */
+export type TryInput_Serialize = {
+	/**  `prime.patch.value` */
+	reference: string,
+	row: string | null,
+	value: Shown | null,
+	/**  `1.2 kB` */
+	size: string,
+};
+
+export type TryModel = {
+	provider: string,
+	model: string,
+};
+
+/**  A prompt as it is written, with its tags. */
+export type TryPrompt = TryPrompt_Serialize | TryPrompt_Deserialize;
+
+/**  A prompt as it is written, with its tags. */
+export type TryPrompt_Deserialize = {
+	text: string,
+	/**  The file that it is in, as the document names it. */
+	file?: string | null,
+	/**  The number of its first line there. */
+	line: number,
+};
+
+/**  A prompt as it is written, with its tags. */
+export type TryPrompt_Serialize = {
+	text: string,
+	/**  The file that it is in, as the document names it. */
+	file: string | null,
+	/**  The number of its first line there. */
+	line: number,
+};
+
+/**  What came of the step, in the run or in a try. */
+export type TryReply = TryReply_Serialize | TryReply_Deserialize;
+
+/**  What came of the step, in the run or in a try. */
+export type TryReply_Deserialize = {
+	provider?: string | null,
+	model?: string | null,
+	/**  `ollama / qwen4, on this Mac` */
+	line?: string | null,
+	/**  `7.2s`, once it has ended. */
+	time?: string | null,
+	tokens?: string | null,
+	/**  `$0` for a model on this computer. */
+	cost?: string | null,
+	/**  The reply, or what a tool gave back. */
+	reply?: Shown | null,
+	/**  It is still written, and this is what there is of its end. */
+	is_part: boolean,
+	question?: QuestionAfter_Deserialize | null,
+	error?: string | null,
+};
+
+/**  What came of the step, in the run or in a try. */
+export type TryReply_Serialize = {
+	provider: string | null,
+	model: string | null,
+	/**  `ollama / qwen4, on this Mac` */
+	line: string | null,
+	/**  `7.2s`, once it has ended. */
+	time: string | null,
+	tokens: string | null,
+	/**  `$0` for a model on this computer. */
+	cost: string | null,
+	/**  The reply, or what a tool gave back. */
+	reply: Shown | null,
+	/**  It is still written, and this is what there is of its end. */
+	is_part: boolean,
+	question: QuestionAfter_Serialize | null,
+	error: string | null,
+};
+
+export type TryStatus = 
+/**  Nothing has come yet. On one graphics card the models take turns. */
+"waits" | "runs" | 
+/**  Asked to stop. */
+"stopping" | "done" | "failed" | "stopped";
+
+/**  A step of a run, with what a try of it starts from. */
+export type TryStep = TryStep_Serialize | TryStep_Deserialize;
+
+/**  A step of a run, with what a try of it starts from. */
+export type TryStep_Deserialize = {
+	run: string,
+	/**  The row. */
+	step: string,
+	/**  `misty-spruce` */
+	run_name: string,
+	document: string,
+	/**  `fix`, `pass 2`, `review`. */
+	names: string[],
+	kind: string,
+	/**  Its place in the document, `effects[1].then[0].body[1]`. */
+	document_step?: string | null,
+	prompt?: TryPrompt_Deserialize | null,
+	/**  Why there is no prompt to change, for a step that is one. */
+	no_prompt?: string | null,
+	inputs: TryInput_Deserialize[],
+	as_it_ran: TryReply_Deserialize,
+	/**  Why it can't be tried at all. */
+	cannot?: string | null,
+};
+
+/**  A step of a run, with what a try of it starts from. */
+export type TryStep_Serialize = {
+	run: string,
+	/**  The row. */
+	step: string,
+	/**  `misty-spruce` */
+	run_name: string,
+	document: string,
+	/**  `fix`, `pass 2`, `review`. */
+	names: string[],
+	kind: string,
+	/**  Its place in the document, `effects[1].then[0].body[1]`. */
+	document_step: string | null,
+	prompt: TryPrompt_Serialize | null,
+	/**  Why there is no prompt to change, for a step that is one. */
+	no_prompt: string | null,
+	inputs: TryInput_Serialize[],
+	as_it_ran: TryReply_Serialize,
+	/**  Why it can't be tried at all. */
+	cannot: string | null,
+};
+
+export type TryView = TryView_Serialize | TryView_Deserialize;
+
+export type TryView_Deserialize = {
+	id: string,
+	run: string,
+	step: string,
+	/**  As it was tried. */
+	prompt?: string | null,
+	status: TryStatus,
+	/**  `waits`, `thinking`, `writing`, `deciding`, while it goes. */
+	doing?: string | null,
+	/**  As ISO 8601: when the step began, for a clock while it goes. */
+	started?: string | null,
+	came: TryReply_Deserialize,
+};
+
+export type TryView_Serialize = {
+	id: string,
+	run: string,
+	step: string,
+	/**  As it was tried. */
+	prompt: string | null,
+	status: TryStatus,
+	/**  `waits`, `thinking`, `writing`, `deciding`, while it goes. */
+	doing: string | null,
+	/**  As ISO 8601: when the step began, for a clock while it goes. */
+	started: string | null,
+	came: TryReply_Serialize,
+};
+
+/**  What is different in a try. What isn't there is as it ran. */
+export type TryWith = TryWith_Serialize | TryWith_Deserialize;
+
+/**  What is different in a try. What isn't there is as it ran. */
+export type TryWith_Deserialize = {
+	prompt?: string | null,
+	model?: TryModel | null,
+};
+
+/**  What is different in a try. What isn't there is as it ran. */
+export type TryWith_Serialize = {
+	prompt: string | null,
+	model: TryModel | null,
 };
 
 export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;

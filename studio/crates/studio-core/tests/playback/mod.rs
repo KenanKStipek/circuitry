@@ -10,7 +10,9 @@ use std::sync::Arc;
 use chrono::{DateTime, FixedOffset, Offset, SubsecRound, Utc};
 use oscilloscope_core::names;
 use serde_json::{Map, Value, json};
+use studio_core::document;
 use studio_core::places::Places;
+use studio_core::run_list::RunLine;
 use studio_core::run_reader::{Computer, RunFiles, RunReader};
 use studio_core::run_view::{Known, Moment, RunStatus};
 use studio_core::shell::Environment;
@@ -26,6 +28,11 @@ pub struct Recording {
 
 pub fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runs")
+}
+
+/// The ones that started from a step of `issue`, as new runs or as tries.
+pub fn from_a_step() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-a-step")
 }
 
 /// As the events have it: in whole milliseconds.
@@ -50,7 +57,8 @@ pub fn all() -> Vec<String> {
 
 impl Recording {
     pub fn open(name: &str) -> Self {
-        let folder = recordings().join(name);
+        let folders = [recordings(), from_a_step()].map(|folder| folder.join(name));
+        let folder = folders.into_iter().find(|folder| folder.is_dir()).unwrap();
         let state = std::fs::read(folder.join("state.json")).unwrap();
         let events = std::fs::read_to_string(folder.join("events.jsonl")).unwrap();
         let events = events.lines().map(|line| {
@@ -209,10 +217,13 @@ impl Recording {
 
     fn meta_at_work(&self, meta: &mut Value, node: &Value, path: &str, now: Instant) {
         let meta = meta.as_object_mut().unwrap();
-        let decided = self
+        let mut asked = self
             .events
             .iter()
-            .any(|(at, event)| *at <= now && event["path"] == path && event["ev"] == "decision");
+            .filter(|(_, event)| event["path"] == path && event["ev"] == "decision")
+            .peekable();
+        // The run that it goes on in had decided it.
+        let decided = asked.peek().is_none() || asked.any(|(at, _)| *at <= now);
         meta.insert("completed_at".into(), Value::Null);
         let known_later = [
             "error",
@@ -335,3 +346,86 @@ impl Player {
 }
 
 pub static UTC: std::sync::LazyLock<FixedOffset> = std::sync::LazyLock::new(|| Utc.fix());
+
+/// When a page is told: at most ten times a second, and never faster than something happens.
+fn told(moments: &[i64]) -> Vec<i64> {
+    let mut told: Vec<i64> = Vec::new();
+    for at in moments {
+        // What comes in between is in the next one.
+        let next = (at + 99) / 100 * 100;
+        if told.last() != Some(&next) {
+            told.push(next);
+        }
+    }
+    told
+}
+
+pub fn recorded(name: &str) -> Value {
+    let mut player = Player::new(name);
+    let mut moments = told(&player.recording.moments()).into_iter();
+    let first = player.at(moments.next().unwrap()).view();
+    let mut shown = first.clone();
+    let mut changes = Vec::new();
+    for at in moments {
+        let view = player.at(at).view();
+        if let Some(change) = shown.change_to(&view) {
+            changes.push(json!([at, change]));
+        }
+        shown = view;
+    }
+    let end = player.end();
+    let now = "2026-12-28T00:00:00Z";
+    let steps = shown.steps.iter();
+    let steps = steps.filter_map(|step| Some((step.id.clone(), json!(end.detail(&step.id)?))));
+    let steps = steps.collect::<serde_json::Map<_, _>>();
+    let did = end.last_steps(now);
+    let values = end.values(None, now);
+    let ids = values.rows.iter().filter_map(|row| row.id.as_ref());
+    let each = ids.filter_map(|id| Some((id.clone(), json!(end.value(id, now)?))));
+    let each = each.collect::<serde_json::Map<_, _>>();
+    let document = player.recording.document();
+    let text = std::fs::read_to_string(&document).unwrap();
+    let file = document.file_name().unwrap().to_string_lossy();
+    let folder = document.parent().unwrap();
+    let outline = document::check(folder, &file, &text, None).outline;
+    json!({
+        "outline": outline, "did": did,
+        "first": first, "changes": changes, "last": shown,
+        "steps": steps, "values": values, "value": each,
+    })
+}
+
+/// The run in the list, at a moment of it or at its end.
+pub fn line(name: &str, at: Option<i64>) -> RunLine {
+    let mut player = Player::new(name);
+    let moment = match at {
+        Some(at) => player.at(at),
+        None => player.end(),
+    };
+    let head = moment.head();
+    RunLine {
+        name: head.name,
+        document: head.document,
+        can_stop: head.status.is_going(),
+        // Only the clock of when it ended.
+        ended: head.ended.map(|at| at[11..19].to_string()),
+        ..moment.line()
+    }
+}
+
+/// Compares with the file that the page has, or writes it.
+pub fn is_committed(name: &str, now: &Value) {
+    // The words for this computer depend on what it is.
+    let now = now
+        .to_string()
+        .replace(", on this computer", ", on this Mac")
+        + "\n";
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/src/core/");
+    let path = Path::new(folder).join(name);
+    if std::env::var_os("UPDATE_RECORDED").is_some() {
+        std::fs::write(&path, &now).unwrap();
+    }
+    let recorded = std::fs::read_to_string(path).unwrap_or_default();
+    // Not the two texts themselves: they are long.
+    assert!(recorded.replace("\r\n", "\n") == now, "{name} is old");
+}

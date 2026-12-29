@@ -8,12 +8,16 @@ use serde::Serialize;
 use specta::Type;
 use studio_core::document::Outline;
 use studio_core::files;
+use studio_core::models::ModelChoice;
 use studio_core::own_electricity::{self, ElectricityReport, OlderElectricity};
 use studio_core::places::Places;
 use studio_core::run_detail::{StepDetail, ValueDetail, Values};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
-use studio_core::runs::{BeforeRun, Engines, LastRun, News, RunInput, RunOptions, Runs};
+use studio_core::runs::{
+    BeforeRun, BeforeStart, EarlierLine, Engines, GoOnWith, Keep, LastRun, News, OpenText,
+    RunInput, RunOptions, Runs, TryStep, TryView, TryWith,
+};
 use studio_core::settings::SettingsFile;
 use studio_core::shell;
 use tauri::{AppHandle, State, WebviewWindow};
@@ -102,15 +106,6 @@ pub fn replace_electricity(
 fn document(studio: &Studio, name: &str) -> Result<(PathBuf, PathBuf), String> {
     let folder = studio.file.folder().ok_or("No folder is open")?;
     Ok((files::locate(&folder, name)?, folder))
-}
-
-/// What the page calls the file at *path*, if it is in the open *folder*.
-fn name_in(folder: &Path, path: &Path) -> Option<String> {
-    let folder = folder.canonicalize().ok()?;
-    let path = path.canonicalize().ok()?;
-    let parts = path.strip_prefix(folder).ok()?.components();
-    let parts = parts.map(|part| part.as_os_str().to_string_lossy());
-    Some(parts.collect::<Vec<_>>().join("/"))
 }
 
 /// Which engines there are. It takes a moment: each one is asked for its version.
@@ -284,7 +279,7 @@ pub fn run_document(
         let file = folder.zip(document.path);
         RunDocument {
             outline: document.outline,
-            file: file.and_then(|(folder, path)| name_in(&folder, &path)),
+            file: file.and_then(|(folder, path)| files::name_in(&folder, &path)),
         }
     }))
 }
@@ -301,21 +296,117 @@ pub fn last_run(
     Ok(runs.get(&app).last_run(&document))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// What there is to say and to ask before a new run goes on from `step`, a row of `run`.
+#[tauri::command(async)]
+pub fn before_go_on(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+    value: GoOnWith,
+) -> Result<BeforeStart, String> {
+    runs.get(&app).before_go_on(&run, &step, &value)
+}
 
-    #[test]
-    fn a_file_of_a_run_has_a_name_only_in_the_open_folder() {
-        let outside = tempfile::tempdir().unwrap();
-        let folder = outside.path().join("project");
-        std::fs::create_dir_all(folder.join("flows")).unwrap();
-        for file in ["a.yml", "project/flows/b.yml"] {
-            std::fs::write(outside.path().join(file), "effects: []").unwrap();
-        }
-        let name = |path: &str| name_in(&folder, &outside.path().join(path));
-        assert_eq!(name("project/flows/b.yml").unwrap(), "flows/b.yml");
-        assert_eq!(name("a.yml"), None);
-        assert_eq!(name("project/gone.yml"), None);
-    }
+/// Starts a new run from `step`, a row of `run`, which stays as it is. Answers with the new run's id.
+#[tauri::command(async)]
+pub fn go_on(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+    value: GoOnWith,
+    options: RunOptions,
+) -> Result<String, String> {
+    runs.get(&app).go_on(&run, &step, &value, &options)
+}
+
+/// The timeline of the run that the open one goes on in, if that is still there.
+#[tauri::command(async)]
+pub fn earlier_line(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+) -> Result<Option<EarlierLine>, String> {
+    runs.get(&app).earlier_line(&run)
+}
+
+/// What there is to try at `step`, a row of `run`.
+#[tauri::command(async)]
+pub fn try_step_of(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+) -> Result<TryStep, String> {
+    runs.get(&app).try_step_of(&run, &step)
+}
+
+/// The models to choose from for a try in `run`. It takes a moment: Ollama is asked.
+#[tauri::command(async)]
+pub fn models(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+) -> Result<Vec<ModelChoice>, String> {
+    runs.get(&app).models(&run)
+}
+
+/// What there is to say and to ask before `step`, a row of `run`, is tried.
+#[tauri::command(async)]
+pub fn before_try(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+    changed: TryWith,
+) -> Result<BeforeStart, String> {
+    runs.get(&app).before_try(&run, &step, &changed)
+}
+
+/// Tries `step`, a row of `run`. Answers with the try's id, and `RunNews` tells how it goes.
+#[tauri::command(async)]
+pub fn try_step(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+    changed: TryWith,
+    options: RunOptions,
+) -> Result<String, String> {
+    runs.get(&app).try_step(&run, &step, &changed, &options)
+}
+
+/// The tries of `run` that nobody has closed, the first one first.
+#[tauri::command(async)]
+pub fn tries(app: AppHandle, runs: State<'_, StudioRuns>, run: String) -> Vec<TryView> {
+    runs.get(&app).tries(&run)
+}
+
+/// Asks a try to stop. The second time it ends at once.
+#[tauri::command(async)]
+pub fn stop_try(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Result<(), String> {
+    runs.get(&app).stop_try(&id)
+}
+
+/// Deletes a try. One that goes is stopped first.
+#[tauri::command(async)]
+pub fn close_try(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Result<(), String> {
+    runs.get(&app).close_try(&id)
+}
+
+/// The files of the open folder with what was tried at `step`, a row of `run`, in them. `open` is
+/// what the page has in its editors. Nothing is written.
+#[tauri::command(async)]
+pub fn keep(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    run: String,
+    step: String,
+    changed: TryWith,
+    open: Vec<OpenText>,
+) -> Result<Keep, String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    runs.get(&app).keep(&run, &step, &changed, &folder, &open)
 }

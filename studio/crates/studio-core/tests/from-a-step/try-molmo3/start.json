@@ -1,0 +1,34 @@
+{
+ "run": "issue",
+ "step": "prime.triage.fix.iter_1.review",
+ "changes": [
+  [
+   "Ask for one change, or approve it.",
+   "Ask for one change only if a caller would notice it. Otherwise approve it."
+  ],
+  [
+   "            name: review\n            template",
+   "            name: review\n            provider: ollama\n            model: molmo3:8b\n            template"
+  ]
+ ],
+ "replies": [
+  {
+   "to": "Ask for one change only if a caller would notice it. Otherwise approve it.",
+   "model": "molmo3:8b",
+   "text": "Approved.",
+   "first": 3.4,
+   "seconds": 3.7,
+   "sent": 305,
+   "got": 3
+  },
+  {
+   "to": "Does this review ask for a change?",
+   "text": "no",
+   "first": 3.7,
+   "seconds": 3.9,
+   "sent": 3890,
+   "got": 3,
+   "cost": 0.0118
+  }
+ ]
+}

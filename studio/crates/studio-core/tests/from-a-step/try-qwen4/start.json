@@ -1,0 +1,34 @@
+{
+ "run": "issue",
+ "step": "prime.triage.fix.iter_1.review",
+ "changes": [
+  [
+   "Ask for one change, or approve it.",
+   "Ask for one change only if a caller would notice it. Otherwise approve it."
+  ],
+  [
+   "            name: review\n            template",
+   "            name: review\n            provider: ollama\n            model: qwen4\n            template"
+  ]
+ ],
+ "replies": [
+  {
+   "to": "Ask for one change only if a caller would notice it. Otherwise approve it.",
+   "model": "qwen4",
+   "text": "**Approved.**\n\nI checked the parts a caller could actually trip over, and the implementation matches the docstring:\n\n- **Grammar enforcement**: `re.fullmatch(r\"(\\d+[hms])+\", text)` accepts one-or-more pairs and rejects every case the test throws at it (`\"\"`, `\"10\"`, `\"1d\"`, `\"1h 30m\"`, `\"-5s\"`), all with `ValueError`.\n- **Agreement between the two regexes**: any string that passes `fullmatch` is by construction a sequence of `<digits><unit>` runs, so the later `findall(r\"(\\d+)([hms])\")` always re-parses exactly the same spans. There's no input where validation and summation disagree.\n- **Arithmetic**: `45s`→45, `90m`→5400, `1h30m`→3600+1800=5400, `1m1m`→120. The two 5400 assertions are a coincidence, not a copy-paste error.\n- **No ReDoS**: `(\\d+[hms])+` looks like a nested-quantifier hazard, but `[hms]` and `\\d` are disjoint, so there's exactly one valid split per iteration and backtracking stays linear on malformed input.\n- **Case**: `\"1H30M\"` raises `ValueError`, which is what \"units h, m or s\" promises.\n\nTwo things I noticed but am deliberately *not* asking for:\n\n- `parse_duration(None)` raises `TypeError` from `re.fullmatch`, not `ValueError`. The docstring's \"any other input\" is read by me as \"any other *string*\"; nobody calling this with a non-string is relying on the current contract, and tightening it would be a signature-level change for no caller benefit.\n- Digit strings longer than Python's `int()` conversion limit (4300 digits, 3.11+) surface `ValueError` with a less specific message — still the documented exception type.\n\nShip it.",
+   "first": 72,
+   "seconds": 114,
+   "sent": 297,
+   "got": 3303
+  },
+  {
+   "to": "Does this review ask for a change?",
+   "text": "no",
+   "first": 3.7,
+   "seconds": 3.9,
+   "sent": 3890,
+   "got": 3,
+   "cost": 0.0118
+  }
+ ]
+}
