@@ -4102,11 +4102,13 @@ version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",
  "electricity-json",
  "electricity-platform",
  "electricity-value",
+ "electricity-vm",
  "electricity-yaml",
  "gio",
  "libc",

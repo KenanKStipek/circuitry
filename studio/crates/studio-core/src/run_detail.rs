@@ -64,7 +64,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn of(value: &Value) -> Option<Self> {
+    pub(crate) fn of(value: &Value) -> Option<Self> {
         match value {
             Value::Null => None,
             Value::String(text) => Some(Shown {

@@ -10,7 +10,11 @@ const { runs: recorded } = await recordedRuns();
 
 /** What a page has after the news. */
 async function page(address = "") {
-  const runs = standInRuns(new URLSearchParams(address), async () => []);
+  const runs = standInRuns(
+    new URLSearchParams(address),
+    async () => [],
+    async () => "",
+  );
   const heard: RunNews[] = [];
   await runs.onRunNews((news) => void heard.push(news));
   const view = () =>

@@ -1,22 +1,28 @@
 import type {
   AppInfo as BoundAppInfo,
   BeforeRun_Serialize,
+  BeforeStart_Serialize,
   Changes_Serialize,
   Condition_Serialize,
   DraftTheme,
   DrawnTheme_Serialize,
+  EarlierLine_Serialize,
   ElectricityReport_Serialize,
   Engines_Serialize,
   Example,
   FileText,
+  GoOnWith,
   Inspection_Serialize,
+  Keep,
   Key_Serialize,
   LastRun_Serialize,
   Look_Serialize,
   MenuCommand_Deserialize,
+  ModelChoice,
   OlderElectricity,
   OpenedFolder_Serialize,
   OpenFile,
+  OpenText,
   Outline_Serialize,
   RecentDocument,
   RunChange_Serialize,
@@ -35,6 +41,9 @@ import type {
   StepRow_Serialize,
   Theme_Serialize,
   Themes_Serialize,
+  TryStep_Serialize,
+  TryView_Serialize,
+  TryWith_Serialize,
   ValueDetail_Serialize,
   Values_Serialize,
   Version,
@@ -50,16 +59,22 @@ export type {
   FileKind,
   FileText,
   Folder_Serialize as Folder,
+  GoOnWith,
+  Keep,
   Limit,
   MenuPlace,
+  ModelChoice,
   OlderElectricity,
   OpenFile,
+  OpenText,
   Platform,
   ProjectFile,
   RecentDocument,
   RunInput,
   RunStatus,
+  StartNote,
   StepStatus,
+  TryStatus,
   Version,
 } from "./bindings";
 export type AppInfo = BoundAppInfo;
@@ -81,6 +96,15 @@ export type ElectricityReport = ElectricityReport_Serialize;
 export type RunOptions = RunOptions_Serialize;
 /** What there is to say and to ask before a document runs. */
 export type BeforeRun = BeforeRun_Serialize;
+/** The same before a run starts from a step of an earlier one, and before a try. */
+export type BeforeStart = BeforeStart_Serialize;
+/** The run that another one goes on in, for the timeline of that. */
+export type EarlierLine = EarlierLine_Serialize;
+/** A step of a run, with its prompt and what it read, and what came of it. */
+export type TryStep = TryStep_Serialize;
+/** What is different in a try. */
+export type TryWith = TryWith_Serialize;
+export type TryView = TryView_Serialize;
 /** The document that a run is of, as it was then, and its path in the open folder. */
 export type RunDocument = RunDocument_Serialize;
 /** What each step did in the latest run of a document. */
@@ -194,6 +218,33 @@ export interface Core {
   runValue(run: string, id: string): Promise<ValueDetail | null>;
   /** One of the `images` that a value names, as a `data:` address, or null if it is gone. */
   runImage(run: string, id: string, which: number): Promise<string | null>;
-  /** Hears of the open run and of the list, in the order in which it happened. `run-changes.ts` applies what changed. */
+  /** What there is to say and to ask before a new run goes on from a row of an earlier one. Nothing of it is run. */
+  beforeGoOn(run: string, step: string, value: GoOnWith): Promise<BeforeStart>;
+  /**
+   * Starts a new run from a row of an earlier one, which stays as it is. Answers with the new run's id. It is
+   * refused until somebody said yes (`allow`) to what `beforeGoOn` told (`asks`).
+   */
+  goOn(run: string, step: string, value: GoOnWith, options: RunOptions): Promise<string>;
+  /** The timeline of the run that the open one goes on in, up to where the two part, or null if that is gone. */
+  earlierLine(run: string): Promise<EarlierLine | null>;
+  /** What there is to try at a row of a run. */
+  tryStepOf(run: string, step: string): Promise<TryStep>;
+  /** The models for a try, those on this computer first. It takes a moment. */
+  models(run: string): Promise<ModelChoice[]>;
+  beforeTry(run: string, step: string, changed: TryWith): Promise<BeforeStart>;
+  /** Runs only this step, and the question after it. Answers with the try's id, and the news tell how it goes. */
+  tryStep(run: string, step: string, changed: TryWith, options: RunOptions): Promise<string>;
+  /** The tries of a run that nobody has closed, the first one first. */
+  tries(run: string): Promise<TryView[]>;
+  /** Asks a try to stop. The second time it ends at once. */
+  stopTry(id: string): Promise<void>;
+  /** Deletes a try. One that goes is stopped first. */
+  closeTry(id: string): Promise<void>;
+  /** The files with what was tried in them, for the editors: `open` is what these have now. Nothing is written. */
+  keep(run: string, step: string, changed: TryWith, open: OpenText[]): Promise<Keep>;
+  /**
+   * Hears of the open run, of the list and of the tries, in the order in which it happened. `run-changes.ts` applies
+   * what changed. A try is always told whole.
+   */
   onRunNews(hear: (news: RunNews) => void): Promise<void>;
 }

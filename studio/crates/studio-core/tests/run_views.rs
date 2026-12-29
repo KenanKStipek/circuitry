@@ -311,3 +311,44 @@ fn the_result_of_a_run_that_goes_on_in_an_earlier_one_is_its_own() {
     player.end();
     assert!(player.reader.is_whole());
 }
+
+/// The moment of `design/go-on.png`.
+#[test]
+fn a_run_that_goes_on_in_an_earlier_one_shows_what_is_its_own() {
+    let mut player = Player::new("quiet-otter");
+    let view = player.at(17_100).view();
+    let from = view.run.from.as_ref().unwrap();
+    assert_eq!((&*from.name, from.is_edited), ("pebbly-larch", true));
+    assert_eq!(from.place, "pass 2 › review");
+    // Not the step that has another value now.
+    assert_eq!(from.reused.line, "4 steps · 22.3s · 17.4 kt · $0.06");
+    let totals = &view.run.totals;
+    assert_eq!(
+        (&*totals.tokens, totals.cost.as_deref(), &totals.cached),
+        ("14.1 kt", Some("≥$0.04"), &None)
+    );
+    let line = |id: &str| step(&view, id).line.clone().unwrap_or_default();
+    assert_eq!(line("prime.triage.fix.iter_1.review"), "edited by you");
+    assert_eq!(line("prime.triage.fix.iter_1.patch"), "9.2s · 5.1 kt");
+    // A pass that is there from before, and a loop that has asked once more.
+    assert_eq!(line("prime.triage.fix.iter_0"), "13.1s · 8.4 kt");
+    assert_eq!(line("prime.triage.fix"), "4.1s · 4.0 kt");
+    let reused = view.steps.iter().filter(|step| step.is_reused);
+    let reused: Vec<_> = reused
+        .map(|step| step.id.rsplit('.').next().unwrap())
+        .collect();
+    let expected = [
+        "goal", "iter_0", "patch", "review", "iter_1", "patch", "review",
+    ];
+    assert_eq!(reused, expected);
+    // Nobody asks again what the earlier run had decided, and it is there all the same.
+    let decided: Vec<_> = view.decisions.iter().map(|it| &*it.name).collect();
+    assert_eq!(decided, ["triage", "fix", "follow_up"]);
+    let triage = &view.decisions[0].times[0];
+    assert_eq!((&*triage.answer, triage.at), ("yes", None));
+    let bars: Vec<_> = view.timeline.iter().map(|bar| &*bar.name).collect();
+    let own = ["fix", "propose_steps", "changelog_entry", "issue_reply"];
+    assert_eq!(bars, own);
+    let end = player.end().view().run.totals;
+    assert_eq!((&*end.tokens, &end.cached), ("27.7 kt", &None));
+}

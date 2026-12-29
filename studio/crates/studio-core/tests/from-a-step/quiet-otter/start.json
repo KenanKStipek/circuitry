@@ -1,0 +1,62 @@
+{
+ "run": "issue",
+ "step": "prime.triage.fix.iter_1.review",
+ "label": "quiet-otter",
+ "value": "**Approve.** The docstring and the test are both there.",
+ "replies": [
+  {
+   "to": "Does this review ask for a change?",
+   "text": "no",
+   "first": 3.7,
+   "seconds": 3.9,
+   "sent": 4001,
+   "got": 3,
+   "cost": 0.0119
+  },
+  {
+   "to": "Plan the texts",
+   "text": "done: false\neffects:\n  - type: prompt\n    name: changelog_entry\n    template: \"Write one changelog entry for a merged bug fix. Before the fix, parse_duration(\\\"1h30m\\\") raised ValueError. A single unit, such as \\\"90m\\\", worked. After the fix, the function accepts \\\"1h30m\\\". Write one sentence of 25 words or fewer. Do not claim other new input formats.\"\n\n  - type: prompt\n    name: issue_reply\n    template: \"Write a short reply for the issue report about parse_duration. The report said that parse_duration(\\\"1h30m\\\") raised ValueError: invalid duration. Say that the fix is merged. Say that the fix includes a docstring and a test. Do not give a version number or a release date. Use 3 sentences or fewer.\"\n\n  - type: prompt\n    name: release_note\n    template: \"Write a release note for users of parse_duration. Say that the function now accepts combined units, such as \\\"1h30m\\\". Say that earlier code raised ValueError for this input. Do not give a version number. Do not claim other new input formats. Use 2 sentences.\"",
+   "first": 2.7,
+   "seconds": 7.3,
+   "sent": 5550,
+   "got": 582,
+   "cost": 0.0254849
+  },
+  {
+   "to": "Write one changelog entry",
+   "text": "Fixed a bug where `parse_duration` raised `ValueError` for the combined input `\"1h30m\"`, which it now accepts.",
+   "first": 2.0,
+   "seconds": 3.1,
+   "sent": 3814,
+   "got": 46,
+   "cost": 0.0131809
+  },
+  {
+   "to": "Write a short reply for the issue report",
+   "text": "Thanks for the report. The fix is merged: `parse_duration(\"1h30m\")` no longer raises `ValueError: invalid duration`, and it has a docstring and a test.",
+   "first": 1.4,
+   "seconds": 3.7,
+   "sent": 3813,
+   "got": 57,
+   "cost": 0.0132869
+  },
+  {
+   "to": "Write a release note",
+   "text": "parse_duration now accepts combined units in a single string, such as \"1h30m\". Earlier code raised ValueError for this input.",
+   "first": 2.1,
+   "seconds": 3.4,
+   "sent": 3800,
+   "got": 42,
+   "cost": 0.0130849
+  },
+  {
+   "to": "Plan the texts",
+   "text": "done: true\neffects: []",
+   "first": 2.7,
+   "seconds": 3.6,
+   "sent": 5910,
+   "got": 103,
+   "cost": 0.0221349
+  }
+ ]
+}
