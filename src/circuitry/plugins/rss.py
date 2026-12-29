@@ -2,10 +2,6 @@
 
 Optional dep: ``feedparser``. Install with ``pip install circuitry-cof[rss]``.
 
-Params:
-  - ``url`` (required): feed URL or path.
-  - ``limit`` (optional, int): max number of entries to return.
-
 Returns ``value`` = list of entry dicts: title, link, summary,
 published, author, guid.
 
@@ -38,8 +34,28 @@ from .. import http_conventions
 from ..core.output_limit import read_limited_body
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 _DEFAULT_UA = "circuitry-rss/0.1 (+https://github.com/kenankstipek/circuitry)"
+
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Reads an RSS or Atom feed.",
+    takes=(
+        Param("url", "text", "The address of the feed, or the path of a file.", needed=True),
+        Param("limit", "int", "How many entries to give at most.", default_about="all of them", text_too=False),
+    ),
+    extra="rss",
+    example="""
+- type: tool
+  name: news
+  provider: rss
+  params:
+    url: https://hnrss.org/frontpage
+    limit: 5
+""",
+)
 
 
 @dataclass(frozen=True)

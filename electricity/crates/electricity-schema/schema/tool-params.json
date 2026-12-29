@@ -1,0 +1,6982 @@
+{
+  "$schema": "./tool-params.schema.json",
+  "schema_version": "1",
+  "kinds": {
+    "text": "text",
+    "int": "whole number",
+    "number": "number",
+    "bool": "true or false",
+    "ms": "milliseconds",
+    "mapping": "mapping",
+    "list": "list",
+    "list[text]": "list of texts",
+    "list[int]": "list of whole numbers",
+    "list[number]": "list of numbers",
+    "list[mapping]": "list of mappings",
+    "any": "anything"
+  },
+  "groups": [
+    {
+      "name": "Values and text",
+      "tools": [
+        "awk",
+        "base64",
+        "cel",
+        "clock",
+        "diff_patch",
+        "hash",
+        "hex",
+        "json",
+        "math",
+        "regex",
+        "sed",
+        "uuid",
+        "validate_yaml"
+      ]
+    },
+    {
+      "name": "Files and archives",
+      "tools": [
+        "7z",
+        "csv",
+        "fs",
+        "gzip",
+        "tar",
+        "zip"
+      ]
+    },
+    {
+      "name": "Code",
+      "tools": [
+        "docker",
+        "gh",
+        "git",
+        "kubectl",
+        "linter",
+        "pytest",
+        "ripgrep"
+      ]
+    },
+    {
+      "name": "Programs, agents and other tools",
+      "tools": [
+        "agent",
+        "ask",
+        "mcp",
+        "python_eval",
+        "service",
+        "shell"
+      ]
+    },
+    {
+      "name": "The internet",
+      "tools": [
+        "http",
+        "playwright",
+        "rss",
+        "screenshot",
+        "weather",
+        "web_fetch",
+        "web_search",
+        "webhook",
+        "wikipedia",
+        "yt_dlp"
+      ]
+    },
+    {
+      "name": "Messages and services",
+      "tools": [
+        "discord",
+        "email_smtp",
+        "gcalendar",
+        "gdrive",
+        "github",
+        "jira",
+        "linear",
+        "notion",
+        "slack"
+      ]
+    },
+    {
+      "name": "Databases and storage",
+      "tools": [
+        "postgres",
+        "s3",
+        "surrealdb"
+      ]
+    },
+    {
+      "name": "Pictures, sound and documents",
+      "tools": [
+        "comfyui",
+        "exiftool",
+        "ffmpeg",
+        "html_extract",
+        "imagemagick",
+        "mediainfo",
+        "ocr",
+        "pandoc",
+        "pdf_extract",
+        "pdf_render",
+        "xml"
+      ]
+    },
+    {
+      "name": "Meaning and decisions",
+      "tools": [
+        "embed",
+        "rerank",
+        "systemone",
+        "vector_search"
+      ]
+    },
+    {
+      "name": "This computer and the network",
+      "tools": [
+        "dns",
+        "env_vars",
+        "gpg",
+        "ping",
+        "port_check",
+        "process_list",
+        "system_info",
+        "traceroute",
+        "whois"
+      ]
+    }
+  ],
+  "tools": {
+    "7z": {
+      "group": "Files and archives",
+      "about": "Packs and unpacks 7-Zip archives.",
+      "electricity": true,
+      "programs": [
+        "7z",
+        "7za",
+        "7zz"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What to do (`a` packs, `x` unpacks, `l` lists), the archive, then the files.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: pack\n  provider: 7z\n  params:\n    args: [\"a\", \"reports.7z\", \"reports\"]\n"
+    },
+    "agent": {
+      "group": "Programs, agents and other tools",
+      "about": "Gives a task to pi or Claude Code.",
+      "electricity": true,
+      "setup": "It needs `pi` or `claude` on your computer, and you have to be logged in there.",
+      "params": [
+        {
+          "name": "prompt",
+          "kinds": [
+            "text",
+            "mapping"
+          ],
+          "about": "The task. It can also be read from a file that a step before has written: `{file: {from: <state path>}, within: <folder>}`.",
+          "needed": true
+        },
+        {
+          "name": "engine",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which program does the work.",
+          "needed": false,
+          "default_about": "the one in your config, else `pi`",
+          "values": [
+            "pi",
+            "claude_code"
+          ],
+          "any_case": false
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to work in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "model",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which model to use, by the name that the program has for it.",
+          "needed": false,
+          "default_about": "the program's own choice"
+        },
+        {
+          "name": "thinking",
+          "kinds": [
+            "text"
+          ],
+          "about": "How much pi lets the model think, such as `low` or `high`.",
+          "needed": false,
+          "default_about": "pi's own choice",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "pi"
+            ]
+          }
+        },
+        {
+          "name": "permission_mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What Claude Code may do without asking, such as `plan` or `acceptEdits`.",
+          "needed": false,
+          "default_about": "`dontAsk` with `tools`, otherwise Claude Code's own choice",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "claude_code"
+            ]
+          }
+        },
+        {
+          "name": "trust_project_settings",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Lets Claude Code use the settings that the project itself brings, which can start programs.",
+          "needed": false,
+          "default": false,
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "claude_code"
+            ]
+          }
+        },
+        {
+          "name": "tools",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The only tools that the agent may use, by the names that the program has for them.",
+          "needed": false,
+          "default_about": "all that the program has"
+        },
+        {
+          "name": "exclude_tools",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Tools that the agent may not use.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "session",
+          "kinds": [
+            "text"
+          ],
+          "about": "Goes on with an earlier session: the `meta.raw.session_id` of its step.",
+          "needed": false,
+          "default_about": "a new session"
+        },
+        {
+          "name": "extra_args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "More options for the program, as on its command line.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "env",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Environment variables to set for the program.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "unset_env",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Environment variables that the program doesn't get to see.",
+          "needed": false,
+          "default": [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN"
+          ]
+        },
+        {
+          "name": "result_file",
+          "kinds": [
+            "text"
+          ],
+          "about": "A JSON file that the agent has to write. What is in it is then the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the agent's last answer",
+          "needed_with": {
+            "param": "result_schema"
+          }
+        },
+        {
+          "name": "result_schema",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "A JSON Schema, which says what `result_file` has to look like. If it doesn't fit, the agent gets one chance to repair it.",
+          "needed": false,
+          "default_about": "any JSON will do"
+        },
+        {
+          "name": "transcript",
+          "kinds": [
+            "text"
+          ],
+          "about": "The file to write what the agent did into.",
+          "needed": false,
+          "default_about": "a file in a temporary folder"
+        }
+      ],
+      "example": "- type: tool\n  name: fix\n  provider: agent\n  timeout_ms: 1800000\n  params:\n    engine: claude_code\n    cwd: ./my-project\n    prompt: \"The tests in tests/test_dates.py fail. Find out why, and repair it.\"\n"
+    },
+    "ask": {
+      "group": "Programs, agents and other tools",
+      "about": "Asks a person a question, and waits for the answer.",
+      "electricity": true,
+      "setup": "You answer in the terminal that the run was started in, or with `cof answer` from another one. `--answers` takes the answers from a file, and `--no-ask` the defaults. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
+      "params": [
+        {
+          "name": "question",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to ask. The answer is the value of the step.",
+          "needed": false
+        },
+        {
+          "name": "fields",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "A form with 1 to 100 fields. The value of the step has the answer to each one under its name.",
+          "needed": false,
+          "each": [
+            {
+              "name": "question",
+              "kinds": [
+                "text"
+              ],
+              "about": "What to ask.",
+              "needed": false,
+              "default_about": "the field's name"
+            },
+            {
+              "name": "type",
+              "kinds": [
+                "text"
+              ],
+              "about": "What kind of value the answer is. `array` is a list, for more than one answer.",
+              "needed": false,
+              "default_about": "the type of the `options`, else `string`",
+              "values": [
+                "string",
+                "integer",
+                "number",
+                "boolean",
+                "array"
+              ],
+              "any_case": false
+            },
+            {
+              "name": "options",
+              "kinds": [
+                "list"
+              ],
+              "about": "What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false.",
+              "needed": false,
+              "each": [
+                {
+                  "name": "value",
+                  "kinds": [
+                    "any"
+                  ],
+                  "about": "What the answer is when this one is chosen: a text, a number, or true or false.",
+                  "needed": true
+                },
+                {
+                  "name": "label",
+                  "kinds": [
+                    "text"
+                  ],
+                  "about": "What the person sees.",
+                  "needed": false,
+                  "default_about": "the `value`"
+                },
+                {
+                  "name": "description",
+                  "kinds": [
+                    "text"
+                  ],
+                  "about": "A sentence that says more about it.",
+                  "needed": false
+                },
+                {
+                  "name": "preview",
+                  "kinds": [
+                    "text"
+                  ],
+                  "about": "A longer text to look at before choosing, over several lines.",
+                  "needed": false
+                }
+              ]
+            },
+            {
+              "name": "other",
+              "kinds": [
+                "bool"
+              ],
+              "about": "Allows an answer of one's own, too.",
+              "needed": false,
+              "default": false,
+              "text_too": false,
+              "only_with": {
+                "param": "options"
+              }
+            },
+            {
+              "name": "order",
+              "kinds": [
+                "bool"
+              ],
+              "about": "Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`.",
+              "needed": false,
+              "default": false,
+              "text_too": false,
+              "only_with": {
+                "param": "type",
+                "values": [
+                  "array"
+                ]
+              }
+            },
+            {
+              "name": "lines",
+              "kinds": [
+                "int"
+              ],
+              "about": "How many lines there are to write a text in, 1 to 50. Not with `options`.",
+              "needed": false
+            },
+            {
+              "name": "min",
+              "kinds": [
+                "number"
+              ],
+              "about": "The least that a number can be, or the fewest entries of an `array`.",
+              "needed": false
+            },
+            {
+              "name": "max",
+              "kinds": [
+                "number"
+              ],
+              "about": "The most that a number can be, or the most entries of an `array`.",
+              "needed": false
+            },
+            {
+              "name": "format",
+              "kinds": [
+                "text"
+              ],
+              "about": "What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`.",
+              "needed": false,
+              "values": [
+                "date",
+                "time",
+                "date-time",
+                "file",
+                "folder"
+              ],
+              "any_case": false
+            },
+            {
+              "name": "default",
+              "kinds": [
+                "any"
+              ],
+              "about": "The answer when nobody gives one. It has to be one that the field takes.",
+              "needed": false
+            },
+            {
+              "name": "required",
+              "kinds": [
+                "bool"
+              ],
+              "about": "Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`.",
+              "needed": false,
+              "default": true,
+              "text_too": false
+            },
+            {
+              "name": "when",
+              "kinds": [
+                "text"
+              ],
+              "about": "An expression in CEL that reads the fields before this one by their names, such as `what == 'change'`. When it is false, the field isn't asked, and its answer is `null`.",
+              "needed": false,
+              "default_about": "it is always asked"
+            },
+            {
+              "name": "page",
+              "kinds": [
+                "text"
+              ],
+              "about": "The name of the page that the field is on, for a form with several pages.",
+              "needed": false
+            }
+          ]
+        },
+        {
+          "name": "title",
+          "kinds": [
+            "text"
+          ],
+          "about": "One line above the form.",
+          "needed": false,
+          "default_about": "the `question`, or the name of the step"
+        },
+        {
+          "name": "details",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to read before answering, over several lines.",
+          "needed": false
+        },
+        {
+          "name": "countdown",
+          "kinds": [
+            "text",
+            "bool"
+          ],
+          "about": "How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. Without it, the run waits as long as it takes.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "type",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of value the answer is. `array` is a list, for more than one answer.",
+          "needed": false,
+          "default_about": "the type of the `options`, else `string`",
+          "values": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "array"
+          ],
+          "any_case": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "options",
+          "kinds": [
+            "list"
+          ],
+          "about": "What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false.",
+          "needed": false,
+          "only_with": {
+            "param": "question"
+          },
+          "each": [
+            {
+              "name": "value",
+              "kinds": [
+                "any"
+              ],
+              "about": "What the answer is when this one is chosen: a text, a number, or true or false.",
+              "needed": true
+            },
+            {
+              "name": "label",
+              "kinds": [
+                "text"
+              ],
+              "about": "What the person sees.",
+              "needed": false,
+              "default_about": "the `value`"
+            },
+            {
+              "name": "description",
+              "kinds": [
+                "text"
+              ],
+              "about": "A sentence that says more about it.",
+              "needed": false
+            },
+            {
+              "name": "preview",
+              "kinds": [
+                "text"
+              ],
+              "about": "A longer text to look at before choosing, over several lines.",
+              "needed": false
+            }
+          ]
+        },
+        {
+          "name": "other",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Allows an answer of one's own, too.",
+          "needed": false,
+          "default": false,
+          "text_too": false,
+          "only_with": {
+            "param": "options"
+          }
+        },
+        {
+          "name": "order",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`.",
+          "needed": false,
+          "default": false,
+          "text_too": false,
+          "only_with": {
+            "param": "type",
+            "values": [
+              "array"
+            ]
+          }
+        },
+        {
+          "name": "lines",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many lines there are to write a text in, 1 to 50. Not with `options`.",
+          "needed": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "min",
+          "kinds": [
+            "number"
+          ],
+          "about": "The least that a number can be, or the fewest entries of an `array`.",
+          "needed": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "max",
+          "kinds": [
+            "number"
+          ],
+          "about": "The most that a number can be, or the most entries of an `array`.",
+          "needed": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "format",
+          "kinds": [
+            "text"
+          ],
+          "about": "What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`.",
+          "needed": false,
+          "values": [
+            "date",
+            "time",
+            "date-time",
+            "file",
+            "folder"
+          ],
+          "any_case": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "default",
+          "kinds": [
+            "any"
+          ],
+          "about": "The answer when nobody gives one. It has to be one that the field takes.",
+          "needed": false,
+          "only_with": {
+            "param": "question"
+          }
+        },
+        {
+          "name": "required",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`.",
+          "needed": false,
+          "default": true,
+          "text_too": false,
+          "only_with": {
+            "param": "question"
+          }
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "question",
+            "fields"
+          ],
+          "needed": true,
+          "more": "refused",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: publish\n  provider: ask\n  params:\n    question: Publish these notes?\n    options: [publish, stop]\n    default: stop\n"
+    },
+    "awk": {
+      "group": "Values and text",
+      "about": "Runs an `awk` program over text.",
+      "electricity": true,
+      "programs": [
+        "awk",
+        "gawk",
+        "mawk"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The `awk` program, then the files to read. Without a file it reads `stdin`.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: second_words\n  provider: awk\n  params:\n    args: [\"{print $2}\"]\n    stdin: \"one two three\"\n"
+    },
+    "base64": {
+      "group": "Values and text",
+      "about": "Encodes and decodes Base64.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "encode",
+          "about": "Turns text into Base64."
+        },
+        {
+          "name": "decode",
+          "about": "Turns Base64 back into text."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "encode",
+          "values": [
+            "encode",
+            "decode"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text to encode, or the Base64 to decode.",
+          "needed": true
+        },
+        {
+          "name": "encoding",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character encoding of the plain text.",
+          "needed": false,
+          "default": "utf-8"
+        },
+        {
+          "name": "urlsafe",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Uses `-` and `_` in place of `+` and `/`, and no `=` at the end, so that the result can stand in a web address.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: encoded\n  provider: base64\n  params:\n    mode: encode\n    input: \"Hello, world\"\n"
+    },
+    "cel": {
+      "group": "Values and text",
+      "about": "Computes a value with a CEL expression.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "expr",
+          "kinds": [
+            "text"
+          ],
+          "about": "The expression, in the language that `if` and `while` use too. It sees the state of the run as `state`.",
+          "needed": true
+        },
+        {
+          "name": "strict",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when the expression names something that isn't in the state. Without it, the result is empty (`null`) and the step has a warning.",
+          "needed": false,
+          "default": false,
+          "text_too": false
+        },
+        {
+          "name": "schema",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "A JSON Schema, which says what the result has to look like. A result that doesn't fit fails the step.",
+          "needed": false
+        }
+      ],
+      "example": "- type: tool\n  name: total\n  provider: cel\n  params:\n    expr: \"[3, 4, 5].map(n, n * 2)\"\n"
+    },
+    "clock": {
+      "group": "Values and text",
+      "about": "Tells the time.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "format",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.",
+          "needed": false,
+          "default": "%Y-%m-%dT%H:%M:%S%z"
+        },
+        {
+          "name": "timezone",
+          "kinds": [
+            "text"
+          ],
+          "about": "The time zone, such as `Europe/Berlin`.",
+          "needed": false,
+          "default": "UTC"
+        },
+        {
+          "name": "epoch",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Gives the seconds since 1970 as a number. `format` then does nothing.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: today\n  provider: clock\n  params:\n    format: \"%Y-%m-%d\"\n    timezone: Europe/Berlin\n"
+    },
+    "comfyui": {
+      "group": "Pictures, sound and documents",
+      "about": "Makes a picture with ComfyUI.",
+      "electricity": false,
+      "programs": [
+        "curl"
+      ],
+      "setup": "ComfyUI has to be running, with at least one checkpoint.",
+      "params": [
+        {
+          "name": "prompt",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the picture shows. It can also stand beside `params`, as the step's own `prompt`.",
+          "needed": true
+        },
+        {
+          "name": "model",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`.",
+          "needed": false,
+          "default_about": "the one in your config; without one, it is needed"
+        },
+        {
+          "name": "negative_prompt",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the picture should not show.",
+          "needed": false,
+          "default": ""
+        },
+        {
+          "name": "width",
+          "kinds": [
+            "int"
+          ],
+          "about": "How wide, in pixels. With a `reference_image` the picture is as large as that one.",
+          "needed": false,
+          "default": 512
+        },
+        {
+          "name": "height",
+          "kinds": [
+            "int"
+          ],
+          "about": "How high, in pixels.",
+          "needed": false,
+          "default": 512
+        },
+        {
+          "name": "steps",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many times to work on the picture. More take longer.",
+          "needed": false,
+          "default": 20
+        },
+        {
+          "name": "cfg",
+          "kinds": [
+            "number"
+          ],
+          "about": "How closely to follow the prompt.",
+          "needed": false,
+          "default": 7.0
+        },
+        {
+          "name": "sampler_name",
+          "kinds": [
+            "text"
+          ],
+          "about": "ComfyUI's name for the way to work on the picture.",
+          "needed": false,
+          "default": "euler"
+        },
+        {
+          "name": "scheduler",
+          "kinds": [
+            "text"
+          ],
+          "about": "ComfyUI's name for how much to change in each step.",
+          "needed": false,
+          "default": "normal"
+        },
+        {
+          "name": "seed",
+          "kinds": [
+            "int"
+          ],
+          "about": "The same number gives the same picture again.",
+          "needed": false,
+          "default_about": "a different one each time",
+          "text_too": false
+        },
+        {
+          "name": "reference_image",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of a picture to start from.",
+          "needed": false,
+          "default_about": "starts from nothing"
+        },
+        {
+          "name": "denoise",
+          "kinds": [
+            "number"
+          ],
+          "about": "How much to change the `reference_image`: from 0, not at all, to 1, everything.",
+          "needed": false,
+          "default_about": "1.0, or 0.8 with a `reference_image`"
+        },
+        {
+          "name": "workflow",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.",
+          "needed": false,
+          "default_about": "one that fits the parameters above"
+        },
+        {
+          "name": "image_output",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.",
+          "needed": false,
+          "default_about": "the one in your config, else `path`",
+          "values": [
+            "path",
+            "base64",
+            "url"
+          ],
+          "any_case": false,
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."
+        },
+        {
+          "name": "image_dir",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to save the picture in, somewhere in the working folder.",
+          "needed": false,
+          "default_about": "the one in your config, else `./output/images`",
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't set it."
+        }
+      ],
+      "example": "- type: tool\n  name: apple\n  provider: comfyui\n  params:\n    prompt: \"a red apple on a wooden table, photorealistic\"\n    model: flux1-schnell-fp8.safetensors\n    steps: 4\n"
+    },
+    "csv": {
+      "group": "Files and archives",
+      "about": "Reads and writes CSV.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "parse",
+          "about": "Reads CSV text, and gives a list with one entry for each row."
+        },
+        {
+          "name": "write",
+          "about": "Makes CSV text from a list of rows."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "parse",
+          "values": [
+            "parse",
+            "write"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text",
+            "list"
+          ],
+          "about": "With `parse`, the CSV text, or the path of a file (see `from_path`). With `write`, the rows: a list of mappings, or a list of lists.",
+          "needed": true
+        },
+        {
+          "name": "delimiter",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character between two cells.",
+          "needed": false,
+          "default": ","
+        },
+        {
+          "name": "has_header",
+          "kinds": [
+            "bool"
+          ],
+          "about": "The first row has the names of the columns, and each row becomes a mapping. With `false`, each row is a list.",
+          "needed": false,
+          "modes": [
+            "parse"
+          ],
+          "default": true
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file to read.",
+          "needed": false,
+          "modes": [
+            "parse"
+          ],
+          "default": false
+        },
+        {
+          "name": "header",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The names of the columns, in their order.",
+          "needed": false,
+          "modes": [
+            "write"
+          ],
+          "default_about": "the names in the rows, when they are mappings; otherwise no header"
+        }
+      ],
+      "example": "- type: tool\n  name: rows\n  provider: csv\n  params:\n    mode: parse\n    input: people.csv\n    from_path: true\n"
+    },
+    "diff_patch": {
+      "group": "Values and text",
+      "about": "Compares two texts, or applies a patch.",
+      "electricity": true,
+      "setup": "`patch` needs the program `patch`; `diff` needs nothing.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "diff",
+          "about": "Compares two texts, and gives the lines that differ as a unified diff."
+        },
+        {
+          "name": "patch",
+          "about": "Changes a file as a diff says. It runs the program `patch`."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "diff",
+          "values": [
+            "diff",
+            "patch"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "from",
+          "kinds": [
+            "text"
+          ],
+          "about": "The old text, or the path of its file (see `from_path`).",
+          "needed": true,
+          "modes": [
+            "diff"
+          ]
+        },
+        {
+          "name": "to",
+          "kinds": [
+            "text"
+          ],
+          "about": "The new text, or the path of its file (see `to_path`).",
+          "needed": true,
+          "modes": [
+            "diff"
+          ]
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`from` is the path of a file to read.",
+          "needed": false,
+          "modes": [
+            "diff"
+          ],
+          "default": false
+        },
+        {
+          "name": "to_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`to` is the path of a file to read.",
+          "needed": false,
+          "modes": [
+            "diff"
+          ],
+          "default": false
+        },
+        {
+          "name": "context",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many unchanged lines to show around each change.",
+          "needed": false,
+          "modes": [
+            "diff"
+          ],
+          "default": 3
+        },
+        {
+          "name": "from_label",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the diff calls the old text.",
+          "needed": false,
+          "modes": [
+            "diff"
+          ],
+          "default": "a"
+        },
+        {
+          "name": "to_label",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the diff calls the new text.",
+          "needed": false,
+          "modes": [
+            "diff"
+          ],
+          "default": "b"
+        },
+        {
+          "name": "patch",
+          "kinds": [
+            "text"
+          ],
+          "about": "The diff to apply.",
+          "needed": true,
+          "modes": [
+            "patch"
+          ]
+        },
+        {
+          "name": "target",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the file to change.",
+          "needed": true,
+          "modes": [
+            "patch"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: changes\n  provider: diff_patch\n  params:\n    from: \"one\\ntwo\\n\"\n    to: \"one\\nthree\\n\"\n"
+    },
+    "discord": {
+      "group": "Messages and services",
+      "about": "Posts to Discord.",
+      "electricity": false,
+      "extra": "discord",
+      "params": [
+        {
+          "name": "webhook_url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the channel's webhook. Discord shows it in the settings of the channel.",
+          "needed": true
+        },
+        {
+          "name": "content",
+          "kinds": [
+            "text"
+          ],
+          "about": "The message.",
+          "needed": true
+        },
+        {
+          "name": "username",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name to post under.",
+          "needed": false,
+          "default_about": "the webhook's own"
+        },
+        {
+          "name": "avatar_url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of a picture to show beside the name.",
+          "needed": false,
+          "default_about": "the webhook's own"
+        },
+        {
+          "name": "tts",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Has Discord read the message aloud.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: tell\n  provider: discord\n  params:\n    webhook_url: \"{{{input.webhook}}}\"\n    content: \"The report is ready.\"\n"
+    },
+    "dns": {
+      "group": "This computer and the network",
+      "about": "Looks up a name.",
+      "electricity": false,
+      "extra": "dns",
+      "params": [
+        {
+          "name": "domain",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name, such as `example.com`. One that isn't there gives an empty list.",
+          "needed": true
+        },
+        {
+          "name": "type",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to ask for: `A` and `AAAA` are addresses, `MX` the mail servers, `TXT` notes, and there are `CNAME`, `NS`, `SOA`, `SRV`, `PTR` and `CAA`.",
+          "needed": false,
+          "default": "A"
+        },
+        {
+          "name": "nameservers",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Who to ask, by their addresses, such as `1.1.1.1`.",
+          "needed": false,
+          "default_about": "the ones your computer uses"
+        }
+      ],
+      "example": "- type: tool\n  name: mail_servers\n  provider: dns\n  params:\n    domain: example.com\n    type: MX\n"
+    },
+    "docker": {
+      "group": "Code",
+      "about": "Runs `docker`.",
+      "electricity": true,
+      "programs": [
+        "docker"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `docker`: the subcommand and its options.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: containers\n  provider: docker\n  params:\n    args: [\"ps\", \"--all\"]\n"
+    },
+    "email_smtp": {
+      "group": "Messages and services",
+      "about": "Sends an email.",
+      "electricity": false,
+      "params": [
+        {
+          "name": "host",
+          "kinds": [
+            "text"
+          ],
+          "about": "The mail server to send it with.",
+          "needed": true
+        },
+        {
+          "name": "port",
+          "kinds": [
+            "int"
+          ],
+          "about": "The port of the mail server.",
+          "needed": false,
+          "default": 587
+        },
+        {
+          "name": "username",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name to log in with. It only logs in when there is a `password` too.",
+          "needed": false,
+          "default_about": "doesn't log in"
+        },
+        {
+          "name": "password",
+          "kinds": [
+            "text"
+          ],
+          "about": "The password to log in with.",
+          "needed": false,
+          "default_about": "doesn't log in"
+        },
+        {
+          "name": "use_tls",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Encrypts the connection.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "from_addr",
+          "kinds": [
+            "text"
+          ],
+          "about": "Whose email it is.",
+          "needed": true
+        },
+        {
+          "name": "to",
+          "kinds": [
+            "text",
+            "list[text]"
+          ],
+          "about": "Who gets it: one address, or a list.",
+          "needed": true
+        },
+        {
+          "name": "cc",
+          "kinds": [
+            "text",
+            "list[text]"
+          ],
+          "about": "Who gets a copy.",
+          "needed": false,
+          "default_about": "nobody"
+        },
+        {
+          "name": "bcc",
+          "kinds": [
+            "text",
+            "list[text]"
+          ],
+          "about": "Who gets a copy that the others don't see.",
+          "needed": false,
+          "default_about": "nobody"
+        },
+        {
+          "name": "subject",
+          "kinds": [
+            "text"
+          ],
+          "about": "The line above the email.",
+          "needed": false,
+          "default": ""
+        },
+        {
+          "name": "body",
+          "kinds": [
+            "text"
+          ],
+          "about": "The email itself.",
+          "needed": true
+        },
+        {
+          "name": "content_type",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the `body` is: plain text, or HTML.",
+          "needed": false,
+          "default": "text/plain",
+          "values": [
+            "text/plain",
+            "text/html"
+          ],
+          "any_case": false
+        }
+      ],
+      "example": "- type: tool\n  name: send\n  provider: email_smtp\n  params:\n    host: smtp.example.com\n    username: \"{{{input.user}}}\"\n    password: \"{{{input.password}}}\"\n    from_addr: reports@example.com\n    to: [ann@example.com]\n    subject: The weekly report\n    body: \"{{{prime.report.value}}}\"\n"
+    },
+    "embed": {
+      "group": "Meaning and decisions",
+      "about": "Turns text into vectors.",
+      "electricity": false,
+      "extra": "embed",
+      "params": [
+        {
+          "name": "input",
+          "kinds": [
+            "text",
+            "list[text]"
+          ],
+          "about": "The text, or several of them. The result is always a list with one vector for each.",
+          "needed": true
+        },
+        {
+          "name": "model",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which model, by its name on Hugging Face. It is downloaded the first time.",
+          "needed": false,
+          "default": "sentence-transformers/all-MiniLM-L6-v2"
+        },
+        {
+          "name": "normalize",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Makes all vectors equally long, so that they can be compared.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "device",
+          "kinds": [
+            "text"
+          ],
+          "about": "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).",
+          "needed": false,
+          "default_about": "the fastest that is there"
+        }
+      ],
+      "example": "- type: tool\n  name: vectors\n  provider: embed\n  params:\n    input: [\"a cat on the sofa\", \"a dog in the garden\"]\n"
+    },
+    "env_vars": {
+      "group": "This computer and the network",
+      "about": "Reads environment variables.",
+      "electricity": true,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "get",
+          "about": "Gives the value of one variable."
+        },
+        {
+          "name": "list",
+          "about": "Gives all of them, by name."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "get",
+          "values": [
+            "get",
+            "list"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "name",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which variable.",
+          "needed": true,
+          "modes": [
+            "get"
+          ]
+        },
+        {
+          "name": "default",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to give when it isn't set.",
+          "needed": false,
+          "modes": [
+            "get"
+          ],
+          "default": null
+        },
+        {
+          "name": "prefix",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only variables whose name starts like this.",
+          "needed": false,
+          "modes": [
+            "list"
+          ],
+          "default_about": "all of them"
+        },
+        {
+          "name": "include_secrets",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Shows the values of variables that look like a key or a password. Without it they are `***`.",
+          "needed": false,
+          "modes": [
+            "list"
+          ],
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: language\n  provider: env_vars\n  params:\n    name: LANG\n    default: en_US.UTF-8\n"
+    },
+    "exiftool": {
+      "group": "Pictures, sound and documents",
+      "about": "Reads and writes metadata of media files.",
+      "electricity": true,
+      "programs": [
+        "exiftool"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `exiftool`: options, and the files.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: photo_data\n  provider: exiftool\n  params:\n    args: [\"-json\", \"photo.jpg\"]\n    parse: json\n"
+    },
+    "ffmpeg": {
+      "group": "Pictures, sound and documents",
+      "about": "Converts video and audio.",
+      "electricity": true,
+      "programs": [
+        "ffmpeg"
+      ],
+      "params": [
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the file to convert.",
+          "needed": true
+        },
+        {
+          "name": "output",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the new file. Its ending says what kind. One that is there is replaced.",
+          "needed": true
+        },
+        {
+          "name": "flags",
+          "kinds": [
+            "text"
+          ],
+          "about": "Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`.",
+          "needed": false,
+          "default": ""
+        },
+        {
+          "name": "extra_inputs",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The paths of more files to use, for instance a sound track.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "filter_complex",
+          "kinds": [
+            "text"
+          ],
+          "about": "A filter graph, in ffmpeg's own language.",
+          "needed": false
+        },
+        {
+          "name": "vf_drawtext",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.",
+          "needed": false
+        },
+        {
+          "name": "map",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which picture or sound goes into the new file, such as `0:v`.",
+          "needed": false,
+          "default_about": "ffmpeg's own choice"
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "filter_complex",
+            "vf_drawtext",
+            "flags"
+          ],
+          "needed": false,
+          "more": "first",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: only_the_sound\n  provider: ffmpeg\n  params:\n    input: film.mp4\n    output: film.mp3\n    flags: \"-vn -b:a 192k\"\n"
+    },
+    "fs": {
+      "group": "Files and archives",
+      "about": "Reads, writes, lists and deletes files.",
+      "electricity": true,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "read",
+          "about": "Gives the text of a file."
+        },
+        {
+          "name": "write",
+          "about": "Writes a file. One that is there is replaced."
+        },
+        {
+          "name": "append",
+          "about": "Adds to the end of a file."
+        },
+        {
+          "name": "list",
+          "about": "Gives the names of what is in a folder."
+        },
+        {
+          "name": "stat",
+          "about": "Gives the size of a file or folder, when it was changed, and which of the two it is."
+        },
+        {
+          "name": "exists",
+          "about": "Says whether something is there."
+        },
+        {
+          "name": "delete",
+          "about": "Deletes a file or a folder. Nothing there is no error."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "read",
+          "values": [
+            "read",
+            "write",
+            "append",
+            "list",
+            "stat",
+            "exists",
+            "delete"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the file or folder.",
+          "needed": true
+        },
+        {
+          "name": "content",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text to write.",
+          "needed": true,
+          "modes": [
+            "write",
+            "append"
+          ]
+        },
+        {
+          "name": "encoding",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character encoding of the file.",
+          "needed": false,
+          "modes": [
+            "read",
+            "write",
+            "append"
+          ],
+          "default": "utf-8"
+        },
+        {
+          "name": "create_dirs",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Makes the folders on the way to the file that aren't there yet.",
+          "needed": false,
+          "modes": [
+            "write",
+            "append"
+          ],
+          "default": true
+        },
+        {
+          "name": "recursive",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Allows a folder to be deleted, with everything in it.",
+          "needed": false,
+          "modes": [
+            "delete"
+          ],
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: notes\n  provider: fs\n  params:\n    mode: read\n    path: notes.txt\n"
+    },
+    "gcalendar": {
+      "group": "Messages and services",
+      "about": "Reads and writes Google Calendar.",
+      "electricity": false,
+      "extra": "gcalendar",
+      "keys": [
+        "GOOGLE_APPLICATION_CREDENTIALS"
+      ],
+      "setup": "The variable has the path of the key file of a Google service account, and the calendar has to be shared with that account.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "list_events",
+          "about": "Gives the events of a calendar, the earliest first."
+        },
+        {
+          "name": "create_event",
+          "about": "Makes a new event."
+        },
+        {
+          "name": "delete_event",
+          "about": "Deletes an event."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "list_events",
+          "values": [
+            "list_events",
+            "create_event",
+            "delete_event"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "calendar_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which calendar. Google shows its id in the calendar's settings.",
+          "needed": false,
+          "default": "primary"
+        },
+        {
+          "name": "time_min",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only events that end after this time, such as `2026-05-01T00:00:00Z`.",
+          "needed": false,
+          "modes": [
+            "list_events"
+          ],
+          "default_about": "no limit"
+        },
+        {
+          "name": "time_max",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only events that start before this time.",
+          "needed": false,
+          "modes": [
+            "list_events"
+          ],
+          "default_about": "no limit"
+        },
+        {
+          "name": "max_results",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many events to give at most.",
+          "needed": false,
+          "modes": [
+            "list_events"
+          ],
+          "default": 50
+        },
+        {
+          "name": "summary",
+          "kinds": [
+            "text"
+          ],
+          "about": "The title of the event.",
+          "needed": true,
+          "modes": [
+            "create_event"
+          ]
+        },
+        {
+          "name": "start",
+          "kinds": [
+            "text",
+            "mapping"
+          ],
+          "about": "When it starts, such as `2026-05-01T09:00:00+02:00`. For a whole day, `{date: \"2026-05-01\"}`.",
+          "needed": true,
+          "modes": [
+            "create_event"
+          ]
+        },
+        {
+          "name": "end",
+          "kinds": [
+            "text",
+            "mapping"
+          ],
+          "about": "When it ends, written like `start`.",
+          "needed": true,
+          "modes": [
+            "create_event"
+          ]
+        },
+        {
+          "name": "description",
+          "kinds": [
+            "text"
+          ],
+          "about": "More about the event.",
+          "needed": false,
+          "modes": [
+            "create_event"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "event_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which event to delete: the `id` that `list_events` gives.",
+          "needed": true,
+          "modes": [
+            "delete_event"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: meeting\n  provider: gcalendar\n  params:\n    mode: create_event\n    summary: Planning\n    start: \"2026-05-01T09:00:00+02:00\"\n    end: \"2026-05-01T10:00:00+02:00\"\n"
+    },
+    "gdrive": {
+      "group": "Messages and services",
+      "about": "Reads and writes Google Drive.",
+      "electricity": false,
+      "extra": "gdrive",
+      "keys": [
+        "GOOGLE_APPLICATION_CREDENTIALS"
+      ],
+      "setup": "The variable has the path of the key file of a Google service account, and the files have to be shared with that account.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "list",
+          "about": "Gives the names and ids of files."
+        },
+        {
+          "name": "upload",
+          "about": "Puts a file from this computer into Drive."
+        },
+        {
+          "name": "download",
+          "about": "Saves a file from Drive on this computer."
+        },
+        {
+          "name": "delete",
+          "about": "Deletes a file in Drive."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "list",
+          "values": [
+            "list",
+            "upload",
+            "download",
+            "delete"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which files, in Drive's own search language, such as `name contains 'report'`.",
+          "needed": false,
+          "modes": [
+            "list"
+          ],
+          "default_about": "all that the account can see"
+        },
+        {
+          "name": "page_size",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many files to give at most.",
+          "needed": false,
+          "modes": [
+            "list"
+          ],
+          "default": 50
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the file to upload.",
+          "needed": true,
+          "modes": [
+            "upload"
+          ]
+        },
+        {
+          "name": "name",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to call it in Drive.",
+          "needed": false,
+          "modes": [
+            "upload"
+          ],
+          "default_about": "its own name"
+        },
+        {
+          "name": "parent_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "The id of the folder in Drive to put it in.",
+          "needed": false,
+          "modes": [
+            "upload"
+          ],
+          "default_about": "the top folder"
+        },
+        {
+          "name": "mime_type",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of file it is, such as `application/pdf`.",
+          "needed": false,
+          "modes": [
+            "upload"
+          ],
+          "default_about": "found out from its name"
+        },
+        {
+          "name": "file_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which file: the `id` that `list` gives.",
+          "needed": true,
+          "modes": [
+            "download",
+            "delete"
+          ]
+        },
+        {
+          "name": "destination",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path to save the file at.",
+          "needed": true,
+          "modes": [
+            "download"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: put_in_drive\n  provider: gdrive\n  params:\n    mode: upload\n    path: report.pdf\n"
+    },
+    "gh": {
+      "group": "Code",
+      "about": "Runs `gh`, GitHub's command line.",
+      "electricity": true,
+      "programs": [
+        "gh"
+      ],
+      "setup": "Log in once with `gh auth login`.",
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `gh`: the subcommand and its options.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: open_pulls\n  provider: gh\n  params:\n    args: [\"pr\", \"list\", \"--json\", \"number,title\"]\n    parse: json\n"
+    },
+    "git": {
+      "group": "Code",
+      "about": "Runs `git`.",
+      "electricity": true,
+      "programs": [
+        "git"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `git`: the subcommand and its options.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: last_commits\n  provider: git\n  params:\n    args: [\"log\", \"--oneline\", \"-10\"]\n    cwd: ./my-project\n"
+    },
+    "github": {
+      "group": "Messages and services",
+      "about": "Uses GitHub's API.",
+      "electricity": false,
+      "extra": "github",
+      "keys": [
+        "GITHUB_TOKEN"
+      ],
+      "setup": "Without the key you can still read public repositories, but not often.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "get_repo",
+          "about": "Gives a repository's description, stars and the like."
+        },
+        {
+          "name": "list_issues",
+          "about": "Gives a repository's issues."
+        },
+        {
+          "name": "create_issue",
+          "about": "Opens a new issue."
+        },
+        {
+          "name": "list_pulls",
+          "about": "Gives a repository's pull requests."
+        },
+        {
+          "name": "get_pull",
+          "about": "Gives one pull request."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "get_repo",
+          "values": [
+            "get_repo",
+            "list_issues",
+            "create_issue",
+            "list_pulls",
+            "get_pull"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "repo",
+          "kinds": [
+            "text"
+          ],
+          "about": "The repository, as `owner/name`.",
+          "needed": true
+        },
+        {
+          "name": "state",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which ones to give.",
+          "needed": false,
+          "modes": [
+            "list_issues",
+            "list_pulls"
+          ],
+          "default": "open",
+          "values": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "any_case": false
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer.",
+          "needed": false,
+          "modes": [
+            "list_issues",
+            "list_pulls"
+          ],
+          "default": 50
+        },
+        {
+          "name": "title",
+          "kinds": [
+            "text"
+          ],
+          "about": "The title of the new issue.",
+          "needed": true,
+          "modes": [
+            "create_issue"
+          ]
+        },
+        {
+          "name": "body",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text of the new issue, in Markdown.",
+          "needed": false,
+          "modes": [
+            "create_issue"
+          ],
+          "default": ""
+        },
+        {
+          "name": "labels",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Labels for the new issue.",
+          "needed": false,
+          "modes": [
+            "create_issue"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "number",
+          "kinds": [
+            "int"
+          ],
+          "about": "The number of the pull request.",
+          "needed": true,
+          "modes": [
+            "get_pull"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: open_issues\n  provider: github\n  params:\n    mode: list_issues\n    repo: kenankstipek/circuitry\n    limit: 10\n"
+    },
+    "gpg": {
+      "group": "This computer and the network",
+      "about": "Encrypts, decrypts, signs and verifies.",
+      "electricity": true,
+      "programs": [
+        "gpg",
+        "gpg2"
+      ],
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "encrypt",
+          "about": "Encrypts something, so that only one person can read it."
+        },
+        {
+          "name": "decrypt",
+          "about": "Makes it readable again."
+        },
+        {
+          "name": "sign",
+          "about": "Signs something, so that others can tell that it is from you."
+        },
+        {
+          "name": "verify",
+          "about": "Says whether a signature is right."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "encrypt",
+          "values": [
+            "encrypt",
+            "decrypt",
+            "sign",
+            "verify"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.",
+          "needed": false,
+          "default": ""
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file, and so is `signature`.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "output",
+          "kinds": [
+            "text"
+          ],
+          "about": "The file to write the result to.",
+          "needed": false,
+          "modes": [
+            "encrypt",
+            "decrypt",
+            "sign"
+          ],
+          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty"
+        },
+        {
+          "name": "recipient",
+          "kinds": [
+            "text"
+          ],
+          "about": "Who can read it: the name, address or id of their key.",
+          "needed": true,
+          "modes": [
+            "encrypt"
+          ]
+        },
+        {
+          "name": "signer",
+          "kinds": [
+            "text"
+          ],
+          "about": "Whose key to sign with.",
+          "needed": false,
+          "modes": [
+            "sign"
+          ],
+          "default_about": "your default key"
+        },
+        {
+          "name": "armor",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.",
+          "needed": false,
+          "modes": [
+            "encrypt",
+            "sign"
+          ],
+          "default": true
+        },
+        {
+          "name": "detached",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Gives only the signature, without what was signed.",
+          "needed": false,
+          "modes": [
+            "sign"
+          ],
+          "default": false
+        },
+        {
+          "name": "signature",
+          "kinds": [
+            "text"
+          ],
+          "about": "The signature, or the path of its file (see `from_path`).",
+          "needed": true,
+          "modes": [
+            "verify"
+          ]
+        },
+        {
+          "name": "passphrase",
+          "kinds": [
+            "text"
+          ],
+          "about": "The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that.",
+          "needed": false,
+          "default_about": "none"
+        }
+      ],
+      "example": "- type: tool\n  name: secret\n  provider: gpg\n  params:\n    mode: encrypt\n    recipient: ann@example.com\n    input: \"The code is 1234.\"\n"
+    },
+    "gzip": {
+      "group": "Files and archives",
+      "about": "Compresses and expands gzip.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "compress",
+          "about": "Makes something smaller. Without a file, the result is Base64 text."
+        },
+        {
+          "name": "decompress",
+          "about": "Brings it back. Without a file, `input` has to be Base64 text."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "compress",
+          "values": [
+            "compress",
+            "decompress"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text, or the path of a file (see `from_path`).",
+          "needed": true
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file, and the result goes to the file `output`.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "output",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the new file.",
+          "needed": false,
+          "only_with": {
+            "param": "from_path",
+            "values": [
+              true
+            ]
+          },
+          "needed_with": {
+            "param": "from_path",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "name": "encoding",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character encoding of the plain text.",
+          "needed": false,
+          "default": "utf-8",
+          "only_with": {
+            "param": "from_path",
+            "values": [
+              false
+            ]
+          }
+        }
+      ],
+      "example": "- type: tool\n  name: smaller\n  provider: gzip\n  params:\n    mode: compress\n    from_path: true\n    input: report.txt\n    output: report.txt.gz\n"
+    },
+    "hash": {
+      "group": "Values and text",
+      "about": "Computes a checksum.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text, or the path of a file (see `from_path`).",
+          "needed": true
+        },
+        {
+          "name": "algorithm",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to compute it. `md5` and `sha1` can tell whether a file has changed, but aren't safe for secrets.",
+          "needed": false,
+          "default": "sha256",
+          "values": [
+            "md5",
+            "sha1",
+            "sha224",
+            "sha256",
+            "sha384",
+            "sha512",
+            "sha3_256",
+            "sha3_512",
+            "blake2b",
+            "blake2s"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file to read.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "encoding",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character encoding of the text. A file is read as it is.",
+          "needed": false,
+          "default": "utf-8"
+        },
+        {
+          "name": "output_format",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to write the checksum.",
+          "needed": false,
+          "default": "hex",
+          "values": [
+            "hex",
+            "base64"
+          ],
+          "any_case": true
+        }
+      ],
+      "example": "- type: tool\n  name: checksum\n  provider: hash\n  params:\n    input: download.zip\n    from_path: true\n"
+    },
+    "hex": {
+      "group": "Values and text",
+      "about": "Encodes and decodes hexadecimal.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "encode",
+          "about": "Turns text into hexadecimal digits."
+        },
+        {
+          "name": "decode",
+          "about": "Turns hexadecimal digits back into text. What isn't a letter or a digit is skipped."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "encode",
+          "values": [
+            "encode",
+            "decode"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text to encode, or the digits to decode.",
+          "needed": true
+        },
+        {
+          "name": "encoding",
+          "kinds": [
+            "text"
+          ],
+          "about": "The character encoding of the plain text.",
+          "needed": false,
+          "default": "utf-8"
+        },
+        {
+          "name": "separator",
+          "kinds": [
+            "text"
+          ],
+          "about": "One character to put between every two digits, such as `:`.",
+          "needed": false,
+          "modes": [
+            "encode"
+          ],
+          "default_about": "none"
+        }
+      ],
+      "example": "- type: tool\n  name: digits\n  provider: hex\n  params:\n    input: \"Hello\"\n    separator: \":\"\n"
+    },
+    "html_extract": {
+      "group": "Pictures, sound and documents",
+      "about": "Picks parts out of HTML.",
+      "electricity": false,
+      "extra": "html_extract",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "text",
+          "about": "Gives the text of each part."
+        },
+        {
+          "name": "html",
+          "about": "Gives the HTML inside of each part."
+        },
+        {
+          "name": "attr",
+          "about": "Gives one attribute of each part, such as the address of a link."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "text",
+          "values": [
+            "text",
+            "html",
+            "attr"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The HTML, or the path of a file (see `from_path`).",
+          "needed": true
+        },
+        {
+          "name": "selector",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which parts, as a CSS selector: `article h1` is each heading in an article.",
+          "needed": true
+        },
+        {
+          "name": "attribute",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which attribute, such as `href`.",
+          "needed": true,
+          "modes": [
+            "attr"
+          ]
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file to read.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many parts to give at most.",
+          "needed": false,
+          "default_about": "all of them",
+          "text_too": false
+        }
+      ],
+      "example": "- type: tool\n  name: links\n  provider: html_extract\n  params:\n    input: '<a href=\"/about\">About</a>'\n    selector: a\n    mode: attr\n    attribute: href\n"
+    },
+    "http": {
+      "group": "The internet",
+      "about": "Sends a request, or downloads a file.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address, with `http://` or `https://`.",
+          "needed": true
+        },
+        {
+          "name": "method",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.",
+          "needed": false,
+          "default": "GET"
+        },
+        {
+          "name": "headers",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document.",
+          "needed": false,
+          "default_about": "none",
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't name a secret."
+        },
+        {
+          "name": "params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What to add to the address after the `?`, by name.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "json",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to send, as JSON.",
+          "needed": false
+        },
+        {
+          "name": "body",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to send, as it is.",
+          "needed": false
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.",
+          "needed": false,
+          "default": "auto",
+          "values": [
+            "auto",
+            "json",
+            "text"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "fail_on_error",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "redirects",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.",
+          "needed": false,
+          "default_about": "`strip_auth` when a header has a secret, otherwise `follow`",
+          "values": [
+            "follow",
+            "never",
+            "strip_auth"
+          ],
+          "any_case": false
+        },
+        {
+          "name": "save_to",
+          "kinds": [
+            "text"
+          ],
+          "about": "The file to save the answer in, as a path inside the working folder (or inside `within`).",
+          "needed": false,
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save a file with this tool."
+        },
+        {
+          "name": "within",
+          "kinds": [
+            "text"
+          ],
+          "about": "The full path of the folder that `save_to` is in.",
+          "needed": false,
+          "default_about": "the working folder",
+          "only_with": {
+            "param": "save_to"
+          },
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't set it, and neither can `params_json`."
+        },
+        {
+          "name": "overwrite",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Replaces the file when it is already there. Without it, the step fails then.",
+          "needed": false,
+          "default": false,
+          "only_with": {
+            "param": "save_to"
+          }
+        },
+        {
+          "name": "max_bytes",
+          "kinds": [
+            "int"
+          ],
+          "about": "The largest answer to save, in bytes. A larger one fails the step.",
+          "needed": false,
+          "default": 104857600,
+          "only_with": {
+            "param": "save_to"
+          }
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "json",
+            "body"
+          ],
+          "needed": false,
+          "more": "refused",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: repo\n  provider: http\n  params:\n    url: https://api.github.com/repos/kenankstipek/circuitry\n    parse: json\n"
+    },
+    "imagemagick": {
+      "group": "Pictures, sound and documents",
+      "about": "Edits pictures.",
+      "electricity": true,
+      "programs": [
+        "magick",
+        "convert"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `magick`, or after `convert` with ImageMagick 6: the picture, what to do with it, and the new file.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: half_size\n  provider: imagemagick\n  params:\n    args: [\"photo.png\", \"-resize\", \"50%\", \"small.png\"]\n"
+    },
+    "jira": {
+      "group": "Messages and services",
+      "about": "Reads and writes Jira.",
+      "electricity": false,
+      "extra": "jira",
+      "keys": [
+        "JIRA_URL",
+        "JIRA_USER",
+        "JIRA_TOKEN"
+      ],
+      "setup": "These are the address of your site (`https://acme.atlassian.net`), your email address, and a token that Atlassian gives you.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "get_issue",
+          "about": "Gives one issue."
+        },
+        {
+          "name": "search",
+          "about": "Gives the issues that a search finds."
+        },
+        {
+          "name": "create_issue",
+          "about": "Opens a new issue."
+        },
+        {
+          "name": "transition",
+          "about": "Moves an issue to another status."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "get_issue",
+          "values": [
+            "get_issue",
+            "search",
+            "create_issue",
+            "transition"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "key",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which issue, such as `PROJ-123`.",
+          "needed": true,
+          "modes": [
+            "get_issue",
+            "transition"
+          ]
+        },
+        {
+          "name": "jql",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to search for, in Jira's own search language, such as `project = PROJ AND status = Open`.",
+          "needed": true,
+          "modes": [
+            "search"
+          ]
+        },
+        {
+          "name": "fields",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Which fields of each issue to give.",
+          "needed": false,
+          "modes": [
+            "search"
+          ],
+          "default_about": "Jira's own choice"
+        },
+        {
+          "name": "project",
+          "kinds": [
+            "text"
+          ],
+          "about": "The key of the project for the new issue, such as `PROJ`.",
+          "needed": true,
+          "modes": [
+            "create_issue"
+          ]
+        },
+        {
+          "name": "summary",
+          "kinds": [
+            "text"
+          ],
+          "about": "The title of the new issue.",
+          "needed": true,
+          "modes": [
+            "create_issue"
+          ]
+        },
+        {
+          "name": "description",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text of the new issue.",
+          "needed": false,
+          "modes": [
+            "create_issue"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "issuetype",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of issue, by the names of your project.",
+          "needed": false,
+          "modes": [
+            "create_issue"
+          ],
+          "default": "Task"
+        },
+        {
+          "name": "status",
+          "kinds": [
+            "text"
+          ],
+          "about": "The status to move the issue to, such as `Done`.",
+          "needed": true,
+          "modes": [
+            "transition"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: my_issues\n  provider: jira\n  params:\n    mode: search\n    jql: \"assignee = currentUser() AND status != Done\"\n"
+    },
+    "json": {
+      "group": "Values and text",
+      "about": "Reads, writes and picks from JSON.",
+      "electricity": true,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "parse",
+          "about": "Reads JSON text, and gives the value in it."
+        },
+        {
+          "name": "stringify",
+          "about": "Writes a value as JSON text."
+        },
+        {
+          "name": "extract",
+          "about": "Gives one part of a value, found by its path."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "parse",
+          "values": [
+            "parse",
+            "stringify",
+            "extract"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "any"
+          ],
+          "about": "With `parse`, the JSON text. With `stringify`, any value. With `extract`, a value, or JSON text.",
+          "needed": [
+            "parse"
+          ],
+          "default_about": "`null`"
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "Where the part is: names with dots between them, and places in a list in brackets, such as `user.pets[0].name`.",
+          "needed": true,
+          "modes": [
+            "extract"
+          ]
+        },
+        {
+          "name": "indent",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many spaces to indent each level with.",
+          "needed": false,
+          "modes": [
+            "stringify"
+          ],
+          "default_about": "everything on one line"
+        },
+        {
+          "name": "default",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to give when there is nothing at `path`.",
+          "needed": false,
+          "modes": [
+            "extract"
+          ],
+          "default": null
+        }
+      ],
+      "example": "- type: tool\n  name: first_pet\n  provider: json\n  params:\n    mode: extract\n    input: '{\"user\": {\"pets\": [{\"name\": \"Rex\"}]}}'\n    path: user.pets[0].name\n"
+    },
+    "kubectl": {
+      "group": "Code",
+      "about": "Runs `kubectl`.",
+      "electricity": true,
+      "programs": [
+        "kubectl"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `kubectl`: the subcommand and its options.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: pods\n  provider: kubectl\n  params:\n    args: [\"get\", \"pods\", \"-o\", \"json\"]\n    parse: json\n"
+    },
+    "linear": {
+      "group": "Messages and services",
+      "about": "Reads and writes Linear.",
+      "electricity": false,
+      "extra": "linear",
+      "keys": [
+        "LINEAR_API_KEY"
+      ],
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "query",
+          "about": "Sends a request of your own in GraphQL, the language of Linear's API."
+        },
+        {
+          "name": "list_issues",
+          "about": "Gives issues, without a request to write."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query",
+          "values": [
+            "query",
+            "list_issues"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "The request, in GraphQL.",
+          "needed": true,
+          "modes": [
+            "query"
+          ]
+        },
+        {
+          "name": "variables",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The values for the variables in the request.",
+          "needed": false,
+          "modes": [
+            "query"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "team",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only the issues of this team, by its key, such as `ENG`.",
+          "needed": false,
+          "modes": [
+            "list_issues"
+          ],
+          "default_about": "all teams"
+        },
+        {
+          "name": "state",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only issues with this status, such as `In Progress`.",
+          "needed": false,
+          "modes": [
+            "list_issues"
+          ],
+          "default_about": "any status"
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many issues to give at most.",
+          "needed": false,
+          "modes": [
+            "list_issues"
+          ],
+          "default": 50
+        },
+        {
+          "name": "fail_on_error",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when Linear answers with an error. With `false` the step goes on, and `value` is `null`.",
+          "needed": false,
+          "default": true
+        }
+      ],
+      "example": "- type: tool\n  name: in_progress\n  provider: linear\n  params:\n    mode: list_issues\n    team: ENG\n    state: In Progress\n"
+    },
+    "linter": {
+      "group": "Code",
+      "about": "Runs `ruff` or `eslint`.",
+      "electricity": true,
+      "programs": [
+        "ruff",
+        "eslint"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `ruff` or `eslint`: options, and the files to check.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: lint\n  provider: linter\n  params:\n    args: [\"check\", \"src\"]\n    allow_nonzero: true\n"
+    },
+    "math": {
+      "group": "Values and text",
+      "about": "Works out an arithmetic expression.",
+      "electricity": false,
+      "params": [
+        {
+          "name": "expression",
+          "kinds": [
+            "text"
+          ],
+          "about": "Numbers, brackets, and `+`, `-`, `*`, `/`, `//` (without the rest), `%` (only the rest) and `**` (to the power of).",
+          "needed": true
+        }
+      ],
+      "example": "- type: tool\n  name: price\n  provider: math\n  params:\n    expression: \"(19.90 * 3) * 1.19\"\n"
+    },
+    "mcp": {
+      "group": "Programs, agents and other tools",
+      "about": "Calls a tool on an MCP server.",
+      "electricity": false,
+      "setup": "The server has to be in your config, under `runtime.plugins.mcp.servers`.",
+      "mode_param": "operation",
+      "modes": [
+        {
+          "name": "call",
+          "about": "Calls one of the server's tools."
+        },
+        {
+          "name": "list_tools",
+          "about": "Gives the tools that the server has, each with what it takes."
+        }
+      ],
+      "params": [
+        {
+          "name": "operation",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "call",
+          "values": [
+            "call",
+            "list_tools"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "server",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which server, by its name in your config.",
+          "needed": true
+        },
+        {
+          "name": "tool",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which of the server's tools.",
+          "needed": true,
+          "modes": [
+            "call"
+          ]
+        },
+        {
+          "name": "arguments",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What the server's tool takes, by name.",
+          "needed": false,
+          "modes": [
+            "call"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to read the answer: `json`, `text`, or `auto`, which takes data when there is some and text otherwise.",
+          "needed": false,
+          "modes": [
+            "call"
+          ],
+          "default": "auto",
+          "values": [
+            "auto",
+            "json",
+            "text"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "fail_on_error",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when the server says that its tool failed. With `false` the step goes on, and `meta.raw.is_error` says it.",
+          "needed": false,
+          "modes": [
+            "call"
+          ],
+          "default": true
+        }
+      ],
+      "example": "- type: tool\n  name: issues\n  provider: mcp\n  params:\n    server: github\n    tool: search_issues\n    arguments:\n      q: \"is:open label:bug\"\n"
+    },
+    "mediainfo": {
+      "group": "Pictures, sound and documents",
+      "about": "Describes a media file.",
+      "electricity": true,
+      "programs": [
+        "mediainfo"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `mediainfo`: options, and the file.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: about_the_film\n  provider: mediainfo\n  params:\n    args: [\"--Output=JSON\", \"film.mp4\"]\n    parse: json\n"
+    },
+    "notion": {
+      "group": "Messages and services",
+      "about": "Reads and writes Notion.",
+      "electricity": false,
+      "extra": "notion",
+      "keys": [
+        "NOTION_TOKEN"
+      ],
+      "setup": "The key is from an integration of yours, and the database has to be shared with it.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "query_database",
+          "about": "Gives the rows of a database."
+        },
+        {
+          "name": "get_page",
+          "about": "Gives one page."
+        },
+        {
+          "name": "create_page",
+          "about": "Adds a row to a database."
+        },
+        {
+          "name": "search",
+          "about": "Looks for pages and databases by their title."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query_database",
+          "values": [
+            "query_database",
+            "get_page",
+            "create_page",
+            "search"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "database_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which database, by its id: the long number in its address.",
+          "needed": false,
+          "modes": [
+            "query_database"
+          ]
+        },
+        {
+          "name": "parent_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which database to add the row to, by its id.",
+          "needed": false,
+          "modes": [
+            "create_page"
+          ]
+        },
+        {
+          "name": "data_source_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later.",
+          "needed": false,
+          "modes": [
+            "query_database",
+            "create_page"
+          ]
+        },
+        {
+          "name": "page_id",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which page, by its id.",
+          "needed": true,
+          "modes": [
+            "get_page"
+          ]
+        },
+        {
+          "name": "properties",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What to write in each column, in the form that Notion's API has for it.",
+          "needed": true,
+          "modes": [
+            "create_page"
+          ]
+        },
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the title has in it.",
+          "needed": false,
+          "modes": [
+            "search"
+          ],
+          "default_about": "everything"
+        },
+        {
+          "name": "filter",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Which rows to give, in the form that Notion's API has for it.",
+          "needed": false,
+          "modes": [
+            "query_database"
+          ],
+          "default_about": "all of them"
+        },
+        {
+          "name": "sorts",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "In what order, in the form that Notion's API has for it.",
+          "needed": false,
+          "modes": [
+            "query_database"
+          ],
+          "default_about": "Notion's own"
+        },
+        {
+          "name": "page_size",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to give at most; Notion allows 100.",
+          "needed": false,
+          "modes": [
+            "query_database",
+            "search"
+          ],
+          "default": 100
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "data_source_id",
+            "database_id"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": false,
+          "modes": [
+            "query_database"
+          ]
+        },
+        {
+          "names": [
+            "data_source_id",
+            "parent_id"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": false,
+          "modes": [
+            "create_page"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: new_row\n  provider: notion\n  params:\n    mode: create_page\n    parent_id: \"{{{input.database}}}\"\n    properties:\n      Name:\n        title:\n          - text: {content: \"Write the report\"}\n"
+    },
+    "ocr": {
+      "group": "Pictures, sound and documents",
+      "about": "Reads the text in a picture.",
+      "electricity": true,
+      "programs": [
+        "tesseract"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `tesseract`: the picture, `-` to get the text back, then options such as `-l eng` for the language.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: text_of_the_scan\n  provider: ocr\n  params:\n    args: [\"scan.png\", \"-\", \"-l\", \"eng\"]\n"
+    },
+    "pandoc": {
+      "group": "Pictures, sound and documents",
+      "about": "Converts documents.",
+      "electricity": true,
+      "programs": [
+        "pandoc"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `pandoc`: options, and the files. Without a file it reads `stdin`.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: as_html\n  provider: pandoc\n  params:\n    args: [\"--from\", \"markdown\", \"--to\", \"html\"]\n    stdin: \"# Hello\"\n"
+    },
+    "pdf_extract": {
+      "group": "Pictures, sound and documents",
+      "about": "Reads the text of a PDF.",
+      "electricity": false,
+      "extra": "pdf_extract",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "text",
+          "about": "Gives the whole text."
+        },
+        {
+          "name": "per_page",
+          "about": "Gives a list with the text of each page."
+        },
+        {
+          "name": "tables",
+          "about": "Gives the tables on each page."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "text",
+          "values": [
+            "text",
+            "per_page",
+            "tables"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the PDF.",
+          "needed": true
+        },
+        {
+          "name": "pages",
+          "kinds": [
+            "list[int]"
+          ],
+          "about": "Which pages. The first one is 1.",
+          "needed": false,
+          "default_about": "all of them"
+        }
+      ],
+      "example": "- type: tool\n  name: first_page\n  provider: pdf_extract\n  params:\n    path: invoice.pdf\n    pages: [1]\n"
+    },
+    "pdf_render": {
+      "group": "Pictures, sound and documents",
+      "about": "Makes a PDF.",
+      "electricity": true,
+      "programs": [
+        "weasyprint",
+        "wkhtmltopdf"
+      ],
+      "params": [
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The HTML to make it from, or the path of a file (see `from_path`).",
+          "needed": true
+        },
+        {
+          "name": "output",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the new PDF.",
+          "needed": true
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file to read.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kinds": [
+            "text"
+          ],
+          "about": "Where the pictures and styles are that the HTML names without an address. `wkhtmltopdf` doesn't use it.",
+          "needed": false,
+          "default_about": "beside the HTML file"
+        }
+      ],
+      "example": "- type: tool\n  name: pdf\n  provider: pdf_render\n  params:\n    input: \"<h1>The weekly report</h1>\"\n    output: report.pdf\n"
+    },
+    "ping": {
+      "group": "This computer and the network",
+      "about": "Checks whether a host answers.",
+      "electricity": true,
+      "programs": [
+        "ping"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `ping`: options, and the host. Say how many times (`-c 4`), or it never ends.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: is_it_there\n  provider: ping\n  params:\n    args: [\"-c\", \"4\", \"example.com\"]\n    allow_nonzero: true\n"
+    },
+    "playwright": {
+      "group": "The internet",
+      "about": "Drives a browser.",
+      "electricity": false,
+      "extra": "playwright",
+      "setup": "Get the browser once with `playwright install chromium`.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "text",
+          "about": "Gives the text that a person sees on the page."
+        },
+        {
+          "name": "html",
+          "about": "Gives the page's HTML, after its scripts have run."
+        },
+        {
+          "name": "steps",
+          "about": "Clicks, types and reads, one step after the other, and gives what the last `extract` found."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "text",
+          "values": [
+            "text",
+            "html",
+            "steps"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the page.",
+          "needed": true
+        },
+        {
+          "name": "steps",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.",
+          "needed": false,
+          "modes": [
+            "steps"
+          ],
+          "default_about": "nothing to do"
+        },
+        {
+          "name": "browser",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which browser to use.",
+          "needed": false,
+          "default": "chromium",
+          "values": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "headless",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Runs the browser without a window.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "user_agent",
+          "kinds": [
+            "text"
+          ],
+          "about": "What the browser says that it is.",
+          "needed": false,
+          "default_about": "the browser's own"
+        }
+      ],
+      "example": "- type: tool\n  name: headline\n  provider: playwright\n  params:\n    url: https://example.com\n    mode: steps\n    steps:\n      - {action: extract, selector: h1}\n"
+    },
+    "port_check": {
+      "group": "This computer and the network",
+      "about": "Checks whether a port is open.",
+      "electricity": false,
+      "params": [
+        {
+          "name": "host",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which computer, by name or address.",
+          "needed": true
+        },
+        {
+          "name": "port",
+          "kinds": [
+            "int"
+          ],
+          "about": "Which port, from 1 to 65535.",
+          "needed": true
+        },
+        {
+          "name": "timeout_ms",
+          "kinds": [
+            "ms"
+          ],
+          "about": "How long to wait for an answer.",
+          "needed": false,
+          "default": 2000
+        }
+      ],
+      "example": "- type: tool\n  name: database_is_up\n  provider: port_check\n  params:\n    host: localhost\n    port: 5432\n"
+    },
+    "postgres": {
+      "group": "Databases and storage",
+      "about": "Runs SQL on Postgres.",
+      "electricity": false,
+      "keys": [
+        "DATABASE_URL"
+      ],
+      "setup": "Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "query",
+          "about": "Runs a statement, and gives its rows."
+        },
+        {
+          "name": "execute",
+          "about": "Runs a statement, and gives how many rows it changed."
+        },
+        {
+          "name": "transaction",
+          "about": "Runs several statements. If one fails, none of them counts."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query",
+          "values": [
+            "query",
+            "execute",
+            "transaction"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "sql",
+          "kinds": [
+            "text"
+          ],
+          "about": "The statement. A value stands in it as `%(name)s`, and comes from `params`.",
+          "needed": true,
+          "modes": [
+            "query",
+            "execute"
+          ]
+        },
+        {
+          "name": "params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The values for the statement, by name. The database never takes them for SQL.",
+          "needed": false,
+          "modes": [
+            "query",
+            "execute"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "statements",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "The statements, each with its `sql` and its `params`.",
+          "needed": true,
+          "modes": [
+            "transaction"
+          ]
+        },
+        {
+          "name": "read_only",
+          "kinds": [
+            "bool"
+          ],
+          "about": "The database then refuses to change anything.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: late_orders\n  provider: postgres\n  params:\n    sql: \"SELECT id, due FROM orders WHERE due < %(day)s\"\n    params: {day: \"2026-05-01\"}\n    read_only: true\n"
+    },
+    "process_list": {
+      "group": "This computer and the network",
+      "about": "Lists the running processes.",
+      "electricity": false,
+      "extra": "psutil",
+      "params": [
+        {
+          "name": "filter",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only processes with this in their name.",
+          "needed": false,
+          "default_about": "all of them"
+        },
+        {
+          "name": "sort_by",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to put them in order by.",
+          "needed": false,
+          "default": "pid",
+          "values": [
+            "pid",
+            "cpu",
+            "memory",
+            "name"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to give at most.",
+          "needed": false,
+          "default_about": "all of them",
+          "text_too": false
+        }
+      ],
+      "example": "- type: tool\n  name: busiest\n  provider: process_list\n  params:\n    sort_by: cpu\n    limit: 5\n"
+    },
+    "pytest": {
+      "group": "Code",
+      "about": "Runs `pytest`.",
+      "electricity": true,
+      "programs": [
+        "pytest"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `pytest`: options, and the tests to run.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: tests\n  provider: pytest\n  params:\n    args: [\"-q\", \"tests\"]\n    allow_nonzero: true\n"
+    },
+    "python_eval": {
+      "group": "Programs, agents and other tools",
+      "about": "Evaluates restricted Python.",
+      "electricity": false,
+      "extra": "python_eval",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "eval",
+          "about": "Works out one expression, and gives its value."
+        },
+        {
+          "name": "exec",
+          "about": "Runs several lines, and gives what they put in the variable `result`."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "eval",
+          "values": [
+            "eval",
+            "exec"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "code",
+          "kinds": [
+            "text"
+          ],
+          "about": "The Python. It can't import anything, and can't reach files, the network or other programs.",
+          "needed": true
+        },
+        {
+          "name": "inputs",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Values for the code, by the name of the variable. A name can't start with `_`.",
+          "needed": false,
+          "default_about": "none"
+        }
+      ],
+      "example": "- type: tool\n  name: longest\n  provider: python_eval\n  params:\n    code: \"max(words, key=len)\"\n    inputs:\n      words: [sun, moon, star]\n"
+    },
+    "regex": {
+      "group": "Values and text",
+      "about": "Searches or replaces with a regular expression.",
+      "electricity": true,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "findall",
+          "about": "Gives everything that fits, as a list."
+        },
+        {
+          "name": "search",
+          "about": "Gives the first thing that fits, anywhere in the text, or `null`."
+        },
+        {
+          "name": "match",
+          "about": "Like `search`, but only at the start of the text."
+        },
+        {
+          "name": "sub",
+          "about": "Replaces what fits, and gives the new text."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "findall",
+          "values": [
+            "findall",
+            "search",
+            "match",
+            "sub"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "pattern",
+          "kinds": [
+            "text"
+          ],
+          "about": "The regular expression, as Python writes them.",
+          "needed": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text to search.",
+          "needed": true
+        },
+        {
+          "name": "flags",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\w` and the like to plain English letters.",
+          "needed": false,
+          "default_about": "none",
+          "values": [
+            "IGNORECASE",
+            "MULTILINE",
+            "DOTALL",
+            "VERBOSE",
+            "ASCII"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "replacement",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to put in place of what fits. `\\1` is the first group of the pattern.",
+          "needed": true,
+          "modes": [
+            "sub"
+          ]
+        },
+        {
+          "name": "count",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to replace at most; `0` is all of them.",
+          "needed": false,
+          "modes": [
+            "sub"
+          ],
+          "default": 0
+        }
+      ],
+      "example": "- type: tool\n  name: numbers\n  provider: regex\n  params:\n    pattern: \"[0-9]+\"\n    input: \"3 apples and 12 pears\"\n"
+    },
+    "rerank": {
+      "group": "Meaning and decisions",
+      "about": "Orders texts by how well they answer.",
+      "electricity": false,
+      "extra": "rerank",
+      "params": [
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "The question.",
+          "needed": true
+        },
+        {
+          "name": "candidates",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The texts to put in order.",
+          "needed": true
+        },
+        {
+          "name": "top_k",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to give at most, the best first.",
+          "needed": false,
+          "default_about": "all of them",
+          "text_too": false
+        },
+        {
+          "name": "model",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which model, by its name on Hugging Face. It is downloaded the first time.",
+          "needed": false,
+          "default": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+        },
+        {
+          "name": "device",
+          "kinds": [
+            "text"
+          ],
+          "about": "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).",
+          "needed": false,
+          "default_about": "the fastest that is there"
+        }
+      ],
+      "example": "- type: tool\n  name: best\n  provider: rerank\n  params:\n    query: \"How do I reset my password?\"\n    candidates:\n      - \"Our offices are open from nine to five.\"\n      - \"Click on 'Forgot password' to get a new one.\"\n    top_k: 1\n"
+    },
+    "ripgrep": {
+      "group": "Code",
+      "about": "Searches files with `rg`.",
+      "electricity": true,
+      "programs": [
+        "rg"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `rg`: options, the pattern to look for, and where.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: todos\n  provider: ripgrep\n  params:\n    args: [\"--line-number\", \"TODO\", \"src\"]\n    allow_nonzero: true  # rg says 1 when it finds nothing\n"
+    },
+    "rss": {
+      "group": "The internet",
+      "about": "Reads an RSS or Atom feed.",
+      "electricity": false,
+      "extra": "rss",
+      "params": [
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the feed, or the path of a file.",
+          "needed": true
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many entries to give at most.",
+          "needed": false,
+          "default_about": "all of them",
+          "text_too": false
+        }
+      ],
+      "example": "- type: tool\n  name: news\n  provider: rss\n  params:\n    url: https://hnrss.org/frontpage\n    limit: 5\n"
+    },
+    "s3": {
+      "group": "Databases and storage",
+      "about": "Lists, gets and puts objects in S3.",
+      "electricity": false,
+      "extra": "s3-tool",
+      "setup": "It logs in as the `aws` command does: with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or with your AWS profile.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "list",
+          "about": "Gives the names and sizes of what is in a bucket, 1000 at most."
+        },
+        {
+          "name": "get",
+          "about": "Gives the text of an object, or saves it as a file."
+        },
+        {
+          "name": "put",
+          "about": "Stores a text or a file."
+        },
+        {
+          "name": "delete",
+          "about": "Deletes an object."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "list",
+          "values": [
+            "list",
+            "get",
+            "put",
+            "delete"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "bucket",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which bucket.",
+          "needed": true
+        },
+        {
+          "name": "key",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name of the object, such as `reports/may.pdf`.",
+          "needed": true,
+          "modes": [
+            "get",
+            "put",
+            "delete"
+          ]
+        },
+        {
+          "name": "prefix",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only objects whose name starts like this.",
+          "needed": false,
+          "modes": [
+            "list"
+          ],
+          "default_about": "all of them"
+        },
+        {
+          "name": "content",
+          "kinds": [
+            "text"
+          ],
+          "about": "The text to store.",
+          "needed": false,
+          "modes": [
+            "put"
+          ]
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the file to store, or, with `get`, to save the object at.",
+          "needed": false,
+          "modes": [
+            "get",
+            "put"
+          ],
+          "default_about": "with `get`, the object is the `value`",
+          "trusted_only": "With `get`, a document from a library, and a plan that a model makes during a run, can't save a file."
+        },
+        {
+          "name": "content_type",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of object it is, such as `text/html`.",
+          "needed": false,
+          "modes": [
+            "put"
+          ],
+          "default_about": "S3's own choice"
+        },
+        {
+          "name": "region",
+          "kinds": [
+            "text"
+          ],
+          "about": "The AWS region of the bucket, such as `eu-central-1`.",
+          "needed": false,
+          "default_about": "the one in your AWS settings"
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "content",
+            "path"
+          ],
+          "needed": true,
+          "more": "refused",
+          "same": false,
+          "modes": [
+            "put"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: store\n  provider: s3\n  params:\n    mode: put\n    bucket: my-reports\n    key: may.txt\n    content: \"{{{prime.report.value}}}\"\n"
+    },
+    "screenshot": {
+      "group": "The internet",
+      "about": "Takes a picture of a web page.",
+      "electricity": false,
+      "extra": "screenshot",
+      "setup": "Get the browser once with `playwright install chromium`.",
+      "params": [
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the page.",
+          "needed": true
+        },
+        {
+          "name": "output",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the new picture. Its ending, `.png` or `.jpeg`, says what kind.",
+          "needed": true
+        },
+        {
+          "name": "full_page",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Takes the whole page. With `false`, only what fits in the window.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "viewport",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The size of the window, as `width` and `height` in pixels.",
+          "needed": false,
+          "default_about": "1280 by 720"
+        },
+        {
+          "name": "wait_for",
+          "kinds": [
+            "text"
+          ],
+          "about": "Waits until this is on the page before it takes the picture. It is a CSS selector, such as `#chart`.",
+          "needed": false,
+          "default_about": "doesn't wait"
+        }
+      ],
+      "example": "- type: tool\n  name: picture\n  provider: screenshot\n  params:\n    url: https://example.com\n    output: example.png\n"
+    },
+    "sed": {
+      "group": "Values and text",
+      "about": "Runs a `sed` script over text.",
+      "electricity": true,
+      "programs": [
+        "sed",
+        "gsed"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The `sed` script, then the files to read. Without a file it reads `stdin`.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: in_english\n  provider: sed\n  params:\n    args: [\"s/colour/color/g\"]\n    stdin: \"My favourite colour is blue.\"\n"
+    },
+    "service": {
+      "group": "Programs, agents and other tools",
+      "about": "Starts a background process, and stops it.",
+      "electricity": true,
+      "setup": "It works on Linux and macOS, not on Windows.",
+      "mode_param": "action",
+      "modes": [
+        {
+          "name": "start",
+          "about": "Starts a program that keeps running, and waits until it is ready."
+        },
+        {
+          "name": "stop",
+          "about": "Stops it again."
+        },
+        {
+          "name": "status",
+          "about": "Says whether it is running."
+        }
+      ],
+      "params": [
+        {
+          "name": "action",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": true,
+          "values": [
+            "start",
+            "stop",
+            "status"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "name",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`.",
+          "needed": true
+        },
+        {
+          "name": "namespace",
+          "kinds": [
+            "text"
+          ],
+          "about": "Keeps two services with the same `name` apart, for instance one for each project.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "command",
+          "kinds": [
+            "list[text]",
+            "text"
+          ],
+          "about": "The program and what comes after it, one text for each word. With `shell: true`, one text.",
+          "needed": true,
+          "modes": [
+            "start"
+          ],
+          "trusted_only": "A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows."
+        },
+        {
+          "name": "shell",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Has `/bin/sh` run the `command`, so that it can have pipes and the like. `params_json` can't set it.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default": false,
+          "trusted_only": "A plan that a model makes during a run can't use it."
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default_about": "the working folder"
+        },
+        {
+          "name": "env",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Environment variables to set for it.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default_about": "none",
+          "trusted_only": "A plan that a model makes during a run can't set `PATH`, or one that starts with `LD_` or `DYLD_`."
+        },
+        {
+          "name": "ports",
+          "kinds": [
+            "list[int]"
+          ],
+          "about": "The ports it will listen on. The step fails when one is taken.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "ready",
+          "kinds": [
+            "text",
+            "int"
+          ],
+          "about": "How to tell that it is ready: an address that answers, or a port on this computer that is open.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default_about": "ready as soon as it has started"
+        },
+        {
+          "name": "ready_timeout_ms",
+          "kinds": [
+            "ms"
+          ],
+          "about": "How long to wait for `ready`.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default": 60000
+        },
+        {
+          "name": "log",
+          "kinds": [
+            "text"
+          ],
+          "about": "The file for what it prints.",
+          "needed": false,
+          "modes": [
+            "start"
+          ],
+          "default_about": "a file in the tool's own folder"
+        },
+        {
+          "name": "grace_ms",
+          "kinds": [
+            "ms"
+          ],
+          "about": "How long it has to end by itself before it is made to. With `start`, this is for a service that didn't get ready.",
+          "needed": false,
+          "modes": [
+            "start",
+            "stop"
+          ],
+          "default": 5000
+        }
+      ],
+      "example": "- type: tool\n  name: server\n  provider: service\n  params:\n    action: start\n    name: docs\n    command: [python3, -m, http.server, \"8000\"]\n    ready: http://localhost:8000\n"
+    },
+    "shell": {
+      "group": "Programs, agents and other tools",
+      "about": "Runs one program from a list of allowed ones.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "command",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name of the program, without a path. It has to be in `allowed_commands`.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after the program, one text for each word. There is no shell, so `|`, `>` and `*` mean nothing special.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "allowed_commands",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a `{from: ...}` and `params_json` can't set them.",
+          "needed": false,
+          "default": [
+            "ls",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "echo",
+            "pwd",
+            "date"
+          ],
+          "trusted_only": "A plan that a model makes during a run can only name programs that your config or a `shell` step of your own document allows."
+        }
+      ],
+      "example": "- type: tool\n  name: lines\n  provider: shell\n  params:\n    command: wc\n    args: [\"-l\", \"notes.txt\"]\n"
+    },
+    "slack": {
+      "group": "Messages and services",
+      "about": "Posts to Slack.",
+      "electricity": false,
+      "extra": "slack",
+      "keys": [
+        "SLACK_BOT_TOKEN"
+      ],
+      "setup": "The key belongs to an app of yours in Slack, which has to be in the channel.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "post_message",
+          "about": "Posts a message."
+        },
+        {
+          "name": "list_channels",
+          "about": "Gives the channels."
+        },
+        {
+          "name": "history",
+          "about": "Gives the last messages of a channel."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "post_message",
+          "values": [
+            "post_message",
+            "list_channels",
+            "history"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "channel",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which channel: its id, such as `C0123456`. To post, its name (`#general`) is enough.",
+          "needed": true,
+          "modes": [
+            "post_message",
+            "history"
+          ]
+        },
+        {
+          "name": "text",
+          "kinds": [
+            "text"
+          ],
+          "about": "The message.",
+          "needed": true,
+          "modes": [
+            "post_message"
+          ]
+        },
+        {
+          "name": "thread_ts",
+          "kinds": [
+            "text"
+          ],
+          "about": "Answers in the thread of the message with this `ts`.",
+          "needed": false,
+          "modes": [
+            "post_message"
+          ],
+          "default_about": "a new message"
+        },
+        {
+          "name": "blocks",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "The message with a layout, in the form that Slack's Block Kit has for it.",
+          "needed": false,
+          "modes": [
+            "post_message"
+          ],
+          "default_about": "only `text`"
+        },
+        {
+          "name": "limit",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to give at most.",
+          "needed": false,
+          "modes": [
+            "list_channels",
+            "history"
+          ],
+          "default_about": "100 with `list_channels`, 50 with `history`"
+        }
+      ],
+      "example": "- type: tool\n  name: tell\n  provider: slack\n  params:\n    channel: \"#general\"\n    text: \"The report is ready.\"\n"
+    },
+    "surrealdb": {
+      "group": "Databases and storage",
+      "about": "Queries SurrealDB.",
+      "electricity": false,
+      "extra": "surrealdb",
+      "keys": [
+        "SURREAL_USER",
+        "SURREAL_PASS"
+      ],
+      "setup": "In place of the two you can set `SURREAL_TOKEN`.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "query",
+          "about": "Runs statements in SurrealQL."
+        },
+        {
+          "name": "select",
+          "about": "Gives a table, one record, or a range of records."
+        },
+        {
+          "name": "create",
+          "about": "Adds a record to a table."
+        },
+        {
+          "name": "upsert",
+          "about": "Writes a record, whether it is there or not."
+        },
+        {
+          "name": "delete",
+          "about": "Deletes a record, or a range of records."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query",
+          "values": [
+            "query",
+            "select",
+            "create",
+            "upsert",
+            "delete"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "The statements, in SurrealQL.",
+          "needed": true,
+          "modes": [
+            "query"
+          ]
+        },
+        {
+          "name": "params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The values for the variables in the statements (`$name`).",
+          "needed": false,
+          "modes": [
+            "query"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "target",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to work on: a table (`person`), a record (`person:ann`), or a range (`person:1..10`).",
+          "needed": false,
+          "modes": [
+            "select",
+            "create",
+            "upsert",
+            "delete"
+          ]
+        },
+        {
+          "name": "table",
+          "kinds": [
+            "text"
+          ],
+          "about": "The table. Another name for `target`.",
+          "needed": false,
+          "modes": [
+            "select",
+            "create"
+          ]
+        },
+        {
+          "name": "record",
+          "kinds": [
+            "text"
+          ],
+          "about": "The record. Another name for `target`.",
+          "needed": false,
+          "modes": [
+            "select",
+            "upsert",
+            "delete"
+          ]
+        },
+        {
+          "name": "data",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What to write in the record.",
+          "needed": true,
+          "modes": [
+            "create",
+            "upsert"
+          ]
+        },
+        {
+          "name": "namespace",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which namespace.",
+          "needed": false,
+          "default_about": "the one in your config; without one, it is needed"
+        },
+        {
+          "name": "database",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which database.",
+          "needed": false,
+          "default_about": "the one in your config; without one, it is needed"
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "target",
+            "record",
+            "table"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": true,
+          "modes": [
+            "select"
+          ]
+        },
+        {
+          "names": [
+            "table",
+            "target"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": true,
+          "modes": [
+            "create"
+          ]
+        },
+        {
+          "names": [
+            "record",
+            "target"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": true,
+          "modes": [
+            "upsert",
+            "delete"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: adults\n  provider: surrealdb\n  params:\n    query: \"SELECT name FROM person WHERE age >= $age\"\n    params: {age: 18}\n    namespace: my_app\n    database: my_app\n"
+    },
+    "system_info": {
+      "group": "This computer and the network",
+      "about": "Describes the machine.",
+      "electricity": false,
+      "extra": "psutil",
+      "params": [
+        {
+          "name": "sections",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What to tell about. What kind of system it is, is always there.",
+          "needed": false,
+          "default": [
+            "cpu",
+            "memory",
+            "disk",
+            "network",
+            "boot",
+            "load"
+          ],
+          "values": [
+            "cpu",
+            "memory",
+            "disk",
+            "network",
+            "boot",
+            "load"
+          ],
+          "any_case": false
+        }
+      ],
+      "example": "- type: tool\n  name: machine\n  provider: system_info\n  params:\n    sections: [memory, disk]\n"
+    },
+    "systemone": {
+      "group": "Meaning and decisions",
+      "about": "Makes a typed decision about a piece of state.",
+      "electricity": true,
+      "setup": "It needs a server that can do this, whose address is in your config as `runtime.plugins.systemone.base_url`.",
+      "params": [
+        {
+          "name": "model",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which model. It can also stand beside `params`, as the step's own `model`.",
+          "needed": true
+        },
+        {
+          "name": "questions",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means.",
+          "needed": true
+        },
+        {
+          "name": "state",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to decide about.",
+          "needed": false
+        },
+        {
+          "name": "state_file",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of a file with what to decide about. A `.json` file is read as data.",
+          "needed": false,
+          "trusted_only": "A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it."
+        },
+        {
+          "name": "within",
+          "kinds": [
+            "text"
+          ],
+          "about": "The full path of a folder that `state_file` has to be in. `params_json` can't set it.",
+          "needed": false,
+          "only_with": {
+            "param": "state_file"
+          },
+          "needed_with": {
+            "param": "state_file"
+          },
+          "trusted_only": "For a document from a library, it has to be in the document's own project."
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "state",
+            "state_file"
+          ],
+          "needed": true,
+          "more": "refused",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: triage\n  provider: systemone\n  params:\n    model: small\n    state: \"{{{prime.message.value}}}\"\n    questions:\n      urgent:\n        type: noul\n        instructions: Does this need an answer today?\n"
+    },
+    "tar": {
+      "group": "Files and archives",
+      "about": "Packs and unpacks tar archives.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "create",
+          "about": "Packs files and folders into a new archive."
+        },
+        {
+          "name": "extract",
+          "about": "Unpacks an archive."
+        },
+        {
+          "name": "list",
+          "about": "Gives the names of what is in an archive."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "create",
+          "values": [
+            "create",
+            "extract",
+            "list"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "archive",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the archive.",
+          "needed": true
+        },
+        {
+          "name": "sources",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The paths of what to pack.",
+          "needed": true,
+          "modes": [
+            "create"
+          ]
+        },
+        {
+          "name": "arcnames",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What to call each of the `sources` in the archive, in the same order.",
+          "needed": false,
+          "modes": [
+            "create"
+          ],
+          "default_about": "the last part of each path"
+        },
+        {
+          "name": "compression",
+          "kinds": [
+            "text"
+          ],
+          "about": "How to make the archive smaller. Without it, it isn't compressed.",
+          "needed": false,
+          "modes": [
+            "create"
+          ],
+          "default": "",
+          "values": [
+            "",
+            "gz",
+            "bz2",
+            "xz"
+          ],
+          "any_case": false
+        },
+        {
+          "name": "destination",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to unpack into.",
+          "needed": false,
+          "modes": [
+            "extract"
+          ],
+          "default": "."
+        }
+      ],
+      "example": "- type: tool\n  name: backup\n  provider: tar\n  params:\n    mode: create\n    archive: backup.tar.gz\n    sources: [notes, photos]\n    compression: gz\n"
+    },
+    "traceroute": {
+      "group": "This computer and the network",
+      "about": "Shows the way to a host.",
+      "electricity": true,
+      "programs": [
+        "traceroute",
+        "tracert"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `traceroute`: options, and the host.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: way\n  provider: traceroute\n  params:\n    args: [\"example.com\"]\n"
+    },
+    "uuid": {
+      "group": "Values and text",
+      "about": "Makes a unique identifier.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "version",
+          "kinds": [
+            "int"
+          ],
+          "about": "How to make it: `4` is random, `1` is from the time and this computer, `5` is always the same for the same `name`.",
+          "needed": false,
+          "default": 4,
+          "values": [
+            1,
+            4,
+            5
+          ],
+          "any_case": false
+        },
+        {
+          "name": "namespace",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of name `name` is: `dns`, `url`, `oid`, `x500`, or an identifier of your own.",
+          "needed": false,
+          "only_with": {
+            "param": "version",
+            "values": [
+              5
+            ]
+          },
+          "needed_with": {
+            "param": "version",
+            "values": [
+              5
+            ]
+          }
+        },
+        {
+          "name": "name",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name to make the identifier from.",
+          "needed": false,
+          "only_with": {
+            "param": "version",
+            "values": [
+              5
+            ]
+          },
+          "needed_with": {
+            "param": "version",
+            "values": [
+              5
+            ]
+          }
+        },
+        {
+          "name": "count",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to make. More than one come as a list.",
+          "needed": false,
+          "default": 1
+        },
+        {
+          "name": "hex",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Leaves out the dashes.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: ticket\n  provider: uuid\n  params: {}\n"
+    },
+    "validate_yaml": {
+      "group": "Values and text",
+      "about": "Checks a Circuitry document.",
+      "electricity": true,
+      "params": [
+        {
+          "name": "yaml",
+          "kinds": [
+            "text"
+          ],
+          "about": "The document.",
+          "needed": false,
+          "default_about": "an empty document, which has an error"
+        },
+        {
+          "name": "strip_fences",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Takes away the marks that a model often puts around YAML (three backticks, and lone `---` lines).",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "compile",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Checks the meaning too, for instance that no two steps have the same name, and not only the form.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "max_errors",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many errors to give at most.",
+          "needed": false,
+          "default": 20
+        }
+      ],
+      "example": "- type: tool\n  name: verdict\n  provider: validate_yaml\n  params:\n    yaml: \"{{{prime.draft.value}}}\"\n"
+    },
+    "vector_search": {
+      "group": "Meaning and decisions",
+      "about": "Searches by meaning.",
+      "electricity": false,
+      "extra": "vector_search",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "add",
+          "about": "Puts texts into a collection."
+        },
+        {
+          "name": "query",
+          "about": "Gives the texts whose meaning is closest."
+        },
+        {
+          "name": "delete",
+          "about": "Takes texts out of a collection."
+        },
+        {
+          "name": "count",
+          "about": "Says how many texts there are."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query",
+          "values": [
+            "add",
+            "query",
+            "delete",
+            "count"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "collection",
+          "kinds": [
+            "text"
+          ],
+          "about": "The name of the collection. It is made when it isn't there.",
+          "needed": true
+        },
+        {
+          "name": "persist_path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder that the collections are kept in.",
+          "needed": false,
+          "default": "./.chromadb"
+        },
+        {
+          "name": "documents",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The texts to add.",
+          "needed": true,
+          "modes": [
+            "add"
+          ]
+        },
+        {
+          "name": "ids",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "A name for each of the `documents`, in the same order.",
+          "needed": false,
+          "modes": [
+            "add"
+          ],
+          "default_about": "made up"
+        },
+        {
+          "name": "embeddings",
+          "kinds": [
+            "list"
+          ],
+          "about": "The vector of each of the `documents`, for instance from `embed`.",
+          "needed": false,
+          "modes": [
+            "add"
+          ],
+          "default_about": "computed with a small model, which is downloaded the first time"
+        },
+        {
+          "name": "metadatas",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "Facts about each of the `documents`, which `where` can then ask for.",
+          "needed": false,
+          "modes": [
+            "add"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "query_text",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to look for.",
+          "needed": false,
+          "modes": [
+            "query"
+          ]
+        },
+        {
+          "name": "query_embedding",
+          "kinds": [
+            "list[number]"
+          ],
+          "about": "What to look for, as a vector.",
+          "needed": false,
+          "modes": [
+            "query"
+          ]
+        },
+        {
+          "name": "top_k",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many to give at most, the closest first.",
+          "needed": false,
+          "modes": [
+            "query"
+          ],
+          "default": 5
+        },
+        {
+          "name": "where",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Only texts with these facts, such as `{year: 2026}`.",
+          "needed": false,
+          "modes": [
+            "query",
+            "delete"
+          ],
+          "default_about": "all of them"
+        },
+        {
+          "name": "ids_to_delete",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The names of the texts to take out.",
+          "needed": false,
+          "modes": [
+            "delete"
+          ]
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "query_text",
+            "query_embedding"
+          ],
+          "needed": true,
+          "more": "first",
+          "same": false,
+          "modes": [
+            "query"
+          ]
+        },
+        {
+          "names": [
+            "ids_to_delete",
+            "where"
+          ],
+          "needed": true,
+          "more": "all",
+          "same": false,
+          "modes": [
+            "delete"
+          ]
+        }
+      ],
+      "example": "- type: tool\n  name: closest\n  provider: vector_search\n  params:\n    mode: query\n    collection: notes\n    query_text: \"how to reset a password\"\n    top_k: 3\n"
+    },
+    "weather": {
+      "group": "The internet",
+      "about": "Looks up the weather.",
+      "electricity": false,
+      "programs": [
+        "curl"
+      ],
+      "params": [
+        {
+          "name": "location",
+          "kinds": [
+            "text"
+          ],
+          "about": "A city, the code of an airport, or a place as `@latitude,longitude`.",
+          "needed": false,
+          "default_about": "where your internet address is"
+        },
+        {
+          "name": "format",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.",
+          "needed": false,
+          "default_about": "a small picture of the weather, in letters"
+        },
+        {
+          "name": "json",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Gives the whole forecast as data.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "format",
+            "json"
+          ],
+          "needed": false,
+          "more": "refused",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: weather\n  provider: weather\n  params:\n    location: Lisbon\n    format: \"%C, %t\"\n"
+    },
+    "web_fetch": {
+      "group": "The internet",
+      "about": "Reads the main text of a web page.",
+      "electricity": false,
+      "extra": "web_fetch",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "text",
+          "about": "Gives the main text, without menus and ads."
+        },
+        {
+          "name": "markdown",
+          "about": "The same, with its headings and links as Markdown."
+        },
+        {
+          "name": "html",
+          "about": "Gives the whole page as the server sent it."
+        },
+        {
+          "name": "json",
+          "about": "Reads the answer as JSON."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "text",
+          "values": [
+            "text",
+            "markdown",
+            "html",
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the page.",
+          "needed": true
+        },
+        {
+          "name": "timeout_ms",
+          "kinds": [
+            "ms"
+          ],
+          "about": "How long to wait for the server, each time that it is quiet. It can't be longer than the step has.",
+          "needed": false,
+          "default_about": "as long as the step has"
+        },
+        {
+          "name": "user_agent",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to tell the server about who asks.",
+          "needed": false,
+          "default": "circuitry/0.1 (+https://github.com/kenankstipek/circuitry)"
+        },
+        {
+          "name": "include_images",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Keeps the links to pictures.",
+          "needed": false,
+          "modes": [
+            "text",
+            "markdown"
+          ],
+          "default": false
+        },
+        {
+          "name": "fail_on_error",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
+          "needed": false,
+          "default": true
+        }
+      ],
+      "example": "- type: tool\n  name: article\n  provider: web_fetch\n  params:\n    url: https://example.com\n    mode: markdown\n"
+    },
+    "web_search": {
+      "group": "The internet",
+      "about": "Searches the web.",
+      "electricity": false,
+      "programs": [
+        "curl"
+      ],
+      "setup": "`brave`, `tavily` and `exa` need a key in `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`. `searxng` needs a server of your own. `duckduckgo` needs nothing, but only knows short facts.",
+      "params": [
+        {
+          "name": "query",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to look for.",
+          "needed": true
+        },
+        {
+          "name": "engine",
+          "kinds": [
+            "text"
+          ],
+          "about": "Who to ask.",
+          "needed": false,
+          "default_about": "the one in your config, else the first whose key you have, else your SearXNG server, else `duckduckgo`",
+          "values": [
+            "brave",
+            "tavily",
+            "exa",
+            "searxng",
+            "duckduckgo"
+          ],
+          "any_case": false
+        },
+        {
+          "name": "max_results",
+          "kinds": [
+            "int"
+          ],
+          "about": "How many pages to give at most: 20 is the most with `brave` and `tavily`, 100 with `exa`.",
+          "needed": false,
+          "default": 5,
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "brave",
+              "tavily",
+              "exa",
+              "searxng"
+            ]
+          }
+        },
+        {
+          "name": "recency",
+          "kinds": [
+            "text"
+          ],
+          "about": "Only pages from the last day, week, month or year.",
+          "needed": false,
+          "default_about": "of any age",
+          "values": [
+            "day",
+            "week",
+            "month",
+            "year"
+          ],
+          "any_case": false,
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "brave",
+              "tavily",
+              "exa",
+              "searxng"
+            ]
+          }
+        },
+        {
+          "name": "include_domains",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "Only pages from these sites, such as `example.com`.",
+          "needed": false,
+          "default_about": "all sites",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "brave",
+              "tavily",
+              "exa"
+            ]
+          }
+        },
+        {
+          "name": "exclude_domains",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "No pages from these sites.",
+          "needed": false,
+          "default_about": "none",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "brave",
+              "tavily",
+              "exa"
+            ]
+          }
+        },
+        {
+          "name": "base_url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of your SearXNG server. Without an `engine`, any address to ask.",
+          "needed": false,
+          "default_about": "the one in your config",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "searxng",
+              "duckduckgo"
+            ]
+          }
+        },
+        {
+          "name": "query_param",
+          "kinds": [
+            "text"
+          ],
+          "about": "What an address of your own calls the text to look for.",
+          "needed": false,
+          "default": "q",
+          "only_with": {
+            "param": "engine",
+            "values": [
+              "duckduckgo"
+            ]
+          }
+        },
+        {
+          "name": "extra_params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "More for the engine, by its own names, such as `country`. They win over the ones above.",
+          "needed": false,
+          "default_about": "none"
+        }
+      ],
+      "example": "- type: tool\n  name: found\n  provider: web_search\n  params:\n    query: \"how long do honeybees live\"\n    max_results: 3\n"
+    },
+    "webhook": {
+      "group": "The internet",
+      "about": "Posts to a webhook.",
+      "electricity": false,
+      "extra": "webhook",
+      "params": [
+        {
+          "name": "url",
+          "kinds": [
+            "text"
+          ],
+          "about": "The address of the webhook.",
+          "needed": true
+        },
+        {
+          "name": "method",
+          "kinds": [
+            "text"
+          ],
+          "about": "What kind of request to send.",
+          "needed": false,
+          "default": "POST"
+        },
+        {
+          "name": "json",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to send, as JSON.",
+          "needed": false
+        },
+        {
+          "name": "data",
+          "kinds": [
+            "any"
+          ],
+          "about": "What to send, as a form (a mapping) or as it is (a text).",
+          "needed": false
+        },
+        {
+          "name": "headers",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Headers to send along, by name.",
+          "needed": false,
+          "default_about": "none"
+        },
+        {
+          "name": "params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "What to add to the address after the `?`, by name.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "retries",
+          "kinds": [
+            "int"
+          ],
+          "about": "How often to try again when the server can't be reached or has an error of its own (500 to 599). It waits longer each time.",
+          "needed": false,
+          "default": 0
+        },
+        {
+          "name": "fail_on_error",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
+          "needed": false,
+          "default": true
+        }
+      ],
+      "one_of": [
+        {
+          "names": [
+            "json",
+            "data"
+          ],
+          "needed": false,
+          "more": "refused",
+          "same": false
+        }
+      ],
+      "example": "- type: tool\n  name: tell\n  provider: webhook\n  params:\n    url: https://example.com/hooks/done\n    json: {status: finished}\n"
+    },
+    "whois": {
+      "group": "This computer and the network",
+      "about": "Looks up who owns a domain.",
+      "electricity": false,
+      "extra": "whois",
+      "params": [
+        {
+          "name": "domain",
+          "kinds": [
+            "text"
+          ],
+          "about": "The domain, such as `example.com`.",
+          "needed": true
+        }
+      ],
+      "example": "- type: tool\n  name: owner\n  provider: whois\n  params:\n    domain: example.com\n"
+    },
+    "wikipedia": {
+      "group": "The internet",
+      "about": "Reads a Wikipedia article.",
+      "electricity": false,
+      "extra": "wikipedia",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "summary",
+          "about": "Gives the first paragraphs."
+        },
+        {
+          "name": "text",
+          "about": "Gives the whole article as text."
+        },
+        {
+          "name": "sections",
+          "about": "Gives the article section by section, each with its title."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "summary",
+          "values": [
+            "summary",
+            "text",
+            "sections"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "title",
+          "kinds": [
+            "text"
+          ],
+          "about": "The title of the article. An article that isn't there gives `null`.",
+          "needed": true
+        },
+        {
+          "name": "language",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which Wikipedia, by the code of its language, such as `de`.",
+          "needed": false,
+          "default": "en"
+        },
+        {
+          "name": "user_agent",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to tell Wikipedia about who asks. Its rules want a name and an address.",
+          "needed": false,
+          "default": "circuitry/0.1 (https://github.com/kenankstipek/circuitry)"
+        }
+      ],
+      "example": "- type: tool\n  name: about_bees\n  provider: wikipedia\n  params:\n    title: Honey bee\n"
+    },
+    "xml": {
+      "group": "Pictures, sound and documents",
+      "about": "Reads and queries XML.",
+      "electricity": false,
+      "extra": "xml",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "parse",
+          "about": "Gives the whole document as data: each element with its `tag`, `attrib`, `text` and `children`."
+        },
+        {
+          "name": "xpath",
+          "about": "Gives the parts that an XPath expression finds."
+        },
+        {
+          "name": "to_string",
+          "about": "Gives the document as text again."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "parse",
+          "values": [
+            "parse",
+            "xpath",
+            "to_string"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "input",
+          "kinds": [
+            "text"
+          ],
+          "about": "The XML, or the path of a file (see `from_path`).",
+          "needed": true
+        },
+        {
+          "name": "from_path",
+          "kinds": [
+            "bool"
+          ],
+          "about": "`input` is the path of a file to read.",
+          "needed": false,
+          "default": false
+        },
+        {
+          "name": "xpath",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which parts, such as `//item/title`.",
+          "needed": true,
+          "modes": [
+            "xpath"
+          ]
+        },
+        {
+          "name": "namespaces",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The namespaces that `xpath` uses: each prefix, and its address.",
+          "needed": false,
+          "modes": [
+            "xpath"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "pretty",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Puts each element on a line of its own.",
+          "needed": false,
+          "modes": [
+            "to_string"
+          ],
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: titles\n  provider: xml\n  params:\n    mode: xpath\n    input: \"<list><item><title>One</title></item></list>\"\n    xpath: //item/title\n"
+    },
+    "yt_dlp": {
+      "group": "The internet",
+      "about": "Downloads video and audio with `yt-dlp`.",
+      "electricity": true,
+      "programs": [
+        "yt-dlp"
+      ],
+      "params": [
+        {
+          "name": "args",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What comes after `yt-dlp`: options, and the address of the video.",
+          "needed": true
+        },
+        {
+          "name": "cwd",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to run it in.",
+          "needed": false,
+          "default_about": "the working folder"
+        },
+        {
+          "name": "stdin",
+          "kinds": [
+            "text"
+          ],
+          "about": "A text to give to the program, as `|` does in a shell.",
+          "needed": false,
+          "default_about": "nothing"
+        },
+        {
+          "name": "parse",
+          "kinds": [
+            "text"
+          ],
+          "about": "With `json`, what the program prints is read as JSON, and that is the step's `value`.",
+          "needed": false,
+          "default_about": "`value` is the text",
+          "values": [
+            "json"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "allow_nonzero",
+          "kinds": [
+            "bool"
+          ],
+          "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "- type: tool\n  name: about_the_video\n  provider: yt_dlp\n  params:\n    args: [\"--dump-json\", \"https://www.youtube.com/watch?v=jNQXAC9IVRw\"]\n    parse: json\n"
+    },
+    "zip": {
+      "group": "Files and archives",
+      "about": "Packs and unpacks zip archives.",
+      "electricity": false,
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "create",
+          "about": "Packs files and folders into a new archive."
+        },
+        {
+          "name": "extract",
+          "about": "Unpacks an archive."
+        },
+        {
+          "name": "list",
+          "about": "Gives the names of what is in an archive."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "create",
+          "values": [
+            "create",
+            "extract",
+            "list"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "archive",
+          "kinds": [
+            "text"
+          ],
+          "about": "The path of the archive.",
+          "needed": true
+        },
+        {
+          "name": "sources",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "The paths of what to pack.",
+          "needed": true,
+          "modes": [
+            "create"
+          ]
+        },
+        {
+          "name": "arcnames",
+          "kinds": [
+            "list[text]"
+          ],
+          "about": "What to call each of the `sources` in the archive, in the same order.",
+          "needed": false,
+          "modes": [
+            "create"
+          ],
+          "default_about": "the last part of each path"
+        },
+        {
+          "name": "destination",
+          "kinds": [
+            "text"
+          ],
+          "about": "The folder to unpack into.",
+          "needed": false,
+          "modes": [
+            "extract"
+          ],
+          "default": "."
+        }
+      ],
+      "example": "- type: tool\n  name: unpacked\n  provider: zip\n  params:\n    mode: extract\n    archive: photos.zip\n    destination: photos\n"
+    }
+  }
+}

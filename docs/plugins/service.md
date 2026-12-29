@@ -40,18 +40,34 @@ exactly what it is without this field at all.
 
 ## `start`
 
-| Param | Type | Default | Description |
-|---|---|---|---|
-| `command` | list of strings | — | Required. The argv to run (no shell). |
-| `shell` | bool | `false` | Run `command`, then a single string, with `/bin/sh -c`. |
-| `namespace` | string | — | Keys the record by `<namespace>@<name>`; see above. `stop` and `status` take it too. |
-| `cwd` | string | the run's working directory | The process's working directory. |
-| `env` | mapping | — | Environment variables merged over the inherited environment. |
-| `ports` | list of ints | `[]` | TCP ports the service listens on. Checked before it starts, recorded, and waited on by `stop`. |
-| `ready` | string or int | — | An `http(s)://` URL, ready on any response below 500, or a TCP port on localhost, ready once it accepts a connection. Without it, the service counts as ready as soon as it has started. |
-| `ready_timeout_ms` | int | `60000` | How long to wait for `ready`; never longer than the effect's own timeout (`timeout_ms`). |
-| `log` | string | `<state_dir>/<key>.log` (`<key>` is `name`, or `<namespace>@<name>`) | stdout and stderr are appended here. |
-| `grace_ms` | int | `5000` | SIGTERM-to-SIGKILL grace when a failed or cancelled start stops the process again. |
+<!-- params: service start -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `name` | text | **an error** | What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`. |
+| `namespace` | text | none | Keeps two services with the same `name` apart, for instance one for each project. |
+| `command` | list of texts or text | **an error** | The program and what comes after it, one text for each word. With `shell: true`, one text. A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows. |
+| `shell` | true or false | `false` | Has `/bin/sh` run the `command`, so that it can have pipes and the like. `params_json` can't set it. A plan that a model makes during a run can't use it. |
+| `cwd` | text | the working folder | The folder to run it in. |
+| `env` | mapping | none | Environment variables to set for it. A plan that a model makes during a run can't set `PATH`, or one that starts with `LD_` or `DYLD_`. |
+| `ports` | list of whole numbers | none | The ports it will listen on. The step fails when one is taken. |
+| `ready` | text or whole number | ready as soon as it has started | How to tell that it is ready: an address that answers, or a port on this computer that is open. |
+| `ready_timeout_ms` | milliseconds | `60000` | How long to wait for `ready`. |
+| `log` | text | a file in the tool's own folder | The file for what it prints. |
+| `grace_ms` | milliseconds | `5000` | How long it has to end by itself before it is made to. With `start`, this is for a service that didn't get ready. |
+
+<!-- /params -->
+
+- `namespace` keys the record by `<namespace>@<name>`; see above. `stop` and
+  `status` take it too.
+- `ports` are checked before the service starts, recorded, and waited on by `stop`.
+- `ready` counts any response below 500 from an `http(s)://` address, or a
+  connection that a port on localhost accepts. The wait for it is never longer
+  than the effect's own timeout (`timeout_ms`).
+- `log` is `<state_dir>/<key>.log` when it isn't set (`<key>` is `name`, or
+  `<namespace>@<name>`). stdout and stderr are appended to it.
+- `grace_ms` is the time between SIGTERM and SIGKILL when a failed or cancelled
+  start stops the process again.
 
 **Certificate checks are off for an `https://` readiness URL.** A local dev
 server usually has a self-signed or locally generated certificate, so the

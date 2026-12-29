@@ -69,15 +69,27 @@ config (or in a document you run by path), never in an effect's params.
 
 ## Params
 
-| Param | Meaning |
-| --- | --- |
-| `model` | Required. The model name (the effect-level `model:` works too). |
-| `questions` | Required. A map of question id → `{type, instructions, criteria}`. |
-| `state` | Any JSON value, sent as written. |
-| `state_file` | A file read when the effect dispatches. A `.json` file is parsed (a parse error fails the effect); any other file is sent as a JSON string of its UTF-8 text. |
-| `within` | Required with `state_file`: an absolute path. After symlinks are resolved, the file must be inside it. |
+<!-- params: systemone -->
 
-Give exactly one of `state` and `state_file`.
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `model` | text | **an error** | Which model. It can also stand beside `params`, as the step's own `model`. |
+| `questions` | mapping | **an error** | What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means. |
+| `state` | anything | see below | What to decide about. |
+| `state_file` | text | see below | The path of a file with what to decide about. A `.json` file is read as data. A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it. |
+| `within` | text | **an error** with `state_file` | The full path of a folder that `state_file` has to be in. `params_json` can't set it. Only with `state_file`. For a document from a library, it has to be in the document's own project. |
+
+Exactly one of `state` or `state_file` has to be there.
+
+<!-- /params -->
+
+- `questions` is a map of question id → `{type, instructions, criteria}`.
+- `state` is any JSON value, sent as written.
+- `state_file` is read when the effect dispatches. A `.json` file is parsed (a
+  parse error fails the effect); any other file is sent as a JSON string of its
+  UTF-8 text.
+- `within` is an absolute path. After symlinks are resolved, the file must be
+  inside it.
 
 ### Questions
 

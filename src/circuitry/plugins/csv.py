@@ -1,18 +1,4 @@
 """CSV tool plugin — parse and serialise via stdlib csv.
-
-Params:
-  - ``mode``: ``"parse"`` (default) or ``"write"``.
-  - ``input``:
-      * parse mode: CSV string (or path when ``params['from_path']=True``).
-      * write mode: list of dicts (uses keys as header) OR list of lists
-        (and optional ``header``).
-  - ``delimiter`` (optional, default ``,``).
-  - ``has_header`` (parse, default ``True``): when true, returns list of
-    dicts; when false, returns list of lists.
-  - ``from_path`` (parse, default ``False``): treat ``input`` as a path
-    and read it.
-  - ``header`` (write, optional list of column names): forces output
-    columns when writing list-of-lists rows.
 """
 
 from __future__ import annotations
@@ -26,6 +12,33 @@ from typing import Any
 from ..core.output_limit import decode_text, read_file_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Files and archives",
+    about="Reads and writes CSV.",
+    modes=(
+        Mode("parse", "Reads CSV text, and gives a list with one entry for each row."),
+        Mode("write", "Makes CSV text from a list of rows."),
+    ),
+    default_mode="parse",
+    takes=(
+        Param("input", "text | list", "With `parse`, the CSV text, or the path of a file (see `from_path`). With `write`, the rows: a list of mappings, or a list of lists.", needed=True),
+        Param("delimiter", "text", "The character between two cells.", default=","),
+        Param("has_header", "bool", "The first row has the names of the columns, and each row becomes a mapping. With `false`, each row is a list.", modes=("parse",), default=True),
+        Param("from_path", "bool", "`input` is the path of a file to read.", modes=("parse",), default=False),
+        Param("header", "list[text]", "The names of the columns, in their order.", modes=("write",), default_about="the names in the rows, when they are mappings; otherwise no header"),
+    ),
+    example="""
+- type: tool
+  name: rows
+  provider: csv
+  params:
+    mode: parse
+    input: people.csv
+    from_path: true
+""",
+)
 
 
 @dataclass(frozen=True)

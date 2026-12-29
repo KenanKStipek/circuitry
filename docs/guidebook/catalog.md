@@ -6,7 +6,7 @@ Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --ex
 
 ## Tools
 
-A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#when-you-are-asked) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
+A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#when-you-are-asked) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [Tools and their parameters](../tools.md) has what each one takes.
 
 ### Values and text
 
@@ -54,7 +54,7 @@ A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows h
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `agent` | gives a task to pi or Claude Code | `shell`, `fs-write`, `network` |
-| `ask` | asks a question, answered from a file, over stdin or with its default | `ask` |
+| `ask` | asks a person a question, and waits for the answer | `ask` |
 | `mcp` | calls a tool on an MCP server | `network` |
 | `python_eval` | evaluates restricted Python | `python_eval` |
 | `service` | starts a background process, and stops it | `shell`, `network` |

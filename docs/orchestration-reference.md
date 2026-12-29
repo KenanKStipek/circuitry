@@ -1209,7 +1209,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 | `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
-| `params` | object | no | `{}` | Plugin-specific parameters. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
+| `params` | object | no | `{}` | What the tool takes: [Tools and their parameters](tools.md) has every tool's, and `cof info tool:<name>` prints one of them. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
 | `params_json` | string | no | — | A Mustache template rendered to text and parsed as JSON, producing a real array/object instead of a Mustache-rendered string. Deep-merged over `params` (wins on overlapping keys). See [`params_json`](#params_json) below |
 | `timeout_ms` | integer or `{from, default}` | no | — | Per-effect timeout in milliseconds. Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
 | `retries` | object | no | — | `{max_attempts, backoff_ms}` — `backoff_ms: 0` means no wait between attempts; a missing `backoff_ms` is the default of 1000 ms. See [Retries](#tool-retries) below |
@@ -1570,21 +1570,27 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
 
 ##### comfyui params reference
 
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| `prompt` (top-level) | string | — | Image generation prompt text. Mustache-rendered |
-| `model` (top-level) | string | plugin default | Checkpoint filename (e.g. `flux1-schnell-fp8.safetensors`) |
-| `image_output` | string | `path` | `path`, `base64`, or `url` |
-| `image_dir` | string | `./output/images` | Directory for `image_output: path` |
-| `width` | integer | `512` | Image width in pixels |
-| `height` | integer | `512` | Image height in pixels |
-| `steps` | integer | `20` | Sampling steps |
-| `cfg` | float | `7.0` | CFG scale |
-| `sampler_name` | string | `euler` | Sampler name |
-| `scheduler` | string | `normal` | Noise scheduler |
-| `seed` | integer | random | Seed; auto-generated if absent or negative |
-| `negative_prompt` | string | `""` | Negative prompt |
-| `workflow` | object | — | Optional: full custom ComfyUI workflow (overrides built-in) |
+<!-- params: comfyui -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `prompt` | text | **an error** | What the picture shows. It can also stand beside `params`, as the step's own `prompt`. |
+| `model` | text | the one in your config; without one, it is needed | Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`. |
+| `negative_prompt` | text | an empty text | What the picture should not show. |
+| `width` | whole number | `512` | How wide, in pixels. With a `reference_image` the picture is as large as that one. |
+| `height` | whole number | `512` | How high, in pixels. |
+| `steps` | whole number | `20` | How many times to work on the picture. More take longer. |
+| `cfg` | number | `7.0` | How closely to follow the prompt. |
+| `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
+| `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. It can't be a text, so a template can't give it. |
+| `reference_image` | text | starts from nothing | The path of a picture to start from. |
+| `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
+| `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
+| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`. |
+| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and a plan that a model makes during a run, can't set it. |
+
+<!-- /params -->
 
 - **Trust (#604).** `image_output` defaults to `path`, which saves the
   image to `image_dir` — only a document run by path may use `image_output:
@@ -1676,17 +1682,56 @@ to a person yet: one with no answer fails its step.
         when: "what == 'stop'"
 ```
 
-| Param | Where | Meaning |
-|-------|-------|---------|
-| `question` or `fields` | the form | One question, whose answer is the value; or 1 to 100 fields by name, whose value is an object with one entry for each. Exactly one of the two |
-| `title`, `details` | the form | One line above it, and a longer text to read |
-| `countdown` | the form | `90s`, `20m`, `2h`, `1d`, or `true` for an hour. Checked, but without effect until questions can wait |
-| `type` | a field | `string`, `integer`, `number`, `boolean`, `array`. Default: the type of the options, else `string` |
-| `options` | a field | A list of values, or of `{value, label, description, preview}`, all of one type. Quote `yes`, `no`, `on` and `off` |
-| `other`, `order` | a field with options | `true` allows an answer of one's own; `true` keeps the order of an `array` |
-| `lines`, `min`, `max`, `format` | a field | The lines of a text; the least and the most of a number or of an `array`; `date`, `time`, `date-time`, `file` or `folder` |
-| `default`, `required` | a field | The answer if nobody gives one; `required: false` allows none (`null` or `[]`) |
-| `when`, `page` | a field in `fields` | CEL over the names of the fields before it: if false, the field is `null`; the page that it is on |
+<!-- params: ask -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | see below | What to ask. The answer is the value of the step. |
+| `fields` | mapping | see below | A form with 1 to 100 fields. The value of the step has the answer to each one under its name. |
+| `title` | text | the `question`, or the name of the step | One line above the form. |
+| `details` | text | nothing | A text to read before answering, over several lines. |
+| `countdown` | text or true or false | `false` | How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. Without it, the run waits as long as it takes. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. Only with `question`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. Only with `question`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. Only with `question`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. Only with `question`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. Only with `question`. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. Only with `question`. |
+
+Exactly one of `question` or `fields` has to be there.
+
+You choose the names in `fields`. Under each name there can be:
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | the field's name | What to ask. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. |
+| `when` | text | it is always asked | An expression in CEL that reads the fields before this one by their names, such as `what == 'change'`. When it is false, the field isn't asked, and its answer is `null`. |
+| `page` | text | nothing | The name of the page that the field is on, for a form with several pages. |
+
+An entry of `options` can be a mapping, with:
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `value` | anything | **an error** | What the answer is when this one is chosen: a text, a number, or true or false. |
+| `label` | text | the `value` | What the person sees. |
+| `description` | text | nothing | A sentence that says more about it. |
+| `preview` | text | nothing | A longer text to look at before choosing, over several lines. |
+
+<!-- /params -->
 
 - **Checked before the run.** An unknown key, a default that isn't among the
   options and the like are errors of `cof check`, each at its line. What a

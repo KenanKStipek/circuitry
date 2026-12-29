@@ -58,34 +58,15 @@ Code session also ignores the repository's project settings (hooks, the API
 key helper, its MCP servers) and gets the repository root's ``CLAUDE.md``
 appended to its first prompt. See ``docs/plugins/agent.md``.
 
-Params:
-  - ``prompt`` (required, str): multi-line; written to a temporary file
-    (pi attaches it with ``@<file>``) or sent on stdin (Claude Code), never
-    put in argv. In a document's literal params it may instead be
-    ``{file: {from: <state path>}, within: <dir>}`` (#591): ``core.tool``
-    reads that file once, before the first attempt, and passes its text here
-    as the string; ``params_json`` can never supply that form (see
-    :func:`reject_overlay_prompt`).
-  - ``engine`` (optional): ``pi`` | ``claude_code``; default
-    ``runtime.plugins.agent.engine``, else ``pi``.
-  - ``cwd`` (optional, str): where the session runs; default the current
-    directory.
-  - ``model`` (optional, str); ``thinking`` (pi only); ``permission_mode`` and
-    ``trust_project_settings`` (both claude_code only).
-  - ``tools`` / ``exclude_tools`` (optional, list[str]; ``tools`` may not be
-    empty): pi ``--tools`` / ``--exclude-tools``; Claude Code ``--tools`` with
-    ``--allowedTools``, and ``--disallowedTools``.
-  - ``session`` (optional, str): resume this session id.
-  - ``extra_args`` (optional, list[str]); ``env`` (optional, mapping of
-    variables to add); ``unset_env`` (optional, list[str]: replaces the
-    default ``ANTHROPIC_API_KEY``/``ANTHROPIC_AUTH_TOKEN``).
-  - ``result_file`` (optional, str, relative to ``cwd``) and
-    ``result_schema`` (optional, JSON Schema object; needs ``result_file``).
-  - ``transcript`` (optional, str, relative to ``cwd`` when not absolute):
-    where the compact transcript is written instead of a temporary
-    directory nothing removes. The parent directory is created; the file
-    is appended to across the session's turns, including a repair turn.
-    Without it, the transcript goes to a temporary directory as before.
+The ``prompt`` is written to a temporary file (pi attaches it with
+``@<file>``) or sent on stdin (Claude Code), never put in argv. In a document's
+literal params it may instead be ``{file: {from: <state path>}, within: <dir>}``
+(#591): ``core.tool`` reads that file once, before the first attempt, and passes
+its text here as the string; ``params_json`` can never supply that form (see
+:func:`reject_overlay_prompt`). ``result_file`` and ``transcript`` are relative
+to ``cwd``. The transcript is appended to across the session's turns, including
+a repair turn; without the param, it goes to a temporary directory that nothing
+removes.
 
 Config, ``runtime.plugins.agent``: ``engine`` (the default engine) and a
 block per engine, ``pi`` / ``claude_code``, each with an optional absolute
@@ -122,6 +103,7 @@ from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._subprocess import _expand_and_validate, resolve_binary
 from .base import ToolResult
+from .tool_params import Param, ToolParams, When
 
 PI = "pi"
 CLAUDE_CODE = "claude_code"
@@ -827,6 +809,44 @@ def static_param_errors(params: Mapping[str, Any]) -> list[str]:
     if malformed is not None:
         return [f"params.result_schema is not a valid JSON Schema: {malformed}"]
     return []
+
+
+ENGINE_NAMES = tuple(ENGINE_BINARIES)
+
+PARAMS = ToolParams(
+    group="Programs, agents and other tools",
+    about="Gives a task to pi or Claude Code.",
+    takes=(
+        Param("prompt", "text | mapping", "The task. It can also be read from a file that a step before has written: `{file: {from: <state path>}, within: <folder>}`.", needed=True),
+        Param("engine", "text", "Which program does the work.", values=ENGINE_NAMES, default_about="the one in your config, else `pi`"),
+        Param("cwd", "text", "The folder to work in.", default_about="the working folder"),
+        Param("model", "text", "Which model to use, by the name that the program has for it.", default_about="the program's own choice"),
+        Param("thinking", "text", "How much pi lets the model think, such as `low` or `high`.", only_with=When("engine", (PI,)), default_about="pi's own choice"),
+        Param("permission_mode", "text", "What Claude Code may do without asking, such as `plan` or `acceptEdits`.", only_with=When("engine", (CLAUDE_CODE,)), default_about="`dontAsk` with `tools`, otherwise Claude Code's own choice"),
+        Param("trust_project_settings", "bool", "Lets Claude Code use the settings that the project itself brings, which can start programs.", only_with=When("engine", (CLAUDE_CODE,)), default=False),
+        Param("tools", "list[text]", "The only tools that the agent may use, by the names that the program has for them.", default_about="all that the program has"),
+        Param("exclude_tools", "list[text]", "Tools that the agent may not use.", default_about="none"),
+        Param("session", "text", "Goes on with an earlier session: the `meta.raw.session_id` of its step.", default_about="a new session"),
+        Param("extra_args", "list[text]", "More options for the program, as on its command line.", default_about="none"),
+        Param("env", "mapping", "Environment variables to set for the program.", default_about="none"),
+        Param("unset_env", "list[text]", "Environment variables that the program doesn't get to see.", default=DEFAULT_UNSET_ENV),
+        Param("result_file", "text", "A JSON file that the agent has to write. What is in it is then the step's `value`.", default_about="`value` is the agent's last answer", needed_with=When("result_schema")),
+        Param("result_schema", "mapping", "A JSON Schema, which says what `result_file` has to look like. If it doesn't fit, the agent gets one chance to repair it.", default_about="any JSON will do"),
+        Param("transcript", "text", "The file to write what the agent did into.", default_about="a file in a temporary folder"),
+    ),
+    setup="It needs `pi` or `claude` on your computer, and you have to be logged in there.",
+    electricity=True,
+    example="""
+- type: tool
+  name: fix
+  provider: agent
+  timeout_ms: 1800000
+  params:
+    engine: claude_code
+    cwd: ./my-project
+    prompt: "The tests in tests/test_dates.py fail. Find out why, and repair it."
+""",
+)
 
 
 @dataclass(frozen=True)

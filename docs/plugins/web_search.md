@@ -68,17 +68,26 @@ Without that it answers HTTP 403, and the error says so.
 
 ## Params
 
-| Param | Default | |
-|---|---|---|
-| `query` | required | |
-| `engine` | see above | |
-| `max_results` | `5` | At most 20 with `brave` and `tavily`, 100 with `exa`. |
-| `recency` | | `day`, `week`, `month` or `year`: only pages that new. |
-| `include_domains` | | A list: only results from these domains. Not with `searxng`. |
-| `exclude_domains` | | A list: no results from these domains. Not with `searxng`. |
-| `extra_params` | | A mapping of the engine's own parameters (`country`, `topic`, `categories`, ...), added to the request. They win over the ones above, but `value` never has more than `max_results`. |
-| `base_url` | | With `searxng`: its server. Without an `engine`, or with `duckduckgo`: [any address](#an-address-of-your-own). |
-| `query_param` | `q` | Goes with that address. |
+<!-- params: web_search -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `query` | text | **an error** | What to look for. |
+| `engine` | text | the one in your config, else the first whose key you have, else your SearXNG server, else `duckduckgo` | Who to ask. One of `brave`, `tavily`, `exa`, `searxng` or `duckduckgo`. |
+| `max_results` | whole number | `5` | How many pages to give at most: 20 is the most with `brave` and `tavily`, 100 with `exa`. Only when `engine` is `brave`, `tavily`, `exa` or `searxng`. |
+| `recency` | text | of any age | Only pages from the last day, week, month or year. One of `day`, `week`, `month` or `year`. Only when `engine` is `brave`, `tavily`, `exa` or `searxng`. |
+| `include_domains` | list of texts | all sites | Only pages from these sites, such as `example.com`. Only when `engine` is `brave`, `tavily` or `exa`. |
+| `exclude_domains` | list of texts | none | No pages from these sites. Only when `engine` is `brave`, `tavily` or `exa`. |
+| `base_url` | text | the one in your config | The address of your SearXNG server. Without an `engine`, any address to ask. Only when `engine` is `searxng` or `duckduckgo`. |
+| `query_param` | text | `q` | What an address of your own calls the text to look for. Only with `engine: duckduckgo`. |
+| `extra_params` | mapping | none | More for the engine, by its own names, such as `country`. They win over the ones above. |
+
+<!-- /params -->
+
+`extra_params` win over the ones above, but `value` never has more than
+`max_results`. `base_url` is the server of `searxng`; without an `engine`, or
+with `duckduckgo`, it is [any address](#an-address-of-your-own), and
+`query_param` goes with that address.
 
 An option that an engine can't do is an error. `duckduckgo` can do none of
 `max_results`, `recency`, `include_domains` and `exclude_domains`.
