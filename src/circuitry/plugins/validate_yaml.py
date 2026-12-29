@@ -8,8 +8,9 @@ specific enough to feed straight back into a revision prompt.
 What ``cof check`` calls an error about the document is an error here, and what
 it calls a warning is a warning, in the same words. What depends on the computer
 is neither: programs, keys, files, host settings, a library source that was
-never fetched. The libraries that the run has count, so that a ``use`` of an
-entry that none of them has is an error.
+never fetched. The settings of the run count, with those in the document's own
+``runtime:`` over them, as when the document runs: so a ``use`` of an entry that
+no library has is an error.
 
 Params:
   - ``yaml`` (required, str): the orchestration document to validate. An
@@ -140,22 +141,24 @@ def _document_errors(
             return [f"Compile error: {exc}"]
         warnings += tree_sibling_warnings(orch, declared=compiled.prompts)
 
-    own_runtime = orch.get("runtime")
-    own_runtime = own_runtime if isinstance(own_runtime, dict) else {}
-    warnings += splitting_merge_warnings(orch, own_runtime)
-    # An alias of the configuration is no misspelling.
-    aliases = {**_adapters(runtime), **_adapters(own_runtime)}
-    warnings += [found for _name, found in misspelled_adapters(orch, {"adapters": aliases})]
-    return _setting_errors(own_runtime) or _missing_ref_errors(orch, runtime, warnings)
+    merged = _runtime_of_a_run(orch, runtime)
+    warnings += splitting_merge_warnings(orch, merged)
+    warnings += [found for _name, found in misspelled_adapters(orch, merged)]
+    return _setting_errors(merged) or _missing_ref_errors(orch, merged, warnings)
 
 
-def _adapters(runtime: dict[str, Any]) -> dict[str, Any]:
-    adapters = runtime.get("adapters")
-    return adapters if isinstance(adapters, dict) else {}
+def _runtime_of_a_run(orch: dict[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    """The settings that *orch* would run with: its own over those of the run, as
+    ``cof check`` puts them together for a document of the user's."""
+    from ..cli.config import CircuitryConfig
+    from ..cli.runtime_shim import runtime_of_a_run
+
+    config = CircuitryConfig(runtime=runtime)
+    return runtime_of_a_run(orch, config, trusted=True, document_name="")[0]
 
 
 def _setting_errors(runtime: dict[str, Any]) -> list[str]:
-    """What is wrong with the settings in the document's own ``runtime:``."""
+    """What is wrong with the settings in *runtime*."""
     from ..cli.complexity_config import (
         ComplexityConfigError,
         resolve_complexity_settings,
@@ -180,12 +183,19 @@ def _missing_ref_errors(
     orch: dict[str, Any], runtime: dict[str, Any], warnings: list[str]
 ) -> list[str]:
     """One error for each ``use: ref:`` of *orch* that no library of the run has.
-    One that an ``on_error`` lets the run go on without is a warning."""
+    One that an ``on_error`` lets the run go on without is a warning.
+
+    A document may have libraries of its own. Those are folders of the user's, so
+    a library's document isn't told what is in them."""
     from ..capability_gate import LIBRARY_ROOT_KEY
     from ..cli.library_sources import LibrarySourceError
     from ..core.library_ref import check_use_refs
 
     came_in = runtime.get(LIBRARY_ROOT_KEY)
+    own_runtime = orch.get("runtime")
+    has_own_libraries = isinstance(own_runtime, dict) and "library" in own_runtime
+    if came_in is not None and has_own_libraries:
+        return []
     try:
         problems = check_use_refs(
             orch,
@@ -193,8 +203,9 @@ def _missing_ref_errors(
             came_in=Path(came_in) if isinstance(came_in, str) else None,
             is_deep=False,
         )
-    except LibrarySourceError:
-        return []
+    except LibrarySourceError as exc:
+        # A mistake in the configuration isn't one of the document.
+        return [str(exc)] if has_own_libraries else []
     missing = [problem for problem in problems if not problem.needs_fetch]
     warnings += [problem.message for problem in missing if problem.is_absorbed]
     return [problem.message for problem in missing if not problem.is_absorbed]

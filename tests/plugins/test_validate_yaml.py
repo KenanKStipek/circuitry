@@ -222,6 +222,22 @@ def test_it_says_what_cof_check_says(tmp_path: Path) -> None:
     assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
 
 
+@pytest.mark.parametrize("own", ["", "runtime: {complexity: {splitting: {enabled: false}}}\n"])
+def test_the_settings_are_those_of_a_run_as_in_cof_check(tmp_path: Path, own: str) -> None:
+    """The document's own `runtime:` goes over the configuration."""
+    from circuitry.cli.config import CircuitryConfig
+    from circuitry.cli.runtime_shim import validate
+
+    runtime = {"complexity": {"splitting": {"enabled": True, "max_input_tokens": 9000}}}
+    document = own + _prompt("hi", "    prompt_type: number\n")
+    path = tmp_path / "document.yml"
+    path.write_text(document, encoding="utf-8")
+    report = validate(path, skip_preflight=True, config=CircuitryConfig(runtime=runtime))
+    verdict = _verdict_in_a_run(document, runtime)
+    assert len(verdict["warnings"]) == (0 if own else 1)
+    assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
+
+
 def test_a_document_without_a_warning_has_none() -> None:
     assert _verdict(yaml=VALID)["warnings"] == []
     assert _verdict(yaml="effects: [")["warnings"] == []
@@ -276,19 +292,48 @@ def test_a_ref_that_the_run_goes_on_without_is_a_warning() -> None:
     assert "utilities/critic" in warning
 
 
-def test_the_libraries_of_the_run_count(tmp_path: Path) -> None:
-    (tmp_path / "recipes").mkdir()
-    (tmp_path / "recipes" / "mine.yml").write_text(VALID, encoding="utf-8")
+def _own_library(folder: Path) -> list[dict[str, str]]:
+    """The sources of a library in *folder* that has `recipes/mine`."""
+    (folder / "recipes").mkdir()
+    (folder / "recipes" / "mine.yml").write_text(VALID, encoding="utf-8")
     entry = {
         "name": "recipes/mine", "file": "recipes/mine.yml", "category": "recipes", "intent": "Greet."
     }
     manifest = {"schema_version": "2.0.0", "entries": [entry]}
-    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    sources = [{"type": "folder", "name": "own", "path": str(tmp_path)}]
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return [{"type": "folder", "name": "own", "path": str(folder)}]
 
+
+def test_the_libraries_of_the_run_count(tmp_path: Path) -> None:
+    sources = _own_library(tmp_path)
     assert _verdict(yaml=_use("recipes/mine"))["ok"] is False
     verdict = _verdict_in_a_run(_use("recipes/mine"), {"library": {"sources": sources}})
     assert (verdict["ok"], verdict["errors"]) == (True, [])
+
+
+def test_the_libraries_that_the_document_names_count(tmp_path: Path) -> None:
+    def verdict(ref: str, sources: object) -> dict:
+        own = f"runtime: {json.dumps({'library': {'sources': sources}})}\n"
+        return _verdict(yaml=own + _use(ref))
+
+    sources = _own_library(tmp_path)
+    assert verdict("recipes/mine", sources)["ok"] is True
+    (error,) = verdict("recipes/other", sources)["errors"]
+    assert "ref 'recipes/other' did not resolve in any configured library" in error
+    (error,) = verdict("recipes/mine", 3)["errors"]
+    assert error.startswith("runtime.library.sources must be")
+
+
+def test_a_librarys_document_learns_nothing_of_a_folder_that_it_names(tmp_path: Path) -> None:
+    """Not even whether an entry is there."""
+    from circuitry.capability_gate import LIBRARY_ROOT_KEY
+
+    own = f"runtime: {json.dumps({'library': {'sources': _own_library(tmp_path)}})}\n"
+    there, missing = (
+        _verdict_in_a_run(own + _use(ref), {LIBRARY_ROOT_KEY: str(tmp_path / "lib")})
+        for ref in ("recipes/mine", "recipes/other")
+    )
+    assert there["errors"] == missing["errors"] == []
 
 
 def test_a_library_that_was_never_fetched_is_no_mistake_of_the_document(tmp_path: Path) -> None:

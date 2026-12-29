@@ -9,7 +9,7 @@ use crate::use_children::missing_refs;
 use crate::{
     DocumentOrigin, compile_document, compose, library, lint, pipeline, provider_names, structural,
 };
-use electricity_value::{Dict, Value};
+use electricity_value::Value;
 
 /// What [`check_draft`] found, as sentences. No errors means valid.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -19,8 +19,9 @@ pub struct DraftCheck {
 }
 
 /// Checks *document*. *runtime* is the run's own configuration: a library or an
-/// alias of an adapter that it has is one that the document may name. Without
-/// *run_compile*, the compiler is left out.
+/// alias of an adapter that it has is one that the document may name. The
+/// document's own `runtime:` goes over it, as in a run. Without *run_compile*,
+/// the compiler is left out.
 pub fn check_draft(document: &Value, run_compile: bool, runtime: &Value) -> DraftCheck {
     let (unknown_errors, unknown_warnings) = structural::unknown_keys(document);
     let mut warnings = lint::lint_findings(document);
@@ -67,28 +68,34 @@ fn errors_of(
         warnings.extend(messages(siblings));
     }
 
+    // The settings that the document would run with: its own over the run's.
     let own_runtime = get(document, "runtime").filter(|it| it.as_dict().is_some());
-    warnings.extend(messages(lint::splitting_merge_findings(
-        document,
-        own_runtime,
-    )));
-    let aliases = adapters_of(runtime, own_runtime);
-    warnings.extend(messages(provider_names::misspelled_adapters(
-        document,
-        Some(&aliases),
-    )));
+    let merged = electricity_config::merge_runtime(Some(runtime), own_runtime);
+    let merged = merged.as_ref();
+    let splits = lint::splitting_merge_findings(document, merged);
+    warnings.extend(messages(splits));
+    let adapters = provider_names::misspelled_adapters(document, merged);
+    warnings.extend(messages(adapters));
 
-    let errors = pipeline::setting_errors(document, own_runtime);
+    let errors = pipeline::setting_errors(document, merged);
     if !errors.is_empty() {
         return errors;
     }
-    // With a mistake in the configuration of the libraries, nothing is known
-    // about what they have.
-    let missing = missing_refs(document, library::came_in(runtime), Some(runtime));
-    let (absorbed, missing): (Vec<_>, Vec<_>) = missing
-        .unwrap_or_default()
-        .into_iter()
-        .partition(|problem| problem.is_absorbed);
+    // Libraries of its own are folders of the user's: a library's document isn't
+    // told what is in them.
+    let came_in = library::came_in(runtime);
+    let has_own_libraries = own_runtime.is_some_and(|own| get(own, "library").is_some());
+    if came_in.is_some() && has_own_libraries {
+        return Vec::new();
+    }
+    let missing = match missing_refs(document, came_in, merged) {
+        Ok(missing) => missing,
+        Err(message) if has_own_libraries => return vec![message],
+        // A mistake in the configuration isn't one of the document.
+        Err(_) => return Vec::new(),
+    };
+    let (absorbed, missing): (Vec<_>, Vec<_>) =
+        missing.into_iter().partition(|problem| problem.is_absorbed);
     warnings.extend(absorbed.into_iter().map(|problem| problem.message));
     missing.into_iter().map(|problem| problem.message).collect()
 }
@@ -99,21 +106,6 @@ fn name_syntax_error(document: &Value) -> Option<Finding> {
     let reason = electricity_template::template_syntax_error(get(document, "name")?.as_str()?)?;
     let message = format!("name: malformed Mustache template: {reason}");
     Some(Finding::at("name", Code::TemplateSyntax, message))
-}
-
-/// A `runtime:` block with the adapters of both. A name that is an alias in the
-/// configuration is no misspelling.
-fn adapters_of(runtime: &Value, own_runtime: Option<&Value>) -> Value {
-    let mut adapters = Dict::new();
-    for block in [Some(runtime), own_runtime].into_iter().flatten() {
-        let named = get(block, "adapters").and_then(Value::as_dict);
-        for (name, settings) in named.into_iter().flatten() {
-            adapters.insert(name.clone(), settings.clone());
-        }
-    }
-    let mut block = Dict::new();
-    block.insert(Value::from("adapters"), Value::Dict(adapters));
-    Value::Dict(block)
 }
 
 fn get<'a>(mapping: &'a Value, key: &str) -> Option<&'a Value> {

@@ -182,6 +182,10 @@ It writes `{ok, errors, warnings, yaml}`:
 - `yaml` echoes the cleaned document that was actually validated — that is what a
   revision prompt feeds back to the model, and what the wizard hands to the host.
 
+The settings that count are those the document would run with: the ones of the
+run, and over them its own `runtime:`, with the library folders that it names. (If
+the step is one of a library's document, a `ref` isn't looked for in such folders.)
+
 What depends on the computer is in neither: programs, keys, files, settings of the
 host, and a `ref` into a library source that was never fetched.
 

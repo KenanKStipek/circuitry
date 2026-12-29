@@ -1,0 +1,18 @@
+name: nosy
+effects:
+  - type: tool
+    name: there
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: recipes/greet}
+  - type: tool
+    name: missing
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: recipes/nothing}

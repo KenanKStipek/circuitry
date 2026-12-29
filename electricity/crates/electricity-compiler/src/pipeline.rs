@@ -973,12 +973,12 @@ fn concurrency_and_state_errors(runtime: Option<&Value>) -> Vec<String> {
     errors
 }
 
-/// What is wrong with the settings in *own_runtime*, the `runtime:` of
-/// *document* itself.
-pub(crate) fn setting_errors(document: &Value, own_runtime: Option<&Value>) -> Vec<String> {
-    match electricity_config::validate_complexity(document, own_runtime) {
+/// What is wrong with the settings in *runtime*, those that *document* would run
+/// with.
+pub(crate) fn setting_errors(document: &Value, runtime: Option<&Value>) -> Vec<String> {
+    match electricity_config::validate_complexity(document, runtime) {
         Err(err) => vec![err.0],
-        Ok(()) => concurrency_and_state_errors(own_runtime),
+        Ok(()) => concurrency_and_state_errors(runtime),
     }
 }
 

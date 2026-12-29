@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "complexity": {"splitting": {"enabled": true, "max_input_tokens": 9000}},
+    "library": {
+      "sources": [{"type": "folder", "name": "shared", "path": "__CASE_DIR__/shared"}, {"type": "curation"}]
+    }
+  }
+}
