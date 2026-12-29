@@ -158,6 +158,10 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
     "a list that has run out": (
         {"doc.yml": document(loop(WITH_DEFAULT))}, {"prime.all.go": ["stop", "publish"]}, ["--no-ask", *ITEMS],
     ),
+    # All of its passes write into one node of the state.
+    "a list that has run out, in a loop without a name": (
+        {"doc.yml": document({key: value for key, value in loop(GO).items() if key != "name"})}, {"prime.go": ["stop"]}, ITEMS,
+    ),
     "passes at the same time, each with its answer": (
         {"doc.yml": document(loop(GO, flow="tree"))},
         {f"prime.all.iter_{n}.go": answer for n, answer in enumerate(("stop", "publish", "stop"))},

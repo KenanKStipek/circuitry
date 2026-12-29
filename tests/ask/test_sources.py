@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from circuitry.ask.sources import Answers, read_answers
 from circuitry.cli.app import app
+from circuitry.cli.last_run import read_last_run
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
 from circuitry.core.cancellation import get_token
 
@@ -315,6 +316,9 @@ def test_cof_run_reads_the_answers_and_last_uses_them_again(
     assert code == 0, said
     assert (code, json.loads(out.read_text())["prime"]["approve"]["value"]) == (0, "publish"), said
     out.unlink()
+    # The run view would leave the answers out.
+    stash = read_last_run()
+    assert stash is not None and "answers from a file" in stash.blocked_reason
     code, said = cof("--last")
     assert (code, json.loads(out.read_text())["prime"]["again"]["value"]) == (0, "stop"), said
     code, said = cof("main.yml", "--no-ask")
