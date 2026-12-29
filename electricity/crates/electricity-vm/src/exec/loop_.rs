@@ -797,7 +797,7 @@ fn handle_loop_bounds_error(
 ) -> Result<(), VmError> {
     match on_error {
         // As for a step that fails once the signal is there.
-        OnError::Fail if token.is_set() => Err(VmError::Cancelled),
+        OnError::Fail if token.is_signalled() => Err(VmError::Cancelled),
         OnError::Fail => Err(VmError::Raised {
             py_class: PyExc::ValueError,
             message: bounds_text,
@@ -815,7 +815,7 @@ fn handle_loop_bounds_error(
             state.set_error(store, meta, bounds_text);
             // An interrupt is never lost just because on_error degraded
             // this loop's own bounds error (#799).
-            if token.is_set() {
+            if token.is_signalled() {
                 return Err(VmError::Cancelled);
             }
             Ok(())
@@ -1587,7 +1587,7 @@ async fn execute_body<'a>(
     };
     let mut step_chain: CtxChain = pass_chain.clone();
     for (index, child_op) in body_ops.iter().enumerate() {
-        if token.is_set() {
+        if token.stops_before_next(stop.stopping().is_some()) {
             return Err(VmError::Cancelled);
         }
         let question_only = stop.only_asks(child_op, &region)?;
@@ -1699,7 +1699,7 @@ async fn run_each_chain<'a>(
                 return Ok(());
             }
         }
-        if token.is_set() {
+        if token.stops_before_next(state.stopping.is_some()) {
             return Err(VmError::Cancelled);
         }
 
@@ -1793,13 +1793,13 @@ async fn run_each_chain<'a>(
                         // An interrupt during this pass's own handling is
                         // never lost just because on_error degraded its
                         // failure (#799).
-                        if token.is_set() {
+                        if token.is_signalled() {
                             return Err(VmError::Cancelled);
                         }
                         return Ok(());
                     }
                     OnError::Continue => {
-                        if token.is_set() {
+                        if token.is_signalled() {
                             return Err(VmError::Cancelled);
                         }
                     }
@@ -2034,7 +2034,8 @@ async fn run_each_tree<'a>(
                     loop_progress(done, Some(full_total), t0.elapsed().as_secs_f64()),
                 );
             }
-            if token.is_set() {
+            // As in `exec::dynamic`: for a limit, the next pass asks by itself.
+            if token.is_signalled() {
                 interrupted = true;
             }
             if interrupted || refused.is_some() {
@@ -2133,7 +2134,7 @@ async fn run_each_tree<'a>(
         // Every branch already finished running (tree flow dispatches
         // them all at once) -- an interrupt one of them hit is never
         // lost just because on_error degraded its own failure (#799).
-        if token.is_set() {
+        if token.is_signalled() {
             return Err(VmError::Cancelled);
         }
     }
@@ -2192,6 +2193,8 @@ async fn run_while<'a>(
     }
 
     loop {
+        // Here, for every way out of this turn, a cancellation too.
+        state.iteration_count = iteration_count;
         if let Some(cap) = max_iterations {
             if iteration_count >= cap {
                 break;
@@ -2209,7 +2212,7 @@ async fn run_while<'a>(
         {
             true
         } else {
-            if token.is_set() {
+            if token.is_signalled() {
                 return Err(VmError::Cancelled);
             }
             let mut iter_map = IndexMap::new();
@@ -2266,7 +2269,7 @@ async fn run_while<'a>(
                             }
                             b
                         }
-                        Err(_) if token.is_set() => return Err(VmError::Cancelled),
+                        Err(_) if token.is_signalled() => return Err(VmError::Cancelled),
                         Err(e) => match on_error {
                             OnError::Fail => {
                                 if observer.wants_decisions() {
@@ -2288,7 +2291,6 @@ async fn run_while<'a>(
                                     );
                                 }
                                 state.termination_reason = "error".to_string();
-                                state.iteration_count = iteration_count;
                                 return Err(e);
                             }
                             OnError::Break | OnError::Continue => {
@@ -2320,7 +2322,7 @@ async fn run_while<'a>(
                                 // An interrupt is never lost just because
                                 // on_error degraded this condition's own
                                 // failure (#799).
-                                if token.is_set() {
+                                if token.is_signalled() {
                                     return Err(VmError::Cancelled);
                                 }
                                 break;
@@ -2429,7 +2431,6 @@ async fn run_while<'a>(
                                         );
                                     }
                                     state.termination_reason = "error".to_string();
-                                    state.iteration_count = iteration_count;
                                     return Err(e);
                                 }
                                 OnError::Break | OnError::Continue => {
@@ -2461,7 +2462,7 @@ async fn run_while<'a>(
                                     // An interrupt is never lost just
                                     // because on_error degraded this
                                     // condition's own failure (#799).
-                                    if token.is_set() {
+                                    if token.is_signalled() {
                                         return Err(VmError::Cancelled);
                                     }
                                     break;
@@ -2481,7 +2482,7 @@ async fn run_while<'a>(
             break;
         }
 
-        if token.is_set() {
+        if token.stops_before_next(state.stopping.is_some()) {
             return Err(VmError::Cancelled);
         }
 
@@ -2570,7 +2571,6 @@ async fn run_while<'a>(
                 match on_error {
                     OnError::Fail => {
                         state.termination_reason = "error".to_string();
-                        state.iteration_count = iteration_count;
                         return Err(e);
                     }
                     OnError::Break => {
@@ -2578,14 +2578,14 @@ async fn run_while<'a>(
                         // An interrupt during this pass's own handling
                         // is never lost just because on_error degraded
                         // its failure (#799).
-                        if token.is_set() {
+                        if token.is_signalled() {
                             return Err(VmError::Cancelled);
                         }
                         break;
                     }
                     OnError::Continue => {
                         iteration_count += 1;
-                        if token.is_set() {
+                        if token.is_signalled() {
                             return Err(VmError::Cancelled);
                         }
                     }
@@ -2603,7 +2603,6 @@ async fn run_while<'a>(
             max_iterations.unwrap_or(0)
         );
     }
-    state.iteration_count = iteration_count;
     Ok(())
 }
 

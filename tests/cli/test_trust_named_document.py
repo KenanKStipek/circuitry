@@ -5,7 +5,7 @@ files, the SDK's `run_orchestration` / `validate_orchestration`, scheduler
 jobs) applies the document's whole `runtime:` block and `plugins:` list, with
 one notice naming the host settings among them. A library name, `run-library`,
 `run_shared_orchestration`, MCP and the REST trigger keep the limit to
-`runtime.complexity` / `runtime.state`. No network: adapters are built but
+`runtime.complexity` / `runtime.limits` / `runtime.state`. No network: adapters are built but
 never called.
 """
 

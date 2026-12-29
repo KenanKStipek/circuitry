@@ -1,0 +1,2 @@
+effects:
+  - {type: yield, name: greeting, template: "Hello {{input.name}}"}

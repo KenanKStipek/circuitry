@@ -19,8 +19,8 @@ use crate::config::{
 use crate::reply_limit::agent_cli_reply_limit;
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
-    DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command, pi_stream_delta,
-    run_agent_cli, text_only_env,
+    DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command,
+    pi_model_has_thinking, pi_stream_delta, run_agent_cli, text_only_env,
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -60,7 +60,12 @@ impl Adapter for PiAdapter {
     ) -> Result<GenerateResult, AdapterError> {
         let binary = require_str(&self.binary)?;
         let resolved_model = resolve_model(model, &self.default_model)?;
-        let resolved_thinking = resolve_truthy_str(&self.thinking)?;
+        // pi takes `--thinking` before the level behind a name, but whoever
+        // wrote that one meant this model.
+        let resolved_thinking = match pi_model_has_thinking(&resolved_model) {
+            true => String::new(),
+            false => resolve_truthy_str(&self.thinking)?,
+        };
         let workdir = TempDirGuard::new("circuitry-pi-").map_err(io_error_to_adapter)?;
         let prompt_file = workdir.path().join("prompt.md");
         std::fs::write(&prompt_file, prompt).map_err(io_error_to_adapter)?;

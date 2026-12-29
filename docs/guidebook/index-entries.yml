@@ -324,6 +324,9 @@
     - [front, "whose writing on conversation theory"]
 - term: costs
   sub:
+    - term: limit for a run
+      at:
+        - [15-running, "say in advance how much is too much"]
     - term: of a run
       at:
         - [16-watching, "The last line that `cof run` prints has the sums"]
@@ -343,7 +346,7 @@
     - [15-running, "A timer such as `cron` starts in your home"]
 - term: Ctrl-C
   at:
-    - [17-resuming, "In the first four cases the"]
+    - [17-resuming, "In the first five cases the"]
     - [06-errors, "We stopped a run with Ctrl-C"]
 - term: "`cwd`"
   at:
@@ -555,7 +558,7 @@
   sub:
     - term: "after Ctrl-C and `kill`"
       at:
-        - [17-resuming, "In the first four cases the"]
+        - [17-resuming, "In the first five cases the"]
     - term: "of `cof run`"
       at:
         - [15-running, "The exit code says so, as with every program"]
@@ -846,6 +849,9 @@
 - term: "`_loop_index`"
   at:
     - [08-loop, "the number of the pass, from 0"]
+- term: "`--max-time`, `--max-tokens`, `--max-cost`"
+  at:
+    - [15-running, "say in advance how much is too much"]
 - term: "`max_concurrency`"
   sub:
     - term: for the whole run
@@ -1373,6 +1379,9 @@
     - term: "`library`"
       at:
         - [10-composition, "is the library that comes with Circuitry"]
+    - term: "`limits`"
+      at:
+        - [15-running, "A limit for every run belongs in your configuration"]
     - term: "`persistence`"
       at:
         - [17-resuming, "A database keeps them all"]
@@ -1574,6 +1583,9 @@
   at:
     - [06-errors, "A test can hang"]
   sub:
+    - term: for a whole run
+      at:
+        - [15-running, "say in advance how much is too much"]
     - term: for a model
       at:
         - [11-configuration, "A model may write for as long as it likes"]

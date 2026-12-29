@@ -18,7 +18,9 @@ import type {
   LastRun_Serialize,
   Look_Serialize,
   MenuCommand_Deserialize,
-  ModelChoice,
+  ModelGroup_Serialize,
+  ModelList_Serialize,
+  NamedModel,
   OlderElectricity,
   OpenedFolder_Serialize,
   OpenFile,
@@ -31,6 +33,7 @@ import type {
   RunLine_Serialize,
   RunList_Serialize,
   RunListChange_Serialize,
+  RunModel_Serialize,
   RunNews_Serialize,
   RunOptions_Serialize,
   RunView_Serialize,
@@ -65,6 +68,7 @@ export type {
   Limit,
   MenuPlace,
   ModelChoice,
+  NamedModel,
   OlderElectricity,
   OpenFile,
   OpenText,
@@ -95,6 +99,11 @@ export type Written = Written_Serialize;
 export type Engines = Engines_Serialize;
 export type ElectricityReport = ElectricityReport_Serialize;
 export type RunOptions = RunOptions_Serialize;
+/** The model that a run has, for the steps that don't name one, and where that comes from. */
+export type RunModel = RunModel_Serialize;
+/** The models to choose from, without those of the coding agents. */
+export type ModelList = ModelList_Serialize;
+export type ModelGroup = ModelGroup_Serialize;
 /** What there is to say and to ask before a document runs. */
 export type BeforeRun = BeforeRun_Serialize;
 /** The same before a run starts from a step of an earlier one, and before a try. */
@@ -233,8 +242,17 @@ export interface Core {
   earlierLine(run: string): Promise<EarlierLine | null>;
   /** What there is to try at a row of a run. */
   tryStepOf(run: string, step: string): Promise<TryStep>;
-  /** The models for a try, those on this computer first. It takes a moment. */
-  models(run: string): Promise<ModelChoice[]>;
+  /**
+   * The models to choose from: for a try in a run, for the runs of a document, or, with null, for the Studio's own
+   * default. Those on this computer come first. It takes a moment.
+   */
+  models(of: { run: string } | { document: string } | null): Promise<ModelList>;
+  /** What the coding agents on this computer have. They are asked once, which takes seconds, or `again`. */
+  agentModels(again: boolean): Promise<ModelGroup[]>;
+  /** The model that a run of a document of the open folder would have now. */
+  runModel(document: string): Promise<RunModel>;
+  /** From now on the runs of a document have this model, or, with null, what the settings say. */
+  chooseModel(document: string, model: NamedModel | null): Promise<RunModel>;
   beforeTry(run: string, step: string, changed: TryWith): Promise<BeforeStart>;
   /** Runs only this step, and the question after it. Answers with the try's id, and the news tell how it goes. */
   tryStep(run: string, step: string, changed: TryWith, options: RunOptions): Promise<string>;

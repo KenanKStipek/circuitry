@@ -105,7 +105,35 @@ Before a document runs, the Studio asks what there is to ask:
 - **It has inputs.** There is a field for each, with what you gave the last time.
 - **`electricity` can't run it yet.** The Studio says why, and offers to run it with `cof` if you have that installed.
 
-It runs with the config, the keys and the models that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+
+### The model of a run
+
+The window before a run says which model it will have, and where that comes from: `qwen3:8b Ollama, from your settings`. If there is nothing to ask, **▶ Run** starts at once; the arrow beside it, **Run With…** (`⇧⌘↵`, on Windows and Linux `Ctrl+Shift+Enter`), opens the window anyway. When the pointer rests on **▶ Run**, its hint has the model too.
+
+**Change…** opens the list of models. Type a part of a name, choose with the arrow keys, and press Enter. The list has:
+
+- the models of Ollama on this computer, and those that your settings name,
+- what `pi` and Claude Code have, if they are installed. The Studio asks them once at its start, which takes some seconds, and again with **Look Again**,
+- the name that you typed, with each adapter that you could use it with.
+
+For a model of `pi` that can think, choose how much under **Thinking**, or leave it as in pi's settings: the window then says `thinking not set`. The highest level can take more than ten minutes for one reply.
+
+The Studio remembers your choice for this document. It counts for the next runs, and for one that goes on from a step. **As in the Settings** takes it back. A step that names a model of its own keeps it; the window says how many do.
+
+Without a choice, the first of these that names a model counts:
+
+1. the document,
+2. `CIRCUITRY_MODEL` and `CIRCUITRY_ADAPTER` in your environment,
+3. the `circuitry.config.json` of the open folder, once you trust it,
+4. the Studio's own default: in the settings, under **Model**. It is only for runs that the Studio starts,
+5. your config for all of Circuitry.
+
+A model and its adapter belong together. If the document, your environment or the folder names only one of the two, the Studio's own default isn't used either.
+
+If a document has run only with models on this computer, and the next run would send its prompts somewhere else, the window says so once, with where they go. It opens for that also when there is nothing else to ask.
+
+The **Runs** screen and the first line of the window say which model a run had, or how many different ones.
 
 ## Trying one step, and going on from it
 
@@ -113,7 +141,7 @@ A step that didn't do what you want can be tried again without the rest of the d
 
 **`r`, Try Step**, on the Flow, in the Store, or in the Write screen for a step that has run. On the left is the step's prompt, which you can change, and what the step read in the run. On the right are the replies side by side, the run's own first, each with its time, tokens and cost, and with what the question right after it answers.
 
-- `⌘↵` tries the step with the prompt as it is now, and with the model of the selected reply. `m` lists the models that you can try it with, those on your computer first. Up to four tries go at once.
+- `⌘↵` tries the step with the prompt as it is now, and with the model of the selected reply. For the run's own reply that is the model that it had, also when you have chosen another one for the document since. `m` opens the same list of models as before a run. Up to four tries go at once.
 - `⌘S`, **Keep This Prompt**, puts your prompt into the document, or into the file that has it. Nothing else in that file changes. It is one step to undo in the Write screen, and it isn't saved until you save it. The prompt of a library document can't be kept.
 - `g`, **Go On with This Reply**, starts a new run that has this reply in place of the old one.
 - `s` stops a try, and `x` closes it, which deletes it. The others stay with the run until you close them.
@@ -147,9 +175,9 @@ The Studio never edits that file itself.
 | --- | --- |
 | your documents | in your own folders, and nowhere else |
 | Circuitry's config, which `cof` and `electricity` use too | `~/.config/circuitry/config.json` |
-| the Studio's settings | `~/.config/circuitry/studio.json` |
+| the Studio's settings, with its own default for the model | `~/.config/circuitry/studio.json` |
 | your own themes, which `osi` reads too | `~/.config/circuitry/themes` |
-| the latest 200 runs, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
+| the latest 200 runs, the inputs and the model that you last gave each document, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
 | the window's size and place, and what the system keeps for the window | on macOS `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit`; on Windows `%APPDATA%` and `%LOCALAPPDATA%`; on Linux `~/.config`, `~/.local/share` and `~/.cache`; each in `io.github.kenankstipek.circuitry-studio` |
 
 `XDG_STATE_HOME` moves the runs, as it does for `osi`.

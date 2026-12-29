@@ -190,6 +190,9 @@ def effective_settings_case(
     document_name: str | None = None,
     trust_document: bool = True,
     nobody_chose_a_model: bool = False,
+    cli_adapter: str | None = None,
+    cli_model: str | None = None,
+    limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One `resolve_effective_settings` case -- *config* is a raw dict
     turned into a `CircuitryConfig` directly (bypassing `resolve_config`:
@@ -200,7 +203,8 @@ def effective_settings_case(
     *document_name* mirrors `cli/runtime_shim.py:527`'s own
     `orchestration_path.name`, which labels the "Applied host settings"
     notice. With *nobody_chose_a_model* the config's `default_model` is the
-    global built-in one."""
+    global built-in one. *cli_adapter*, *cli_model* and *limits* are options of the
+    run: `--adapter`, `--model` and those like `--max-time`."""
     cfg = replace(
         CircuitryConfig.from_dict(config), default_model_is_built_in=nobody_chose_a_model
     )
@@ -209,9 +213,21 @@ def effective_settings_case(
         given["trust_document"] = False
     if nobody_chose_a_model:
         given["nobody_chose_a_model"] = True
+    if cli_adapter is not None:
+        given["cli_adapter"] = cli_adapter
+    if cli_model is not None:
+        given["cli_model"] = cli_model
+    if limits is not None:
+        given["limits"] = limits
     try:
         settings = resolve_effective_settings(
-            cfg=cfg, orch=orch, trust_document=trust_document, document_name=document_name
+            cfg=cfg,
+            orch=orch,
+            trust_document=trust_document,
+            document_name=document_name,
+            cli_adapter=cli_adapter,
+            cli_model=cli_model,
+            cli_limits=limits,
         )
     except (ValueError, ComplexityConfigError) as exc:
         return {
@@ -235,6 +251,51 @@ def effective_settings_case(
             "warnings": list(settings.warnings),
         },
     }
+
+
+def run_limits_cases() -> list[dict[str, Any]]:
+    """`runtime.limits` (#1170): the smallest of the options, the document and
+    the config, and the first thing that is wrong with them."""
+
+    def case(name: str, *, options: Any = None, document: Any = None, config: Any = None) -> Any:
+        return effective_settings_case(
+            f"limits_{name}",
+            config={"runtime": {"limits": config}} if config is not None else {},
+            orch={"runtime": {"limits": document}} if document is not None else {},
+            limits=options,
+        )
+
+    wrong_values = [
+        *(("time", value) for value in ("30", "", "0s", "1.5h", "5m1h", "1h ", "\u0663s", 30, None)),
+        *(("tokens", value) for value in (0, -1, 1.0, "5", True, 10**25)),
+        *(("cost_usd", value) for value in (0, -0.5, 1e-7, "2", False, 3)),
+    ]
+    wrong_keys = ("token", "Tokens", "cost-usd", "cost", " time", "duration", "it's")
+    return [
+        case(
+            "smallest_of_each",
+            options={"time": "1h", "tokens": 50},
+            document={"time": "90m", "tokens": 40, "cost_usd": None},
+            config={"time": "59m", "tokens": 60, "cost_usd": 2},
+        ),
+        case(
+            "first_of_equal_ones",
+            options={"time": "60m"},
+            document={"time": "1h", "tokens": 5},
+            config={"cost_usd": 2.0, "tokens": 5},
+        ),
+        case("order_of_the_keys", document={"cost_usd": 1, "tokens": 2, "time": "3s"}),
+        case("none", options={}, document={}, config={}),
+        case("not_an_object", document=[1]),
+        case("not_an_object_in_the_config", document={"tokens": 1}, config="30m"),
+        case("first_error", options={"tokens": 0}, document={"x": 1}, config={"time": 1}),
+        *(case(f"option_{key}", options={key: 0}) for key in ("time", "tokens", "cost_usd")),
+        *(
+            case(f"value_{index}", document={key: value})
+            for index, (key, value) in enumerate(wrong_values)
+        ),
+        *(case(f"key_{index}", config={key: 1}) for index, key in enumerate(wrong_keys)),
+    ]
 
 
 def unchosen_model_cases() -> list[dict[str, Any]]:
@@ -627,6 +688,7 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
         )
     )
 
+    cases.extend(run_limits_cases())
     cases.extend(unchosen_model_cases())
 
     # --- resolve_effective_settings: sources order, warnings, router precedence ---
@@ -706,6 +768,54 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
             "adapter_timeout_seconds_source_is_orchestration",
             config={"default_adapter": "ollama"},
             orch={"runtime": {"adapters": {"ollama": {"timeout_seconds": 30}}}},
+        )
+    )
+
+    # --- `--adapter` and `--model` (#1178) ---
+    scoring = {"enabled": True}
+    routing = {"enabled": True, "bands": [{"model": "router-model"}]}
+    names = {"default_adapter": "ollama", "default_model": "from-config"}
+    pinned = {"adapter": "openai", "model": "from-document"}
+    for name, config, orch, chosen in (
+        ("both_beat_the_document", names, pinned, ("pi", "a/b:low")),
+        ("the_model_alone_leaves_the_adapter", names, pinned, (None, "chosen")),
+        ("the_adapter_alone_leaves_the_model", names, pinned, ("pi", None)),
+        (
+            "a_chosen_model_is_not_routed",
+            names,
+            {"runtime": {"complexity": {"scoring": scoring, "routing": routing}}},
+            (None, "chosen"),
+        ),
+        (
+            "a_chosen_model_is_routed_where_the_bands_say_so",
+            names,
+            {
+                "runtime": {
+                    "complexity": {
+                        "scoring": scoring,
+                        "routing": {**routing, "respect_explicit": False},
+                    }
+                }
+            },
+            (None, "chosen"),
+        ),
+    ):
+        cases.append(
+            effective_settings_case(
+                f"on_the_command_line_{name}",
+                config=config,
+                orch=orch,
+                cli_adapter=chosen[0],
+                cli_model=chosen[1],
+            )
+        )
+    cases.append(
+        effective_settings_case(
+            "on_the_command_line_an_adapter_brings_its_own_default_model",
+            config={"default_model": "built-in"},
+            orch={},
+            nobody_chose_a_model=True,
+            cli_adapter="groq",
         )
     )
 

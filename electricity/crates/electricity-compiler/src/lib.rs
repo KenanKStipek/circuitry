@@ -31,6 +31,7 @@
 //! | [`overrides`] (#518) | `core/compiler.py::apply_effect_overrides`/`_overlay_effect`/`_disable_subtree` |
 //! | [`digest`] | `core/prompt_compose.py::document_content_digest` |
 //! | [`document_text`] (#1130) | `core/document_text.py`, `cli/run_as.py` |
+//! | [`draft_check`] (#1180) | `plugins/validate_yaml.py::_validate_document` |
 //! | [`bundled`] (#1045) | `cli/registry.py`, with Circuitry's own library inside the binary |
 //! | [`library_sources`] (#1045) | `cli/library_sources.py`, `cli/github_source.py`, `core/library_ref.py` |
 //! | [`library`] | `cli/document_consent.py` |
@@ -156,6 +157,7 @@ pub mod compose;
 pub mod cycles;
 pub mod digest;
 pub mod document_text;
+pub mod draft_check;
 pub mod file_cache;
 mod finding;
 pub mod groups;

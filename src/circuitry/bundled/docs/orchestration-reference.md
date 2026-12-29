@@ -36,7 +36,7 @@ Top-level fields of an orchestration YAML file:
 
 Two other top-level keys feed the run's configuration, `runtime:` and `plugins:` (below). A top-level `label:`, in any case (`Label:`, `LABEL:`), is refused when the document loads (`top level: key 'label' is now 'name' — use name: instead.`). Any other key is ignored, and `cof check` says so — see [What `cof check` and `cof run` reject](#what-cof-check-and-cof-run-reject). How much of `runtime:` and `plugins:` applies depends on how the document reached `cof`:
 
-- **`runtime:`** — `runtime.complexity` (see [Complexity Configuration](./complexity-config.md)) and `runtime.state` (e.g. `record_children`, see [Complete record](#complete-record-opt-in)) always apply; each replaces the config-level block of the same name. Every other key — `adapters`, `plugins`, `persistence`, `library`, `mcp`, `max_concurrency`, `concurrency_groups` (see [Concurrency Limits](#concurrency-limits)), anything else — is a host setting.
+- **`runtime:`** — `runtime.complexity` (see [Complexity Configuration](./complexity-config.md)) and `runtime.state` (e.g. `record_children`, see [Complete record](#complete-record-opt-in)) always apply; each replaces the config-level block of the same name. `runtime.limits` always applies, too, and can only lower the config's: see [Limits for a Whole Run](#limits-for-a-whole-run). Every other key — `adapters`, `plugins`, `persistence`, `library`, `mcp`, `max_concurrency`, `concurrency_groups` (see [Concurrency Limits](#concurrency-limits)), anything else — is a host setting.
 - **`plugins:`** — runtime-plugin modules to load. An entry config.json already lists in `plugins` or `enabled_plugins` always loads; any other is a host setting too.
 
 config.json itself is documented in [Configuration](./guidebook/11-configuration.md); [`config.example.json`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/config.example.json) shows the documented keys, and [`.env.example`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/.env.example) shows every hosted adapter's and tool plugin's credential/endpoint environment variable, with realistic placeholders (runtime plugins' own env vars are documented per plugin in the [Runtime Plugin Catalog](./runtime-plugins.md)). The private `.env` `cof setup` writes at `~/.config/circuitry/.env` is loaded automatically, before config resolution, by every host entry point — the `cof` CLI, the TUI, the MCP server, and the REST trigger service; see [Configuration](./guidebook/11-configuration.md) for exactly how.
@@ -49,7 +49,7 @@ Warning: Applied host settings from my.yml: runtime.adapters.openai.base_url, pl
 
 `runtime.plugins.<name>` and `runtime.adapters.<name>` merge into the host's config key by key, not whole-block replace: a document setting `runtime.plugins.sqlite.*` does not drop the host's `runtime.plugins.shell.*`, and one setting `runtime.adapters.ollama.timeout_seconds` does not drop another adapter's config. The exceptions are `runtime.plugins.shell.allowed_commands` and `runtime.plugins.service.allowed_commands`: when the host pins either, the effective list is always the intersection of the host's and the document's, never the document's outright — the `runtime:` keys a trusted document cannot simply override (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)). `runtime.secrets` merges by name: a document's `runtime.secrets.<name>` is added to the host's secrets, and one with a host secret's name replaces that definition for the run; the notice names it as `runtime.secrets.<name>`, never where it is read from (see [Secrets](#secrets-in-http-headers-and-a-subprocess-tools-env)).
 
-**A document that arrives any other way is limited** to `runtime.complexity` and `runtime.state`: `cof run <library name>` (bundled, folder and github sources), `cof run-library` and `run_shared_orchestration`, the MCP `run_orchestration` / `validate_orchestration` tools, the REST trigger, and plans a model generates. The TUI's Library view's "run this entry" is limited the same way whatever the source, and its Chat view's "run it now" is limited too — saving a model-generated draft to disk does not make it a file you named by path. Run that saved file with `cof run f.yml`, or pick it from the Run view's own local-file list, to trust it like any other local file. Every limited document's host settings are ignored, with a warning from `cof run` (on stderr) and `cof check` naming each key, and an unlisted `plugins:` entry is skipped. `use:` children never contribute their own `runtime:` or `plugins:` — they run on the parent's settings.
+**A document that arrives any other way is limited** to `runtime.complexity`, `runtime.limits` and `runtime.state`: `cof run <library name>` (bundled, folder and github sources), `cof run-library` and `run_shared_orchestration`, the MCP `run_orchestration` / `validate_orchestration` tools, the REST trigger, and plans a model generates. The TUI's Library view's "run this entry" is limited the same way whatever the source, and its Chat view's "run it now" is limited too — saving a model-generated draft to disk does not make it a file you named by path. Run that saved file with `cof run f.yml`, or pick it from the Run view's own local-file list, to trust it like any other local file. Every limited document's host settings are ignored, with a warning from `cof run` (on stderr) and `cof check` naming each key, and an unlisted `plugins:` entry is skipped. `use:` children never contribute their own `runtime:` or `plugins:` — they run on the parent's settings.
 
 This is the trust boundary for someone else's orchestration: the document decides what the run does, never where an adapter sends prompts and credentials, which binaries a tool runs, or where state is stored. `cof fetch` followed by `cof run ./fetched.yml` is running the file by path, so read a fetched file before you run it that way — unless the saved copy's path itself lands inside a configured library source's cache directory, which stays limited for the reason above. A host that only ever runs its own documents can trust every document with `trust_orchestration_runtime: true` in config.json (or `CIRCUITRY_TRUST_ORCHESTRATION_RUNTIME=1`) — see the [threat model](./threat-model.md#6-host-settings-versus-orchestration-documents) for what that exposes.
 
@@ -512,7 +512,7 @@ The child gets the caller's environment minus the variables that make a CLI thin
 |---|---|---|
 | `binary` | `pi` / `claude` | The CLI to run: a name on `PATH` or a path. `cof check` and `cof doctor` report it as `binary:<name>` when it is missing |
 | `default_model` | — (the CLI's own default) | Used when nobody chose a model: no `model:` in the document, no `--model`, no profile's, and no top-level `default_model` in config. A model chosen there goes to this CLI too, so it has to be one the CLI knows |
-| `thinking` | — (pi's default) | `pi` only: `--thinking` level |
+| `thinking` | — (pi's default) | `pi` only: the thinking level, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, for a model that names none itself. A level behind the model's name counts before this: `anthropic/claude-opus-5-6:low`, in a document or after `--model` |
 | `stream` | `true` | Whether this call streams its reply (above) — `pi`'s own argv never changes either way; `claude_code` sends plain `--output-format json` when `false` |
 | `timeout_seconds` | — ([the limits of every call](#how-long-a-call-to-a-model-may-take)) | Limits the whole call. A CLI retries a failing request on its own before it gives up, which can take minutes |
 | `unset_env` | `["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]` | Variables removed from the CLI's environment; replaces the default list (`[]` keeps both) |
@@ -1508,7 +1508,9 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   their own fields instead: a missing Wikipedia page or an NXDOMAIN lookup
   is `value: null`/`[]` plus a `raw` field naming why; a closed port is
   `value: false`; an invalid document from `validate_yaml` is
-  `value.ok: false` (the document's validity, not the tool call's). None of
+  `value.ok: false` (the document's validity, not the tool call's), with
+  `value.errors` and `value.warnings` in the words of `cof check`
+  ([the tool's page](wizard.md#the-validate_yaml-tool)). None of
   these are tool failures — check the field, not `on_error`.
 - **`meta.raw`** is the plugin's own `ToolResult.raw` (the fields each
   plugin's own docs describe, e.g. `http`'s `raw.headers`, `web_fetch`'s
@@ -2834,7 +2836,7 @@ runtime:
   (merged key by key over config, same as any other `runtime:` setting); an
   untrusted document (reached via a `use ref:`, a library name, MCP, or the
   REST trigger, rather than run by path) cannot set either — the same rule
-  every `runtime:` key besides `complexity`/`state` already follows, see
+  every `runtime:` key besides `complexity`/`limits`/`state` already follows, see
   [File Structure](#file-structure). This keeps a shared, host-protected
   resource (a single GPU, a rate-limited third-party API) out of reach of a
   document the host did not choose to trust.
@@ -2861,6 +2863,88 @@ Every iteration of `render_frames` still runs in parallel; only the
 `upscale` tool call inside each one waits its turn for the single `gpu`
 slot, so two upscales never run against the same GPU at once no matter how
 many frames are in flight.
+
+---
+
+## Limits for a Whole Run
+
+`runtime.limits` stops a run that takes too long, uses too many tokens or
+costs too much:
+
+```yaml
+runtime:
+  limits: {time: 30m, tokens: 200000, cost_usd: 2}
+```
+
+| Key | Option | Value |
+|---|---|---|
+| `time` | `--max-time` | How long the run may work: a duration with its unit, as `90s`, `30m`, `2h` or `1h30m` |
+| `tokens` | `--max-tokens` | How many tokens its models may use, sent and received together: a whole number above 0 |
+| `cost_usd` | `--max-cost` | What it may cost, in US dollars: a number above 0 |
+
+Each can stand in config.json, in the document, and as an option of `cof run`,
+`cof run-library` and `electricity run`. **For each of the three, the smallest
+counts.** So a document can only lower what you allow, and every document may
+set limits, also one from a library. The limits in config.json hold for every
+run: also for one that the MCP server, the REST trigger, a schedule or `cof tui`
+starts. `runtime.effective_settings` has the limits that count, and its
+`sources` say where each came from. The settings of a document that another one
+[uses](#use) count nowhere, and its limits don't either.
+
+**When a limit is reached,** the run stops as after a first Ctrl-C (see
+[Resuming a Run](#resuming-a-run-cof-run---resume)): the programs that run are
+ended, no other step, branch, pass or attempt begins, `finally:` runs, and the
+state is written. No `on_error` and no `retries` takes this for a failure. The
+error says which limit it was, where it was set, and how far the run had come:
+
+```
+The run reached its limit: 200,000 tokens (runtime.limits of the config); it had used 203,512. 41 steps had run. Go on with --resume and a higher limit.
+```
+
+The exit code is `124`, as with the program `timeout`, and
+[`run_end`](#watching-a-run-cof-run---events) has `"limit": "tokens"`. A signal
+that comes after that still counts: the run then ends with the signal's own
+error and exit code, and a second signal ends it at once.
+
+**`--resume`** goes on from there. Give it a higher limit, because the run
+counts its own work only, and not what it takes from the earlier one. (The same
+limit gives it as much again.) A limit in the document has to be raised in the
+document. That makes it a changed one, so add `--force`.
+
+**What counts** is what `runtime.last_run.totals` counts, also in the documents
+that a document uses, in the plans of a reflector and in the parts of a prompt
+that is split:
+
+- **Tokens and cost are known when a step ends.** What is being written at that
+  moment by other steps comes on top, so a run can use more than its limit. The
+  attempts of a step that is tried again count together, once the step has
+  ended. The questions that a [`while`](#loop) asks a model or a decision model
+  count when its loop ends.
+- **The cost is known only if the adapter reports one.** `perplexity`, `pi` and
+  `claude_code` do, and so does the [`agent` tool](./plugins/agent.md). All
+  other adapters report none, and neither does the question of an `if` or a
+  `while`. Of a prompt that is tried again, only the attempt that decided counts.
+  If a run has a limit on its cost and a step uses a model without a known cost,
+  a warning names the first such step. Use `tokens` for those.
+- **An `if` or a `while` without a `name`** has no place in the state where its
+  tokens could stand. No limit sees them.
+- **Time** begins where `wall_time_s` does. The wait of an [`ask`](#ask-a-question-to-a-person)
+  step for a line on stdin counts, too.
+
+**What isn't limited:** the steps in a `finally:`, which run to their end; a
+`--dry-run`; and a run whose work is done. If the last step takes a run past a
+limit, or the step that it ends after (`--until`), the run is a success. Where a
+question to a model comes right after that step (a loop's `while`, or an `if`),
+the limit stops the run before it is asked.
+
+**What can't be ended:** `cof run` and `electricity run` interrupt whatever a
+step waits for, with the exceptions that a signal has as well. On Windows, and in
+a run that isn't on a program's main thread (the MCP server, the REST trigger, a
+schedule, `cof tui`, a program that uses the Python package), `cof` ends the
+programs that a step has started, and the calls to a model that go through
+`curl`. A request of the tools `http`, `rss`, `mcp` and `systemone`, the question
+of an [`if`](#if) or a `while` to a decision model, or a plugin's own Python code
+goes on until it has its answer or its own timeout is over. The run stops then.
 
 ---
 
@@ -3570,6 +3654,7 @@ instant it starts, from whichever worker thread runs it:
 | `from`, `waited_ms` | On `answer` only: one line right before the `end` of an [`ask`](#ask-a-question-to-a-person) step that has its answer, with the `id` and the `path` of its `start`. `from` says where the answer came from, `answers` (`--answers`), `stdin` or `default`, and `waited_ms` how long a person was waited for. Neither the question nor the answer is in it. |
 | `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
+| `limit` | On `run_end` of a run that one of its [limits](#limits-for-a-whole-run) stopped: `time`, `tokens` or `cost_usd`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
 | `ms`, `tokens_received_estimate`, `chars_received`, `tokens_sent`, `tokens_sent_estimate`, `first_token_ms` | On `progress` only: a streaming [`prompt`](#streaming-adapters-and-a-prompts-live-progress) effect's own throttled update, the same figures `meta.live` carries (minus its timestamps and version). `id` is the open `start` instance for `path`, `null` when there is none. `ms` is time since that `start`; `first_token_ms` is `ms` at the first `progress` line for the instance's *current attempt*, held fixed for that attempt and reset when the next attempt (a retry) delivers its own first delta. Emitted only on a publish a delta caused — never on the write that starts or clears `meta.live` — so a non-streaming adapter's event stream is unchanged. |
 | `kind`, `mode`, `branch`, `continue`, `iteration`, `values`, `unset`, `values_truncated`, `answer`, `probability`, `threshold` | On `decision` only: one line right after an [`if`](#if)/[`loop`](#loop) `while` condition evaluates, and before the branch it selects (or the pass it gates) starts — named or not. `decision` never carries `id`: like `report`, it fires neither `start` nor `end`, so it is never counted as work. `path` is the condition's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`/`report` use. `kind` is `if` or `while`; `mode` is `cel`, `model` or `decision`, the condition's own `mode`. For an `if`, `branch` is `"then"`, `"else"`, or `null` when the condition raised under `on_error: fail`/`skip`. For a `while`, `continue` is the check's own boolean result (`false` when it raised), and `iteration` is the 0-based index of the pass it gates. For a `mode: cel` condition, `values` holds every `state.`-rooted path the expression read, in the order the expression reads them, that has a value, keyed by that path exactly as read (`state.prime.x.value`); `unset` (omitted when empty) lists, in the same order, every such path that had none. An expression that reads `state` as a whole (`size(state)`, say) records `values: {"state": <the whole state>}` instead. `values`' compact JSON over 16 KiB is replaced by `values_truncated` (that size, in bytes) instead, the same rule `report`'s own `data` follows; `unset` is kept either way. For a `mode: model` condition, `answer` is the model's raw reply — the same value a named node's own `meta.answer` records. For a `mode: decision` condition, `probability` is the decision model's own number (`null` when it gave no usable answer) and `threshold` is where it was cut. `error` (the shared field above) is present when the condition raised, redacted and truncated the same way; a `while` on `error` always has `continue: false`, an `if` has `branch: null` under `on_error: fail`/`skip` and `branch: "else"` under `on_error: continue`. No line at all when the condition isn't evaluated — a `while` pass `min_iterations` forces, a `while` check `max_iterations` stops the loop before it ever runs, or a resumed run's one already-open pass. |
@@ -3846,6 +3931,8 @@ ordinary failure is: `--out`, the `--last` stash, and `runtime.persistence`
 resumable through any of the three sources above exactly like a run that
 failed outright (the CLI still exits `130` for Ctrl-C/SIGINT, `143` for
 SIGTERM, or `129` for SIGHUP, not `1`, so a script can tell them apart).
+The same goes for a run that has reached one of its
+[limits](#limits-for-a-whole-run), which exits `124`.
 If a step ends by itself just as the signal arrives, it depends on the moment
 whether its result is kept or `--resume` runs the step again. So a step that
 must never happen twice, such as a payment, has to check for itself whether it

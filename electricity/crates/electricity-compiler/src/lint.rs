@@ -108,6 +108,91 @@ fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, paths: &S
     }
 }
 
+/// `core/lint.py::splitting_merge_warnings`: each prompt that splitting can take
+/// apart, by *runtime* or by its own `split.budget_tokens`, and whose output
+/// can't be put together without a `split.merge.template`.
+pub(crate) fn splitting_merge_findings(document: &Value, runtime: Option<&Value>) -> Vec<Finding> {
+    let mut found = Vec::new();
+    let settings = electricity_config::resolve_complexity_settings(runtime);
+    let (Ok(settings), Some(dict)) = (settings, document.as_dict()) else {
+        return found;
+    };
+    let is_enabled = settings.splitting.enabled;
+    let effects = lint_effects_or_steps(dict);
+    walk_prompts(effects, "effects", is_enabled, &mut found);
+    walk_prompts(dict_get(dict, "finally"), "finally", is_enabled, &mut found);
+    found
+}
+
+fn walk_prompts(effects: Option<&Value>, path: &str, is_enabled: bool, found: &mut Vec<Finding>) {
+    let Some(Value::List(items)) = effects else {
+        return;
+    };
+    for (index, effect) in items.iter().enumerate() {
+        let Some(effect) = effect.as_dict() else {
+            continue;
+        };
+        let here = format!("{path}[{index}]");
+        if lowered(effect, "type").as_deref() == Some("prompt") {
+            found.extend(missing_merge_template(effect, &here, is_enabled));
+        }
+        for key in CHILD_KEYS {
+            let child_path = format!("{here}.{key}");
+            walk_prompts(dict_get(effect, key), &child_path, is_enabled, found);
+        }
+    }
+}
+
+/// `core/lint.py::_check_prompt_needs_merge_template`.
+fn missing_merge_template(effect: &Dict, place: &str, is_enabled: bool) -> Option<Finding> {
+    let split = dict_get(effect, "split").and_then(Value::as_dict);
+    let of_split = |key| split.and_then(|split| dict_get(split, key));
+    if matches!(of_split("enabled"), Some(Value::Bool(false))) {
+        return None;
+    }
+    let has_budget = of_split("budget_tokens").is_some_and(|budget| !budget.is_none());
+    if !is_enabled && !has_budget {
+        return None;
+    }
+    let prompt_type = lowered(effect, "prompt_type").unwrap_or_else(|| "text".to_string());
+    let schema = dict_get(effect, "schema").and_then(Value::as_dict);
+    let is_array = schema
+        .and_then(|schema| dict_get(schema, "type"))
+        .and_then(Value::as_str)
+        == Some("array");
+    if ["text", "array"].contains(&prompt_type.as_str()) || (prompt_type == "json" && is_array) {
+        return None;
+    }
+    let template = of_split("merge")
+        .and_then(Value::as_dict)
+        .and_then(|merge| dict_get(merge, "template"))
+        .and_then(Value::as_str);
+    if template.is_some_and(|template| !py_strip(template).is_empty()) {
+        return None;
+    }
+    let label = match dict_get(effect, "name").and_then(Value::as_str) {
+        Some(name) if !name.is_empty() => format!("{place} ('{name}')"),
+        _ => place.to_string(),
+    };
+    let reason = if is_enabled {
+        "runtime.complexity.splitting is enabled"
+    } else {
+        "this prompt's own split.budget_tokens splits it"
+    };
+    let message = format!(
+        "{label}: {reason} and prompt_type '{prompt_type}' has no split.merge.template — a split \
+         over budget will record no_merge and run as-is (or fail under on_failure: fail)."
+    );
+    Some(Finding::at(place, Code::MissingMergeTemplate, message))
+}
+
+/// The text at *key*, without the spaces around it and in small letters. `None`
+/// for one that is empty.
+fn lowered(effect: &Dict, key: &str) -> Option<String> {
+    let text = py_strip(dict_get(effect, key)?.as_str()?).to_lowercase();
+    Some(text).filter(|text| !text.is_empty())
+}
+
 /// `core/lint.py::_check_tool_args`.
 fn check_tool_args(params: Option<&Value>, where_: &str, warnings: &mut Vec<Finding>) {
     let Some(params_dict) = params.and_then(Value::as_dict) else {

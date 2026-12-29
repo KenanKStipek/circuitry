@@ -55,6 +55,11 @@ pub fn run_place(computer: &Computer, started_in: &Path) -> RunPlace {
             variables.entry(name).or_insert(value.unwrap_or_default());
         }
     }
+    // The Studio's own folder stands for none, and a path from the run's folder leads nowhere then.
+    let config = variables.get("CIRCUITRY_CONFIG").map(Path::new);
+    if started_in == computer.places.studio_state && config.is_some_and(Path::is_relative) {
+        variables.remove("CIRCUITRY_CONFIG");
+    }
     RunPlace {
         working_dir: started_in.to_path_buf(),
         home: Some(home.clone()),
@@ -248,6 +253,9 @@ mod tests {
         let place = run_place(&computer, home.path());
         assert_eq!(place.variables["CIRCUITRY_CACHE_DIR"], "of the shell");
         assert_eq!(place.variables["CIRCUITRY_CONFIG"], "base/c");
+        // In no folder there is no such file, and the general settings can be read all the same.
+        let nowhere = run_place(&computer, &computer.places.studio_state);
+        assert!(!nowhere.variables.contains_key("CIRCUITRY_CONFIG"));
         #[cfg(unix)]
         {
             std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o666))

@@ -13,9 +13,10 @@ use std::path::Path;
 
 use playback::{Recording, UTC, is_committed, line, recorded};
 use serde_json::{Value, json};
+use studio_core::models::NamedModel;
 use studio_core::places::Places;
 use studio_core::run_reader::Computer;
-use studio_core::runs::{GoOnWith, Runs, TryModel, TryStatus, TryView, TryWith};
+use studio_core::runs::{GoOnWith, Runs, TryStatus, TryView, TryWith};
 use studio_core::settings::SettingsFile;
 use studio_core::shell::Environment;
 
@@ -142,11 +143,11 @@ fn the_pages_recorded_tries_are_these() {
     let home = Home::new();
     let asked = ollama(&home.places.home);
     let runs = home.runs();
-    let models = runs.models("issue").unwrap();
+    let models = runs.models_of_run("issue").unwrap();
     asked.join().unwrap();
     let other = |model: &str| TryWith {
         prompt: None,
-        model: Some(TryModel {
+        model: Some(NamedModel {
             provider: "ollama".to_string(),
             model: model.to_string(),
         }),

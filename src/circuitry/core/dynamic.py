@@ -21,6 +21,7 @@ from ..output import live_region as _live_region
 from ..plugins._subprocess import ProcessExitError
 from .cancellation import (
     RunCancelledBySignal,
+    RunLimitInterrupt,
     as_completed_promptly,
     copy_signal_outranked_tag,
     deferred_signal_region,
@@ -141,6 +142,10 @@ def _error_text(exc: BaseException) -> str:
         return repr(exc)
     from ..cli.interrupts import SigHupInterrupt, SigTermInterrupt
 
+    if isinstance(exc, (RunCancelledBySignal, RunLimitInterrupt)):
+        limit_error = get_token().limit_error()
+        if limit_error is not None:
+            return limit_error
     signum = get_token().signum
     sigterm = isinstance(exc, SigTermInterrupt) or signum == signal.SIGTERM
     sighup = isinstance(exc, SigHupInterrupt) or (
@@ -533,7 +538,7 @@ class DynamicRuntime:
                         # (#356) — the only way this chain itself ever notices,
                         # when it is running on a tree-flow worker thread rather
                         # than the main thread a real signal interrupts directly.
-                        get_token().check()
+                        get_token().check(done=stop.stopping)
                         effect_path = self._effect_path(effect=effect, index=idx)
                         question_only = stop.only_asks(effect)
                         try:
@@ -951,6 +956,9 @@ class DynamicRuntime:
                         not was_set_before_finally
                         and get_token().is_set()
                         and not get_token().in_cleanup()
+                        # A limit ends no run whose work is done; if it
+                        # isn't, the next step asks the token.
+                        and get_token().limit_error() is None
                     ):
                         # No message, deliberately: `_error_text` stringifies
                         # this to `str(exc)` first, and a non-empty message

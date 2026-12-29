@@ -132,6 +132,13 @@ impl LastRun {
         self.str_field("label")
     }
 
+    /// `--max-time`, `--max-tokens` and `--max-cost`, by the keys of
+    /// `runtime.limits`.
+    pub fn limits(&self) -> Dict {
+        let limits = self.args.get(&Value::from("limits"));
+        limits.and_then(Value::as_dict).cloned().unwrap_or_default()
+    }
+
     /// `LastRun.env_pairs` -- every `KEY=VALUE` string in the stashed
     /// `env_vars` list; a non-string entry is dropped, matching the
     /// reference's own tolerant read.
@@ -303,9 +310,6 @@ impl LastRun {
         }
         if self.str_field("from_run").is_some() {
             return Some("--resume <run-id>");
-        }
-        if self.model().is_some() {
-            return Some("--model");
         }
         if self.profile_from_state().is_some() {
             return Some("--profile-from-state");

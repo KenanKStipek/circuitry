@@ -1,0 +1,13 @@
+prime.repaired.turn.interpret:
+- &id001
+  text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear."}'
+prime.repaired.turn.decide.respond:
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greeting.value}}\"}\n", "done": true}'
+prime.left.turn.interpret:
+- *id001
+prime.left.turn.decide.respond:
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
+- text: '{"say": "It greets somebody.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'

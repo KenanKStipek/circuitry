@@ -1,10 +1,12 @@
 import { createSignal, For, onSettled, Show } from "solid-js";
-import type { BeforeRun, Engines, Setting } from "../core/core";
+import type { BeforeRun, Engines, NamedModel, Setting } from "../core/core";
 import { several } from "../drawing/words";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
 import { Quoted, visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
+import { ModelLine } from "../models/ModelLine";
+import { ModelList } from "../models/ModelList";
 import { useStudio } from "../studio";
 import type { Asked } from "./watching";
 
@@ -26,7 +28,11 @@ export function RunDialog() {
   );
 }
 
-const firstField = () => document.querySelector<HTMLElement>(".run-dialog :is(textarea, button[type=submit])");
+/** Whoever wanted to see it before the run comes for the model. */
+const firstField = () =>
+  document.querySelector<HTMLElement>(
+    ".run-dialog .wanted .model-change, .run-dialog form:not(.wanted) :is(textarea, button[type=submit])",
+  );
 
 /** Documents that need something, each with where it is: a document can call its own libraries anything. */
 function FromLibrary(props: { all: { name: string; place: string }[] }) {
@@ -154,6 +160,8 @@ function RunForm(props: { asked: Asked }) {
   const [error, setError] = createSignal<string | null>(() => props.asked.problem);
   const asks = () => before().asks.length > 0;
   const unknown = () => before().not_found.length + before().not_read.length;
+  const [model, setModel] = createSignal(() => before().model);
+  const [isChoosing, setIsChoosing] = createSignal(false);
   let form!: HTMLFormElement;
   const isUnsupported = () => before().unsupported.length > 0;
   const cof = () => engines()?.cof;
@@ -166,7 +174,7 @@ function RunForm(props: { asked: Asked }) {
 
   onSettled(() => {
     // What the document needs stays in sight, above the first field.
-    form.querySelector<HTMLElement>("textarea, button[type=submit]")?.focus({ preventScroll: true });
+    firstField()?.focus({ preventScroll: true });
     studio.engines().then(setEngines, (problem: unknown) => setError(wordsOf(problem)));
   });
 
@@ -175,6 +183,23 @@ function RunForm(props: { asked: Asked }) {
     if (json === null) return "";
     const value: unknown = JSON.parse(json);
     return typeof value === "string" ? value : json;
+  };
+  const chosen = (): NamedModel | null => {
+    const { from, provider, model: name } = model();
+    return from === "choice" && provider !== null && name !== null ? { provider, model: name } : null;
+  };
+  const closeModels = () => {
+    setIsChoosing(false);
+    form.querySelector<HTMLElement>(".model-change")?.focus();
+  };
+  const choose = async (its: NamedModel | null) => {
+    try {
+      setModel(await studio.chooseModel(props.asked.document, its));
+      setError(null);
+      closeModels();
+    } catch (problem) {
+      setError(wordsOf(problem));
+    }
   };
   const run = async () => {
     // What the fields have, also when it was only just typed. One that is left empty has its default.
@@ -200,6 +225,14 @@ function RunForm(props: { asked: Asked }) {
   return (
     <form
       ref={(element) => (form = element)}
+      class={{ wanted: props.asked.isWanted }}
+      onKeyDown={(event) => {
+        // Enter is a new line in a field, and with the key for running it runs. In the list of models it chooses one.
+        const isRun = event.key === "Enter" && (event.metaKey || event.ctrlKey);
+        if (!isRun || (event.target as Element).closest(".models")) return;
+        event.preventDefault();
+        if (canRun()) void run();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void run();
@@ -257,6 +290,24 @@ function RunForm(props: { asked: Asked }) {
             </ul>
           </section>
         </Show>
+        <ModelLine model={model()}>
+          <Button
+            class="btn btn-outline btn-sm model-change"
+            aria-expanded={isChoosing() ? "true" : "false"}
+            onClick={() => (isChoosing() ? closeModels() : setIsChoosing(true))}
+          >
+            {isChoosing() ? "Close the List" : "Change…"}
+          </Button>
+        </ModelLine>
+        <Show when={isChoosing()}>
+          <ModelList
+            load={() => studio.modelsFor({ document: props.asked.document })}
+            current={chosen()}
+            otherwise="As in the Settings"
+            onChoose={(its) => void choose(its)}
+            onClose={closeModels}
+          />
+        </Show>
         <WhatItNeeds before={before()} />
         <Show when={before().inputs.length > 0}>
           <section class="run-inputs" aria-label="Inputs">
@@ -279,12 +330,6 @@ function RunForm(props: { asked: Asked }) {
                     aria-description={input.description ?? undefined}
                     value={before().last[input.name] ?? defaultOf(input.default)}
                     onInput={() => setError(null)}
-                    onKeyDown={(event) => {
-                      // Enter is a new line, and with the key for running it runs.
-                      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-                      event.preventDefault();
-                      void run();
-                    }}
                   />
                 </div>
               )}

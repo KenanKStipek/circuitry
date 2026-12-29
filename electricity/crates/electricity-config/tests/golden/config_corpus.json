@@ -776,6 +776,1542 @@
     }
   },
   {
+    "name": "limits_smallest_of_each",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "time": "59m",
+            "tokens": 60,
+            "cost_usd": 2
+          }
+        }
+      },
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "90m",
+            "tokens": 40,
+            "cost_usd": null
+          }
+        }
+      },
+      "document_name": null,
+      "limits": {
+        "time": "1h",
+        "tokens": 50
+      }
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "time": "59m",
+          "tokens": 40,
+          "cost_usd": 2
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.time",
+          "config"
+        ],
+        [
+          "limits.tokens",
+          "orchestration"
+        ],
+        [
+          "limits.cost_usd",
+          "config"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_first_of_equal_ones",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "cost_usd": 2.0,
+            "tokens": 5
+          }
+        }
+      },
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "1h",
+            "tokens": 5
+          }
+        }
+      },
+      "document_name": null,
+      "limits": {
+        "time": "60m"
+      }
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "time": "60m",
+          "tokens": 5,
+          "cost_usd": 2.0
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.time",
+          "cli"
+        ],
+        [
+          "limits.tokens",
+          "orchestration"
+        ],
+        [
+          "limits.cost_usd",
+          "config"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_order_of_the_keys",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": 1,
+            "tokens": 2,
+            "time": "3s"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "time": "3s",
+          "tokens": 2,
+          "cost_usd": 1
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.time",
+          "orchestration"
+        ],
+        [
+          "limits.tokens",
+          "orchestration"
+        ],
+        [
+          "limits.cost_usd",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_none",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {}
+        }
+      },
+      "orch": {
+        "runtime": {
+          "limits": {}
+        }
+      },
+      "document_name": null,
+      "limits": {}
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {}
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_not_an_object",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": [
+            1
+          ]
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits of the document must be an object, got [1]."
+    }
+  },
+  {
+    "name": "limits_not_an_object_in_the_config",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": "30m"
+        }
+      },
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": 1
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits of the config must be an object, got '30m'."
+    }
+  },
+  {
+    "name": "limits_first_error",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "time": 1
+          }
+        }
+      },
+      "orch": {
+        "runtime": {
+          "limits": {
+            "x": 1
+          }
+        }
+      },
+      "document_name": null,
+      "limits": {
+        "tokens": 0
+      }
+    },
+    "expect": {
+      "ok": false,
+      "error": "--max-tokens must be a whole number above 0, got 0."
+    }
+  },
+  {
+    "name": "limits_option_time",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {},
+      "document_name": null,
+      "limits": {
+        "time": 0
+      }
+    },
+    "expect": {
+      "ok": false,
+      "error": "--max-time must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got 0."
+    }
+  },
+  {
+    "name": "limits_option_tokens",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {},
+      "document_name": null,
+      "limits": {
+        "tokens": 0
+      }
+    },
+    "expect": {
+      "ok": false,
+      "error": "--max-tokens must be a whole number above 0, got 0."
+    }
+  },
+  {
+    "name": "limits_option_cost_usd",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {},
+      "document_name": null,
+      "limits": {
+        "cost_usd": 0
+      }
+    },
+    "expect": {
+      "ok": false,
+      "error": "--max-cost must be a number above 0, got 0."
+    }
+  },
+  {
+    "name": "limits_value_0",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "30"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '30'."
+    }
+  },
+  {
+    "name": "limits_value_1",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": ""
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got ''."
+    }
+  },
+  {
+    "name": "limits_value_2",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "0s"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '0s'."
+    }
+  },
+  {
+    "name": "limits_value_3",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "1.5h"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '1.5h'."
+    }
+  },
+  {
+    "name": "limits_value_4",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "5m1h"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '5m1h'."
+    }
+  },
+  {
+    "name": "limits_value_5",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "1h "
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '1h '."
+    }
+  },
+  {
+    "name": "limits_value_6",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": "٣s"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got '٣s'."
+    }
+  },
+  {
+    "name": "limits_value_7",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": 30
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got 30."
+    }
+  },
+  {
+    "name": "limits_value_8",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "time": null
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "time": null
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_value_9",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": 0
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.tokens of the document must be a whole number above 0, got 0."
+    }
+  },
+  {
+    "name": "limits_value_10",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": -1
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.tokens of the document must be a whole number above 0, got -1."
+    }
+  },
+  {
+    "name": "limits_value_11",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": 1.0
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.tokens of the document must be a whole number above 0, got 1.0."
+    }
+  },
+  {
+    "name": "limits_value_12",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": "5"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.tokens of the document must be a whole number above 0, got '5'."
+    }
+  },
+  {
+    "name": "limits_value_13",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": true
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.tokens of the document must be a whole number above 0, got True."
+    }
+  },
+  {
+    "name": "limits_value_14",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "tokens": 10000000000000000000000000
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "tokens": 10000000000000000000000000
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.tokens",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_value_15",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": 0
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost_usd of the document must be a number above 0, got 0."
+    }
+  },
+  {
+    "name": "limits_value_16",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": -0.5
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost_usd of the document must be a number above 0, got -0.5."
+    }
+  },
+  {
+    "name": "limits_value_17",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": 1e-07
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "cost_usd": 1e-07
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.cost_usd",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_value_18",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": "2"
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost_usd of the document must be a number above 0, got '2'."
+    }
+  },
+  {
+    "name": "limits_value_19",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": false
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost_usd of the document must be a number above 0, got False."
+    }
+  },
+  {
+    "name": "limits_value_20",
+    "kind": "effective_settings",
+    "input": {
+      "config": {},
+      "orch": {
+        "runtime": {
+          "limits": {
+            "cost_usd": 3
+          }
+        }
+      },
+      "document_name": null
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [],
+      "runtime": {
+        "limits": {
+          "cost_usd": 3
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "limits.cost_usd",
+          "orchestration"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "limits_key_0",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "token": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.token of the config isn't a limit; the limits are time, tokens, cost_usd. Did you mean 'tokens'?"
+    }
+  },
+  {
+    "name": "limits_key_1",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "Tokens": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.Tokens of the config isn't a limit; the limits are time, tokens, cost_usd. Did you mean 'tokens'?"
+    }
+  },
+  {
+    "name": "limits_key_2",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "cost-usd": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost-usd of the config isn't a limit; the limits are time, tokens, cost_usd. Did you mean 'cost_usd'?"
+    }
+  },
+  {
+    "name": "limits_key_3",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "cost": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.cost of the config isn't a limit; the limits are time, tokens, cost_usd."
+    }
+  },
+  {
+    "name": "limits_key_4",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            " time": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits. time of the config isn't a limit; the limits are time, tokens, cost_usd. Did you mean 'time'?"
+    }
+  },
+  {
+    "name": "limits_key_5",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "duration": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.duration of the config isn't a limit; the limits are time, tokens, cost_usd."
+    }
+  },
+  {
+    "name": "limits_key_6",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "runtime": {
+          "limits": {
+            "it's": 1
+          }
+        }
+      },
+      "orch": {},
+      "document_name": null
+    },
+    "expect": {
+      "ok": false,
+      "error": "runtime.limits.it's of the config isn't a limit; the limits are time, tokens, cost_usd."
+    }
+  },
+  {
     "name": "unchosen_model_no_adapter",
     "kind": "effective_settings",
     "input": {
@@ -4286,6 +5822,726 @@
     }
   },
   {
+    "name": "on_the_command_line_both_beat_the_document",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_adapter": "pi",
+      "cli_model": "a/b:low"
+    },
+    "expect": {
+      "ok": true,
+      "model": "a/b:low",
+      "unchosen_model": null,
+      "adapter": "pi",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.pi.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_the_model_alone_leaves_the_adapter",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "openai",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "orchestration"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.openai.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_the_adapter_alone_leaves_the_model",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_adapter": "pi"
+    },
+    "expect": {
+      "ok": true,
+      "model": "from-document",
+      "unchosen_model": null,
+      "adapter": "pi",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.pi.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_a_chosen_model_is_not_routed",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "runtime": {
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            },
+            "routing": {
+              "enabled": true,
+              "bands": [
+                {
+                  "model": "router-model"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "ollama",
+      "plugins": [],
+      "runtime": {
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          },
+          "routing": {
+            "enabled": true,
+            "bands": [
+              {
+                "model": "router-model"
+              }
+            ]
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.ollama.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_a_chosen_model_is_routed_where_the_bands_say_so",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "runtime": {
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            },
+            "routing": {
+              "enabled": true,
+              "bands": [
+                {
+                  "model": "router-model"
+                }
+              ],
+              "respect_explicit": false
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "ollama",
+      "plugins": [],
+      "runtime": {
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          },
+          "routing": {
+            "enabled": true,
+            "bands": [
+              {
+                "model": "router-model"
+              }
+            ],
+            "respect_explicit": false
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "router"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.ollama.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_an_adapter_brings_its_own_default_model",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "built-in"
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true,
+      "cli_adapter": "groq"
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "built-in",
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
     "name": "a_limited_document_sets_no_host_setting",
     "kind": "effective_settings",
     "input": {
@@ -4471,10 +6727,10 @@
         "Skipped plugin 'acme.telemetry' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
         "runtime.adapters.openai.api_key_env from doc.yml ignored: only config chooses which environment variable an adapter's key comes from",
         "runtime.adapters.mine.adapter from doc.yml ignored: with enabled_adapters set, only config defines adapter aliases",
-        "Ignored runtime.adapters from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.secrets from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.plugins from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state).",
-        "Ignored runtime.max_concurrency from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+        "Ignored runtime.adapters from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.secrets from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.plugins from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state).",
+        "Ignored runtime.max_concurrency from the orchestration: it is a host setting and must go in config.json (an orchestration may only set runtime.complexity, runtime.limits, runtime.state)."
       ]
     }
   },

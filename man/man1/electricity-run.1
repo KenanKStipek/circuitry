@@ -5,8 +5,9 @@ electricity-run \- run a Circuitry orchestration the way cof run does (preview)
 .nf
 electricity run [orchestration.yml] [-e key=value]... [--config config.json]
 [--out state.json] [--live-state state.json] [--events events.jsonl]
-[--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
-[--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
+[--allow-capabilities cap,cap] [--adapter name] [--model name]
+[--label TEXT] [--quiet] [--pretty] [--profile <path>]
+[--state state.json] [--resume MODE] [--force]
 [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
 [--as PATH] [--answers FILE] [--no-ask]
 .fi
@@ -24,9 +25,9 @@ is refused permanently.
 \fBelectricity run <doc>\fR accepts the same options \fBcof run\fR does, with
 the same config discovery (\fB--config\fR optional: CIRCUITRY_CONFIG, then a
 trusted project config in the working directory, then the global config) and
-the same meaning for --allow-capabilities/--adapter/--quiet. The legacy
-\fBelectricity <config.json> <doc>\fR form (config always explicit, never
-discovered) keeps working as an alias; --profile/--pretty/--dump-ir are
+the same meaning for --allow-capabilities/--adapter/--model/--quiet. The
+legacy \fBelectricity <config.json> <doc>\fR form (config always explicit,
+never discovered) keeps working as an alias; --profile/--pretty/--dump-ir are
 electricity-only additions, available under either form.
 .PP
 \fBelectricity man [run]\fR shows the electricity(1) or electricity-run(1) man
@@ -67,11 +68,28 @@ stdout or written to --out.
 \fIname\fR This run's default adapter, beating a loaded --profile, the
 orchestration and the config.
 .TP
+.B --model
+\fIname\fR Model to use for this run. Beats CIRCUITRY_MODEL, --profile, and
+the orchestration.
+.TP
 .B --label
 \fItext\fR Literal text for this run's label, beating the document's top-level
 name: template. Never rendered. Cleaned the same way either way: whitespace
 collapsed to one space, control characters and escape sequences dropped,
 trimmed, cut at 64 characters; empty after cleaning means no label.
+.TP
+.B --max-time
+\fIduration\fR Stop the run once it has worked this long, as 90s, 30m or
+1h30m. The smallest of this, the document's and the config's runtime.limits
+counts; so for --max-tokens and --max-cost.
+.TP
+.B --max-tokens
+\fIn\fR Stop the run once its models have used this many tokens, sent and
+received.
+.TP
+.B --max-cost
+\fIdollars\fR Stop the run once it has cost this many US dollars, as far as
+its steps report a cost.
 .TP
 .B --quiet
 Suppress non-essential output: with --out, a run that succeeds prints nothing.
@@ -230,6 +248,9 @@ read.
 .B 2
 A usage error -- an unrecognized option, a missing required argument, or an
 unknown electricity man page.
+.TP
+.B 124
+The run reached a limit on its time, tokens or cost, and was stopped.
 .TP
 .B 129
 The run was interrupted by SIGHUP.

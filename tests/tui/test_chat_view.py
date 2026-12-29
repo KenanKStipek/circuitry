@@ -286,6 +286,21 @@ def test_a_valid_draft_turns_the_pane_green(run_app: Any, capture_frame: Any) ->
     assert "type: prompt" in frame  # the draft itself is on screen
 
 
+def test_a_draft_with_a_warning_says_so_in_the_pane(run_app: Any, capture_frame: Any) -> None:
+    """The wizard couldn't repair it. The draft is valid, and may be saved."""
+    wrong_path = VALID_DRAFT.replace("prime.summarize.value", "prime.summary.value")
+    runner, _ = scripted_runner(draft("Built it.", wrong_path, done=True))
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[str, Any]:
+        screen = await idle(pilot)
+        return await capture_frame(pilot), screen.conversation
+
+    frame, convo = run_app(scenario, app=chat_app(runner), size=(140, 50))
+    assert convo.status is not None and convo.can_save
+    assert "✓ Valid, 1 warning" in frame
+    assert "'prime.summary' has no" in frame
+
+
 def test_an_invalid_draft_turns_the_pane_red_and_lists_the_errors(
     run_app: Any, capture_frame: Any
 ) -> None:

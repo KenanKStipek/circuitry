@@ -110,7 +110,11 @@ def model_call(store: Store, name: str | None) -> Iterator[None]:
     get_token().check()
     token = _CALL_PATH.set(call_path(store, name))
     try:
-        yield
+        with get_token().interruptible():
+            yield
+    except Exception as failure:
+        get_token().raise_if_limit_stopped(failure)
+        raise
     finally:
         _CALL_PATH.reset(token)
 

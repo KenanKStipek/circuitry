@@ -106,7 +106,7 @@ test.describe("pictures", () => {
       await store(page, 90_000, `&theme=${theme}`, true);
       await value(page, /^review 21:10:22/).click();
       await expect(pane(page, "Value")).toContainText("took 7.2s");
-      await expect(page).toHaveScreenshot(`store-review-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`store-review-${theme}.png`);
     });
   }
 });

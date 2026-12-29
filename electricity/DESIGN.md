@@ -29,7 +29,8 @@ Decisions" instead of citing an external project file repeatedly:
   engine, with Python kept as the authoring tool.
 - CLI shape: `electricity run <orchestration.yml> [-e key=value]... [--config config.json]
   [--out state.json] [--state <file>] [--resume last] [--force] [--pretty] [--profile <path>]
-  [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]`, cof `run`'s own
+  [--allow-capabilities cap,cap] [--adapter name] [--model name] [--label TEXT] [--max-time 30m] [--max-tokens n]
+  [--max-cost dollars] [--quiet]`, cof `run`'s own
   option names and meanings (issue #728) -- `--state`/`--resume`/`--force` are accepted, #727's
   own milestone; `--resume <run-id>` (cof's own persistence-backed mode) is not -- only `--state
   <file>`/`--resume last`. The legacy
@@ -88,7 +89,7 @@ Decisions" instead of citing an external project file repeatedly:
 - Bytecode is an internal implementation step only (§5): YAML/JSON in, results out — no
   user-facing bytecode format, no persisted file, no `electricity compile` subcommand.
 - Process exit codes are `0` (success), `1` (ordinary run failure), `130` (SIGINT), `143`
-  (SIGTERM), `129` (SIGHUP, e.g. the terminal closed), and `2` (a CLI usage error before a run
+  (SIGTERM), `129` (SIGHUP, e.g. the terminal closed), `124` (a limit of the run, #1170), and `2` (a CLI usage error before a run
   starts — §6.9).
 - electricity's v1 CLI has no `--dry-run`, `--validate-only`, or `--verbose` flag; the
   `runtime.last_run` fields of the same names (§6.10) are therefore always written `false`.
@@ -122,7 +123,7 @@ models (or scripted fakes, for conformance testing), produce a final state ident
 **Scope (v1).** A CLI binary (`electricity run [orchestration.yml] [-e key=value]... [--config
 config.json] [--out state.json] [--state <file>] [--resume <id>|last] [--force] [--last] [--pretty]
 [--live-state <path>] [--profile <path>] [--allow-capabilities cap,cap] [--adapter name]
-[--label TEXT] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
+[--model name] [--label TEXT] [--max-time 30m] [--max-tokens n] [--max-cost dollars] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
 as an alias) plus an embeddable library crate exposing the same run
 semantics to a host Rust program (e.g. an application embedding the engine directly rather than shelling out to the
 binary). Both surfaces share one workspace of language, VM, tool, adapter, and plugin crates.
@@ -152,7 +153,7 @@ flag for refuses the replay outright, rather than dropping it; the surrounding s
 | MCP **server** surface (`circuitry-mcp`, `host_claude` adapter) | electricity is a runner, not an interactive agent host; `host_claude`'s `generate()` has no transport of its own — it calls back into a live MCP session that only exists inside `cof`'s server (tools-adapters-plugins §3.9). electricity registers the adapter name only to reproduce `cof`'s own "cannot be built from config" error. |
 | REST trigger / scheduler | Deployment-time concern layered over a runner, not the runner itself; nothing here precludes a caller from wrapping the CLI or library in one later. |
 | The step cache (`cache:`, `cof cache`, `--no-cache`) | Removed from Circuitry itself (#353); electricity never had it to begin with. |
-| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every `runtime:` key of such a document is honored as-is. The one untrusted document is one inside the library cache directory (§14, issue #1003): of its `runtime:` only `complexity` and `state` apply (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS`). |
+| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every `runtime:` key of such a document is honored as-is. The one untrusted document is one inside the library cache directory (§14, issue #1003): of its `runtime:` only `complexity`, `limits` and `state` apply (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS`). |
 | Chevron's own file-based `{{> name}}` partial loading | Removed from both Circuitry and electricity (Decisions, above); it reads an arbitrary file from the process CWD by name, which is both a parity-fragile feature (no production document uses it) and a minor file-disclosure surface for no real benefit. `{{> name}}` itself is not removed — it is built, through prompt composition (issues #396/#487, §3.6 above), splicing in a declared `prompts:` entry or an effect's own rendered text instead of a file. |
 
 **Production-only surface.** electricity's only way to trust an orchestration file is for an
@@ -1188,6 +1189,7 @@ reference's own message and failure point word for word (the Decisions above).
 |---|---|
 | Run succeeded | `0` |
 | Run failed (ordinary error) | `1` |
+| Stopped by a limit of the run (`runtime.limits`, #1170) | `124` |
 | Interrupted by SIGINT | `130` |
 | Interrupted by SIGTERM | `143` |
 | Interrupted by SIGHUP (the terminal closed), unless SIGHUP was ignored at start (`nohup`) | `129` |
@@ -1195,7 +1197,11 @@ reference's own message and failure point word for word (the Decisions above).
 | `--last` with no previous run at all, or a present-but-unreadable stash (issue #760/#776) — `cof run`'s own `_load_last_run` raises a bare `typer.BadParameter` for either, never caught by `run_cmd` either, the same uncaught-`BadParameter` shape as a malformed `-e` | `2` |
 | Every other pre-run usage problem the reference's own CLI explicitly catches and re-raises as `typer.Exit(code=1)` — a `--resume` safety check failing without `--force`, an orchestration path that doesn't resolve, an unreadable config path, `run`'s own missing-orchestration-positional check (issue #728: not one of the enumerated usage errors either, since the positional stands in for `--last`), `--resume last`'s own refusals and `--last`'s own stashed-secret/unsupported-setting refusals (issue #760) | `1` |
 
-All three interrupted cases still write `--out` exactly like an ordinary failure (runtime-semantics
+A limit is a child of the run's own `CancellationToken` (`CancellationToken::with_limit`), so it stops
+a run the way a signal does. It has no signal number, and a signal that comes as well decides the
+error and the exit code. A timer in `CancellationToken::cancelled` waits for the limit on the time.
+
+All three interrupted cases, and a limit, still write `--out` exactly like an ordinary failure (runtime-semantics
 §6.5, §8.4) — the exit code alone distinguishes them; resumability is identical across all
 of them. `tokio::signal` installs the handlers; cancellation reaches the whole frame tree via
 the top-level `CancellationToken` (§6.5), not a raw process-level abort, so `finally:` regions
@@ -1484,9 +1490,9 @@ these before it ever reaches the orchestration's own state:
   **`sources`** tracks which layer resolved each effective setting, using the reference's own
   fixed vocabulary of layer labels (`"cli"`, `"orchestration"`, `"config"`, `"default"`, plus
   `"router"` once routing wins, `"profile"` for anything a profile sets, and `"resume"` for
-  `out`) — not a placeholder. Because electricity has no `--model`/`--adapter`/`--plugins`/
-  `--scoring`/`--routing`/`--decompose` CLI flags, the one reference label that can simply never
-  occur for electricity is `"cli"` for anything but `out` — `"profile"` occurs exactly as it
+  `out`) — not a placeholder. Because electricity has no `--plugins`/
+  `--scoring`/`--routing`/`--decompose` CLI flags, `"cli"` occurs only for `model`, `adapter`
+  and `out` — `"profile"` occurs exactly as it
   does for the reference, since electricity's profile support (§6.11) is otherwise identical.
   Every label that *can* occur is computed exactly, not synthesized, for every one of the
   reference's own `sources`
@@ -1636,17 +1642,16 @@ for how the file itself is located:
 - **Run-level model/adapter/out precedence.** The reference's own chain is
   `cli > profile > orchestration > config > default` for `model`/`adapter`, and
   `cli > profile > resume-default-out > default` for `out`. electricity's `run` subcommand has
-  `--adapter` (issue #728), which ranks exactly where the reference's own `cli` tier does —
-  `runtime.effective_settings.sources.adapter` records `"cli"` for it, the same string the
-  reference's own `--adapter` records. There is still no `--model`, `--scoring`, `--routing`, or
-  `--decompose` CLI flag (Decisions, §1), so `model`'s own chain is the remainder: **profile >
-  orchestration default > config default**; `out`'s is **the plain `--out` flag (already ranked
+  `--adapter` (issue #728) and `--model` (issue #1178), which rank exactly where the reference's
+  own `cli` tier does — `runtime.effective_settings.sources` records `"cli"` for them, the same
+  string the reference's own flags record. There is no `--scoring`, `--routing`, or
+  `--decompose` CLI flag (Decisions, §1); `out`'s is **the plain `--out` flag (already ranked
   above everything, unaffected by this issue) > profile > resume-default (§6.8) > default
   (nothing written)**. A profile's `model`/`out`, when set and not beaten by a higher tier,
   therefore wins outright over the orchestration's own top-level `model:` — exactly as it does
   for the reference once its own absent CLI overrides are factored out — and
   `runtime.effective_settings.sources` (§6.10) records `"profile"` for whichever of
-  `model`/`adapter`/`out`/`persistence` a profile actually supplied and `--adapter` didn't beat,
+  `model`/`adapter`/`out`/`persistence` a profile actually supplied and no flag beat,
   matching `resolve_effective_settings`'s own `sources[...] = "profile"` assignments exactly.
 - **A profile's `persistence:` block**, when present, **replaces** `runtime.persistence`
   outright rather than merging with whatever the orchestration or config already set — the two
@@ -2489,14 +2494,12 @@ orchestration's own `runtime:` block (the `complexity` key, one of the two an or
   with a mandatory catch-all) maps a score to a model. The reference's full precedence chain is
   profile effect override > per-effect `model:` > `--model` (CLI) > profile routing pin > router >
   orchestration default > config default (runtime-semantics §5.8, confirmed against
-  `core/router.py`'s own module docstring); electricity has no `--model` CLI flag (Decisions, §1)
-  but does support profiles (§6.11), so its chain is the remainder of the reference's own:
-  **profile effect override > per-effect `model:` > profile run-level `model:` (locked) >
-  profile routing pin > router > orchestration default > config default — by default.**
+  `core/router.py`'s own module docstring), and electricity's is the same:
+  **profile effect override > per-effect `model:` > `--model` or a profile's run-level `model:`
+  (locked) > profile routing pin > router > orchestration default > config default — by default.**
   A profile's own run-level `model:` (§6.11) doesn't occupy its own link in the reference's own
   chain at all — it is folded into the same boolean the first two layers already collapse into.
-  Setting a run-level `model:` (`--model` on the reference, a profile's bare `model:` for
-  electricity) flips a single run-wide `model_locked` flag, and that flag — not a position in
+  Setting a run-level model (`--model`, or a profile's bare `model:`) flips a single run-wide `model_locked` flag, and that flag — not a position in
   the chain — is what makes *every* scored prompt effect's own `explicit` check true, the same
   `explicit` the router already defers to by default. Concretely: a profile that sets a bare
   `model:` with no per-effect overrides suppresses routing across **every** prompt in the
@@ -2788,7 +2791,7 @@ config-keys-that-affect-a-run list), reproduced with the same names for config-f
 with existing deployments.
 
 **A document's own `runtime:` block.** The reference restricts an orchestration's own `runtime:`
-block to `ORCHESTRATION_RUNTIME_KEYS = {"complexity", "state"}` unless the whole document is
+block to `ORCHESTRATION_RUNTIME_KEYS = {"complexity", "limits", "state"}` unless the whole document is
 trusted (run by path, not a bare library name) — every other `runtime.<key>` an untrusted
 document sets is dropped with a warning. electricity does the same: a document run by path is
 trusted, and **every** `runtime.<key>` it sets applies (§4 step 4's `use`-note, runtime-semantics
@@ -2992,9 +2995,9 @@ Pinned exactly by `tests/golden/prompt_schema_corpus.json` (221 cases; `electric
 | — | **Negative or oversized `max_effects`/`max_iterations` on a `reflector` effect** (issue #506): `electricity-compiler::compile_reflector` clamps both to `u32` (`0..=u32::MAX`), where Circuitry's own dataclass field is a Python `int` with no such bound. | **Keep the compiler's existing clamp** — only reachable at all through a `validate: false` inline document naming a value outside that range (an ordinary document's own schema already requires `minimum: 1`), and only the *text* of a resulting `invalid_plan: ...`/iteration-count message could differ, never which plan runs. | No — narrow; the clamp already exists for every other M1 effect type's own compiled fields. |
 | — | **`electricity_yaml::dump`'s own block-mapping key form, for a long or multi-line key** (issue #506, PR #510; narrowed to decomposition by issue #778, which dropped the reflector's own use of this emitter): PyYAML's own `check_simple_key` switches to the explicit `? key\n: value` form once a key's own emitted length reaches 128 characters or it spans more than one line; `dump.rs` always writes the plain `key:` form, whatever the key's own length or shape. The reflector no longer dumps its generated plan to YAML at all (#778), so the only caller left is decomposition's own plan text, `meta.decomposition.yaml` (`decompose.rs`'s own `dump_aliased` call). | **Accept the gap, undocumented until this entry** — a decomposition plan's own top-level effect names (the realistic key shape here) are schema-constrained to a short identifier, so a key long or multi-line enough to trigger PyYAML's own explicit form is not a shape a real planner reply would ever produce. | No — narrow; revisit if a real decomposition plan is ever found relying on a 128-character-or-longer or multi-line top-level key. |
 | — | **A `reflector` plan's own `parsed` value holding content `electricity-yaml` can't represent as plain JSON** (issue #506; closed by issue #512): a YAML `!!set`/`!!binary` tag, or a timestamp, inside a generated plan's top-level mapping resolves to electricity-yaml's own existing behavior for that content (a refusal for `!!set`, or `Value::Date`/`Value::DateTime`/`Value::Bytes` for a timestamp/`!!binary`) — the same divergence §3.2 already documents for `load_yaml` generally, now reachable through a reflector's own parse of its normalized plan text (`rec.parsed`) as well. Before issue #512, a `Date`/`DateTime`/`Bytes` value reaching `rec.parsed` this way (or a tool's own `meta.params_rendered`, a `use` effect's literal inputs, an `interface.inputs` default with no declared `type:`) made `--out` unwritable in both engines: `cof run` raised `TypeError: Object of type date is not JSON serializable` writing it, and electricity wrote a `{"error": ...}` placeholder and exited 0. | **No new YAML-parsing behavior** — this is `load_yaml_last_key_wins`'s own existing, already-documented behavior; a reflector is simply one more caller that can reach it. The write side is fixed instead (§3.4's `electricity-json`'s *writer* entry, above): `--out`/`--live-state`/the non-TTY stdout summary now stringify a `Date`/`DateTime`/`Bytes` *value* the way `core/saved_state.py::dumps_saved_state`'s own `default=` does, in both engines, and electricity now exits nonzero on stderr, on every one of those three paths, rather than writing a placeholder for whatever still can't serialize. | No — not a new YAML-parsing divergence; §3.2 still covers the parse side. The write-side gap this row used to accept is closed by issue #512 (`c512-reflector-plan-date`, `c512-tool-param-yaml-date-bytes`, `c512-interface-input-default-date`, `c512-use-inline-input-date`). |
-| — | **`validate_yaml` on a draft naming `use: {ref: ...}`** (issue #521's Settled question 4): both engines compile the draft without looking the name up, so it validates `ok: true` whether or not a library has it. | **Copy**, since `ref:` compiles here too (issue #1045). | No. |
+| — | **`validate_yaml` on a draft naming `use: {ref: ...}`** (issue #521's Settled question 4): both engines look the name up in the libraries of the run. One that none of them has is an error (a warning if an `on_error` lets the run go on without it), in the words of `cof check`; one in a source that was never fetched is neither, because it depends on the computer (issue #1180). | **Copy** (`electricity-compiler/src/draft_check.rs`). | No. |
 | — | **`validate_yaml`'s third-party text** (issue #521's Settled question 5; narrowed by issue #528): a PyYAML scan/parse error is still third-party text, same as every other surface in this design (§1, §12) — `electricity-yaml` matches the failure's *location*, never its exact wording. A JSON-Schema violation message no longer is: `electricity-schema`'s own engine now reproduces `core.document_check.schema_errors`'s exact wording and order for the orchestration schema (one function serves every caller the schema reaches — run-level validation, a `use` child, `validate_yaml`, and a reflector's/decomposition's own plan check), falling back to the `jsonschema` crate's own text only when the engine can't stand as sole authority or disagrees with it on accept/reject. | **Compare the scan/parse error by location only**: masked by the conformance harness's own message-shape catalogue (`tests/conformance/README.md`'s "Message shapes" section, its `YAML parse error: ` entry), pinned by the `validate-yaml-third-party-texts` conformance case; the schema-violation entries that case used to pattern-match the same way are pinned by the ordinary exact-state comparison instead now. | No — the scan/parse half is still consistent with §1/§12's standing rule; the schema half is closed. |
-| — | **A decomposition plan whose content this build can't run** (issue #522's Settled question 6): Circuitry can run every effect there is, and executes any plan that passes its checks, so there is nothing for `cof run` to refuse here at all. | **Refuse, never execute** — a fatal `VmError::Refused` (`child_label: Some("decomposition plan of '<name>'")`), from either a static `first_unsupported` hit on the freshly compiled plan or a dispatch-time refusal inside it; never `execution_failed`, never absorbed by `on_error`/`on_failure`, and nothing is written to `meta.decomposition` at all — the same rule a reflector's own generated plan already gets (this table's own "mid-run refusal of a reflector-generated plan" row), including that row's own issue #511 carve-out: a plan `tool` effect naming a provider that is not a cof plugin at all is never refused here either, reaching the plan's own `execution_failed`/`decomposition of '<name>' failed (execution_failed): ...` text with the real "Unknown plugin" error inside it -- fatal under `on_failure: fail` (`c511-unknown-tool-decomposition-plan`), absorbed like any other prompt failure by an enclosing `on_error: continue` on the prompt itself (`c511-unknown-tool-decomposition-plan-on-error-continue`), and, under `on_failure`'s own default (`skip`), simply triggering the existing run-as-is fallback to the un-decomposed prompt (`c511-unknown-tool-decomposition-plan-default`). | No — new only in the sense that Circuitry has nothing to diverge *from* here (it would execute the same plan); settled in the issue itself. |
+| — | **A decomposition plan whose content this build can't run** (issue #522's Settled question 6): Circuitry can run every effect there is, and executes any plan that passes its checks, so there is nothing for `cof run` to refuse here at all. | **Refuse, never execute** — a fatal `VmError::Refused` (`child_label: Some("decomposition plan of '<name>'")`), from either a static `first_unsupported` hit on the freshly compiled plan or a dispatch-time refusal inside it; never `execution_failed`, never absorbed by `on_error`/`on_failure`, and nothing is written to `meta.decomposition` at all — the same rule a reflector's own generated plan already gets (this table's own "mid-run refusal of a reflector-generated plan" row), including that row's own issue #511 carve-out: a plan `tool` effect naming a provider that is not a cof plugin at all is never refused here either. Such a plan doesn't run: the planner's own `validate_yaml` calls the tool an error (issue #1180), and if its repairs keep it, the reason is `invalid_plan`/`decomposition of '<name>' failed (invalid_plan): ...`, with the "Unknown plugin" text that the check left inside it -- fatal under `on_failure: fail` (`c511-unknown-tool-decomposition-plan`), absorbed like any other prompt failure by an enclosing `on_error: continue` on the prompt itself (`c511-unknown-tool-decomposition-plan-on-error-continue`), and, under `on_failure`'s own default (`skip`), simply triggering the existing run-as-is fallback to the un-decomposed prompt (`c511-unknown-tool-decomposition-plan-default`). | No — new only in the sense that Circuitry has nothing to diverge *from* here (it would execute the same plan); settled in the issue itself. |
 | — | **A WARNING line logged with `exc_info=True`** (issue #522's own PR comment): `cof run` writes the line's own text to stderr, then a full Python traceback on the lines after it, for every one of these sites — the two decomposition lines (`Decomposition planner failed for prompt %r`/`Decomposition child failed for prompt %r`) and the two complexity-scoring lines (`core/prompt.py:920-924`, `:984-988`) -- the reflector's own prime-template fallback this row used to also name is gone (issue #778 dropped the fallback itself, not just its logging). | **Print the WARNING line alone, no traceback** — `log::warn!` has no Python exception object to format one from in the first place; the conformance harness only ever compares the prefixed `WARNING:`-style line itself, never the traceback that follows it on a real `cof run`, so no case shows the difference. | No — accepted for every site in this set; a future WARNING line ported the same way inherits the same rule without a new row here. |
 | — | **An undeclared function/method call whose own argument is an unset `state.` read** (issue #657/#658): `nope(state.x)`/`state.x.nope()` with `x` unset. cof's evaluator (cel-python) resolves the function/method name before evaluating its arguments (`celpy.evaluation.Evaluator.method_eval`), so it always reports the undeclared reference. The `cel` crate resolves every argument first (`objects.rs::call_function`'s own `args?`), so an unset argument's own marker error wins instead — `False` plus the unset-path warning, naming `x`, not an undeclared-reference error. Only reachable when the call's own name genuinely isn't declared; `cof check`'s own free-name rule never looks at function/method names (by design — the two engines' function sets differ), so this can't be caught before run time on either side. | **Accept the gap, documented, not reproduced** — reordering the `cel` crate's own argument/name resolution would mean patching a pinned external dependency for one narrow edge case; short-circuiting itself is unaffected either way (`false && nope(state.x)` stays `false`, with no warning, on both engines, since neither side ever evaluates the call at all there). | No — a narrow, library-ordering difference between cel-python and the `cel` crate, not a design choice; revisit only if a production document's CEL actually calls an undeclared function/method on an unset argument. |
 | — | **A `cof run` usage error's own invoking program name and decorative panel** (issue #728): `cof run`'s own `UsageError.show` (typer's `rich_markup_mode="rich"`) names the real invoking program (`cof`, or `python -m circuitry.cli.app` under a test harness — not fixed across environments either) in its `Usage:`/`Try ... --help` lines, and wraps `Error: <message>` in a Rich panel (a box whose width depends on the terminal/`COLUMNS`, plus a `(Possible options: ...)` close-match suggestion list) rather than a plain line — confirmed empirically: the same invocation renders a differently-wrapped box at `COLUMNS=40` than at a wider width, so even two real `cof run` runs don't always render this identically. | **electricity run**'s own usage errors print a plain frame instead — `Usage: electricity run [OPTIONS] [orchestration]`, `Try 'electricity run --help' for help.`, a blank line, then `Error: <message>`, always `electricity` as the program name, never a panel or close-match suggestions. `<message>` itself matches the corresponding text inside `cof run`'s own panel (`No such option: <flag>`, `Got unexpected extra argument(s) (<args>)`, `Invalid value: Invalid -e format: ...`) — compared against that substring, never cof's whole frame. | No — the panel and program name are third-party/environment-dependent presentation, not Circuitry's own text; the message core is matched exactly. |
@@ -3013,7 +3016,7 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   are operator-chosen and therefore fully trusted — no `cof trust`-equivalent prompt, no
   implicit config search path. The exception is a document inside the library cache directory
   (issue #1003, the reference's own `effective_document_trust`): it is limited, however it is
-  named. Its `runtime:` sets `complexity` and `state` and nothing else, its `plugins:` only name
+  named. Its `runtime:` sets `complexity`, `limits` and `state` and nothing else, its `plugins:` only name
   what the config lists, it can name no secret, a `{file: ...}` in it stays inside its own
   directory, and what it can do needs consent (below). electricity classifies a *nested*
   document's own trust too (`DocumentOrigin`), the same distinction `cof check`/`cof run` make: a

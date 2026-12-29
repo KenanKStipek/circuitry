@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::models::NamedModel;
 use crate::themes;
 
 /// What the person chose in the page.
@@ -27,6 +28,9 @@ pub struct Settings {
     pub panes: BTreeMap<String, Vec<u32>>,
     /// How many of the runs that the Studio started are kept, at least one.
     pub keep_runs: u32,
+    /// What the Studio's own runs have where nothing nearer to the document names a model. Without
+    /// it, what Circuitry's settings say.
+    pub model: Option<NamedModel>,
 }
 
 impl Default for Settings {
@@ -39,6 +43,7 @@ impl Default for Settings {
             press_on_mouse_down: true,
             panes: BTreeMap::new(),
             keep_runs: 200,
+            model: None,
         }
     }
 }

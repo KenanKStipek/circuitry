@@ -2254,7 +2254,7 @@ discovery/trust system; the keys that matter for *parity of execution*
 `tools.timeout_seconds`, `state.record_children`, `state.prompt_sent`,
 `state.parsed_stdout`, `persistence.*`). An
 orchestration's **own** `runtime:` block may only ever set
-`ORCHESTRATION_RUNTIME_KEYS = {"complexity", "state"}`
+`ORCHESTRATION_RUNTIME_KEYS = {"complexity", "limits", "state"}`
 (`cli/effective_settings.py:62`) unless the whole document is **trusted**
 (run by path, not a bare library name) — every other `runtime.<key>` in the
 document is dropped with a warning (§8.2) in the untrusted case. This

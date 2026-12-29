@@ -359,8 +359,8 @@ copy's path itself happens to land inside a configured source's cache
 directory, which stays limited for the reason above.
 
 **Mitigation.** A limited document's `runtime:` block contributes only the
-author-level keys in `ORCHESTRATION_RUNTIME_KEYS` — `runtime.complexity` and
-`runtime.state`. Every other key (`adapters`, `plugins`, `persistence`,
+author-level keys in `ORCHESTRATION_RUNTIME_KEYS` — `runtime.complexity`,
+`runtime.limits` (which can only lower the host's) and `runtime.state`. Every other key (`adapters`, `plugins`, `persistence`,
 `library`, `mcp`, unknown keys) is dropped from the effective settings, with
 one warning per key in `cof run` (stderr) and `cof check` output, and its
 top-level `plugins:` list only loads runtime-plugin modules config already

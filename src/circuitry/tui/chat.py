@@ -106,7 +106,8 @@ class MessageBubble(Static):
 
 
 class DraftPane(Vertical):
-    """The YAML side: the validator's verdict, its errors, then the draft."""
+    """The YAML side: the validator's verdict, its errors and warnings, then the
+    draft."""
 
     DEFAULT_CSS = """
     DraftPane { height: auto; }
@@ -115,6 +116,7 @@ class DraftPane(Vertical):
     DraftPane #draft-status.-bad { color: $error; }
     DraftPane #draft-status.-idle { color: $text-muted; }
     DraftPane #draft-errors { color: $error; height: auto; }
+    DraftPane #draft-warnings { color: $warning; height: auto; }
     DraftPane #draft-yaml { color: $text-muted; height: auto; }
     """
 
@@ -123,6 +125,7 @@ class DraftPane(Vertical):
     def compose(self) -> ComposeResult:
         yield Static(EMPTY_DRAFT, id="draft-status", classes="-idle")
         yield Static("", id="draft-errors", markup=False)
+        yield Static("", id="draft-warnings", markup=False)
         yield Static("", id="draft-yaml", markup=False)
 
     def show(self, draft: str, status: DraftStatus | None) -> None:
@@ -137,6 +140,9 @@ class DraftPane(Vertical):
             headline.update(status.headline())
         self.query_one("#draft-errors", Static).update(
             "" if status is None or status.ok else "\n".join(f"• {e}" for e in status.errors)
+        )
+        self.query_one("#draft-warnings", Static).update(
+            "" if status is None else "\n".join(f"• {w}" for w in status.warnings)
         )
         self.query_one("#draft-yaml", Static).update(draft_preview(draft))
 

@@ -1113,7 +1113,10 @@ def test_the_table_says_which_tools_electricity_has() -> None:
 
     ours = {tool for tool in TOOLS if TABLES[tool].electricity}
     # What it can build, and what it lets a document name.
-    assert ours == commands | set(re.findall(r'map\.insert\(\s*"(\w+)"', builders))
+    # (One that is built from the run's whole configuration has a constant for its name.)
+    constants = dict(re.findall(r'^const (\w+): &str = "(\w+)";', registry, re.MULTILINE))
+    whole = {constants[name] for name in re.findall(r"if normalized == ([A-Z_]+) \{", registry)}
+    assert ours == commands | whole | set(re.findall(r'map\.insert\(\s*"(\w+)"', builders))
     named = re.findall(r'name == "(\w+)"', allows)
     assert ours == commands | set(named) | set(re.findall(r'"(\w+)"', " ".join(lists)))
 

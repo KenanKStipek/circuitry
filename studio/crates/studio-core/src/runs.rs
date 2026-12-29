@@ -23,6 +23,7 @@ use crate::document::{self, Outline};
 use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
+use crate::models::{ModelGroup, NamedModel};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
@@ -42,10 +43,11 @@ const EACH_UNSEEN: Duration = Duration::from_secs(1);
 const LAST_WAIT: Duration = Duration::from_secs(3);
 
 mod keep;
+mod model;
 mod tries;
 
 pub use keep::{Keep, KeptFile, OpenText};
-pub use tries::{TryInput, TryModel, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
+pub use tries::{TryInput, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
 
 /// What the page is told, in this order: something whole, then its changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -201,6 +203,8 @@ pub struct Runs {
     electricity: Mutex<()>,
     /// Held while a try starts.
     trying: Mutex<()>,
+    /// What the coding agents have, once they were asked, and held while they are.
+    agent_models: Mutex<Option<Vec<ModelGroup>>>,
 }
 
 impl Shared {
@@ -277,6 +281,7 @@ impl Runs {
             computer,
             electricity: Mutex::new(()),
             trying: Mutex::new(()),
+            agent_models: Mutex::new(None),
         }
     }
 
@@ -366,13 +371,22 @@ impl Runs {
         let (document, text) = read_whole(document)?;
         let started_in = starts_in(&document, folder);
         let needed = Needed::of(&document, &started_in, &self.computer)?;
-        Ok(self.told_before(&document, &text, &needed))
+        self.told_before(&document, &text, &needed, &started_in, None)
     }
 
-    fn told_before(&self, document: &Path, text: &str, needed: &Needed) -> BeforeRun {
+    fn told_before(
+        &self,
+        document: &Path,
+        text: &str,
+        needed: &Needed,
+        started_in: &Path,
+        ran: Option<&NamedModel>,
+    ) -> Result<BeforeRun, String> {
+        let model = self.model_for(document, needed, started_in, ran)?.shown;
         let places = &self.computer.places;
         let (folder, name) = folder_and_name(document);
-        BeforeRun {
+        Ok(BeforeRun {
+            model,
             asks: needed.asks(places, document),
             needs: needed.needs(),
             settings: needed.settings(),
@@ -385,7 +399,7 @@ impl Runs {
             unsupported: unsupported(text, document),
             inputs: document::inspect(folder, &name, text, None).inputs,
             last: before_run::last_inputs(places, document),
-        }
+        })
     }
 
     /// Starts a run of *document*, which is in the open *folder* or somewhere else. Answers with the
@@ -449,7 +463,9 @@ impl Runs {
         let (run, text) = match text {
             Some(text) => {
                 let needed = Needed::of_text(text, document, &started_in, &self.computer)?;
-                let told = self.told_before(document, text, &needed);
+                let ran = earlier.model_that_ran(begins.step, text);
+                let ran = ran.as_ref();
+                let told = self.told_before(document, text, &needed, &started_in, ran)?;
                 (told, text.to_string())
             }
             None => {
@@ -555,6 +571,11 @@ impl Runs {
                 return Err(untold.text);
             }
         }
+        let ran = tried.and(from).and_then(|(earlier, begins)| {
+            // What somebody chose for the document since is for its runs.
+            earlier.model_that_ran(begins.step, &text)
+        });
+        let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
         if !asks.is_empty() {
             needed.allow(places, &document)?;
         }
@@ -571,6 +592,13 @@ impl Runs {
             let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
                 "{word} {version} can't start from a step of an earlier run: that needs 0.4.0"
+            ));
+        }
+        let environment = &self.computer.environment;
+        if model.chosen.is_some() && !engine.takes_a_model(environment) {
+            let version = engine.version.as_deref().unwrap_or("this one");
+            return Err(format!(
+                "{word} {version} can't be given a model for a run: a newer one can"
             ));
         }
         let inputs = inputs.iter();
@@ -594,6 +622,8 @@ impl Runs {
                 value: begins.value,
                 is_changed,
             }),
+            model: model.chosen.as_ref(),
+            variables: &model.variables,
             tried: tried.map(|(_, tried)| tried),
         };
         let Computer {
@@ -602,6 +632,11 @@ impl Runs {
         } = &*self.computer;
         let (folder, mut child) = RunFolder::launch(places, environment, &launch)?;
         drop(held);
+        // Without it the next window says once more where the prompts go. A try can have a model that
+        // no run of the document has.
+        if needed.asks_the_model && tried.is_none() {
+            let _ = before_run::keep_whether_here(places, &document, model.goes_to.is_none());
+        }
         let id = folder.name();
         let has_ended = Arc::new(AtomicBool::new(false));
         let mut state = self.shared.state();

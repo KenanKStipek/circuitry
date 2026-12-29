@@ -1,0 +1,10 @@
+{
+  "spec_case": "curation/agents/wizard.yml, issue #1180",
+  "description": "A repair never makes a draft worse. `first`: a valid draft with a warning, and three repairs that are invalid: the first draft is handed over, with what was said of it. `second`: the second is valid, too, and the later of equals counts. `valid_offline`: the call for the repair fails; the draft stays and the failure is a warning. `invalid_offline`: the same with an invalid draft; the failure is an error, before the draft's own.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

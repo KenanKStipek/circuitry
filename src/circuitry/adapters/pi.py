@@ -11,6 +11,7 @@ from ..agent_cli import (
     child_env,
     parse_pi_output,
     pi_command,
+    pi_model_has_thinking,
     pi_stream_delta,
     run_agent_cli,
 )
@@ -28,7 +29,8 @@ class PiAdapter:
     prompt in a temporary file attached as ``@<file>`` (pi reads no prompt
     from stdin), in a fresh temporary directory so no project's context
     files are picked up. ``model`` is pi's ``provider/id``; ``thinking`` its
-    thinking level. Generation options pi has no flag for are ignored, with
+    thinking level, for a model that doesn't name one itself
+    (``provider/id:low``). Generation options pi has no flag for are ignored, with
     a warning.
 
     ``pi --mode json`` already prints one event per line, text and thinking
@@ -84,6 +86,7 @@ class PiAdapter:
                 )
             )
 
+        model = model or self.default_model
         with tempfile.TemporaryDirectory(prefix="circuitry-pi-") as workdir:
             prompt_file = os.path.join(workdir, "prompt.md")
             with open(prompt_file, "w", encoding="utf-8") as handle:
@@ -91,8 +94,10 @@ class PiAdapter:
             cmd = pi_command(
                 binary=self.binary,
                 prompt_file=prompt_file,
-                model=model or self.default_model,
-                thinking=self.thinking,
+                model=model,
+                # pi takes ``--thinking`` before the level behind a name, but
+                # whoever wrote that one meant this model.
+                thinking="" if pi_model_has_thinking(model) else self.thinking,
                 extra_args=self.extra_args,
             )
             with agent_cli_call_errors():

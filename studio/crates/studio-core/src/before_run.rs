@@ -26,7 +26,9 @@ use specta::Type;
 use crate::document::Input;
 use crate::engine::write_private;
 use crate::library_consent::{LibraryDocument, file_name, run_place};
+use crate::models::NamedModel;
 use crate::places::Places;
+use crate::run_model::RunModel;
 use crate::run_reader::Computer;
 
 /// In the order in which they matter to whoever is asked.
@@ -101,6 +103,7 @@ pub struct BeforeRun {
     pub inputs: Vec<Input>,
     /// What the inputs were the last time, but for keys and passwords.
     pub last: BTreeMap<String, String>,
+    pub model: RunModel,
 }
 
 /// What is known of a document from the runs before.
@@ -110,6 +113,10 @@ struct Known {
     /// What it needed when somebody said yes: `shell:git`, `use:lib/child.yml`.
     allowed: BTreeSet<String>,
     inputs: BTreeMap<String, String>,
+    /// What somebody chose for its runs.
+    model: Option<NamedModel>,
+    /// Whether the model of every run was on this computer, once one was started.
+    always_here: Option<bool>,
 }
 
 type AllKnown = BTreeMap<PathBuf, Known>;
@@ -130,6 +137,12 @@ pub struct Needed {
     /// Of the person's own documents.
     keys: BTreeSet<String>,
     library: Vec<LibraryDocument>,
+    /// As it is read, once it is.
+    pub document: Option<Value>,
+    /// So many steps name a model of their own.
+    pub own_steps: u32,
+    /// Something in it asks the model of the run.
+    pub asks_the_model: bool,
 }
 
 /// What one step of a document needs.
@@ -201,6 +214,33 @@ pub fn keep_inputs(
     change_known(places, document, |known| known.inputs = kept)
 }
 
+/// The model that somebody chose for *document*.
+pub fn chosen_model(places: &Places, document: &Path) -> Option<NamedModel> {
+    all_known(places).remove(document)?.model
+}
+
+pub fn choose_model(
+    places: &Places,
+    document: &Path,
+    model: Option<NamedModel>,
+) -> Result<(), String> {
+    change_known(places, document, |known| known.model = model)
+}
+
+/// Whether the model of every run of *document* was on this computer, if one was started.
+pub fn was_always_here(places: &Places, document: &Path) -> Option<bool> {
+    all_known(places).remove(document)?.always_here
+}
+
+pub fn keep_whether_here(places: &Places, document: &Path, is_here: bool) -> Result<(), String> {
+    let was = was_always_here(places, document);
+    let now = was.unwrap_or(true) && is_here;
+    if was == Some(now) {
+        return Ok(());
+    }
+    change_known(places, document, |known| known.always_here = Some(now))
+}
+
 impl Needed {
     /// Reads the document at *path* and the ones that a run in *started_in* finds, and runs nothing.
     pub fn of(path: &Path, started_in: &Path, computer: &Computer) -> Result<Self, String> {
@@ -246,6 +286,8 @@ impl Needed {
         let runtime = config.runtime.as_ref();
         Registry::from_runtime(runtime)?;
         let mut needed = Needed::default();
+        needed.count_models(&document, entry, runtime);
+        needed.document = Some(document.clone());
         let unfetched = |runtime| {
             let came_in =
                 (text.is_none() && is_cached(path, runtime)).then(|| library_root(path, runtime));
@@ -302,6 +344,21 @@ impl Needed {
             .extend(unknown.map(|name| format!("use:{name}")));
         needed.not_found = reached.not_found;
         Ok(needed)
+    }
+
+    /// Looks at the models of the steps, also of those in the documents that it uses.
+    fn count_models(&mut self, document: &Value, entry: Entry<'_>, runtime: Option<&Value>) {
+        let used = iter_use_children(document, Some(entry), None, runtime, true);
+        let used = used.iter().map(|child| &child.document);
+        for document in std::iter::once(document).chain(used) {
+            for step in document.as_dict().map(steps_in).unwrap_or_default() {
+                let names_one = names_a_model(step);
+                self.own_steps += u32::from(names_one);
+                // What is only asked about it is asked of the run's model, also where it names one.
+                self.asks_the_model |=
+                    !names_one && asks_a_model(step) || is_judged_by_a_model(step);
+            }
+        }
     }
 
     fn own_asks(&self, places: &Places, document: &Path) -> Vec<String> {
@@ -570,6 +627,37 @@ fn kind_of(step: &Dict) -> String {
     py_strip(kind.unwrap_or_default()).to_lowercase()
 }
 
+/// Whether *step* names the model that it asks. `provider: ollama` alone names no model.
+fn names_a_model(step: &Dict) -> bool {
+    let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
+    let has_one = |provider: &str| {
+        let model = provider.split_once(':');
+        model.is_some_and(|(_, model)| !py_strip(model).is_empty())
+    };
+    let is_named = text("provider").is_some_and(has_one);
+    match &*kind_of(step) {
+        "prompt" => is_named || text("model").is_some_and(|model| !model.is_empty()),
+        // The document that it uses has it.
+        "use" => is_named,
+        _ => false,
+    }
+}
+
+/// Whether *step* asks a model itself.
+fn asks_a_model(step: &Dict) -> bool {
+    matches!(&*kind_of(step), "prompt" | "reflector" | "dynamic")
+}
+
+/// Whether a model decides on the condition of *step*, or on what came of it.
+fn is_judged_by_a_model(step: &Dict) -> bool {
+    let asks = |value: &Value| {
+        let condition = value.as_dict();
+        condition.is_some_and(|it| it.get(&Value::from("template")).is_some())
+    };
+    let conditions = ["if", "while", "until", "expect"].map(|name| step.get(&Value::from(name)));
+    conditions.into_iter().flatten().any(asks)
+}
+
 /// The tools that *step* lets a model use. Other steps ignore the key.
 fn allowed_tools<'a>(step: &'a Dict, kind: &str) -> impl Iterator<Item = &'a str> {
     let allows = matches!(kind, "reflector" | "use");
@@ -667,6 +755,25 @@ effects:
         let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
         assert_eq!(needed.needs(), []);
         assert!(needed.keys.is_empty());
+    }
+
+    #[test]
+    fn a_check_that_a_model_makes_asks_the_model_of_the_run() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.yml");
+        let asks = |step: &str| {
+            std::fs::write(&path, format!("effects:\n  - {step}\n")).unwrap();
+            let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
+            needed.asks_the_model
+        };
+        let tool = "type: tool, name: t, provider: cel, params: {expr: '1'}";
+        let used = "type: use, name: u, inline: 'effects: []', provider: 'ollama:own'";
+        let check = "expect: {mode: model, template: 'Is it one? {{value}}'}";
+        for step in [tool, used] {
+            assert!(!asks(&format!("{{{step}}}")), "{step}");
+            assert!(!asks(&format!("{{{step}, expect: 'value != null'}}")));
+            assert!(asks(&format!("{{{step}, {check}}}")), "{step}");
+        }
     }
 
     #[test]

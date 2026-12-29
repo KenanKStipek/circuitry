@@ -67,6 +67,8 @@ pub struct RunLine {
     /// name.
     pub document: String,
     pub engine: String,
+    /// What its steps have asked, `qwen3:8b`, or `3 models`. The history doesn't say it.
+    pub model: Option<String>,
     pub status: RunStatus,
     /// As ISO 8601, for the clock of a run that goes.
     pub started: Option<String>,
@@ -190,6 +192,7 @@ impl Moment<'_> {
             name: String::new(),
             document: String::new(),
             engine: head.engine,
+            model: head.model,
             status: head.status,
             started: head.started,
             ended: None,
@@ -563,6 +566,7 @@ fn without_files(
             name: String::new(),
             document: String::new(),
             engine: source.files.engine.unwrap_or_default(),
+            model: None,
             status: match end.is_some_and(|end| end.ok) {
                 true => RunStatus::Ended,
                 false if note.is_some_and(|note| note.stop_asked) => RunStatus::Stopped,
@@ -600,6 +604,7 @@ fn of_record(record: &HistoryRecord, places: &Places, zone: &dyn ClockZone, now:
             name: String::new(),
             document: String::new(),
             engine: record.engine.clone().unwrap_or_default(),
+            model: None,
             status: match record.outcome {
                 Outcome::Ok => RunStatus::Ended,
                 Outcome::Failed => RunStatus::Failed,

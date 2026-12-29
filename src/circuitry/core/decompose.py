@@ -122,12 +122,18 @@ _DEFAULT_RESULT_PATH = "prime.merge.value"
 #: Where each planner output lives when the planner's interface does not say —
 #: the bundled planner's own paths, so a trimmed-down planner still reads.
 _CANONICAL_PLANNER_OUTPUTS: dict[str, str] = {
-    "say": "prime.plan.value.say",
-    "chunks": "prime.plan.value.chunks",
+    "say": "prime.kept.value.say",
+    "chunks": "prime.kept.value.chunks",
     "yaml": "prime.check.value.yaml",
+    "errors": "prime.check.value.errors",
     "done": "prime.done.value",
     "result_path": "prime.result_path.value",
 }
+
+
+#: How much of the planner's own errors the reason of a rejected plan has.
+_MAX_PLANNER_ERRORS = 3
+_MAX_PLANNER_ERROR_LENGTH = 300
 
 
 class DecompositionError(RuntimeError):
@@ -166,6 +172,8 @@ class _Plan:
     yaml: str | None
     done: Any
     result_path: str
+    #: What the planner's own check has against the YAML.
+    errors: Any = None
 
 
 def maybe_decompose(
@@ -646,6 +654,7 @@ def _run_planner(
         yaml=cleaned,
         done=read.get("done"),
         result_path=result_path.strip(),
+        errors=read.get("errors"),
     )
 
 
@@ -665,12 +674,13 @@ def _validate_plan(
     problems: list[str] = []
     if not isinstance(plan.yaml, str) or not plan.yaml.strip():
         problems.append("the planner returned no orchestration YAML")
-        return problems
+        return [*problems, *_planner_errors(plan)]
     if plan.done is False:
         problems.append(
             "the planner's own done gate is false (its output never validated "
             "within budget)"
         )
+        problems.extend(_planner_errors(plan))
     if not isinstance(plan.chunks, list) or not plan.chunks:
         problems.append("the planner returned no chunk list")
     elif len(plan.chunks) < 2:
@@ -682,15 +692,33 @@ def _validate_plan(
         problems.append(
             f"the plan has {len(plan.chunks)} chunks; the budget is {max_chunks}"
         )
-    problems.extend(
-        _validate_generated_yaml(
-            plan.yaml,
-            plan.result_path,
-            runtime_config=runtime_config,
-            generating_effect_path=generating_effect_path,
-        )
+    # The planner's check has said some of it already.
+    found = _validate_generated_yaml(
+        plan.yaml,
+        plan.result_path,
+        runtime_config=runtime_config,
+        generating_effect_path=generating_effect_path,
     )
+    for problem in found:
+        if problem not in problems:
+            problems.append(problem)
     return problems
+
+
+def _planner_errors(plan: _Plan) -> list[str]:
+    """The first of the errors that the planner's own check left, such as the
+    name of a tool that doesn't exist, or why a repair couldn't be asked for."""
+    if not isinstance(plan.errors, list):
+        return []
+    errors = [error for error in plan.errors if isinstance(error, str)]
+    first = [
+        error
+        if len(error) <= _MAX_PLANNER_ERROR_LENGTH
+        else error[:_MAX_PLANNER_ERROR_LENGTH] + "…"
+        for error in errors[:_MAX_PLANNER_ERRORS]
+    ]
+    left = len(errors) - len(first)
+    return [*first, f"... and {left} more error(s)."] if left else first
 
 
 def _validate_generated_yaml(

@@ -534,7 +534,9 @@ def test_replay_carries_the_stashed_scoring_routing_decompose(
         screen = await _open(
             pilot,
             _screen(
-                last_run=_stash(orch, scoring=True, routing=False, decompose=True),
+                last_run=_stash(
+                    orch, scoring=True, routing=False, decompose=True, limits={"tokens": 5}
+                ),
                 runner=runner,
             ),
         )
@@ -549,6 +551,7 @@ def test_replay_carries_the_stashed_scoring_routing_decompose(
     assert request.scoring_override is True
     assert request.routing_override is False
     assert request.decompose_override is True
+    assert request.limits == {"tokens": 5}
 
 
 def test_replay_carries_the_stashed_adapter_and_model(run_app: Any, tmp_path: Path) -> None:

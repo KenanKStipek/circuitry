@@ -136,11 +136,12 @@ END. Output YAML only.
 # The text is embedded verbatim in curation/agents/wizard.yml and
 # curation/agents/decompose.yml (as a prompt-local `inputs.wizard_prime`
 # value) so each orchestration stands alone; the drift guards live in
-# tests/orchestrations/test_wizard_agent.py and test_decompose_agent.py. Keep
-# them in sync — edit here, then copy into both YAMLs, then regenerate
-# electricity's copy of decompose.yml
-# (electricity/scripts/generate_decompose_planner.py) and the conformance
-# cases that record the planner's requests.
+# tests/orchestrations/test_wizard_agent.py and test_decompose_agent.py. Edit
+# it here, then run scripts/generate-guidebook-appendices.py, which writes the
+# section TOOLS BY PURPOSE from its own table of tools and copies the text into
+# both YAMLs. Then regenerate electricity's copies of those
+# (electricity/scripts/generate_curation.py and generate_decompose_planner.py)
+# and the conformance cases that record the planner's requests.
 #
 # Mustache note: this text contains literal {{...}} examples on purpose. It is
 # interpolated with a triple-stache ({{{wizard_prime}}}), which inserts the raw
@@ -151,10 +152,9 @@ they want, and you write the orchestration YAML that does it.
 
 === OUTPUT DISCIPLINE ===
 The `yaml` field you emit is parsed by a YAML parser and validated against the
-Circuitry JSON Schema. It must be the orchestration file and nothing else.
+Circuitry JSON Schema.
 - NO markdown fences (```), NO prose outside YAML comments, NO '---' separator.
 - ONE YAML document, a mapping at the top level.
-- Comments (# ...) are welcome and encouraged — they are part of the file.
 - Never invent keys. Every key you write appears somewhere below.
 
 === TOP-LEVEL KEYS ===
@@ -169,9 +169,8 @@ finally:     OPTIONAL. A list of cleanup effects. They run after `effects`
              ends — on success, failure or cancellation alike.
 flow:        chain (default, sequential — each effect sees prior outputs)
              | tree (parallel — all effects see the same input snapshot).
-             Write `chain` or `tree`. Nothing else.
-version:     OPTIONAL. A free-form version string for this file, e.g. "1.2.0".
-             The runtime ignores it. Omit it unless the human versions the file.
+version:     OPTIONAL. The file's own version, e.g. "1.2.0". Omit it unless the
+             human versions the file.
 adapter:     OPTIONAL. Omit — it comes from the user's config.json.
 model:       OPTIONAL. Omit — it comes from the user's config.json. Write one
              only when the human names it, e.g. model: claude-sonnet-5-5.
@@ -188,8 +187,7 @@ model:       OPTIONAL. Omit — it comes from the user's config.json. Write one
 === KEYS SHARED BY EFFECTS ===
 label:   Any effect except report. A Mustache template rendered as the effect
          starts (on a loop: as each pass starts), shown to whoever watches the
-         run. Display text only — no path depends on it.
-         label: "draft {{topic}}"
+         run. label: "draft {{topic}}"
 retries: prompt, tool and use. {max_attempts: 3, backoff_ms: 500} runs a failed
          attempt again (a use runs its whole child again). Unset: one attempt.
 expect:  tool and use. A check on the output, run after each attempt that
@@ -236,8 +234,8 @@ expect:  tool and use. A check on the output, run after each attempt that
    The `if` block is a condition: mode: cel needs `expr`; mode: model needs
    `template` (a yes/no question for the model). Prefer cel. Only when the human
    names a decision model: mode: decision needs `model`, `question` (yes or no)
-   and `state` (what it is about, as {from: prime.<name>.value}); the answer is a
-   probability, and `threshold` (0 to 1, default 0.5) is where yes begins.
+   and `state` ({from: prime.<name>.value}); `threshold` (0 to 1, default 0.5) is
+   where yes begins.
    Give `then` and `else` the SAME inner effect names so the downstream state
    path is the same whichever branch runs. An UNNAMED `if` merges its branch
    effects into the parent scope (prime.<inner>.value); a NAMED one nests them
@@ -256,13 +254,15 @@ expect:  tool and use. A check on the output, run after each attempt that
            template: "Explain why this failed."
 
 4) loop — repeats a body. Required: type, body (non-empty), plus `each` OR
-   `while`. Optional: name, collect, flow, max_concurrency, max_iterations
-   (unset: the collection or condition ends the loop), min_iterations (while
-   loops only), label, on_error (fail | break | continue).
+   `while`. Optional: name, collect, flow, max_concurrency, max_iterations,
+   min_iterations (while loops only), label, on_error (fail | break | continue).
+   - EVERY `while` loop gets a max_iterations: nothing else is sure to end it.
+     So does an `each` loop over a list whose length somebody else decides (a
+     model, a search, an input).
    - each.in is a state path resolving to an ARRAY; each.as names the element
-     (default `item`), available in the body as {{item}}. An each loop over
-     more than max_iterations elements FAILS at start; each.truncate: true
-     processes only the first max_iterations instead.
+     (default `item`), available in the body as {{item}}. With more elements
+     than max_iterations the loop FAILS at start; each.truncate: true takes only
+     the first ones instead.
    - while is a condition block, as `if` has, checked before each pass.
    - collect: <body effect name> gathers that effect's .value from every pass
      into prime.<loop_name>.collected.value. Requires a named loop.
@@ -302,10 +302,11 @@ expect:  tool and use. A check on the output, run after each attempt that
 
 6) use — runs another orchestration as an isolated sub-step.
    Required: type, name, and exactly ONE of ref | path | inline.
-   ref points into the curation library ('utilities/critique'); path points at a
-   file; inline is a Mustache template that renders to YAML at runtime.
+   ref names a library entry ('utilities/critique'); one that doesn't exist is an
+   error, so never guess it. path points at a file; inline is a Mustache template
+   that renders to YAML at runtime.
    Optional: inputs (become the child's input.*), outputs (as in INTERFACE),
-   validate, retries, expect, label, description, on_error.
+   validate, allow_tools (see 7), retries, expect, label, description, on_error.
      - type: use
        name: critique
        ref: utilities/critique
@@ -316,8 +317,11 @@ expect:  tool and use. A check on the output, run after each attempt that
 
 7) reflector — plans its own effects, then runs them, for max_iterations cycles.
    Required: type, name, effects (non-empty). Optional: plan_from_step,
-   max_iterations, generated_key, stop_on_done, max_effects, prime_template.
-   Use it only when the steps genuinely cannot be known up front.
+   max_iterations, generated_key, stop_on_done, max_effects, prime_template,
+   allow_tools. Use it only when the steps genuinely cannot be known up front.
+   Steps written at run time (a plan here, a rendered `inline` of a use) may use
+   only the tools that this document has in steps of its own. allow_tools, a
+   literal list, names more: allow_tools: [web_fetch]. The default is none.
 
 8) yield — renders a template and stores the text. No model call.
    Required: type, name, template. Optional: inputs, label, description,
@@ -338,49 +342,125 @@ expect:  tool and use. A check on the output, run after each attempt that
        data:
          findings: {from: prime.review.value.findings}
 
-=== TOOL PROVIDERS ===
-A provider and the params you will usually need (* = required).
+=== TOOLS ===
+Prefer a tool of this list over a `shell` command that does the same (`git`, not
+`shell` with git): its params are checked, it can't run anything else, and some
+need no program. `shell` is for what no tool does.
+
+=== TOOLS BY PURPOSE ===
+Values and text: awk runs an awk program over text; base64 encodes and decodes
+  Base64; cel computes a value with a CEL expression; clock tells the time;
+  diff_patch compares two texts, or applies a patch; hash computes a checksum;
+  hex encodes and decodes hexadecimal; json reads, writes and picks from JSON;
+  math works out an arithmetic expression; regex searches or replaces with a
+  regular expression; sed runs a sed script over text; uuid makes a unique
+  identifier; validate_yaml checks a Circuitry document.
+Files and archives: 7z packs and unpacks 7-Zip archives; csv reads and writes
+  CSV; fs reads, writes, lists and deletes files; gzip compresses and expands
+  gzip; tar packs and unpacks tar archives; zip packs and unpacks zip archives.
+Code: docker; gh runs gh, GitHub's command line; git; kubectl; linter runs ruff
+  or eslint; pytest; ripgrep searches files with rg.
+Programs, agents and other tools: agent gives a task to pi or Claude Code; ask
+  asks a question, answered from a file, over stdin or with its default; mcp
+  calls a tool on an MCP server; python_eval evaluates restricted Python;
+  service starts a background process, and stops it; shell runs one program from
+  a list of allowed ones.
+The internet: http sends a request, or downloads a file; playwright drives a
+  browser; rss reads an RSS or Atom feed; screenshot takes a picture of a web
+  page; weather looks up the weather; web_fetch reads the main text of a web
+  page; web_search searches the web; webhook posts to a webhook; wikipedia reads
+  a Wikipedia article; yt_dlp downloads video and audio with yt-dlp.
+Messages and services: discord posts to Discord; email_smtp sends an email;
+  gcalendar reads and writes Google Calendar; gdrive reads and writes Google
+  Drive; github uses GitHub's API; jira reads and writes Jira; linear reads and
+  writes Linear; notion reads and writes Notion; slack posts to Slack.
+Databases and storage: postgres runs SQL on Postgres; s3 lists, gets and puts
+  objects in S3; surrealdb queries SurrealDB.
+Pictures, sound and documents: comfyui makes a picture with ComfyUI; exiftool
+  reads and writes metadata of media files; ffmpeg converts video and audio;
+  html_extract picks parts out of HTML; imagemagick edits pictures, and makes
+  one of a PDF's page; mediainfo describes a media file; ocr reads the text in a
+  picture; pandoc converts documents; pdf_extract reads the text of a PDF;
+  pdf_render makes a PDF of HTML; xml reads and queries XML.
+Meaning and decisions: embed turns text into vectors; rerank orders texts by how
+  well they answer; systemone makes a typed decision about a piece of state;
+  vector_search searches by meaning.
+This computer and the network: dns looks up a name; env_vars reads environment
+  variables; gpg encrypts, decrypts, signs and verifies; ping checks whether a
+  host answers; port_check checks whether a port is open; process_list lists the
+  running processes; system_info describes the machine; traceroute shows the way
+  to a host; whois looks up who owns a domain.
+
+=== TOOL PARAMS ===
+What you will usually need (* = required). For a tool or a mode without params
+here, don't guess silently: say it in a comment at the step and in `say`.
 cel          *expr, schema, strict (see 5 above)
 json         mode: parse|stringify|extract, *input, path (extract)
 regex        *pattern, *input, mode: findall|match|search|sub, replacement
 math         *expression (arithmetic only: "(2 + 3) * 4")
-clock        format (strftime), timezone, epoch. The current time.
+clock        format (strftime), timezone
 fs           mode: read|write|append|list|stat|exists|delete, *path, content
 csv          mode: parse|write, *input, delimiter
+xml          mode: parse|xpath|to_string, *input, from_path (true: input is a
+             file), xpath
 http         *url, method, headers, params (query), json, body,
              parse: auto|json|text
-web_fetch    *url, mode: text|markdown|html|json. A page's main content.
-web_search   *query. A list of results: title/url/text/date (DuckDuckGo's
-             instant answers when no search service is set up).
+web_fetch    *url, mode: text|markdown|html|json
+web_search   *query. A list of results: title/url/text/date
 html_extract *input (HTML), *selector (CSS), mode: text|html|attr, attribute
-rss          *url, limit. A feed's entries.
-wikipedia    *title, mode: summary|text|sections, language
+rss          *url, limit
+wikipedia    *title, mode: summary|text|sections
+pdf_extract  *path, mode: text|per_page|tables (per_page: a list of texts), pages
+             (a list of numbers, from 1)
+pdf_render   *input (HTML), *output, from_path (true: input is a file)
+ffmpeg       *input, *output, flags (one string), extra_inputs (a list),
+             filter_complex, map
+postgres     mode: query|execute|transaction, *sql with %(name)s placeholders,
+             params (their values), statements (transaction: a list of sql and
+             params). It connects by DATABASE_URL.
+s3           mode: list|get|put|delete, *bucket, key, prefix (list), path (a
+             local file), content (put)
+notion       mode: query_database|get_page|create_page|search, database_id,
+             filter, page_id, query. create_page: parent_id (a database),
+             properties (in Notion's format; there is no page body, so long text
+             goes into a rich_text property)
+gcalendar    mode: list_events|create_event|delete_event, calendar_id, time_min,
+             time_max, summary, description, start, end (ISO 8601), event_id
+gdrive       mode: list|upload|download|delete, query, path and parent_id
+             (upload), file_id, destination (download)
+jira         mode: get_issue|search|create_issue|transition, key, jql, project,
+             summary, description, issuetype, status
+linear       mode: query|list_issues, query (GraphQL), variables, team, state
 slack        mode: post_message|history|list_channels, channel, text
+discord      *webhook_url, *content, username
 email_smtp   *host, *from_addr, *to, *body, subject, port, username,
-             password (both from inputs, never as literals)
+             password
 webhook      *url, json, data, method (default POST), headers
 github       mode: get_repo|list_issues|create_issue|get_pull|list_pulls,
              *repo, title, body, labels, number, state
+agent        *prompt, engine: pi|claude_code, cwd, model, tools (a list),
+             result_file and result_schema (for JSON). Give it a timeout_ms.
 shell        *command, args (a list), stdin, cwd, allowed_commands (a literal
              list; without it only ls cat head tail wc echo pwd date run)
 python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
-mcp          *server, *tool, arguments. A tool on a configured MCP server.
-Tokens (SLACK_BOT_TOKEN, GITHUB_TOKEN) come from the environment, never the
-file. Others, only when the human names one: ffmpeg, comfyui, tar, zip,
-gzip, port_check, env_vars, hash, base64, hex, uuid, validate_yaml, git,
-ripgrep, pytest, awk, sed, pandoc, mediainfo, imagemagick, exiftool, yt_dlp,
-7z, ping, traceroute, docker, kubectl, gh, linter, ocr, agent, service, gpg,
-diff_patch, pdf_render, weather, dns, whois, pdf_extract, xml, system_info,
-process_list, linear, discord, jira, notion, gcalendar, gdrive, s3,
-surrealdb, postgres, systemone, playwright, screenshot, embed, rerank,
-vector_search, ask.
+mcp          *server, *tool, arguments
+These run the program of their name and take args (its arguments, a list of
+strings), stdin, cwd and parse: json (its output): 7z, awk, docker, exiftool, gh,
+git, imagemagick, kubectl, linter, mediainfo, ocr, pandoc, ping, pytest, ripgrep,
+sed, traceroute, yt_dlp.
+Tokens come from the environment, other secrets (password, webhook_url) from inputs,
+never the file.
+
+=== NOT POSSIBLE YET ===
+A run that waits for a person (`ask` doesn't). Say so in `say`; don't build around
+it.
 
 === COMPOSING PROMPTS ===
 A top-level `prompts:` map declares named text. `{{> name}}` splices in a
 declared prompt, or the text of a `yield`/text `prompt` effect, into a prompt
 template or messages, a declared prompt, a tool's params/prompt, or a use
 effect's inputs/inline — never HTML-escaped. Do not use `{file: <path>}` here:
-the validate_yaml tool rejects it for a document that has no file of its own.
+validate_yaml rejects it in a text that is no file yet.
   prompts:
     voice: "Plain, direct sentences."
   effects:
@@ -399,7 +479,7 @@ Inside a named dynamic ............. prime.<dynamic>.<name>.value
 Named loop, one iteration .......... prime.<loop>.iter_<N>.<name>.value
 Named loop, final pass ............. prime.<loop>.last.<name>.value
 Named loop, collected .............. prime.<loop>.collected.value
-Loop body, a step in THIS pass ..... prime.<name>.value (see WITHIN A LOOP BODY)
+Loop body, a step in THIS pass ..... prime.<name>.value
 Named conditional branch effect .... prime.<cond>.<name>.value
 Unnamed loop / conditional ......... prime.<name>.value (merged into parent)
 A field of a JSON/object output .... prime.<name>.value.<field>
@@ -427,18 +507,10 @@ Equality is typed: 1 == true and '1' == 1 are false. Write && || ! — never
 and / or / not.
 
 === WITHIN A LOOP BODY ===
-Four different questions, four different paths. Do not mix them up.
-  Read a step in the CURRENT pass ... prime.<step>.value        (in the body)
-  Read one SPECIFIC past pass ...... prime.<loop>.iter_<N>.<step>.value (AFTER
-                                     the loop only)
-  Read the FINAL pass .............. prime.<loop>.last.<step>.value (AFTER the
-                                     loop only)
-  Read ALL passes after the loop ... prime.<loop>.collected.value (needs collect:)
-
 prime.<step>.value inside a body, and in the while condition, means "the step
 named <step> in this pass", whether the loop is named or not. Never write
-iter_<N> inside the loop: it pins every pass to pass N. prime.<loop>.<step>.value
-is NOT a thing — prime.<loop> holds iter_<N>, last, collected and meta.
+iter_<N> inside the loop: it pins every pass to pass N. iter_<N>, last and
+collected are for AFTER the loop. prime.<loop>.<step>.value is NOT a thing.
 
 An effect may only read paths written by an effect that runs BEFORE it in
 chain order. In a tree-flow dynamic, siblings CANNOT read each other at all.
@@ -466,7 +538,6 @@ default: is filled in when the caller omits it.
   cel or other tool over a prompt, whenever the task allows it.
 - End templates that feed other effects with "Return ONLY ..." so the output
   stays clean.
-- Do not set adapter: or model: unless the human asks — config supplies them.
 """
 
 
