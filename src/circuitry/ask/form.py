@@ -60,6 +60,8 @@ DEFAULT_COUNTDOWN_MS = 3_600_000
 _MAX_COUNTDOWN_MS = 365 * 86_400_000
 #: How many options a message names.
 _NAMED_OPTIONS = 10
+#: A longer word gets no "Did you mean".
+_MAX_MISSPELLED = 100
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DURATION = re.compile(r"(?:([0-9]{1,9})d)?(?:([0-9]{1,9})h)?(?:([0-9]{1,9})m)?(?:([0-9]{1,9})s)?")
@@ -225,7 +227,8 @@ def _type_of(value: Any) -> str | None:
 
 
 def _did_you_mean(name: str, known: Sequence[str]) -> tuple[str, str | None]:
-    meant = only_close_name(name, known) if name not in known else None
+    looked_for = len(name) <= _MAX_MISSPELLED and name not in known
+    meant = only_close_name(name, known) if looked_for else None
     return (f" Did you mean '{meant}'?" if meant else ""), meant
 
 
@@ -710,10 +713,10 @@ def _type_of_options(options: Any) -> Any:
     """What the values of *options* are, ``None`` without any."""
     if options is None or options is _OPEN:
         return options
-    types = [_type_of(option["value"]) for option in options if option["value"] is not _OPEN]
-    if not types:
-        return _OPEN
-    return "number" if set(types) == {"integer", "number"} else types[0]
+    types = {_type_of(option["value"]) for option in options if option["value"] is not _OPEN}
+    if types == {"integer", "number"}:
+        return "number"
+    return types.pop() if len(types) == 1 else _OPEN
 
 
 # --- Answers -------------------------------------------------------------
@@ -817,7 +820,7 @@ def _without_default(fields: Sequence[Mapping[str, Any]]) -> list[str]:
         if when is not None:
             if any(values[read] is _OPEN for read in free_identifiers(when)):
                 continue
-            shown_now = _shows(when, values)
+            shown_now = _shows(when, {read: value for read, value in values.items() if value is not _OPEN})
             if shown_now is None:
                 continue
             if not shown_now:

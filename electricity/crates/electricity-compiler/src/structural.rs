@@ -1,6 +1,6 @@
 //! `structural_errors`/`unknown_key_warnings`, porting
 //! `core/document_check.py`'s structural pass: near-miss unknown keys
-//! ([`crate::difflib`]), JSON Schema through [`crate::schema_instance`],
+//! ([`electricity_value::difflib`]), JSON Schema through [`crate::schema_instance`],
 //! `group:` placement, and `interface.inputs` checks.
 //!
 //! [`schema_errors`]' own text and order are Circuitry's own (issue
@@ -9,11 +9,11 @@
 //! agrees with the `jsonschema`-crate fallback on accept/reject -- see
 //! that function's own doc comment.
 
-use crate::difflib;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::schema_instance::to_schema_instance;
 use electricity_schema::{SchemaError, SchemaRule};
 use electricity_value::Value;
+use electricity_value::difflib::{self, only_close_name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -93,25 +93,6 @@ pub(crate) fn near_miss(key: &str, known: &BTreeSet<String>) -> Option<String> {
     }
     let sorted: Vec<String> = known.iter().cloned().collect(); // BTreeSet already sorts ascending.
     difflib::get_close_match(&normalized, &sorted, 0.8).map(|s| s.to_string())
-}
-
-/// `core/document_check.py::close_names`: those of *known* that *name* may be
-/// a misspelling of, the closest first and three at most.
-pub(crate) fn close_names(name: &str, known: &BTreeSet<String>) -> Vec<String> {
-    let normalized = name.trim().to_lowercase().replace('-', "_");
-    if known.contains(&normalized) {
-        return vec![normalized];
-    }
-    let sorted: Vec<String> = known.iter().cloned().collect();
-    let close = difflib::get_close_matches(&normalized, &sorted, 3, 0.8);
-    close.into_iter().map(str::to_string).collect()
-}
-
-/// `core/document_check.py::only_close_name`: the one of *known* that *name*
-/// is a misspelling of, if no other is close as well.
-pub(crate) fn only_close_name(name: &str, known: &BTreeSet<String>) -> Option<String> {
-    let mut close = close_names(name, known);
-    if close.len() == 1 { close.pop() } else { None }
 }
 
 /// `type(x).__name__` -- the *unqualified* class name Python's own

@@ -12176,5 +12176,29 @@
     },
     "strict": false,
     "unset_path": null
+  },
+  {
+    "expr": "size(state.n) == 0 && state.n.size() == 0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "none"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.n"
   }
 ]

@@ -2,7 +2,7 @@
 //! electricity orchestrations (issue #408's Scope section).
 //!
 //! This crate ports, in order: loading a document ([`load`]), its
-//! structural checks ([`structural`], [`difflib`], [`schema_instance`]),
+//! structural checks ([`structural`], [`electricity_value::difflib`], [`schema_instance`]),
 //! compilation to [`electricity_bytecode::Program`] ([`compile`],
 //! [`state_ns`], [`groups`], [`cycles`]), the compile-time half of #406
 //! ([`compose`], [`prompt_files`], [`digest`]), and the two entry points
@@ -17,8 +17,8 @@
 //! | Module | Circuitry source |
 //! |---|---|
 //! | [`load`] | `cli/orchestration_loader.py` |
-//! | [`structural`] | `core/document_check.py` (orchestrates [`difflib`]/[`schema_instance`]) |
-//! | [`difflib`] | `difflib.get_close_matches` (Python stdlib) |
+//! | [`structural`] | `core/document_check.py` (orchestrates [`electricity_value::difflib`]/[`schema_instance`]) |
+//! | [`electricity_value::difflib`] | `difflib.get_close_matches` (Python stdlib) |
 //! | [`schema_instance`] | the `Value` -> schema-instance conversion |
 //! | [`pipeline`] | `cli/runtime_shim.py` (`validate`/`run`, and `core/concurrency.py`'s config-parsing errors) |
 //! | [`project_root`] | `core/prompt_files.py::default_project_root` |
@@ -154,7 +154,6 @@ mod child_check;
 pub mod compile;
 pub mod compose;
 pub mod cycles;
-pub mod difflib;
 pub mod digest;
 pub mod document_text;
 pub mod file_cache;
