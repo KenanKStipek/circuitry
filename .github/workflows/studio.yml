@@ -32,7 +32,7 @@ jobs:
   page:
     name: page
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: studio/app
@@ -54,15 +54,25 @@ jobs:
       - name: format, lint, types, tests, build
         run: pnpm verify
 
+      - name: which Playwright
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # Skips the browsers that are there. The system's packages aren't in the cache.
       - run: pnpm exec playwright install --with-deps chromium webkit
 
       - name: the built page in Chromium and WebKit, with pictures
         run: pnpm test:browser
 
       # The pictures as they are now, to look at, or to commit when a change
-      # of the look is meant.
+      # of the look is meant. A job that runs out of time is cancelled.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: studio-pictures
           path: |

@@ -1409,6 +1409,12 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         notes,
         [(StartNoteKind::Does, "work does this again: sleep 0")]
     );
+    // In a new run every tool from there on runs again, as `docs/studio.md` says, and none is named.
+    let before = page
+        .runs
+        .before_go_on(&first, "prime.work", &GoOnWith::Nothing)
+        .unwrap();
+    assert_eq!((before.notes, before.cannot), (vec![], None));
     let ids: Vec<_> = (0..4)
         .map(|_| page.try_step(&first, "prime.work", &nothing))
         .collect();
@@ -1744,8 +1750,11 @@ fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
     let of_it: Vec<_> = of_it.map(|line| &line.id).collect();
     assert_eq!(of_it, [&first]);
     assert_eq!(page.runs.going(), [&*first]);
+    // Quitting asks about it. The one that is done isn't told.
+    assert_eq!(page.runs.going_tries(), [&*slow]);
     page.runs.stop_try(&slow).unwrap();
     assert_eq!(page.end_of_try(&slow).status, TryStatus::Stopped);
+    assert!(page.runs.going_tries().is_empty());
     page.runs.stop(&first).unwrap();
     page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
 }
@@ -2522,6 +2531,35 @@ fn a_run_that_goes_on_from_a_pass_says_what_was_cleaned_up_since() {
 }
 
 #[test]
+fn a_step_of_the_same_name_in_both_branches_of_a_finally_is_said_once() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let either = format!(
+        "{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{}], else: [{}]}}",
+        shell("clean_up", "echo", "then"),
+        shell("clean_up", "echo", "else"),
+    );
+    let text = format!(
+        "effects:\n  - {{type: use, name: kept, path: child.yml}}\nfinally:\n  - {either}\n"
+    );
+    let child = format!(
+        "effects:\n  - {{type: yield, name: said, template: hello}}\nfinally:\n  - {either}\n"
+    );
+    let document = desk.document("twice.yml", &text);
+    std::fs::write(document.with_file_name("child.yml"), child).unwrap();
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let said = [
+        cleaned("kept › clean_up has run since, at the end of kept: echo then"),
+        cleaned("clean_up has run since, at the end of the earlier run: echo then"),
+    ];
+    assert_eq!(before_going_on(&page, &first, "prime.kept.said"), said);
+}
+
+#[test]
 fn a_step_in_a_used_document_says_what_is_cleaned_up_around_it_and_in_that_document() {
     if electricity().is_none() {
         return;
@@ -2747,6 +2785,15 @@ fn a_loop_without_a_name_that_starts_again_says_its_tools_and_what_it_took() {
         assert!(again.starts_with(&start), "{notes:?}");
         // Without the plan, which is reused.
         assert!(again.contains(". The last time that took "), "{again}");
+        assert!(again.ends_with(" · 220 t"), "{again}");
+        // A new run that goes on there: `after` isn't in the loop. The state has only the last pass.
+        let going_on = before_going_on(&page, &first, &format!("{path}.work"));
+        let again = &going_on[0].1;
+        assert!(again.starts_with(&start), "{going_on:?}");
+        assert!(
+            again.contains("The last time that took 3 steps · "),
+            "{again}"
+        );
         assert!(again.ends_with(" · 220 t"), "{again}");
         let stamp = desk.saved(&first)["_timestamp"]
             .as_str()

@@ -1,13 +1,18 @@
 import { For, Show } from "solid-js";
 import type { RunStatus, RunView } from "../core/core";
+import { Button } from "../kit/button";
 import { wordsOf } from "../kit/words-of";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
 
-/** `● Running 37.5s · electricity`, after the run's name in the window's first line. */
+/**
+ * `● Running 37.5s · electricity`, after the run's name in the window's first line. For the engine there is no room
+ * beside the run that it goes on in: `from pebbly-larch`.
+ */
 export function RunState(props: { run: RunView["run"] }) {
-  const { watching } = useStudio();
+  const studio = useStudio();
+  const { watching } = studio;
   const status = () => RUN_STATUS[props.run.status];
   return (
     <>
@@ -18,7 +23,19 @@ export function RunState(props: { run: RunView["run"] }) {
         </b>{" "}
         <span>{props.run.time ?? timeText(watching.since(props.run.started))}</span>
       </span>
-      <Show when={props.run.engine}>
+      <Show when={props.run.from}>
+        <>
+          <span class="faint">·</span>
+          <Show when={watching.earlier()} fallback={<span class="run-from">from {watching.earlierName()}</span>}>
+            {(earlier) => (
+              <Button class="run-from" title={`Open ${earlier().name}`} onClick={() => studio.openRun(earlier().id)}>
+                from {earlier().name}
+              </Button>
+            )}
+          </Show>
+        </>
+      </Show>
+      <Show when={props.run.from ? null : props.run.engine}>
         {(engine) => (
           <>
             <span class="faint">·</span>

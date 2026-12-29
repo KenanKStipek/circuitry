@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { EditorSelection, Transaction, type EditorState, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -224,37 +225,42 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
 
   const openFile = async (path: string) => {
     try {
-      const known = fileAt(path);
-      if (known) return show(known);
-      const { text, version } = await core.readFile(path);
-      // A second press while it was read.
-      const meanwhile = fileAt(path);
-      if (meanwhile) return show(meanwhile);
-      const kind = theFolder?.files.find((file) => file.path === path)?.kind ?? "prompt";
-      const file: OpenFile = {
-        path,
-        kind,
-        version,
-        disk: null,
-        saving: null,
-        inspection: null,
-        checked: null,
-        checks: 0,
-        scroll: null,
-        state: editorFor(path, kind, text, {
-          vocabulary: () => words,
-          inspection: () => fileAt(path)?.inspection ?? null,
-          lastRun,
-          onGoTo: goTo,
-        }),
-        saved: null!,
-      };
-      file.saved = file.state.doc;
-      files = [...files, file];
-      show(file);
+      await openToShow(path);
     } catch (error) {
       failed(error);
     }
+  };
+
+  /** Fails with the core's words. */
+  const openToShow = async (path: string) => {
+    const known = fileAt(path);
+    if (known) return show(known);
+    const { text, version } = await core.readFile(path);
+    // A second press while it was read.
+    const meanwhile = fileAt(path);
+    if (meanwhile) return show(meanwhile);
+    const kind = theFolder?.files.find((file) => file.path === path)?.kind ?? "prompt";
+    const file: OpenFile = {
+      path,
+      kind,
+      version,
+      disk: null,
+      saving: null,
+      inspection: null,
+      checked: null,
+      checks: 0,
+      scroll: null,
+      state: editorFor(path, kind, text, {
+        vocabulary: () => words,
+        inspection: () => fileAt(path)?.inspection ?? null,
+        lastRun,
+        onGoTo: goTo,
+      }),
+      saved: null!,
+    };
+    file.saved = file.state.doc;
+    files = [...files, file];
+    show(file);
   };
 
   /** Puts what is on the disk in place of the text. It can be undone. */
@@ -419,6 +425,19 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
     },
     /** Writes over what is on the disk, which the person has been told of. */
     keepMine: () => (shown?.disk ? save(shown, shown.disk.now?.version ?? null) : Promise.resolve(true)),
+    /** The text in each editor. */
+    texts: () => files.map(({ path, state }) => ({ path, text: state.doc.toString() })),
+    /** Gives files another text, each as one edit that can be undone. The first of them is shown. */
+    async replaceTexts(now: { path: string; text: string }[]) {
+      for (const { path } of now) if (!fileAt(path)) await openToShow(path);
+      for (const { path, text } of now) {
+        const file = fileAt(path)!;
+        const changes = changeBetween(file.state.doc.toString(), text);
+        change(file, { changes, annotations: [Transaction.userEvent.of("input.keep"), isolateHistory.of("full")] });
+      }
+      const first = fileAt(now[0]?.path ?? null);
+      if (first) show(first);
+    },
     /** What is on the disk, and what is here. */
     difference: () => (shown?.disk?.now ? { disk: shown.disk.now.text, mine: shown.state.doc.toString() } : null),
     find() {
