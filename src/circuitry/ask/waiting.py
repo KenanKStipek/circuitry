@@ -1,0 +1,243 @@
+"""How a run waits for the answer of a person.
+
+:class:`People` puts the question into the folder of the run
+(:mod:`~circuitry.ask.folder`), says on stderr that it waits, and looks for an
+answer there. All that answers a question goes through that folder, its countdown
+too. electricity has a port in ``electricity-ask/src/waiting.rs``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ..core.cancellation import get_token
+from .folder import OpenQuestion, QuestionsOfRun, timestamp
+from .form import Form, Places, check_answer, default_answer, joined
+
+#: How often a question that waits looks for its answer, and for a stop.
+_POLL_S = 0.1
+_CLOCK_MAY_BE_OFF_MS = 1000
+
+FOLDER_REMOVED = "somebody has removed the folder of this question, so nobody can answer it"
+
+
+@dataclass(frozen=True)
+class Question:
+    """What a step asks, for those who answer it."""
+
+    form: Form
+    places: Places | None = None
+    #: Whether a model wrote it.
+    by_model: bool = False
+    #: Called with ``meta.question`` as it is while it waits.
+    on_open: Callable[[dict[str, Any]], None] = lambda record: None
+
+
+@dataclass(frozen=True)
+class Waited:
+    """The answer of a person, or of the countdown."""
+
+    given: Any
+    source: str
+    record: dict[str, Any]
+    waited_ms: int
+
+
+class Countdown:
+    """The time that a question still has. *now* gives seconds that only go
+    forward, and don't while the computer sleeps."""
+
+    def __init__(self, remaining_ms: int, *, now: Callable[[], float] = time.monotonic) -> None:
+        self._now = now
+        self._remaining_s = remaining_ms / 1000
+        self._seen = now()
+        #: What a reader of ``clock.json`` goes by: what was left, when, and if it stood.
+        self._written: tuple[int, float, bool] | None = None
+
+    def tick(self, *, stands: bool) -> None:
+        now = self._now()
+        if not stands:
+            self._remaining_s -= now - self._seen
+        self._seen = now
+
+    @property
+    def remaining_ms(self) -> int:
+        return max(0, round(self._remaining_s * 1000))
+
+    def has_to_be_written(self, *, stands: bool, wall: float) -> bool:
+        """Whether a reader is more than a second off by now. *wall* is the time of
+        day, in seconds, which readers have to go by."""
+        if self._written is not None:
+            remaining, at, stood = self._written
+            passed_ms = 0 if stood else max(0.0, wall - at) * 1000
+            if stood is stands and abs(remaining - passed_ms - self.remaining_ms) <= _CLOCK_MAY_BE_OFF_MS:
+                return False
+        self._written = (self.remaining_ms, wall, stands)
+        return True
+
+
+class PausedTime:
+    """The time in which a question was open and no step did anything."""
+
+    def __init__(self, *, now: Callable[[], float] = time.monotonic) -> None:
+        self._now = now
+        self._lock = threading.Lock()
+        self._running: Counter[str] = Counter()
+        self._asking: Counter[str] = Counter()
+        self._since: float | None = None
+        self._seconds = 0.0
+
+    def on_start(self, path: str, _node: Mapping[str, Any]) -> None:
+        self._change(self._running, path, 1)
+
+    def on_complete(self, path: str, _node: Mapping[str, Any]) -> None:
+        self._change(self._running, path, -1)
+
+    @contextlib.contextmanager
+    def asking(self, path: str) -> Iterator[None]:
+        self._change(self._asking, path, 1)
+        try:
+            yield
+        finally:
+            self._change(self._asking, path, -1)
+
+    @property
+    def seconds(self) -> float:
+        with self._lock:
+            return self._seconds
+
+    def _change(self, of: Counter[str], path: str, by: int) -> None:
+        with self._lock:
+            of[path] += by
+            if of[path] <= 0:
+                del of[path]
+            is_paused = bool(self._asking) and self._nothing_runs()
+            if is_paused and self._since is None:
+                self._since = self._now()
+            elif not is_paused and self._since is not None:
+                self._seconds += self._now() - self._since
+                self._since = None
+
+    def _nothing_runs(self) -> bool:
+        """Every step that runs has asked, or has another one in it that runs."""
+        around = {
+            path[:at] for path in self._running for at, char in enumerate(path) if char == "."
+        }
+        return all(
+            path in around or count <= self._asking[path] for path, count in self._running.items()
+        )
+
+
+class People:
+    """Whoever answers the questions of one run."""
+
+    def __init__(
+        self,
+        folder: QuestionsOfRun,
+        *,
+        document: str,
+        paused: PausedTime,
+        on_ask: Callable[[str, int | None], None] = lambda path, countdown_ms: None,
+        now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._folder = folder
+        self._document = document
+        self._paused = paused
+        self._on_ask = on_ask
+        self._now = now
+
+    def wait(self, path: str, question: Question) -> Waited | None:
+        """The answer to *question*, of the step at *path*. A stop ends this: with
+        its exception, or with None in a ``finally:``. Raises ``ValueError`` if
+        nobody can answer, or the countdown has ended without a whole answer."""
+        token = get_token()
+        token.check()
+        asked_at, started = timestamp(), self._now()
+        countdown_ms = question.form.countdown_ms
+        opened = self._folder.ask(
+            {
+                "path": path,
+                "asked_at": asked_at,
+                "document": self._document,
+                "by_model": question.by_model,
+                **({} if countdown_ms is None else {"countdown_ms": countdown_ms}),
+                "form": question.form.data,
+            }
+        )
+        try:
+            countdown = None if countdown_ms is None else Countdown(countdown_ms, now=self._now)
+            if countdown is not None:
+                _keep(countdown, opened)
+            record = {"id": opened.id, "asked_at": asked_at}
+            question.on_open(dict(record))
+            self._on_ask(path, countdown_ms)
+            self._announce(path, question)
+            with self._paused.asking(path):
+                sent = self._answer(opened, question, countdown)
+            if sent is None:
+                return None
+            given, source = sent
+            waited_ms = max(0, round((self._now() - started) * 1000))
+            return Waited(given, source, record, waited_ms)
+        finally:
+            opened.close()
+
+    def _answer(
+        self, opened: OpenQuestion, question: Question, countdown: Countdown | None
+    ) -> tuple[Any, str] | None:
+        token = get_token()
+        form, places = question.form.data, question.places
+        while True:
+            token.check()
+            if token.is_set():
+                return None
+            sent = opened.answer()
+            if sent is not None:
+                if sent.unread is not None:
+                    errors = [sent.unread]
+                else:
+                    _value, problems = check_answer(form, sent.given, places=places)
+                    errors = [problem.sentence() for problem in problems]
+                if not errors:
+                    opened.take()
+                    return sent.given, sent.source
+                opened.refuse(sent, errors)
+                continue
+            if countdown is not None:
+                _keep(countdown, opened)
+                if countdown.remaining_ms == 0:
+                    value, problems = default_answer(form, places=places)
+                    if problems:
+                        why = joined(problem.sentence() for problem in problems)
+                        raise ValueError(f"the countdown is over, and the defaults are no answer: {why}")
+                    opened.send(value, source="countdown")
+                    continue
+            if not opened.is_there():
+                raise ValueError(FOLDER_REMOVED)
+            time.sleep(_POLL_S)
+
+    def _announce(self, path: str, question: Question) -> None:
+        title = question.form.data["title"]
+        say(f"{path} waits for an answer: {title}\nAnswer it with: cof answer {self._folder.run_id[:8]}")
+
+
+def _keep(countdown: Countdown, opened: OpenQuestion) -> None:
+    stands = opened.is_held()
+    countdown.tick(stands=stands)
+    if countdown.has_to_be_written(stands=stands, wall=time.time()):
+        with contextlib.suppress(OSError):
+            opened.write_clock(countdown.remaining_ms, stands=stands)
+
+
+def say(text: str) -> None:
+    """On stderr, if anybody is there to read it."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        sys.stderr.write(f"{text}\n")
+        sys.stderr.flush()

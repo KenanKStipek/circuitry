@@ -12,6 +12,7 @@ from ..saved_state import dumps_saved_state
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ...ask.sources import Answer
+    from ...ask.waiting import Question
 
 _T = TypeVar("_T")
 
@@ -155,8 +156,8 @@ def _prefixed_progress_cb(
 
 
 def _prefixed_query(
-    callback: Callable[[str], _T] | None, prefix: str
-) -> Callable[[str], _T] | None:
+    callback: Callable[..., _T] | None, prefix: str
+) -> Callable[..., _T] | None:
     """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_prefixed_progress_cb`
     wraps ``progress`` -- a query, not a notification, so this returns the
     parent's own answer for the nested path rather than forwarding void.
@@ -164,8 +165,8 @@ def _prefixed_query(
     if callback is None or not prefix:
         return callback
 
-    def _query(path: str) -> _T:
-        return callback(_under_prefix(prefix, path))
+    def _query(path: str, *rest: Any) -> _T:
+        return callback(_under_prefix(prefix, path), *rest)
 
     return _query
 
@@ -273,7 +274,7 @@ class Store:
     open_instance_id: _OpenInstanceQuery | None = None
     #: The answer that the run has for the ``ask`` step at a path. ``None`` if it
     #: has no answers at all.
-    take_answer: Callable[[str], Answer | None] | None = None
+    take_answer: Callable[[str, Question], Answer | None] | None = None
     #: Fired by a labelled loop (#861) at the start of every pass, before
     #: that pass's first effect -- ``(path, iteration, label)``, where
     #: ``path`` is the loop's own path (the same fallback :meth:`fire_report`
@@ -514,9 +515,11 @@ class Store:
             )
         return f"{self._path_prefix}.{name}" if self._path_prefix else name
 
-    def answer_for(self, name: str) -> Answer | None:
+    def answer_for(self, name: str, question: Question) -> Answer | None:
         """The answer that the run has for the ``ask`` step *name* in this store."""
-        return None if self.take_answer is None else self.take_answer(self.effect_path(name))
+        if self.take_answer is None:
+            return None
+        return self.take_answer(self.effect_path(name), question)
 
     def fire_effect_start(self, name: str, effect_node: dict[str, Any]) -> None:
         """Notify ``effect_start`` (if set) that *name* is about to dispatch,

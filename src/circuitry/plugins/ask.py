@@ -16,6 +16,7 @@ from typing import Any, Literal
 from ..ask.form import joined
 from ..ask.sources import Answer, value_of
 from ..ask.step import form_of_run
+from ..ask.waiting import Question
 from ..preflight import CheckResult
 from .base import ToolResult
 
@@ -38,19 +39,33 @@ class AskPlugin:
     name: str = "ask"
 
     def answer(
-        self, *, params: Mapping[str, Any], step: str, take: Callable[[], Answer | None]
+        self,
+        *,
+        params: Mapping[str, Any],
+        step: str,
+        by_model: bool,
+        take: Callable[[Question], Answer | None],
+        on_open: Callable[[dict[str, Any]], None],
     ) -> tuple[ToolResult, dict[str, Any]]:
         """The step's result, and what goes on record of the question. *take* gives
-        the answer that the run has for it; it isn't called for a wrong form."""
+        the answer that the run has for it; it isn't called for a wrong form.
+        *on_open* gets the record as it is while a person is waited for."""
         places = _RunPlaces()
         reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
             raise ValueError(joined(p.sentence("params") for p in reading.problems))
-        answer = take()
+        question = Question(reading.form, places=places, by_model=by_model, on_open=on_open)
+        answer = take(question)
         value = value_of(reading.form, answer, places=places)
         assert answer is not None
         answered_at = datetime.now(timezone.utc).isoformat()
-        record = {"answered_at": answered_at, "from": answer.source, "waited_ms": 0}
+        waited = answer.waited
+        record = {
+            **({} if waited is None else waited.record),
+            "answered_at": answered_at,
+            "from": answer.source,
+            "waited_ms": 0 if waited is None else waited.waited_ms,
+        }
         return ToolResult(value=value, raw={}), record
 
     def execute(self, *, params: dict[str, Any], timeout_seconds: int = 300) -> ToolResult:

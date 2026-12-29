@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 import yaml
 
+from circuitry.ask.form import Form
 from circuitry.ask.lines import MAX_LINE_BYTES, Lines
 from circuitry.ask.sources import Answers
+from circuitry.ask.waiting import Question
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.cancellation import RunCancelledBySignal, get_token
 from circuitry.core.program_stdin import (
@@ -62,6 +64,9 @@ def silent() -> Iterator[Lines]:
     get_token().reset()
 
 
+QUESTION = Question(Form({"title": "Go?", "single": True, "fields": []}))
+
+
 def test_a_stop_ends_the_wait(silent: Lines) -> None:
     stop = threading.Timer(0.2, get_token().request)
     stop.start()
@@ -77,7 +82,7 @@ def test_what_the_system_says_of_a_stream_that_cannot_be_read() -> None:
 
     answers = Answers(no_ask=False, lines=Lines(fails))
     with pytest.raises(ValueError, match="the line on stdin can't be taken: it can't be read: Input"):
-        answers.take("prime.go")
+        answers.take("prime.go", QUESTION)
 
 
 @pytest.mark.parametrize(

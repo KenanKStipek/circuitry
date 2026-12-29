@@ -13,16 +13,15 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from circuitry.ask.form import Form
 from circuitry.ask.sources import Answers, read_answers
+from circuitry.ask.waiting import Question
 from circuitry.cli.app import app
 from circuitry.cli.last_run import read_last_run
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
 from circuitry.core.cancellation import get_token
 
-NOBODY = (
-    "nobody can answer this question: give the answer with --answers "
-    "or as a line on stdin, or take its default with --no-ask"
-)
+QUESTION = Question(Form({"title": "Go?", "single": True, "fields": []}))
 
 
 def ask(name: str = "approve", **params: Any) -> dict[str, Any]:
@@ -92,12 +91,18 @@ def test_no_ask_takes_the_default_and_an_answer_counts_before_it(runs: Runs) -> 
     assert sources == ["default", "answers"]
 
 
-def test_without_an_answer_the_step_fails_and_on_error_counts(runs: Runs) -> None:
-    assert NOBODY in str(runs(with_default()).error)
+def test_if_nobody_can_answer_the_step_fails_and_on_error_counts(
+    runs: Runs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("CIRCUITRY_QUESTIONS_DIR", str(tmp_path / "file"))
+    monkeypatch.setattr("circuitry.cli.runtime_shim.stdin_lines", lambda: None)
+    why = f"The folder for questions can't be used: {tmp_path / 'file'} isn't a folder."
+    assert why in str(runs(with_default()).error)
     result = runs({**with_default(), "on_error": "continue"})
     assert result.ok
     node = result.state["prime"]["approve"]
-    assert (node["value"], node["meta"]["error"]) == (None, NOBODY)
+    assert (node["value"], node["meta"]["error"]) == (None, why)
     assert "question" not in node["meta"]
 
 
@@ -143,7 +148,7 @@ def test_a_list_gives_each_answer_once_to_threads() -> None:
 
     def take() -> None:
         for _ in range(100):
-            answer = answers.take("prime.a")
+            answer = answers.take("prime.a", QUESTION)
             assert answer is not None
             taken.append(answer.given)
 
@@ -273,10 +278,10 @@ def test_what_cleans_up_after_a_stop_takes_the_default() -> None:
     answers = Answers(no_ask=False)
     token = get_token()
     with token.cleanup():
-        assert answers.take("prime.approve") is None
+        assert answers.take("prime.approve", QUESTION) is None
         token.request()
         try:
-            taken = answers.take("prime.approve")
+            taken = answers.take("prime.approve", QUESTION)
         finally:
             token.reset()
     assert taken is not None and taken.source == "default"
@@ -328,4 +333,3 @@ def test_cof_run_reads_the_answers_and_last_uses_them_again(
     assert (code, "have no default: prime.approve." in said) == (1, True)
     code, said = cof("main.yml", "--answers", "nothere.yml")
     assert (code, "--answers: Could not read nothere.yml" in said) == (1, True)
-    assert cof("main.yml")[0] == 1
