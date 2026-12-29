@@ -105,12 +105,12 @@ def run_orchestration(
     The file at *orchestration_path* is trusted by default, as ``cof run
     ./file.yml`` trusts it: its whole ``runtime:`` block and ``plugins:`` list
     apply, and ``RunResult.warnings`` carries one notice naming any host
-    settings among them (``runtime`` keys other than ``complexity`` and
-    ``state``, ``plugins`` config does not list). Pass
+    settings among them (``runtime`` keys other than ``complexity``, ``limits``
+    and ``state``, ``plugins`` config does not list). Pass
     ``trust_document=False`` for a path you did not choose yourself (fetched,
     generated, or picked by a tool or network caller): the document may then
-    only set ``runtime.complexity`` and ``runtime.state``, and anything else
-    is ignored with a warning. That is about settings: what the document's own
+    only set ``runtime.complexity``, ``runtime.limits`` and ``runtime.state``,
+    and anything else is ignored with a warning. That is about settings: what the document's own
     steps do isn't asked about unless it came from a library, so read it first.
     ``trust_document=True`` (the default) is still
     overridden back to limited when *orchestration_path* itself resolves
@@ -183,8 +183,8 @@ def run_shared_orchestration(
     """Fetch and run a shared-library orchestration using embedded API.
 
     A fetched document is someone else's, so it stays limited: it may only set
-    ``runtime.complexity`` and ``runtime.state`` (unless config sets
-    ``trust_orchestration_runtime``). It is also, unconditionally, a document
+    ``runtime.complexity``, ``runtime.limits`` and ``runtime.state`` (unless
+    config sets ``trust_orchestration_runtime``). It is also, unconditionally, a document
     this call did not come from the user's own disk — every run goes through
     the capability consent gate (#275, #334): refused unless its digest was
     already consented via ``cof trust``, or pre-approved here with

@@ -125,6 +125,12 @@ class LastRun:
         return value if isinstance(value, bool) else None
 
     @property
+    def limits(self) -> dict[str, Any] | None:
+        """``--max-time`` and the others, by the keys of ``runtime.limits``."""
+        value = self.args.get("limits")
+        return value if isinstance(value, dict) else None
+
+    @property
     def env_pairs(self) -> list[str]:
         pairs = self.args.get("env_vars")
         if not isinstance(pairs, list):

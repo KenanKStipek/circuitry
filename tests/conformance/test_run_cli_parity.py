@@ -2432,7 +2432,8 @@ effects:
 def _ignored(key: str) -> str:
     return (
         f"Warning: Ignored runtime.{key} from the orchestration: it is a host setting and must "
-        "go in config.json (an orchestration may only set runtime.complexity, runtime.state)."
+        "go in config.json (an orchestration may only set runtime.complexity, runtime.limits, "
+        "runtime.state)."
     )
 
 

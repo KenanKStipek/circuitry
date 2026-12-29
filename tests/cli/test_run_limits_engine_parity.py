@@ -507,6 +507,18 @@ _TOKEN_SHAPES = {
         reply=_PLAN,
         steps=5,
     ),
+    # The tokens of a step are known, and count, at its end: those of all its tries.
+    "tries of one step": _TokenShape(
+        _document(
+            _ask(
+                "a", prompt_type="object", schema={"type": "object"}, on_error="continue",
+                retries={"max_attempts": 3, "backoff_ms": 0},
+            ),
+            _LATER,
+        ),
+        ("prime.a",),
+        steps=1,
+    ),
     "split prompt": _TokenShape(
         _document(
             _ask("asks", template="{{input.words}}"),
@@ -537,7 +549,7 @@ def test_tokens_stop_what_has_not_begun(engines: _Engines, shape: _TokenShape) -
     assert ended.code == 124, ended.output
     assert ended.error == (
         "The run reached its limit: 30 tokens (--max-tokens); it had used 33. "
-        f"{shape.steps} steps had run. Go on with --resume and a higher limit."
+        f"{shape.steps} step{'s' * (shape.steps > 1)} had run. Go on with --resume and a higher limit."
     )
     assert ended.end["limit"] == "tokens"
     for engine in ENGINES:

@@ -548,6 +548,7 @@ class RunsScreen(ViewScreen):
             routing_override=stashed.routing,
             decompose_override=stashed.decompose,
             split_override=stashed.split,
+            limits=stashed.limits,
             trust_document=stashed.trust_document,
             remote_library_source=stashed.remote_library_source,
         )

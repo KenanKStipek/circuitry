@@ -183,7 +183,7 @@ silently: a modal asks first (`y` overwrites, `n`/`Esc` keeps the file), and
 the status line reports what happened. The default eject destination is
 `<category>/<name>.yml`, relative to the current directory, and `<name>.yml` for
 an entry of a library of yours, wherever its file is in there. A library entry
-stays limited to `runtime.complexity` / `runtime.state` when run this way,
+stays limited to `runtime.complexity`, `runtime.limits` and `runtime.state` when run this way,
 whatever its source — bundled, folder or github — the same as `cof run
 <library name>`; see [Host settings versus orchestration documents](threat-model.md#6-host-settings-versus-orchestration-documents).
 
@@ -611,7 +611,7 @@ slot on mount: it selects the saved file (adding it to the picker if the scan
 never saw it) and clears `pending_run`, so returning to Run later opens clean.
 The Profile view uses the same seam, additionally setting `app.pending_profile`.
 Trust travels with the hand-off rather than being guessed from where the file
-ended up: Chat's draft stays limited to `runtime.complexity` / `runtime.state`
+ended up: Chat's draft stays limited to `runtime.complexity`, `runtime.limits` and `runtime.state`
 even once it is on disk, because it is still what the model just generated,
 not a file you named yourself. Run that saved file with `cof run f.yml`, or
 pick it from the Run view's own local-file list, and it trusts like any other

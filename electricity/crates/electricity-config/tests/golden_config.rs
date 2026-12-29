@@ -267,6 +267,7 @@ fn run_effective_settings_case(case: &Dict) {
     let orch = get(input, "orch").unwrap().clone();
     let document_name = get(input, "document_name").and_then(Value::as_str);
 
+    let limits = get(input, "limits").and_then(Value::as_dict).cloned();
     let trust_document = get(input, "trust_document").and_then(Value::as_bool);
     let result = electricity_config::effective_settings_with_profile(
         &config,
@@ -274,7 +275,7 @@ fn run_effective_settings_case(case: &Dict) {
         document_name,
         None,
         None,
-        &Dict::new(),
+        &limits.unwrap_or_default(),
         trust_document.unwrap_or(true),
     );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();
