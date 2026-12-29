@@ -23,7 +23,7 @@ from ..core.loop import PASS_KEY
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
 from .lines import Lines
-from .waiting import People, Question, Waited
+from .waiting import People, Question, Waited, say
 
 NOBODY_ANSWERS = (
     "nobody can answer this question: give the answer with --answers "
@@ -80,7 +80,7 @@ class Answers:
         if self.no_ask or _cleans_up_after_a_stop():
             return Answer("default")
         try:
-            line = None if self._lines is None else self._lines.next()
+            line = None if self._lines is None else self._lines.next(lambda: say(_waits_for_a_line(path, question.form.data)))
         except ValueError as exc:
             raise ValueError(f"{_LINE_REFUSED}: {exc}") from exc
         if line is not None:
@@ -122,6 +122,14 @@ class PlacesOfRun:
     def home(self) -> str | None:
         home = os.path.expanduser("~")
         return None if home == "~" else home
+
+
+def _waits_for_a_line(path: str, form: Mapping[str, Any]) -> str:
+    line = "one line" if form["single"] else "one line of JSON"
+    return (
+        f"{path} waits for an answer on stdin: {form['title']}\n"
+        f"Give it there as {line}, or start the run with --answers.\n"
+    )
 
 
 def _cleans_up_after_a_stop() -> bool:

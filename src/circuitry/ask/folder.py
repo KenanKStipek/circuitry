@@ -243,7 +243,7 @@ def _read(path: Path) -> dict[str, Any] | _Unread | None:
             return _Unread("it is longer than 64 MiB")
         text = file.read()
     try:
-        data = json.loads(text)
+        data = json.loads(text.decode("utf-8"))
     except (ValueError, RecursionError):
         return _Unread("it isn't JSON", changed=found.st_mtime)
     return data if isinstance(data, dict) else _Unread("it isn't a JSON object")
@@ -417,7 +417,7 @@ class OpenQuestion:
 
     def is_there(self) -> bool:
         """False if somebody has removed its folder."""
-        return (self.folder / "question.json").exists()
+        return os.path.exists(self.folder / "question.json")
 
     def answer(self) -> Sent | None:
         """The answer that is there. It has to be taken or refused."""
@@ -546,8 +546,12 @@ def waiting_runs() -> list[WaitingRun]:
     folder of one that isn't there any more is removed, unless it is of another
     version. What isn't the folder of a run is left alone."""
     parent = questions_dir()
-    if not parent.exists():
+    try:
+        os.stat(parent)
+    except FileNotFoundError:
         return []
+    except OSError as exc:
+        raise unusable(exc, parent) from exc
     _check_private(parent)
     runs = []
     for folder in _children(parent):
@@ -583,7 +587,8 @@ class Outcome:
 
 
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
-    """Answer *question*, and wait until its run has looked at the answer."""
+    """Answer *question*, and wait until its run has looked at the answer. Raises
+    :class:`FolderError` if the answer can't be written."""
     if question.is_of_a_newer_version or not _is_known(run.data):
         raise FolderError(NEWER_VERSION)
     sent = Sent(answer, source, timestamp())
@@ -592,13 +597,15 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
             return Outcome("another")
     except (FileNotFoundError, NotADirectoryError):
         return Outcome("another" if run.is_there() else "gone")
+    except OSError as exc:
+        raise unusable(exc, question.folder) from exc
     deadline = time.monotonic() + wait_s
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in
         # `answer.json` any more, and a question that has gone has taken it.
         is_waiting = sent.is_in(_read(question.folder / "answer.json"))
-        is_open = (question.folder / "question.json").exists()
+        is_open = os.path.exists(question.folder / "question.json")
         refused = _read(question.folder / "refused.json")
         if isinstance(refused, dict) and sent.is_in(refused):
             if not is_open:

@@ -22,6 +22,8 @@ MAX_LINE_BYTES = 1024 * 1024
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 #: How often a question that waits looks for a stop.
 _POLL_SECONDS = 0.01
+#: How long it waits for a line before it says so.
+_SILENCE_SECONDS = 1.0
 
 #: A line, None at the end of the stream, or why there is no line.
 _Line = str | None | ValueError
@@ -37,9 +39,10 @@ class Lines:
         self._asked: SimpleQueue[SimpleQueue[_Line]] = SimpleQueue()
         self._not_started = threading.Lock()
 
-    def next(self) -> str | None:
+    def next(self, on_silence: Callable[[], None] = lambda: None) -> str | None:
         """The next line without its line break, or None after the last one.
         Raises ``ValueError`` for one that can't be taken; it isn't given again.
+        *on_silence* is called once if no line has come for a second.
 
         A stop ends the wait: with its exception, or with None in a ``finally:``.
         """
@@ -49,6 +52,8 @@ class Lines:
         mine: SimpleQueue[_Line] = SimpleQueue()
         self._asked.put(mine)
         token = get_token()
+        silence_ends = time.monotonic() + _SILENCE_SECONDS
+        is_silent = False
         while True:
             token.check()
             if token.is_set():
@@ -59,6 +64,9 @@ class Lines:
                 # Not `get(timeout=...)`: if a signal comes while it waits, and its
                 # handler takes longer than what is left, it waits for ever.
                 time.sleep(_POLL_SECONDS)
+                if not is_silent and time.monotonic() >= silence_ends:
+                    is_silent = True
+                    on_silence()
                 continue
             if isinstance(line, ValueError):
                 raise line

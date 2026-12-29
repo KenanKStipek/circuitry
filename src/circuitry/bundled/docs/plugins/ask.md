@@ -190,6 +190,9 @@ END
 - **Only what is needed is read,** when it is needed. A question waits until its
   line is there, and other branches go on meanwhile. What a run doesn't need stays
   in the pipe.
+- **If no line comes** for a second, a line on stderr says which question waits. As
+  long as stdin is open, that question can't be answered with `cof answer`. If you want
+  that, start the run with `< /dev/null`.
 - **Branches that run at the same time** take their lines in the order in which
   they happen to ask. Use `--answers` there, and name the passes.
 - **The other steps get an empty stdin** in a run of a document that asks, or that
@@ -272,7 +275,8 @@ The run is named by its id or the beginning of it, its label, its `name` or its
 document. The command says whether the run has taken the answer, and ends with exit
 code 1 if not. The first answer counts, wherever it is from. A file in it is looked
 up from the folder of the run. A step of a run can't answer: there, `cof answer` is
-an error.
+an error. An answer that begins with `-` goes behind `--`, because it would be an
+option: `cof answer notes.yml -- -5`.
 
 **Without a terminal,** for instance in `cron` or in a pipe, a line on stderr says
 that a question waits. The run then waits as long as it takes, so give a run that

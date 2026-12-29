@@ -16,6 +16,8 @@ has taken it: the first valid answer counts, wherever it comes from.
 .PP
 For a form with several fields, ANSWER is a JSON object with a value for each,
 or --set gives one after the other. A field that is missing takes its default.
+.PP
+An answer that begins with - would be an option: put it behind --.
 .SH OPTIONS
 .TP
 .B RUN
@@ -24,7 +26,7 @@ document.
 .TP
 .B ANSWER
 The answer to a question, or a JSON object with a value for each field of a
-form.
+form. One that begins with - goes behind --.
 .TP
 .B --set
 \fINAME=VALUE\fR The answer to one field of a form. Repeat it for others.
@@ -45,6 +47,9 @@ Answers the question of the run of that document.
 .TP
 .B cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'
 Answers a form.
+.TP
+.B cof answer notes.yml -- -5
+Answers with a number below zero.
 .TP
 .B cof answer --json
 Lists what waits, with every form, for a program.

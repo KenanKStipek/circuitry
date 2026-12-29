@@ -252,6 +252,32 @@ def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytes
         assert run.terminal.ends() == 0
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="needs the modes of files")
+def test_cof_answer_says_so_if_it_cannot_write(
+    tmp_path: Path, electricity_binary: Path, questions: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    monkeypatch.delenv("CIRCUITRY_RUN_ID", raising=False)
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(ask(question="A?"))})
+    process = engines.begun("cof")
+    other = None
+    try:
+        wait_until(lambda: bool(questions.exists() and waiting_runs()), process, "it asks")
+        folder = waiting_runs()[0].questions[0].folder
+        folder.chmod(0o500)
+        env = {**os.environ, "HOME": str(tmp_path / "home"), "TERM": "xterm"}
+        other = OnTerminal([sys.executable, "-m", "circuitry.cli.app", "answer"], cwd=tmp_path, env=env)
+        other.answer("Text: ", "x")
+        assert other.ends() == 1
+        assert other.screen.endswith(f"Error: The folder for questions can't be used: Permission denied: {folder}\n")
+        folder.chmod(0o700)
+        _answer("x")
+        assert engines.ended(process)["code"] == 0
+    finally:
+        process.kill()
+        if other is not None:
+            other.close()
+
+
 def _answer(answer: str) -> None:
     [waiting] = waiting_runs()
     assert send(waiting, waiting.questions[0], answer, source="cof answer", wait_s=30).kind == "taken"

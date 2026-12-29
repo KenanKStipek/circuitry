@@ -2,16 +2,19 @@
 //! `--answers`, the defaults with `--no-ask`, a line of stdin, or a person. Reading
 //! the file is for whoever starts the run.
 
-use crate::waiting::{People, Question, Waited};
+use crate::waiting::{People, Question, Waited, say};
 use crate::{Form, Lines, Places, Problem, check_answer, default_answer, joined};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub const NOBODY_ANSWERS: &str = "nobody can answer this question: give the answer with \
                                   --answers or as a line on stdin, or take its default with --no-ask";
 
 const LINE_REFUSED: &str = "the line on stdin can't be taken";
+/// How long a question waits for its line before it says so.
+const SILENCE: Duration = Duration::from_secs(1);
 
 /// In the path of a step that isn't known before the run: any pass of a loop.
 pub const ANY_PASS: &str = "iter_*";
@@ -125,14 +128,24 @@ impl Answers {
                     None => std::future::pending().await,
                 }
             };
-            tokio::select! {
-                biased;
-                line = lines.next() => match line {
-                    Ok(Some(line)) => return Ok(Some(Answer::Line(line))),
-                    Ok(None) => {}
-                    Err(why) => return Err(format!("{LINE_REFUSED}: {why}")),
-                },
-                () = stopped => return Ok(Some(Answer::Default)),
+            let mut stopped = std::pin::pin!(stopped);
+            let mut line = std::pin::pin!(lines.next());
+            let mut silence = std::pin::pin!(tokio::time::sleep(SILENCE));
+            let mut is_silent = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    line = &mut line => match line {
+                        Ok(Some(line)) => return Ok(Some(Answer::Line(line))),
+                        Ok(None) => break,
+                        Err(why) => return Err(format!("{LINE_REFUSED}: {why}")),
+                    },
+                    () = &mut stopped => return Ok(Some(Answer::Default)),
+                    () = &mut silence, if !is_silent => {
+                        is_silent = true;
+                        say(&waits_for_a_line(path, &question.form.data));
+                    }
+                }
             }
         }
         let Some(people) = &self.people else {
@@ -190,6 +203,20 @@ pub fn value_of(
 }
 
 /// What a line says: itself for one question, and JSON for the fields of a form.
+fn waits_for_a_line(path: &str, form: &Value) -> String {
+    let form = form.as_dict();
+    let of_form = |key: &str| form.and_then(|form| form.get(&Value::from(key)));
+    let title = of_form("title").and_then(Value::as_str).unwrap_or_default();
+    let line = match of_form("single").and_then(Value::as_bool) {
+        Some(true) => "one line",
+        _ => "one line of JSON",
+    };
+    format!(
+        "{path} waits for an answer on stdin: {title}\n\
+         Give it there as {line}, or start the run with --answers.\n"
+    )
+}
+
 fn value_in(line: &str, form: &Form) -> Result<Value, String> {
     let of_form = |key: &str| form.data.as_dict()?.get(&Value::from(key));
     if of_form("single").and_then(Value::as_bool) == Some(true) {

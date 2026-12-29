@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -317,6 +318,52 @@ def test_a_question_waits_for_its_line_and_other_branches_go_on(
     os.write(writes, b"stop\n")
     told = engines.ended(process)
     assert (told["code"], node_at(told, "both.go")["value"]) == (0, "stop")
+
+
+def hears(process: subprocess.Popen[str], end: str) -> str:
+    """What it says on stderr, up to *end*."""
+    assert process.stderr is not None
+    heard, deadline = b"", time.monotonic() + 60
+    while not heard.decode().endswith(end):
+        if select.select([process.stderr], [], [], 0.1)[0]:
+            read = os.read(process.stderr.fileno(), 1000)
+            heard += read
+            assert read, f"it ended, and said: {heard.decode()}"
+        assert time.monotonic() < deadline, f"it never said {end!r}, only: {heard.decode()}"
+    return heard.decode()
+
+
+def test_a_question_that_gets_no_line_says_so_once(
+    tmp_path: Path, electricity_binary: Path  # noqa: F811
+) -> None:
+    form = ask("form", title="Two things", fields={"a": {"question": "A?"}})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(GO, form, AGAIN)})
+    told = []
+    for engine in ENGINES:
+        reads, writes = os.pipe()
+        process = engines.begun(engine, stdin=reads)
+        try:
+            assert hears(process, "--answers.\n") == (
+                "prime.go waits for an answer on stdin: Publish?\n"
+                "Give it there as one line, or start the run with --answers.\n"
+            ), engine
+            time.sleep(1.5)
+            os.write(writes, b"stop\n")
+            assert hears(process, "--answers.\n") == (
+                "prime.form waits for an answer on stdin: Two things\n"
+                "Give it there as one line of JSON, or start the run with --answers.\n"
+            ), engine
+            # The last question has its line at once.
+            os.write(writes, b'{"a": "x"}\nstop\n')
+            said, more = process.communicate(timeout=60)
+            assert more == "", engine
+            told.append(engines.saved(process.returncode, said))
+        finally:
+            process.kill()
+            os.close(reads)
+            os.close(writes)
+    assert_same(*told)
+    assert told[0]["code"] == 0
 
 
 @pytest.mark.parametrize("engine", ENGINES)

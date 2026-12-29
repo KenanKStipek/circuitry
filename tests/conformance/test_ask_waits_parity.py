@@ -232,6 +232,23 @@ def test_what_a_killed_run_leaves_is_removed(start: Start, questions: Path) -> N
         assert not run.folder.exists(), asking.engine
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_an_answer_that_was_written_by_hand_is_utf_8(start: Start, encoding: str) -> None:
+    for asking in start({"doc.yml": document(GO)}):
+        _run, [question] = asking.waiting()
+        text = json.dumps({"v": 1, "answer": "stop", "from": "my editor", "at": ""})
+        by_hand = question.folder / "by-hand"
+        by_hand.write_bytes(text.encode(encoding))
+        # Else it could be one that somebody is still writing.
+        os.utime(by_hand, (time.time() - 60,) * 2)
+        by_hand.rename(question.folder / "answer.json")
+        refused = question.folder / "refused.json"
+        wait_until(refused.exists, asking.process, f"{asking.engine} refused it")
+        assert json.loads(refused.read_text())["errors"] == ["it isn't JSON"]
+        assert asking.answer("stop").kind == "taken"
+        assert asking.ends()["code"] == 0
+
+
 def test_a_run_removes_nothing_of_others(start: Start, questions: Path) -> None:
     (questions / "thesis" / "chapters").mkdir(parents=True)
     questions.chmod(0o700)

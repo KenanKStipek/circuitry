@@ -721,7 +721,7 @@ pub fn waiting_runs() -> Result<Vec<WaitingRun>, FolderError> {
 ///
 /// Why the folder can't be used.
 pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
-    if !parent.exists() {
+    if !parent.try_exists().map_err(unusable_at(parent))? {
         return Ok(Vec::new());
     }
     check_private(parent)?;
