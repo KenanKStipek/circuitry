@@ -18,7 +18,6 @@ from rich.panel import Panel
 from rich.table import Table
 from typer.core import TyperGroup
 
-from ..ask.sources import read_answers
 from ..core.document_text import Document, DocumentText, document_bytes, place_of
 from ..core.label import clean_label
 from ..core.prompt_compose import document_content_digest
@@ -1152,6 +1151,9 @@ def _is_remote_library_source(name_or_path: str, registry: LibraryRegistry) -> b
 def _read_answers_file(file: Path | None) -> dict[str, Any] | None:
     if file is None:
         return None
+    # Not at the top: it loads what reads CEL, which `cof --help` does without.
+    from ..ask.sources import read_answers
+
     try:
         return read_answers(file)
     except ValueError as exc:
