@@ -127,6 +127,31 @@ impl RunDocument {
         unnamed.next().filter(|_| unnamed.next().is_none())
     }
 
+    /// The steps of each `finally:` around the one at *path*: where each one is in *state*, and its
+    /// name.
+    pub fn cleaned_up_around(&self, path: &str, state: &Value) -> Vec<(String, String)> {
+        let Some(step) = self.step(path, state) else {
+            return Vec::new();
+        };
+        let is_around = |holder: &str| {
+            holder.is_empty()
+                || starts_with_place(&step.document_path, holder.trim_end_matches('.'))
+        };
+        let mut found: Vec<(usize, (String, String))> = Vec::new();
+        for (place, other) in &self.steps {
+            let Some((holder, _)) = place.rsplit_once("finally[") else {
+                continue;
+            };
+            let at = other.state_path.as_deref().filter(|_| is_around(holder));
+            let at = at.and_then(|at| in_the_same_pass(at, path, false, state));
+            if let (Some(at), Some(name)) = (at, &other.name) {
+                found.push((self.order[place], (at, name.text.clone())));
+            }
+        }
+        found.sort();
+        found.into_iter().map(|(_, it)| it).collect()
+    }
+
     /// The names of the steps in the branch *word* (`then`, `else`) of *step*.
     pub fn names_in(&self, step: &Step, word: &str) -> Vec<String> {
         let branch = format!("{}.{word}[", step.document_path);

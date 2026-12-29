@@ -56,6 +56,19 @@ pub struct Launch<'a> {
     pub inputs: &'a [(String, String)],
     pub label: Option<&'a str>,
     pub engine: &'a Engine,
+    pub from: Option<LaunchFrom<'a>>,
+}
+
+/// The step of an earlier run that this one starts from.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchFrom<'a> {
+    /// What the earlier run saved. The new run gets a copy of its own.
+    pub saved: &'a [u8],
+    pub step: &'a str,
+    /// The step counts as finished with this value.
+    pub value: Option<&'a str>,
+    /// The text isn't the one that the earlier run ran.
+    pub is_changed: bool,
 }
 
 /// Where the folders of all runs are.
@@ -66,6 +79,10 @@ fn runs(places: &Places) -> PathBuf {
 /// The files that the engine's output goes to.
 const STDOUT: &str = "stdout.txt";
 const STDERR: &str = "stderr.txt";
+
+/// What a run starts from that goes on in an earlier one.
+const EARLIER: &str = "earlier.json";
+const VALUE: &str = "value.txt";
 
 impl RunFolder {
     /// Starts the engine, on its own: it goes on when the Studio ends.
@@ -101,6 +118,16 @@ impl RunFolder {
         let copy = document_copy(folder.path(), launch.document);
         let copied = private(&copy).and_then(|mut copy| copy.write_all(launch.text.as_bytes()));
         copied.map_err(failed)?;
+        if let Some(from) = &launch.from {
+            let put = |name: &str, bytes: &[u8]| {
+                private(&folder.path().join(name)).and_then(|mut file| file.write_all(bytes))
+            };
+            put(EARLIER, from.saved).map_err(failed)?;
+            if let Some(value) = from.value {
+                // The engine takes one line's end away.
+                put(VALUE, format!("{value}\n").as_bytes()).map_err(failed)?;
+            }
+        }
         let output = |name: &str| private(&folder.path().join(name)).map_err(failed);
         let mut command = Command::new(&launch.engine.path);
         command
@@ -254,6 +281,21 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
     }
     for (name, value) in launch.inputs {
         add("-e", format!("{name}={value}").into());
+    }
+    if let Some(from) = &launch.from {
+        arguments.extend(["--state".into(), folder.join(EARLIER).into()]);
+        // The value is never on a command line: it can be long, and anything can be in it.
+        match from.value {
+            Some(_) => {
+                let mut set = OsString::from(format!("{}.value=@", from.step));
+                set.push(folder.join(VALUE));
+                arguments.extend(["--set".into(), set]);
+            }
+            None => arguments.extend(["--from".into(), from.step.into()]),
+        }
+        if from.is_changed {
+            arguments.push("--force".into());
+        }
     }
     arguments.push("--quiet".into());
     arguments

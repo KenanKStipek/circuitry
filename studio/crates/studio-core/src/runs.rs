@@ -20,13 +20,15 @@ use specta::Type;
 use crate::before_run::{self, Needed};
 pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
 use crate::document::{self, Outline};
+use crate::earlier::{Beginning, Earlier, digest_of};
+pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
-use crate::run_folder::{self, Launch, RunFolder};
+use crate::run_folder::{self, Launch, LaunchFrom, RunFolder};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_reader::Computer;
-use crate::run_view::{LastStep, LocalZone, RunChange, RunView};
+use crate::run_view::{Bar, LastStep, LocalZone, RunChange, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
 use crate::shell;
@@ -70,6 +72,40 @@ pub struct RunInput {
     pub value: String,
 }
 
+/// What a run goes on with that starts from a step of an earlier one.
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GoOnWith {
+    /// The step runs again, and what comes after it.
+    Nothing,
+    /// The step counts as finished with this value, and what comes after it runs.
+    Value(String),
+}
+
+impl GoOnWith {
+    fn value(&self) -> Option<&str> {
+        match self {
+            GoOnWith::Nothing => None,
+            GoOnWith::Value(value) => Some(value),
+        }
+    }
+}
+
+/// What there is to say and to ask before a run starts from a step of an earlier one.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct BeforeStart {
+    /// What there is before any run of the document.
+    pub run: BeforeRun,
+    /// What doesn't run again. Nothing when it can't start there.
+    pub reused: Option<Reused>,
+    pub notes: Vec<StartNote>,
+    /// Everything that nobody has said yes to yet, for `RunOptions::allow`: `run.asks`, and the
+    /// key of each note.
+    pub asks: Vec<String>,
+    /// Why it can't start there, and where it can.
+    pub cannot: Option<CannotStart>,
+}
+
 /// The engines on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct Engines {
@@ -93,6 +129,17 @@ pub struct RanDocument {
     /// Where it is, or was.
     pub path: Option<PathBuf>,
     pub outline: Outline,
+}
+
+/// The earlier run beside the one that goes on in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct EarlierLine {
+    /// What it is opened by.
+    pub id: String,
+    pub name: String,
+    pub timeline: Vec<Bar>,
+    /// Up to here both are the same, in milliseconds after the start of the earlier one.
+    pub parts_at: u32,
 }
 
 /// The latest run of a document.
@@ -333,6 +380,105 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
     ) -> Result<String, String> {
+        self.begin(document, folder, inputs, options, None)
+    }
+
+    /// The run that *run* names, as a new one starts from it.
+    fn earlier(&self, run: &str) -> Result<(Earlier, PathBuf), String> {
+        let source = self.shared.state().find(run);
+        let source = source.ok_or("This run isn't there any more")?;
+        let earlier = Earlier::of(&source.files)?;
+        let started_in = source.files.started_in.clone();
+        let started_in = started_in.unwrap_or_else(|| starts_in(&earlier.document, None));
+        Ok((earlier, started_in))
+    }
+
+    /// What there is to say and to ask before a new run goes on from *step*, a row of *run*. Nothing
+    /// is run.
+    pub fn before_go_on(
+        &self,
+        run: &str,
+        step: &str,
+        with: &GoOnWith,
+    ) -> Result<BeforeStart, String> {
+        let (earlier, started_in) = self.earlier(run)?;
+        let run = self.before_run(&earlier.document, Some(&started_in))?;
+        let (_, text) = read_whole(&earlier.document)?;
+        let begins = Beginning {
+            step,
+            value: with.value(),
+        };
+        let started_in = starts_in(&earlier.document, Some(&started_in));
+        let start = self.what_starts(&earlier, &text, begins, &started_in);
+        let (reused, notes, cannot) = match start {
+            Ok((reused, notes)) => (Some(reused), notes, None),
+            Err(cannot) => (None, Vec::new(), Some(cannot)),
+        };
+        let keys = notes.iter().map(|note| note.key.clone());
+        Ok(BeforeStart {
+            asks: run.asks.iter().cloned().chain(keys).collect(),
+            run,
+            reused,
+            notes,
+            cannot,
+        })
+    }
+
+    fn what_starts(
+        &self,
+        earlier: &Earlier,
+        text: &str,
+        begins: Beginning<'_>,
+        started_in: &Path,
+    ) -> Result<(Reused, Vec<StartNote>), CannotStart> {
+        let rewound = earlier.rewind(text, begins, started_in, &self.computer)?;
+        let mut notes = earlier.notes(&rewound, begins, false);
+        if text != earlier.text {
+            let name = folder_and_name(&earlier.document).1;
+            let digest = digest_of(&earlier.document, text).unwrap_or_default();
+            let said = format!(
+                "{name} has changed since this run. The new run is of the text that is there now"
+            );
+            let mut note = StartNote::new(StartNoteKind::Changed, said);
+            // A yes is to this change, not to the next one.
+            note.key = format!("{}:{digest}", note.key);
+            notes.insert(0, note);
+        }
+        Ok((earlier.reused(&rewound), notes))
+    }
+
+    /// Starts a new run from *step*, a row of *run*, whose files stay as they are. Answers with the
+    /// new run's id.
+    pub fn go_on(
+        &self,
+        run: &str,
+        step: &str,
+        with: &GoOnWith,
+        options: &RunOptions,
+    ) -> Result<String, String> {
+        let (earlier, started_in) = self.earlier(run)?;
+        let begins = Beginning {
+            step,
+            value: with.value(),
+        };
+        let document = earlier.document.clone();
+        self.begin(
+            &document,
+            Some(&started_in),
+            &[],
+            options,
+            Some((&earlier, begins)),
+        )
+    }
+
+    fn begin(
+        &self,
+        document: &Path,
+        folder: Option<&Path>,
+        inputs: &[RunInput],
+        options: &RunOptions,
+        from: Option<(&Earlier, Beginning<'_>)>,
+    ) -> Result<String, String> {
         let name = options.engine.unwrap_or(EngineName::Electricity);
         // From here until the run has started, the one that is found stays as it is.
         let held = (name == EngineName::Electricity).then(|| self.hold_electricity());
@@ -359,6 +505,14 @@ impl Runs {
             let untold = Vec::from_iter(untold).join(", ");
             return Err(format!("Nobody has allowed it yet to use {untold}"));
         }
+        if let Some((earlier, begins)) = &from {
+            let start = self.what_starts(earlier, &text, *begins, &started_in);
+            let (_, notes) = start.map_err(|cannot| cannot.text)?;
+            let mut notes = notes.into_iter();
+            if let Some(untold) = notes.find(|note| !options.allow.contains(&note.key)) {
+                return Err(untold.text);
+            }
+        }
         if !asks.is_empty() {
             needed.allow(places, &document)?;
         }
@@ -375,7 +529,9 @@ impl Runs {
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));
         let inputs: Vec<(String, String)> = inputs.collect();
         // Without them the next form is empty, and this run goes all the same.
-        let _ = before_run::keep_inputs(places, &document, &inputs);
+        if from.is_none() {
+            let _ = before_run::keep_inputs(places, &document, &inputs);
+        }
         let label = options.label.as_deref().map(str::trim);
         let launch = Launch {
             document: &document,
@@ -384,6 +540,12 @@ impl Runs {
             inputs: &inputs,
             label: label.filter(|label| !label.is_empty()),
             engine: &engine,
+            from: from.map(|(earlier, begins)| LaunchFrom {
+                saved: &earlier.saved,
+                step: begins.step,
+                value: begins.value,
+                is_changed: earlier.text != text,
+            }),
         };
         let Computer {
             places,
@@ -584,6 +746,37 @@ impl Runs {
         own.collect()
     }
 
+    /// The timeline of the run that the open one goes on in, if that is still there.
+    pub fn earlier_line(&self, run: &str) -> Result<Option<EarlierLine>, String> {
+        let from = self
+            .shared
+            .state()
+            .at(run, |moment, _| moment.head().from)?;
+        let Some(from) = from else { return Ok(None) };
+        let source = self.shared.state().find_run(&from.run_id);
+        let Some(source) = source.filter(|source| run_list::has_files(&source.files)) else {
+            return Ok(None);
+        };
+        let mut earlier = Watched::new(source, &self.computer);
+        earlier.read(None);
+        let (known, now) = (earlier.known(None), now_rfc3339());
+        let view = earlier.moment(&known, &LocalZone, &now).view();
+        let step = view.steps.iter().find(|step| step.id == from.step);
+        let parts_at = step.and_then(|step| {
+            if from.is_edited {
+                step.ended
+            } else {
+                step.started
+            }
+        });
+        Ok(Some(EarlierLine {
+            id: view.run.id,
+            name: view.run.name,
+            parts_at: parts_at.unwrap_or(0),
+            timeline: view.timeline,
+        }))
+    }
+
     /// All of one step of the open run.
     pub fn step(&self, run: &str, id: &str) -> Result<Option<StepDetail>, String> {
         self.shared.state().at(run, |moment, _| moment.detail(id))
@@ -637,6 +830,19 @@ impl State {
         let mut listing = Listing::default();
         listing.look(&self.computer, &[]);
         listing.find(id, places)
+    }
+
+    /// The run that the engine gave this id.
+    fn find_run(&mut self, run_id: &str) -> Option<Source> {
+        let own = self.own.iter().map(|own| Source::of_folder(&own.folder));
+        let mut known = own.chain(self.chosen.iter().cloned());
+        if let Some(found) = known.find(|source| source.run_id.as_deref() == Some(run_id)) {
+            return Some(found);
+        }
+        let folders = RunFolder::all(&self.computer.places).into_iter().rev();
+        let mut folders = folders.map(|folder| Source::of_folder(&folder));
+        let found = folders.find(|source| source.run_id.as_deref() == Some(run_id));
+        found.or_else(|| self.find(run_id))
     }
 
     fn at<T>(

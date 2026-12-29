@@ -7,6 +7,7 @@ use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format::{self, ClockZone};
 use oscilloscope_core::history;
 use oscilloscope_core::model::{self, NodeMeta, ProcessState, SkipReason, StatusKind};
+use oscilloscope_core::names;
 use oscilloscope_core::render::{self, Header, Row, RowKind};
 use oscilloscope_core::summary::json_value_summary;
 use serde::Serialize;
@@ -14,6 +15,7 @@ use serde_json::Value;
 use specta::Type;
 
 use crate::changes::{Changes, Keyed};
+use crate::earlier::Reused;
 use crate::run_document::{Found, pass_index, steps_of_a_plan};
 use crate::run_reader::{DecisionEvent, RunReader, pass_around};
 
@@ -61,7 +63,26 @@ pub struct RunHead {
     /// How long it took, once it has ended.
     pub time: Option<String>,
     pub error: Option<String>,
+    /// The totals are of this run alone, without what `from` has reused.
     pub totals: Totals,
+    /// The earlier run that it goes on in.
+    pub from: Option<CameFrom>,
+}
+
+/// Where a run comes from that started from a step of an earlier one.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct CameFrom {
+    /// The engine's own id of the earlier run.
+    pub run_id: String,
+    /// The name that every run with this id has, `misty-spruce`, for one that has no label.
+    pub name: String,
+    /// The row that it started at.
+    pub step: String,
+    /// `pass 2 › review`
+    pub place: String,
+    /// The person wrote the step's value.
+    pub is_edited: bool,
+    pub reused: Reused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -154,6 +175,10 @@ pub struct StepRow {
     /// While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`.
     pub line: Option<String>,
     pub error: Option<String>,
+    /// It ran in the earlier run that this one goes on in. Its time is the one that it took there.
+    pub is_reused: bool,
+    /// The person wrote its value.
+    pub is_edited: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -600,7 +625,41 @@ impl<'a> Moment<'a> {
             time: time.map(time_text),
             error: error.or_else(|| self.known.error.clone()),
             totals: self.totals(),
+            from: self.came_from(),
         }
+    }
+
+    fn came_from(&self) -> Option<CameFrom> {
+        let last_run = self.state().pointer("/runtime/last_run")?;
+        let from = last_run.get("from")?;
+        let run_id = from["run_id"].as_str().unwrap_or_default();
+        let step = from["step"].as_str()?;
+        let reused = self.flat.keys().filter(|path| self.is_reused(path));
+        let mut reused = reused.map(|path| self.flat[path].meta);
+        let is_least = reused.any(|meta| {
+            let (sent, received) = model::node_tokens(meta);
+            let cost = meta.get("cost_usd").and_then(Value::as_f64);
+            sent + received > 0 && cost.unwrap_or(0.0) <= 0.0
+        });
+        Some(CameFrom {
+            name: names::display_name(None, Some(run_id)).unwrap_or_default(),
+            run_id: run_id.to_string(),
+            place: self.short_name(step),
+            is_edited: from["edited"].as_array().is_some_and(|it| !it.is_empty()),
+            reused: Reused::of(&last_run["reused"], is_least),
+            step: step.to_string(),
+        })
+    }
+
+    /// Whether the step at *path* ran before this run began.
+    fn is_reused(&self, path: &str) -> bool {
+        let at = |at: &Option<String>| parse_instant(at.as_ref()?);
+        let ended = self.flat.get(path).and_then(|node| at(&node.completed_at));
+        let is_there = self.state().pointer("/runtime/last_run/from").is_some();
+        is_there
+            && ended
+                .zip(self.start())
+                .is_some_and(|(ended, start)| ended < start)
     }
 
     pub fn totals(&self) -> Totals {
@@ -672,6 +731,17 @@ impl<'a> Moment<'a> {
         };
         let ended = ended.filter(|_| status != StepStatus::Running);
         let time = started.zip(ended).map(|(from, to)| time_text(to - from));
+        let is_reused = self.is_reused(path);
+        let is_edited = node.is_some_and(|node| node.meta["edited"] == Value::Bool(true));
+        // On the clock of this run it took no time.
+        let time = match node.filter(|_| is_reused) {
+            Some(node) => node.created_at.as_deref().and_then(|from| {
+                let to = parse_instant(node.completed_at.as_deref()?)?;
+                let took = to.signed_duration_since(parse_instant(from)?);
+                Some(time_text(u32::try_from(took.num_milliseconds()).ok()?))
+            }),
+            None => time,
+        };
         let tokens = self.tokens(path).filter(|tokens| *tokens > 0);
         let usual = match status {
             StepStatus::Waiting | StepStatus::Running => self.usual_time(path),
@@ -700,7 +770,12 @@ impl<'a> Moment<'a> {
             usual,
             line: doing.and_then(|node| doing_now(node).or_else(|| self.asking(row, node))),
             error: failure.filter(|_| matches!(status, StepStatus::Failed | StepStatus::Handled)),
+            is_reused,
+            is_edited,
         };
+        if is_edited {
+            step.line = Some("edited by you".to_string());
+        }
         if step.line.is_none() {
             step.line = line_of(&step);
         }

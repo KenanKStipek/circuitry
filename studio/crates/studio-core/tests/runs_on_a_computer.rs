@@ -17,7 +17,7 @@ use studio_core::places::Places;
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
-use studio_core::runs::{News, RunInput, RunOptions, Runs};
+use studio_core::runs::{GoOnWith, News, RunInput, RunOptions, Runs, StartNoteKind};
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
 
@@ -1014,4 +1014,191 @@ fn only_the_latest_runs_that_the_studio_started_are_kept() {
     // What osi's history has of them stays.
     let records = oscilloscope_core::history::read_all_records(&desk.places.history);
     assert_eq!(records.len(), 4);
+}
+
+/// A fix in passes, as in the design: a review that asks for a change leads to another pass.
+const FIX: &str = "\
+effects:
+  - {type: yield, name: goal, template: Fix it}
+  - type: if
+    name: bug
+    if: {mode: cel, expr: 'true'}
+    then:
+      - type: loop
+        name: fix
+        min_iterations: 1
+        max_iterations: 4
+        while: {mode: cel, expr: \"state.prime.review.value.contains('change')\"}
+        body:
+          - type: prompt
+            name: patch
+            template: 'Patch it. {{prime.fix.prev.review.value}}'
+          - type: prompt
+            name: review
+            template: |
+              Ask for one change, or approve it.
+              {{prime.patch.value}}
+      - type: tool
+        name: note
+        provider: shell
+        params: {allowed_commands: [touch], command: touch, args: ['notes-{{_timestamp}}.txt', two words]}
+finally:
+  - type: tool
+    name: clean_up
+    provider: shell
+    params: {allowed_commands: [rm], command: rm, args: [-rf, scratch]}
+";
+
+const FIX_REPLIES: &str = "\
+prime.bug.fix.iter_0.patch: [{text: 'patch 1', tokens_sent: 100, tokens_received: 10}]
+prime.bug.fix.iter_0.review: [{text: 'One change: a test', tokens_sent: 200, tokens_received: 20}]
+prime.bug.fix.iter_1.patch: [{text: 'patch 2', tokens_sent: 100, tokens_received: 10}]
+prime.bug.fix.iter_1.review: [{text: 'One change: a name', tokens_sent: 200, tokens_received: 20}]
+prime.bug.fix.iter_2.patch: [{text: 'patch 3', tokens_sent: 100, tokens_received: 10}]
+prime.bug.fix.iter_2.review: [{text: 'Approved', tokens_sent: 200, tokens_received: 20}]
+";
+
+const REVIEW: &str = "prime.bug.fix.iter_1.review";
+
+impl Desk {
+    /// A document whose steps get these replies.
+    fn scripted(&self, name: &str, text: &str, replies: &str) -> PathBuf {
+        let document = self.document(name, text);
+        std::fs::write(document.with_file_name("replies.yaml"), replies).unwrap();
+        document
+    }
+
+    /// What a run has saved, and the notes that the Studio has of it.
+    fn saved(&self, id: &str) -> Value {
+        let folder = self.places.studio_state.join("runs").join(id);
+        serde_json::from_slice(&std::fs::read(folder.join("state.json")).unwrap()).unwrap()
+    }
+}
+
+/// With `adapter: scripted` for the whole document.
+fn with_replies(text: &str) -> String {
+    format!("adapter: scripted\nmodel: script\n{text}")
+}
+
+impl Page {
+    fn run_to_its_end(&mut self, id: &str) {
+        self.runs.open(id).unwrap();
+        self.wait("end", |page| {
+            let run = page.view.as_ref().map(|view| &view.run);
+            run.is_some_and(|run| run.id == id && !run.status.is_going())
+        });
+    }
+
+    /// Goes on with a yes to everything that is asked.
+    fn go_on(&self, run: &str, step: &str, with: &GoOnWith) -> String {
+        let asked = self.runs.before_go_on(run, step, with).unwrap();
+        assert_eq!(asked.cannot, None);
+        let options = RunOptions {
+            allow: asked.asks,
+            ..RunOptions::default()
+        };
+        self.runs.go_on(run, step, with, &options).unwrap()
+    }
+}
+
+#[test]
+fn a_run_goes_on_from_a_step_with_what_a_person_wrote() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let before = desk.saved(&first);
+
+    let with = GoOnWith::Value("Approve it: \"yes\" 'no' $(touch x) @here\n".to_string());
+    let asked = page.runs.before_go_on(&first, REVIEW, &with).unwrap();
+    // The yes to the document's commands was for the first run.
+    assert!(asked.run.asks.is_empty(), "{:?}", asked.run.asks);
+    let reused = asked.reused.unwrap();
+    assert_eq!((reused.steps, reused.tokens.as_str()), (5, "660 t"));
+    let told: Vec<_> = asked.notes.iter().map(|note| note.kind).collect();
+    assert_eq!(told, [StartNoteKind::Cleaned, StartNoteKind::WritesOver]);
+    let texts: Vec<_> = asked.notes.iter().map(|note| &note.text[..]).collect();
+    assert_eq!(
+        texts[0],
+        "clean_up has run since, at the end of the earlier run: rm -rf scratch"
+    );
+    let time = before["_timestamp"].as_str().unwrap();
+    assert!(texts[1].contains(&format!("notes-{time}.txt")), "{texts:?}");
+    let refused = page
+        .runs
+        .go_on(&first, REVIEW, &with, &RunOptions::default());
+    assert_eq!(refused.unwrap_err(), texts[0]);
+
+    let second = page.go_on(&first, REVIEW, &with);
+    page.run_to_its_end(&second);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let after = desk.saved(&second);
+    let review = &after["prime"]["bug"]["fix"]["iter_1"]["review"];
+    assert_eq!(
+        review["value"],
+        "Approve it: \"yes\" 'no' $(touch x) @here\n"
+    );
+    assert_eq!(review["meta"]["edited"], true);
+    assert_eq!(after["prime"]["bug"]["fix"]["iter_2"], Value::Null);
+    assert_eq!(after["runtime"]["last_run"]["from"]["step"], REVIEW);
+    assert_eq!(
+        desk.saved(&first),
+        before,
+        "the earlier run is never changed"
+    );
+}
+
+#[test]
+fn a_run_goes_on_from_a_step_anew_also_when_the_document_has_changed() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let nothing = GoOnWith::Nothing;
+    let asked = page.runs.before_go_on(&first, REVIEW, &nothing).unwrap();
+    let changed = with_replies(FIX).replace("Ask for one change", "Ask for a change");
+    std::fs::write(&document, &changed).unwrap();
+    // The yes from before the change isn't one to it.
+    let options = RunOptions {
+        allow: asked.asks,
+        ..RunOptions::default()
+    };
+    let refused = page.runs.go_on(&first, REVIEW, &nothing, &options);
+    let sentence =
+        "fix.yml has changed since this run. The new run is of the text that is there now";
+    assert_eq!(refused.unwrap_err(), sentence);
+    let second = page.go_on(&first, REVIEW, &nothing);
+    page.run_to_its_end(&second);
+    assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+    let after = desk.saved(&second);
+    assert_eq!(
+        after["prime"]["bug"]["fix"]["iter_2"]["review"]["value"],
+        "Approved"
+    );
+    let totals = &after["runtime"]["last_run"]["totals"];
+    assert_eq!(
+        totals["tokens_sent"], 500,
+        "only what this run spent: {totals}"
+    );
+
+    // One that the run never got to.
+    let cannot = page
+        .runs
+        .before_go_on(&first, "prime.bug.fix.iter_3.review", &nothing);
+    let cannot = cannot.unwrap();
+    assert_eq!(cannot.reused, None);
+    let cannot = cannot.cannot.unwrap();
+    assert!(
+        !cannot.text.contains("--") && !cannot.text.contains("prime."),
+        "{cannot:?}"
+    );
 }

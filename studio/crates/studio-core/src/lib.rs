@@ -4,6 +4,7 @@
 mod before_run;
 pub mod changes;
 pub mod document;
+mod earlier;
 pub mod engine;
 pub mod examples;
 pub mod files;
