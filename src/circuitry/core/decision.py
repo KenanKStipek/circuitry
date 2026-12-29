@@ -80,6 +80,7 @@ def condition_tool(effect: Any) -> str | None:
             return DECISION_PROVIDER
     return None
 
+
 #: For the ``systemone`` server's answer, a few numbers and no written reply,
 #: when the run's adapter has no ``timeout_seconds``.
 _DECISION_TIMEOUT_SECONDS = 120
