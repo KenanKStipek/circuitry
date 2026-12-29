@@ -60,7 +60,7 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
   const row = createMemo(() => watching.run()?.steps.find(({ id }) => id === detail().row.id) ?? detail().row);
   const time = () => {
     const { status, started } = row();
-    if (status !== "running") return row().time;
+    if (status !== "running" && status !== "asks") return row().time;
     return started === null ? null : timeText(watching.since(watching.run()?.run.started ?? null) - started);
   };
   const tokens = () => {
@@ -145,6 +145,17 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
             <span class="is-stopped"> · ended by {detail().finish}</span>
           </Show>
         </dd>
+        <Show when={row().question?.answered}>
+          {(answered) => (
+            <>
+              <dt>Answered</dt>
+              <dd>
+                {answered()}
+                <Show when={row().question?.waited}>{(waited) => <span class="muted"> · it waited {waited()}</span>}</Show>
+              </dd>
+            </>
+          )}
+        </Show>
         <dt>By</dt>
         <dd title={by()}>{by()}</dd>
         <Show when={tokens()}>

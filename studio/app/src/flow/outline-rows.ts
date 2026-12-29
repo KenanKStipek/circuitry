@@ -59,7 +59,7 @@ export function outlineRows(outline: Outline, view: RunView, overlay: Overlay): 
       ...numbers,
       sign: SIGNS[status],
       about: "",
-      since: status === "running" ? (row?.started ?? null) : null,
+      since: status === "running" || status === "asks" ? (row?.started ?? null) : null,
     };
     if (kind === "if" || kind === "conditional") {
       const decision = view.decisions.findLast((decision) => decision.step === id && decision.kind === "if");

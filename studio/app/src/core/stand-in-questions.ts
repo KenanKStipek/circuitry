@@ -82,6 +82,19 @@ export interface StandInQuestion {
   form: RecordedForm;
 }
 
+/** For `?asks=all`: runs of a terminal that nothing but their question is known of. */
+export async function askedElsewhere(): Promise<StandInQuestion[]> {
+  const forms = await recordedForms();
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const line = (at: number, document: string, step: string, form: string): StandInQuestion => {
+    const recorded = forms.find(({ name }) => name === form)!;
+    const other = { run: null, run_name: ["quiet-heron", "amber-finch"][at - 1]!, document, step, title: recorded.form.title };
+    const countdown = at === 1 ? { ends_at: ago(-20), left: 1200 } : null;
+    return { line: { ...other, id: `elsewhere-${at}/1`, asked_at: ago(12 / at), by_model: at === 2, countdown }, form: recorded };
+  };
+  return [line(1, "trip.yml", "prime.plan", "pages"), line(2, "issue.yml", "prime.open_pr", "pull_request")];
+}
+
 /**
  * Stands in for the questions of runs. `open` has the ones that wait, and `onAnswer` hears of an answer that is
  * taken: it takes the question away.

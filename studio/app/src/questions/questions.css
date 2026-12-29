@@ -1,0 +1,395 @@
+/* The form of a question that a run asks a person. */
+@layer components {
+  .question-box {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .question-scroll {
+    flex: 1;
+    min-height: 0;
+    /* The ring of what has the focus isn't cut off. */
+    margin: 0 -6px;
+    padding: 2px 6px 14px;
+    overflow-y: auto;
+  }
+  .question-foot {
+    display: grid;
+    flex: none;
+    gap: 9px;
+    padding-top: 11px;
+    border-top: 1.5px solid var(--c-bg-surface);
+    font-size: 14.5px;
+  }
+  .question-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .question-buttons kbd {
+    margin-left: 5px;
+    font: 500 13px/1 var(--mono);
+  }
+  .question-asked {
+    margin-left: auto;
+    font: 450 13.5px var(--mono);
+  }
+  .question-countdown {
+    font-variant-numeric: tabular-nums;
+  }
+  .question-by-model {
+    margin-bottom: 10px;
+    color: var(--c-warning);
+    font-size: 14.5px;
+  }
+  .question-others {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    font-size: 15px;
+  }
+  .form:focus-visible {
+    outline: none;
+  }
+  .form-title {
+    color: var(--c-fg-muted);
+    font-weight: 600;
+  }
+  .form-title + .form-details {
+    margin-top: -8px;
+  }
+  .form-details,
+  .field-preview {
+    min-width: 0;
+    line-height: 1.5;
+    user-select: text;
+    overflow-wrap: anywhere;
+  }
+  .field-preview {
+    padding: 8px 12px;
+    border-left: 3px solid var(--c-raised);
+  }
+  .long-text {
+    padding: 9px 12px;
+    border-radius: 6px;
+    overflow: auto;
+    background: var(--c-bg-inset);
+    font: 450 13.2px/1.6 var(--mono);
+    white-space: pre-wrap;
+  }
+  .long-text.whole {
+    max-height: 60vh;
+  }
+  .long-text-foot {
+    margin-top: 6px;
+    color: var(--c-fg-muted);
+    font-size: 14px;
+  }
+  .long-text-foot .leads {
+    color: var(--c-accent-primary);
+    font-weight: 600;
+  }
+
+  .form-pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .form-page {
+    padding: 4px 9px;
+    border: 1.5px solid var(--c-raised);
+    border-radius: 6px;
+    color: var(--c-fg-muted);
+    font: 600 13.5px/1.2 var(--sans);
+  }
+  .form-page:hover {
+    background: var(--c-bg-surface);
+    color: var(--c-text);
+  }
+  .form-page[aria-current] {
+    border-color: var(--c-accent-secondary);
+    color: var(--c-text);
+  }
+
+  .field {
+    min-width: 0;
+  }
+  .field-question {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--c-fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .field-question.is-choice {
+    margin-bottom: 8px;
+    color: var(--c-text);
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .field-question small {
+    margin-left: 8px;
+    color: var(--c-dim);
+    font-size: 13.5px;
+    font-weight: 450;
+  }
+  .field .palette-input {
+    font-size: 15px;
+  }
+  .field [aria-invalid="true"] {
+    border-color: var(--c-error);
+  }
+  .field-lines {
+    display: block;
+    resize: vertical;
+  }
+  .field-number,
+  .field-path,
+  .field-day {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .field-number .palette-input {
+    flex: 0 1 110px;
+    min-width: 0;
+  }
+  .field-range {
+    flex: 1;
+    min-width: 60px;
+    accent-color: var(--c-accent-secondary);
+  }
+  .field-path .palette-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .field-day .palette-input {
+    flex: none;
+    width: auto;
+    font-family: var(--mono);
+  }
+  .field-switch {
+    display: inline-flex;
+    gap: 9px;
+    align-items: center;
+  }
+  .field-clear {
+    margin-top: 8px;
+    color: var(--c-accent-primary);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .field-preview {
+    margin-top: 10px;
+  }
+  .field-keys {
+    margin-top: 7px;
+    color: var(--c-dim);
+    font-size: 13.5px;
+  }
+
+  /* An option: a card with what it does, or a short word beside others. */
+  .field-cards {
+    display: grid;
+    gap: 9px;
+  }
+  .field-short {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .choice {
+    display: flex;
+    gap: 13px;
+    min-width: 0;
+    padding: 9px 13px;
+    border: 1.5px solid var(--c-raised);
+    border-radius: 8px;
+    line-height: 1.45;
+  }
+  .field-short .choice {
+    padding: 6px 12px 6px 10px;
+    gap: 9px;
+  }
+  .choice:hover {
+    border-color: var(--c-outline);
+  }
+  .choice:has(:checked) {
+    border-color: var(--c-accent-secondary);
+    background: color-mix(in oklab, var(--c-accent-secondary) 13%, var(--c-background));
+  }
+  .choice:has(:focus-visible) {
+    outline: 2px solid var(--c-border-focused);
+    outline-offset: 2px;
+  }
+  .choice-words {
+    display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .choice-label {
+    font-weight: 600;
+  }
+  .choice-about {
+    color: var(--c-fg-muted);
+    font-size: 14.5px;
+  }
+  .choice:has(:checked) .choice-about {
+    color: var(--c-text);
+  }
+  .choice-mark {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 3px;
+    border: 2px solid var(--c-fg-muted);
+  }
+  .choice-mark.is-one {
+    border-radius: 50%;
+  }
+  .choice-mark.is-tick {
+    border-radius: 3px;
+  }
+  .choice :checked + .choice-mark,
+  .option[aria-selected="true"] .choice-mark {
+    border-color: var(--c-accent-secondary);
+  }
+  .choice :checked + .choice-mark.is-one,
+  .option[aria-selected="true"] .choice-mark.is-one {
+    border-width: 5px;
+  }
+  .choice :checked + .choice-mark.is-tick,
+  .option[aria-selected="true"] .choice-mark.is-tick {
+    background: var(--c-accent-secondary);
+  }
+  .own-answer {
+    display: flex;
+    gap: 8px;
+  }
+  .field-cards + .own-answer,
+  .option-list + .own-answer,
+  .field-keys ~ .own-answer {
+    margin-top: 9px;
+  }
+  .own-answer .choice {
+    flex: none;
+  }
+  .own-answer .palette-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ordered {
+    display: grid;
+    gap: 6px;
+  }
+  .ordered li {
+    display: flex;
+    align-items: center;
+    border: 1.5px solid var(--c-raised);
+    border-radius: 8px;
+  }
+  .ordered li:has(:focus-visible) {
+    border-color: var(--c-border-focused);
+  }
+  .ordered li.dragged {
+    border-color: var(--c-accent-secondary);
+  }
+  .ordered .choice {
+    flex: 1;
+    padding: 6px 12px;
+    border: 0;
+    background: none;
+  }
+  .order-number {
+    flex: none;
+    width: 1.6em;
+    color: var(--c-accent-secondary);
+    font: 600 14px/1.55 var(--mono);
+    text-align: right;
+  }
+  .ordered li:not(.chosen) .order-number {
+    color: var(--c-dim);
+  }
+  .order-buttons {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding-right: 4px;
+  }
+  .order-handle {
+    padding: 6px 8px;
+    color: var(--c-dim);
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .options {
+    max-height: 264px;
+    margin-top: 8px;
+    overflow-y: auto;
+  }
+  .option {
+    display: flex;
+    gap: 11px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.5;
+  }
+  .option.active {
+    background: color-mix(in oklab, var(--c-selection-bg) 35%, var(--c-background));
+  }
+  .option-list:focus-within .option.active {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  .option-list:focus-within .option.active .choice-about {
+    color: inherit;
+  }
+  .options-chosen {
+    margin-top: 7px;
+    font-size: 14.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .form-review > div {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 14px;
+    padding: 6px 0;
+    border-bottom: 1.5px solid var(--c-bg-surface);
+  }
+  .form-review dt {
+    color: var(--c-fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .form-answer {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .form-page-only {
+    width: 460px;
+    height: 100%;
+    margin: 0 auto;
+  }
+  .form-sent {
+    max-height: 90px;
+    overflow: auto;
+    font: 450 12.5px/1.4 var(--mono);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+}

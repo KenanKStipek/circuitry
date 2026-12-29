@@ -82,6 +82,7 @@ const DECIDING = "deciding";
 function lookOfRow(row: StepRow, now: number): StepLook {
   const { status, kind, line, started, time } = row;
   if (status === "running") return { status, line: said(line, started === null ? null : timeText(now - started)) };
+  if (status === "asks") return { status, line: STATUS_WORDS.asks };
   if (status === "failed" || status === "handled") return { status, line: said(STATUS_WORDS[status], time) };
   return status === "done" && line && kind !== "yield" ? { status, line } : { status };
 }
@@ -148,6 +149,10 @@ export function overlayOf(outline: Outline, view: RunView, now: number): Overlay
 /** A step of the document, and the row of the run that it is about. */
 export type Place = { step: StepId; row: string };
 
+/** The open question of the row at a place. */
+export const questionAt = (view: RunView, place: Place | null): string | null =>
+  view.steps.find(({ id, status }) => id === place?.row && status === "asks")?.question?.id ?? null;
+
 /** Where the work is: what began last of all that runs. When it is over, where it failed or ended. */
 export function placeOfWork(view: RunView): Place | null {
   const holdsOthers = (at: number) => (view.steps[at + 1]?.depth ?? 0) > view.steps[at]!.depth;
@@ -160,7 +165,9 @@ export function placeOfWork(view: RunView): Place | null {
     own.filter(({ status }) => status === "running"),
     "started",
   );
-  if (running || isGoing(view.run.status)) return placeOf(running);
+  // A question comes first: nobody else can answer it.
+  const asking = own.find(({ status }) => status === "asks");
+  if (asking ?? running ?? isGoing(view.run.status)) return placeOf(asking ?? running);
   const failed = own.find(({ status }) => status === "failed" || status === "cancelled");
   return placeOf(
     failed ??

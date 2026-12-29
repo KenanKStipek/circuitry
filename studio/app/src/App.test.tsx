@@ -469,7 +469,7 @@ describe("the commands", () => {
     // and a command can stand in for one that is everywhere else.
     for (const here of new Set(COMMANDS.map(({ screen }) => screen))) {
       const own = COMMANDS.filter(({ keys, screen }) => keys && (screen === undefined || screen === here));
-      const keys = own.map(({ keys, run, screen, insteadOf }) => (run && !insteadOf ? keys : `${screen} ${keys}`));
+      const keys = own.map(({ keys, run, screen, insteadOf }) => (run && !insteadOf ? keys : `${insteadOf ?? screen} ${keys}`));
       expect(new Set(keys).size, here).toBe(keys.length);
     }
   });

@@ -3,6 +3,18 @@
   .is-running {
     color: var(--c-accent-primary);
   }
+  .is-waiting,
+  .questions-button {
+    color: var(--c-accent-secondary);
+  }
+  .questions-button {
+    font: 600 15px/1.2 var(--sans);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .questions-button:hover {
+    text-decoration: underline;
+  }
   .is-done {
     color: var(--c-status-done);
   }
@@ -131,6 +143,9 @@
   .run.is-running .run-name {
     color: var(--c-accent-primary);
   }
+  .run.is-waiting :is(.run-sign, .run-name) {
+    color: var(--c-accent-secondary);
+  }
   .run.is-done .run-sign {
     color: var(--c-status-done);
   }
@@ -182,6 +197,10 @@
   }
   .run-phases :is(.waiting, .skipped, .not-taken) {
     color: var(--c-fg-muted);
+  }
+  .run-phases .asks {
+    color: var(--c-accent-secondary);
+    font-weight: 600;
   }
   .run-phases .running {
     color: var(--c-accent-primary);

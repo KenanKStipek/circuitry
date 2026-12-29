@@ -5,6 +5,7 @@ import { Quoted, visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
 import { shortName } from "../models/short-name";
 import { useStudio } from "../studio";
+import { waitText } from "../questions/wait-text";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
 
@@ -16,6 +17,13 @@ export function RunState(props: { run: RunView["run"] }) {
   const studio = useStudio();
   const { watching } = studio;
   const status = () => RUN_STATUS[props.run.status];
+  /** How long it took, how long it goes by now, or how long it has waited for the person. */
+  const time = () => {
+    const { time, started, paused } = props.run;
+    if (time !== null) return time;
+    const since = watching.since(started);
+    return props.run.status === "waits" && paused?.since != null ? waitText(since - paused.since) : timeText(since);
+  };
   return (
     <>
       <span class="faint">·</span>
@@ -23,7 +31,7 @@ export function RunState(props: { run: RunView["run"] }) {
         <b>
           {status().sign} {status().word}
         </b>{" "}
-        <span>{props.run.time ?? timeText(watching.since(props.run.started))}</span>
+        <span>{time()}</span>
       </span>
       <Show when={props.run.from}>
         <>
@@ -56,6 +64,33 @@ export function RunState(props: { run: RunView["run"] }) {
   );
 }
 
+/** `? Waits for You 3m12s`: the way to a question from wherever one is, unless its run is what one looks at. */
+export function QuestionsButton() {
+  const studio = useStudio();
+  const { answering, watching } = studio;
+  const all = () => answering.questions();
+  const isShown = () => {
+    const run = ["flow", "store"].includes(studio.screen()) ? watching.run()?.run : undefined;
+    return all().length > (run?.status === "waits" ? run.questions : 0);
+  };
+  const words = () => {
+    if (all().length > 1) return `${all().length} Questions Wait for You`;
+    return `Waits for You ${waitText(watching.clock() - Date.parse(all()[0]?.asked_at ?? ""))}`;
+  };
+  return (
+    <Show when={isShown()}>
+      <Button
+        class="questions-button"
+        title="Go to the question that has waited longest"
+        aria-keyshortcuts="a"
+        onClick={() => studio.nextQuestion()}
+      >
+        <b>?</b> {words()}
+      </Button>
+    </Show>
+  );
+}
+
 /** `● 2 Running · ✓ 1 Ended`: how many of the runs that go, and of those that ended lately. */
 export function RunCounts() {
   const { watching } = useStudio();
@@ -66,6 +101,7 @@ export function RunCounts() {
       count: lines.filter((line) => all.includes(line.status)).length,
     });
     const all = [
+      of("waits", "waits"),
       of("running", "starting", "running", "stopping"),
       of("ended", "ended"),
       of("failed", "failed", "lost"),

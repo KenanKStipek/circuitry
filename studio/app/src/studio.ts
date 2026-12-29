@@ -15,6 +15,7 @@ import type {
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
+import { createAnswering } from "./questions/answering";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
 import { visible } from "./kit/quoted";
@@ -80,7 +81,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const watching = createWatching({ core, failed, heardTry: (news) => trying.hear(news) });
+  const answering = createAnswering({ core, failed, say: (text) => toast(text) });
+  const watching = createWatching({
+    core,
+    failed,
+    heardTry: (news) => trying.hear(news),
+    heardQuestions: (questions) => answering.hear(questions),
+  });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
   const trying = createTrying({
     core,
@@ -155,6 +162,32 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
   const openRun = async (id: string) => {
     if (await watching.open(id)) showTab("flow");
+  };
+
+  /** The question that is selected on the Runs screen: one of a run that can't be opened. */
+  const [lineAsked, setLineAsked] = createSignal<string | null>(null);
+  /** The question that the form on this screen is for. */
+  const questionHere = (): string | null => {
+    const id = screen() === "flow" ? watching.question() : screen() === "runs" ? lineAsked() : null;
+    return id !== null && answering.canShow(id) ? id : null;
+  };
+  /** Somebody comes to answer, so the form has the keys once it is there. */
+  let comesToAnswer = false;
+  const goToQuestion = async (id: string) => {
+    const line = answering.questions().find((line) => line.id === id);
+    if (!line) return;
+    comesToAnswer = true;
+    if (line.run !== null && (await watching.open(line.run))) {
+      watching.selectOnceThere(line.run, line.step);
+      showTab("flow");
+    } else {
+      setLineAsked(id);
+      showTab("runs");
+    }
+    // It can be on the page already.
+    if (answering.opened()?.id !== id) return;
+    comesToAnswer = false;
+    answering.enter();
   };
 
   /** The settings were opened from the view for trying a step, and lead back to it. */
@@ -277,6 +310,31 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The Studio's own default for its runs, or, with null, that of all of Circuitry. */
     setOwnModel: (model: NamedModel | null) => change({ ...settings(), model }),
     trying,
+    answering,
+    questionHere,
+    /** Goes to where a question can be answered: the step in its run, or the line on the Runs screen. */
+    goToQuestion: (id: string) => leaveTheme(() => void goToQuestion(id)),
+    /** The question that has waited longest, or the next one if that one is here already. */
+    nextQuestion() {
+      const all = answering.questions();
+      const at = all.findIndex(({ id }) => id === questionHere());
+      if (at >= 0 && answering.opened()?.id === questionHere() && !document.activeElement?.closest(".form")) answering.enter();
+      else if (all.length > 0) leaveTheme(() => void goToQuestion(all[(at + 1) % all.length]!.id));
+    },
+    /** Whether the form that is put on the page now takes the keys. Asking is what uses it up. */
+    takesQuestion() {
+      const comes = comesToAnswer;
+      comesToAnswer = false;
+      // One that comes up while nothing else has the keys gets them at once.
+      return comes || (watching.isNewQuestion(questionHere()) && document.activeElement === document.body);
+    },
+    /** The keys go back from the form to the rest of the screen, and the question stays open. */
+    leaveQuestion() {
+      if (screen() === "runs") setLineAsked(null);
+      const rest = screen() === "flow" ? document.querySelector<HTMLElement>(".run-outline, .drawing-box") : null;
+      if (rest) rest.focus({ preventScroll: true });
+      else (document.activeElement as HTMLElement | null)?.blur();
+    },
     stepHere,
     /** Opens the view for trying the step that is selected here. */
     async tryStep() {

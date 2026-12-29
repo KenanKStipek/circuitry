@@ -1,0 +1,232 @@
+import { createSignal } from "solid-js";
+import type { Became, Core, OpenedQuestion, Questions, RunStatus } from "../core/core";
+import { wordsOf } from "../kit/words-of";
+import { createFormState, type FormState } from "./form-state";
+
+export type QuestionLine = Questions["questions"][number];
+
+/** A question whose form is, or was, on the page. */
+export type Answering = {
+  id: string;
+  /** What was known of it last. */
+  line: () => QuestionLine;
+  state: FormState;
+  /** What came of the answer that was sent from here: it is on its way, or the run hasn't looked at it yet. */
+  sent: () => "no" | "sending" | "waits";
+  /** Why it isn't open any more, once that is so. `null` while it is, and `asking` until it is known. */
+  gone: () => Became | "asking" | null;
+};
+type Kept = Answering & {
+  setLine: (line: QuestionLine) => void;
+  setSent: (sent: "no" | "sending" | "waits") => void;
+  setGone: (gone: Became | "asking") => void;
+  isGone: boolean;
+  sentNow: "no" | "sending" | "waits";
+};
+
+const ENDINGS: Partial<Record<RunStatus, string>> = {
+  ended: "The run has ended",
+  stopped: "The run was stopped",
+  failed: "The run has failed",
+  lost: "The run isn’t there any more",
+};
+
+/** Why a question can't be answered any more, as a sentence without its period. */
+export function goneText(gone: Became | "asking"): string {
+  if (gone === "asking" || gone === "closed") return "This question isn’t open any more";
+  if (gone.answered !== undefined) return `Somebody has answered ${gone.answered}`;
+  return ENDINGS[gone.over] ?? "The run doesn’t ask this any more";
+}
+
+export type AnsweringStart = {
+  core: Core;
+  failed: (error: unknown) => void;
+  /** Says something for a moment. */
+  say: (text: string) => void;
+};
+
+/**
+ * The questions that runs ask on this computer, and the form of the one that is on the page. What somebody has
+ * written into a form stays here, also while another one is shown.
+ */
+export function createAnswering({ core, failed, say }: AnsweringStart) {
+  let lines: QuestionLine[] = [];
+  let wanted: string | null = null;
+  const kept = new Map<string, Kept>();
+  /** Those that were answered here: the news of it come later. */
+  const done = new Set<string>();
+
+  const [questions, setQuestions] = createSignal<QuestionLine[]>([]);
+  const [trouble, setTrouble] = createSignal<string | null>(null);
+  const [opened, setOpened] = createSignal<Answering | null>(null);
+  /** Why the wanted question can't be shown. */
+  const [refused, setRefused] = createSignal<{ id: string; words: string } | null>(null);
+  /** Counts up when somebody wants to go to the form itself. */
+  const [entered, setEntered] = createSignal(0);
+
+  const isThere = (id: string) => lines.some((line) => line.id === id);
+  const forget = (id: string) => {
+    kept.delete(id);
+    if (wanted !== id) return;
+    wanted = null;
+    setOpened(null);
+  };
+
+  const keep = (question: OpenedQuestion, first: QuestionLine): Kept => {
+    const { id } = question;
+    const [line, setLine] = createSignal(first);
+    const [sent, setSent] = createSignal<"no" | "sending" | "waits">("no");
+    const [gone, setGone] = createSignal<Became | "asking" | null>(null);
+    const state = createFormState({ ...question, write: (draft) => core.writeAnswer(id, draft), failed });
+    const one: Kept = {
+      id,
+      line,
+      state,
+      sent,
+      gone,
+      setLine,
+      setSent: (now) => {
+        one.sentNow = now;
+        setSent(now);
+      },
+      setGone: (now) => {
+        one.isGone = true;
+        setGone(now);
+      },
+      isGone: false,
+      sentNow: "no",
+    };
+    kept.set(id, one);
+    return one;
+  };
+
+  /** Its question isn't open any more. What somebody has written stays until they close it. */
+  const goes = (one: Kept) => {
+    // The answer from here was taken a moment ago, or is on its way.
+    if (one.sentNow === "waits") forget(one.id);
+    if (one.sentNow !== "no") return;
+    one.state.stop();
+    const wasShown = wanted === one.id;
+    if (!one.state.isWritten()) {
+      forget(one.id);
+      if (!wasShown) return;
+      return void core.whatBecameOf(one.id).then((gone) => say(goneText(gone)), failed);
+    }
+    one.setGone("asking");
+    core.whatBecameOf(one.id).then(
+      (gone) => one.setGone(gone),
+      () => one.setGone("closed"),
+    );
+  };
+
+  const hear = (all: Questions) => {
+    lines = all.questions.filter(({ id }) => !done.has(id));
+    for (const id of done) if (!all.questions.some((line) => line.id === id)) done.delete(id);
+    setQuestions(lines);
+    setTrouble(all.trouble);
+    for (const one of kept.values()) {
+      const line = lines.find(({ id }) => id === one.id);
+      if (line) one.setLine(line);
+      else if (!one.isGone) goes(one);
+    }
+  };
+
+  const show = (id: string | null) => {
+    if (id === wanted && (id === null || kept.has(id))) return;
+    // What was typed last is still to be kept.
+    if (wanted !== null) void kept.get(wanted)?.state.tell();
+    wanted = id;
+    setRefused(null);
+    const known = id === null ? null : (kept.get(id) ?? null);
+    setOpened(known);
+    if (id === null || known) return;
+    core.question(id).then(
+      (question) => {
+        const line = lines.find((line) => line.id === id);
+        if (wanted !== id || kept.has(id) || !line) return;
+        setOpened(keep(question, line));
+      },
+      (error: unknown) => {
+        // It can have gone meanwhile, which the news tell.
+        if (wanted === id && isThere(id)) setRefused({ id, words: wordsOf(error) });
+      },
+    );
+  };
+
+  const later = () => {
+    const one = wanted === null ? null : kept.get(wanted);
+    if (!one || one.isGone) return;
+    // The draft first: it lets the countdown stand.
+    void one.state
+      .tell()
+      .then(() => core.putOff(one.id))
+      .catch((error: unknown) => {
+        if (isThere(one.id)) failed(error);
+      });
+  };
+
+  const send = async () => {
+    const one = wanted === null ? null : kept.get(wanted);
+    if (!one || one.isGone || one.sentNow === "sending") return;
+    if (!(await one.state.next()) || one.isGone) return;
+    one.state.stop();
+    one.setSent("sending");
+    try {
+      const answer = await core.answer(one.id, one.state.newest());
+      if (answer === "taken") {
+        done.add(one.id);
+        lines = lines.filter(({ id }) => id !== one.id);
+        setQuestions(lines);
+        forget(one.id);
+      } else if (answer === "waits") {
+        one.setSent("waits");
+        if (!isThere(one.id)) forget(one.id);
+      } else {
+        one.setSent("no");
+        if (answer.too_late !== undefined) one.setGone(answer.too_late);
+        else {
+          one.state.stop(false);
+          one.state.refused(answer.wrong);
+        }
+      }
+    } catch (error) {
+      one.setSent("no");
+      one.state.stop(false);
+      if (isThere(one.id)) failed(error);
+      else goes(one);
+    }
+  };
+
+  return {
+    hear,
+    /** Every question that is open, the oldest first. */
+    questions,
+    /** Why the questions of this computer can't be read. */
+    trouble,
+    /** The question whose form is shown. */
+    opened,
+    refused,
+    /** Whether there is a form to show for it: it is open, or somebody has written into it before it went. */
+    canShow: (id: string) => questions().some((line) => line.id === id) || opened()?.id === id || kept.has(id),
+    show,
+    /** Somebody wants to answer, so the form gets the keys. */
+    enter: () => setEntered((count) => count + 1),
+    entered,
+    later,
+    /** Goes to the next page, or sends the answer. */
+    send,
+    /** Closes a form whose question isn't open any more, with what was written into it. */
+    close: (id: string) => {
+      const one = kept.get(id);
+      one?.state.stop();
+      forget(id);
+    },
+    choosePath: (id: string, isFolder: boolean) =>
+      core.choosePath(id, isFolder).catch((error: unknown) => {
+        failed(error);
+        return null;
+      }),
+  };
+}
+
+export type AnsweringAll = ReturnType<typeof createAnswering>;

@@ -3,7 +3,6 @@ import { changeBetween, placeOf } from "../write/places";
 import type { Position } from "./bindings";
 import type { Core, ElectricityReport, Engines, Inspection, Platform, Settings } from "./core";
 import { standInFolder } from "./stand-in-folder";
-import { standInQuestions } from "./stand-in-questions";
 import { standInRuns } from "./stand-in-runs";
 import { standInThemes } from "./stand-in-themes";
 
@@ -139,10 +138,6 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
       document.documentElement.dataset.ready = "true";
     },
     ...runs,
-    ...standInQuestions(
-      () => [],
-      () => {},
-    ),
     async engines() {
       const engines = await runs.engines();
       return { ...engines, electricity: electricityThere[electricity] ?? engines.electricity };
