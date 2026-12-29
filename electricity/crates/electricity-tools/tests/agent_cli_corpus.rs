@@ -16,7 +16,8 @@
 use electricity_tools::agent_cli::{
     AgentCliParseError, ClaudeCommandOpts, DeltaKind, PI_ATTACHED_PROMPT_INSTRUCTION,
     PiCommandOpts, child_env, claude_command, claude_json_schema, claude_stream_delta,
-    parse_claude_output, parse_pi_output, pi_command, pi_stream_delta, timeout_message,
+    parse_claude_output, parse_pi_output, pi_command, pi_model_has_thinking, pi_stream_delta,
+    timeout_message,
 };
 use electricity_tools::process::Completed;
 use electricity_value::Value;
@@ -96,6 +97,16 @@ fn replays_pi_command_cases() {
         };
         let argv = pi_command("pi", "/prompts/prompt.md", &opts);
         assert_eq!(argv, list_of_str(field(case, "expected")));
+    }
+}
+
+#[test]
+fn replays_pi_model_has_thinking_cases() {
+    let corpus = corpus();
+    for case in cases(&corpus, "pi_model_has_thinking_cases") {
+        let model = str_field(case, "model").unwrap();
+        let expected = bool_field(case, "expected").unwrap();
+        assert_eq!(pi_model_has_thinking(&model), expected, "{model}");
     }
 }
 

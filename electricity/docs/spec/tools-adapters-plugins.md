@@ -1095,7 +1095,7 @@ own token/cost sums run over every assistant turn the call made, not only the la
 `int()`/`float()` coercion (`py_int`, floats truncating toward zero; `NaN`/infinity raise).
 
 **Config** (`runtime.adapters.<name>`): `binary` (default `claude`/`pi`), `default_model`
-(default `""`), `thinking` (pi only, default `""`), `unset_env` (default the two names above;
+(default `""`), `thinking` (pi only, default `""`; not sent when the model's own name ends in a level, `provider/id:low`), `unset_env` (default the two names above;
 `null`/absent means the default, `[]` stays empty), `extra_args` (default `[]`), `env` (default `{}`; `null`/absent means none). `unset_env`/
 `extra_args` must be a list of strings or the build fails with `ValueError`
 (`runtime.adapters.<name>.<key> must be a list of strings, got <repr>`), never `RuntimeError` —

@@ -1752,6 +1752,7 @@ pub async fn run_orchestration_with_config(
         document_name,
         profile.as_ref(),
         req.adapter_override.as_deref(),
+        req.model_override.as_deref(),
         !in_library_cache,
     ) {
         Ok(effective) => effective,

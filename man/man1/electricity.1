@@ -9,8 +9,9 @@ electricity <config.json> <orchestration.yml> [-e key=value]... [--out state.jso
 electricity <config.json> <orchestration.yml> --dump-ir [-e key=value]...
 electricity run [orchestration.yml] [-e key=value]... [--config config.json]
              [--out state.json] [--live-state state.json] [--events events.jsonl]
-             [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
-             [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
+             [--allow-capabilities cap,cap] [--adapter name] [--model name]
+             [--label TEXT] [--quiet] [--pretty] [--profile <path>]
+             [--state state.json] [--resume MODE] [--force]
              [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
              [--as PATH]
 electricity man [run] [--roff]
@@ -29,9 +30,9 @@ is refused permanently.
 \fBelectricity run <doc>\fR accepts the same options \fBcof run\fR does, with
 the same config discovery (\fB--config\fR optional: CIRCUITRY_CONFIG, then a
 trusted project config in the working directory, then the global config) and
-the same meaning for --allow-capabilities/--adapter/--quiet. The legacy
-\fBelectricity <config.json> <doc>\fR form (config always explicit, never
-discovered) keeps working as an alias; --profile/--pretty/--dump-ir are
+the same meaning for --allow-capabilities/--adapter/--model/--quiet. The
+legacy \fBelectricity <config.json> <doc>\fR form (config always explicit,
+never discovered) keeps working as an alias; --profile/--pretty/--dump-ir are
 electricity-only additions, available under either form.
 .PP
 \fBelectricity man [run]\fR shows the electricity(1) or electricity-run(1) man
@@ -72,6 +73,10 @@ stdout or written to --out.
 .B --adapter
 \fIname\fR This run's default adapter, beating a loaded --profile, the
 orchestration and the config.
+.TP
+.B --model
+\fIname\fR Model to use for this run. Beats CIRCUITRY_MODEL, --profile, and
+the orchestration.
 .TP
 .B --quiet
 Suppress non-essential output: with --out, a run that succeeds prints nothing.

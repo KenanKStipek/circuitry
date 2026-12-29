@@ -4286,6 +4286,726 @@
     }
   },
   {
+    "name": "on_the_command_line_both_beat_the_document",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_adapter": "pi",
+      "cli_model": "a/b:low"
+    },
+    "expect": {
+      "ok": true,
+      "model": "a/b:low",
+      "unchosen_model": null,
+      "adapter": "pi",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.pi.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_the_model_alone_leaves_the_adapter",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "openai",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "orchestration"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.openai.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_the_adapter_alone_leaves_the_model",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "adapter": "openai",
+        "model": "from-document"
+      },
+      "document_name": null,
+      "cli_adapter": "pi"
+    },
+    "expect": {
+      "ok": true,
+      "model": "from-document",
+      "unchosen_model": null,
+      "adapter": "pi",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "orchestration"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.pi.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_a_chosen_model_is_not_routed",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "runtime": {
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            },
+            "routing": {
+              "enabled": true,
+              "bands": [
+                {
+                  "model": "router-model"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "ollama",
+      "plugins": [],
+      "runtime": {
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          },
+          "routing": {
+            "enabled": true,
+            "bands": [
+              {
+                "model": "router-model"
+              }
+            ]
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "cli"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.ollama.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_a_chosen_model_is_routed_where_the_bands_say_so",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_adapter": "ollama",
+        "default_model": "from-config"
+      },
+      "orch": {
+        "runtime": {
+          "complexity": {
+            "scoring": {
+              "enabled": true
+            },
+            "routing": {
+              "enabled": true,
+              "bands": [
+                {
+                  "model": "router-model"
+                }
+              ],
+              "respect_explicit": false
+            }
+          }
+        }
+      },
+      "document_name": null,
+      "cli_model": "chosen"
+    },
+    "expect": {
+      "ok": true,
+      "model": "chosen",
+      "unchosen_model": null,
+      "adapter": "ollama",
+      "plugins": [],
+      "runtime": {
+        "complexity": {
+          "scoring": {
+            "enabled": true
+          },
+          "routing": {
+            "enabled": true,
+            "bands": [
+              {
+                "model": "router-model"
+              }
+            ],
+            "respect_explicit": false
+          }
+        }
+      },
+      "sources": [
+        [
+          "model",
+          "router"
+        ],
+        [
+          "adapter",
+          "config"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "orchestration"
+        ],
+        [
+          "adapters.ollama.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "orchestration"
+        ],
+        [
+          "complexity.scoring",
+          "orchestration"
+        ],
+        [
+          "complexity.routing",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "orchestration"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
+    "name": "on_the_command_line_an_adapter_brings_its_own_default_model",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "default_model": "built-in"
+      },
+      "orch": {},
+      "document_name": null,
+      "nobody_chose_a_model": true,
+      "cli_adapter": "groq"
+    },
+    "expect": {
+      "ok": true,
+      "model": "openai/gpt-oss-120b",
+      "unchosen_model": "built-in",
+      "adapter": "groq",
+      "plugins": [],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "cli"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "default"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "adapters.groq.timeout_seconds",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": []
+    }
+  },
+  {
     "name": "a_limited_document_sets_no_host_setting",
     "kind": "effective_settings",
     "input": {

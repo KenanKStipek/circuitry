@@ -190,6 +190,8 @@ def effective_settings_case(
     document_name: str | None = None,
     trust_document: bool = True,
     nobody_chose_a_model: bool = False,
+    cli_adapter: str | None = None,
+    cli_model: str | None = None,
 ) -> dict[str, Any]:
     """One `resolve_effective_settings` case -- *config* is a raw dict
     turned into a `CircuitryConfig` directly (bypassing `resolve_config`:
@@ -200,7 +202,8 @@ def effective_settings_case(
     *document_name* mirrors `cli/runtime_shim.py:527`'s own
     `orchestration_path.name`, which labels the "Applied host settings"
     notice. With *nobody_chose_a_model* the config's `default_model` is the
-    global built-in one."""
+    global built-in one. *cli_adapter* and *cli_model* are `--adapter` and
+    `--model`."""
     cfg = replace(
         CircuitryConfig.from_dict(config), default_model_is_built_in=nobody_chose_a_model
     )
@@ -209,9 +212,18 @@ def effective_settings_case(
         given["trust_document"] = False
     if nobody_chose_a_model:
         given["nobody_chose_a_model"] = True
+    if cli_adapter is not None:
+        given["cli_adapter"] = cli_adapter
+    if cli_model is not None:
+        given["cli_model"] = cli_model
     try:
         settings = resolve_effective_settings(
-            cfg=cfg, orch=orch, trust_document=trust_document, document_name=document_name
+            cfg=cfg,
+            orch=orch,
+            trust_document=trust_document,
+            document_name=document_name,
+            cli_adapter=cli_adapter,
+            cli_model=cli_model,
         )
     except (ValueError, ComplexityConfigError) as exc:
         return {
@@ -706,6 +718,54 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
             "adapter_timeout_seconds_source_is_orchestration",
             config={"default_adapter": "ollama"},
             orch={"runtime": {"adapters": {"ollama": {"timeout_seconds": 30}}}},
+        )
+    )
+
+    # --- `--adapter` and `--model` (#1178) ---
+    scoring = {"enabled": True}
+    routing = {"enabled": True, "bands": [{"model": "router-model"}]}
+    names = {"default_adapter": "ollama", "default_model": "from-config"}
+    pinned = {"adapter": "openai", "model": "from-document"}
+    for name, config, orch, chosen in (
+        ("both_beat_the_document", names, pinned, ("pi", "a/b:low")),
+        ("the_model_alone_leaves_the_adapter", names, pinned, (None, "chosen")),
+        ("the_adapter_alone_leaves_the_model", names, pinned, ("pi", None)),
+        (
+            "a_chosen_model_is_not_routed",
+            names,
+            {"runtime": {"complexity": {"scoring": scoring, "routing": routing}}},
+            (None, "chosen"),
+        ),
+        (
+            "a_chosen_model_is_routed_where_the_bands_say_so",
+            names,
+            {
+                "runtime": {
+                    "complexity": {
+                        "scoring": scoring,
+                        "routing": {**routing, "respect_explicit": False},
+                    }
+                }
+            },
+            (None, "chosen"),
+        ),
+    ):
+        cases.append(
+            effective_settings_case(
+                f"on_the_command_line_{name}",
+                config=config,
+                orch=orch,
+                cli_adapter=chosen[0],
+                cli_model=chosen[1],
+            )
+        )
+    cases.append(
+        effective_settings_case(
+            "on_the_command_line_an_adapter_brings_its_own_default_model",
+            config={"default_model": "built-in"},
+            orch={},
+            nobody_chose_a_model=True,
+            cli_adapter="groq",
         )
     )
 
