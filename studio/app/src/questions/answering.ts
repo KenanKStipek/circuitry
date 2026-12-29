@@ -224,6 +224,8 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
       } else if (answer === "waits" || answer === "another_waits") {
         if (answer === "waits") one.waiting = sent;
         one.setSent(answer === "waits" || one.waiting === sent ? "waits" : "another");
+        // It can still be changed, and what is changed is looked at and kept.
+        one.state.stop(false);
         if (!isThere(one.id)) goes(one);
       } else {
         one.setSent("no");

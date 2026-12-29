@@ -148,6 +148,20 @@ test("an answer that the run hasn’t looked at yet stays, and goes without a wo
   expect(say).not.toHaveBeenCalled();
 });
 
+test("what is changed while an answer waits is looked at and kept", async () => {
+  const writeAnswer = vi.fn<Core["writeAnswer"]>(async () => ({ asked: [true, false], problems: [] }));
+  const { answering, show } = await waits({ writeAnswer });
+  const { state } = answering.opened()!;
+  writeAnswer.mockClear();
+  state.choose(0, 2);
+  await settled();
+  expect(writeAnswer.mock.lastCall?.[1][0]!.chosen).toEqual([2]);
+  expect([state.isAsked(0), state.isAsked(1)]).toEqual([true, false]);
+  await show(TRIP);
+  await show(ISSUE);
+  expect(answering.opened()!.state.draft()[0]!.chosen).toEqual([2]);
+});
+
 test("an answer that its run never took stays in the form, which says why", async () => {
   const ends: [Became, string, string][] = [
     [{ over: "stopped" }, "The run was stopped", "The run didn’t take your answer."],
