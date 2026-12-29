@@ -98,6 +98,25 @@ def test_a_refused_answer_leaves_the_question_open(run: QuestionsOfRun) -> None:
         assert taken.result() == ["no", "yes"]
 
 
+def test_an_answer_counts_that_comes_while_a_refused_one_is_cleared_away(run: QuestionsOfRun) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(send, waiting, waiting.questions[0], "no", source="osi")
+        while (wrong := question.answer()) is None:
+            time.sleep(0.005)
+        # A run says first why it refuses an answer, and then clears it away: here in between.
+        refused = {**wrong.as_file(), "errors": ["that is wrong"]}
+        (question.folder / "refused.json").write_text(json.dumps(refused), encoding="utf-8")
+        assert first.result().kind == "refused"
+        second = pool.submit(send, waiting, waiting.questions[0], "yes", source="studio")
+        time.sleep(0.2)
+        assert not second.done()
+        (question.folder / "answer.json").unlink()
+        assert _answer_until_taken(question) == ["yes"]
+        assert second.result().kind == "taken"
+
+
 @pytest.mark.parametrize("has_hard_links", [True, False])
 def test_of_many_answers_in_one_moment_one_counts(
     run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch, has_hard_links: bool

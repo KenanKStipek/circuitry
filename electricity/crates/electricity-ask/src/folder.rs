@@ -815,6 +815,20 @@ pub enum Outcome {
     Waits,
 }
 
+/// Whether the answer in the way is one that its run has refused: it says so first
+/// and then clears the answer away, and the question is open again.
+fn has_been_refused(folder: &Path) -> bool {
+    let there = match read(&folder.join("answer.json")) {
+        Found::Nothing => return true,
+        found => found.file(),
+    };
+    let refused = read(&folder.join("refused.json")).file();
+    let (Some(there), Some(refused)) = (there, refused) else {
+        return false;
+    };
+    ["from", "at"].map(|key| get(&there, key)) == ["from", "at"].map(|key| get(&refused, key))
+}
+
 /// Answers *question*, and waits, at most as long as *wait*, until its run has
 /// looked at the answer. It blocks the thread.
 ///
@@ -835,18 +849,26 @@ pub fn send(
         ));
     }
     let sent = Sent::new(answer, source);
-    match put_first(&question.folder, "answer.json", sent.as_file()) {
-        Ok(true) => {}
-        Ok(false) => return Ok(Outcome::Another),
-        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(match run.is_there() {
-                true => Outcome::Another,
-                false => Outcome::Gone,
-            });
-        }
-        Err(err) => return Err(unusable_at(&question.folder)(err)),
-    }
     let deadline = Instant::now() + wait;
+    loop {
+        match put_first(&question.folder, "answer.json", sent.as_file()) {
+            Ok(true) => break,
+            Ok(false) if has_been_refused(&question.folder) && Instant::now() < deadline => {
+                if !run.is_there() {
+                    return Ok(Outcome::Gone);
+                }
+                std::thread::sleep(POLL);
+            }
+            Ok(false) => return Ok(Outcome::Another),
+            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Ok(match run.is_there() {
+                    true => Outcome::Another,
+                    false => Outcome::Gone,
+                });
+            }
+            Err(err) => return Err(unusable_at(&question.folder)(err)),
+        }
+    }
     let is_in =
         |name: &str| Some(read(&question.folder.join(name)).file()?).filter(|it| sent.is_in(it));
     loop {
