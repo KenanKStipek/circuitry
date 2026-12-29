@@ -55,6 +55,7 @@ import http.client
 import json
 import os
 import posixpath
+import re
 import shutil
 import tempfile
 import urllib.error
@@ -84,6 +85,10 @@ GITHUB_API_BASE = "https://api.github.com"
 MANIFEST_NAME = "manifest.json"
 
 INDEX_NAME = "index.json"
+
+#: The folder of a cached tree, which has the name of its commit, or of one that is
+#: being written. Nothing else in a cache is this module's to delete.
+_TREE_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}|\.[0-9a-f]{40,64}\.partial")
 
 DEFAULT_REF = "main"
 
@@ -623,6 +628,7 @@ class GitHubSource:
 
     def _write_cache(self, *, sha: str, files: dict[str, bytes]) -> None:
         """Materialise the subtree beside the old one, then flip the index."""
+        self._refuse_a_foreign_index()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         staging = self.cache_dir / f".{sha}.partial"
         shutil.rmtree(staging, ignore_errors=True)
@@ -657,11 +663,31 @@ class GitHubSource:
         )
         self._prune(keep=sha)
 
+    def _refuse_a_foreign_index(self) -> None:
+        """Raise if a file of somebody else is where the index goes: the cache root
+        can be any folder, and one in it can have the name of a source (#1199)."""
+        if not self.index_path.exists() or "sha" in (self.read_index() or {}):
+            return
+        # The index of a cache can have been cut short.
+        if self._trees() or not self.index_path.stat().st_size:
+            return
+        raise LibraryFetchError(
+            f"Library source '{self.name}': {self.index_path} is there and isn't the index of a "
+            "library cache. Set CIRCUITRY_CACHE_DIR, or the source's 'cache_dir', to a folder of its own."
+        )
+
+    def _trees(self) -> list[Path]:
+        return [
+            child
+            for child in self.cache_dir.iterdir()
+            if _TREE_NAME.fullmatch(child.name) and child.is_dir() and not child.is_symlink()
+        ]
+
     def _prune(self, *, keep: str) -> None:
         """Drop superseded SHA directories so the cache stays bounded."""
-        for child in self.cache_dir.iterdir():
-            if child.is_dir() and child.name != keep:
-                shutil.rmtree(child, ignore_errors=True)
+        for tree in self._trees():
+            if tree.name != keep:
+                shutil.rmtree(tree, ignore_errors=True)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

@@ -222,6 +222,25 @@ class Ownership:
     reason: str
 
 
+#: What :func:`check_ownership` goes by.
+_RECORD_KEYS = ("pgid", "start_time", "boot_time")
+
+
+class _NotARecord(ValueError):
+    """A ``*.json`` in the state directory that this tool hasn't written. The
+    directory can be any folder, so it is left alone (#1199)."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"service: {path} is there and isn't the record of a service. Set "
+            "runtime.plugins.service.state_dir to a folder of its own."
+        )
+
+
+def _is_record(data: Any) -> bool:
+    return isinstance(data, dict) and all(key in data for key in _RECORD_KEYS)
+
+
 def check_ownership(record: dict[str, Any]) -> Ownership:
     """Whether *record*'s process group still provably is the one this
     plugin started. ``ours=False`` means the record is stale: drop it and
@@ -483,14 +502,20 @@ class ServicePlugin:
         return state_dir / f"{key}.json"
 
     def _load(self, state_dir: Path, key: str) -> dict[str, Any] | None:
+        """The record for *key*, or ``None``. Raises :class:`_NotARecord` if its file
+        is somebody else's."""
         path = self._record_path(state_dir, key)
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            record = json.loads(text) if text.strip() else {}
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
-            return {"name": key}  # unreadable: incomplete, so stale
-        return record if isinstance(record, dict) else {"name": key}
+            raise _NotARecord(path) from None
+        if text.strip() and not _is_record(record):
+            raise _NotARecord(path)
+        assert isinstance(record, dict)
+        return record  # An empty file is a record that was cut short: stale.
 
     def _save(self, state_dir: Path, key: str, record: dict[str, Any]) -> None:
         path = self._record_path(state_dir, key)
@@ -511,7 +536,7 @@ class ServicePlugin:
     ) -> tuple[dict[str, Any] | None, str | None]:
         """The record for *key* (``name``, or ``<namespace>@<name>``) when
         it still proves ours; otherwise drop it and return why it was
-        stale."""
+        stale. A file that is no record stays: :class:`_NotARecord`."""
         record = self._load(state_dir, key)
         if record is None:
             return None, None
@@ -528,7 +553,10 @@ class ServicePlugin:
             other = path.stem
             if other == key:
                 continue
-            record, _ = self._live_record(state_dir, other)
+            try:
+                record, _ = self._live_record(state_dir, other)
+            except _NotARecord:
+                continue
             if record is not None:
                 for port in record.get("ports") or []:
                     claims[int(port)] = record

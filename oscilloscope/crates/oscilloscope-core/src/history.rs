@@ -712,6 +712,22 @@ pub fn history_file_path(history_dir: &Path, document_path: &str) -> PathBuf {
     history_dir.join(format!("{digest:x}.jsonl"))
 }
 
+/// Whether `path` has a name that [`history_file_path`] gives. `OSI_HISTORY_DIR` can be any
+/// folder, and somebody else's `.jsonl` in it isn't osi's to read, count or delete (#1199).
+fn is_history_file(path: &Path) -> bool {
+    let is_digest = |stem: &str| {
+        stem.len() == 64
+            && stem
+                .bytes()
+                .all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    path.extension().is_some_and(|it| it == "jsonl")
+        && path
+            .file_stem()
+            .and_then(|it| it.to_str())
+            .is_some_and(is_digest)
+}
+
 struct FileLock {
     file: File,
 }
@@ -913,7 +929,7 @@ pub fn read_all_records(history_dir: &Path) -> Vec<HistoryRecord> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+        if is_history_file(&path) {
             out.extend(parse_records_file(&path));
         }
     }
@@ -935,7 +951,7 @@ pub fn history_dir_signature(history_dir: &Path) -> Option<std::time::SystemTime
     let mut latest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        if !is_history_file(&path) {
             continue;
         }
         let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
@@ -960,7 +976,7 @@ pub fn evict_if_needed(history_dir: &Path) -> std::io::Result<()> {
     let mut files: Vec<(PathBuf, std::time::SystemTime, u64)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        if !is_history_file(&path) {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
@@ -3700,6 +3716,42 @@ mod tests {
         );
     }
 
+    /// Issue #1199: `OSI_HISTORY_DIR` can be a folder that has other `.jsonl` files in it.
+    #[test]
+    fn a_file_that_osi_has_not_written_is_neither_read_nor_counted_nor_evicted() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record("r1", "2026-01-01T00:00:00Z", 1.0, Outcome::Ok, "h1");
+        append_record(dir.path(), "/doc.yml", &rec).unwrap();
+        let own = history_file_path(dir.path(), "/doc.yml");
+        let same = std::fs::read(&own).unwrap();
+        let digest = "a".repeat(64);
+        let others = [
+            "measurements.jsonl".to_string(),
+            format!("{digest}0.jsonl"),
+            format!("{}.jsonl", "A".repeat(64)),
+            format!("{digest}.json"),
+        ];
+        for name in &others {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &same).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            // Too large for a history, and older than osi's own.
+            file.set_len(MAX_TOTAL_BYTES + 1).unwrap();
+            file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+        }
+
+        evict_if_needed(dir.path()).unwrap();
+
+        for name in &others {
+            assert!(dir.path().join(name).exists(), "{name} is gone");
+        }
+        assert!(own.exists(), "the others were counted");
+        assert_eq!(read_all_records(dir.path()).len(), 1);
+        std::fs::remove_file(own).unwrap();
+        assert_eq!(history_dir_signature(dir.path()), None);
+    }
+
     /// Issue #678's own "usual" tokens, pinned to the design's own
     /// fixture history (`oscilloscope/design/fixtures/hist`):
     /// `history.json` is the design builders' own summary of the
@@ -3846,7 +3898,7 @@ mod tests {
     #[test]
     fn history_dir_signature_changes_once_a_jsonl_file_is_written() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a.jsonl");
+        let file = history_file_path(dir.path(), "/a.yml");
         std::fs::write(&file, b"{}\n").unwrap();
         let first = history_dir_signature(dir.path());
         assert!(first.is_some());
@@ -3855,7 +3907,7 @@ mod tests {
         // a write right after the first could otherwise read back the
         // same timestamp and look like no change at all.
         let later = first.unwrap() + std::time::Duration::from_secs(5);
-        let file2 = dir.path().join("b.jsonl");
+        let file2 = history_file_path(dir.path(), "/b.yml");
         std::fs::write(&file2, b"{}\n").unwrap();
         std::fs::File::open(&file2)
             .unwrap()
