@@ -53,10 +53,12 @@ import io
 import logging
 import os
 import queue
+import shutil
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -64,6 +66,7 @@ from concurrent.futures import Executor, Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from multiprocessing.process import BaseProcess
+from pathlib import Path
 from typing import Any, TypeVar
 
 from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
@@ -362,6 +365,8 @@ class CancellationToken:
         #: because it is killed differently: `kill_tracked_process` (pid
         #: only, never `killpg`) rather than `kill_process_group`.
         self._mp_processes: dict[BaseProcess, _Tracked] = {}
+        #: Every folder of :func:`temporary_folder` that is there now.
+        self._folders: set[str] = set()
         self._signum: int | None = None
         self._armed = False
         #: See :meth:`take_signals_with`.
@@ -407,6 +412,7 @@ class CancellationToken:
         self._event = _Event()
         self._processes.clear()
         self._mp_processes.clear()
+        self._folders.clear()
         self._signum = None
         self._exit_code_after_start = None
         ending, self._ending = self._ending, None
@@ -478,9 +484,10 @@ class CancellationToken:
         return first
 
     def end_process(self, exit_code: int) -> None:
-        """Kill every process of the run and end this one with *exit_code*:
-        what ``cli.interrupts``'s handler does for a genuine *second*
-        SIGINT/SIGTERM (#796, #1083). Main thread only.
+        """Kill every process of the run, remove what :func:`temporary_folder`
+        has made, and end this process with *exit_code*: what
+        ``cli.interrupts``'s handler does for a genuine *second* SIGINT/SIGTERM
+        (#796, #1083). Main thread only.
 
         Every process, not just the ones that :meth:`request` spares: this
         can come before the first signal's own ``request()`` has killed the
@@ -511,6 +518,8 @@ class CancellationToken:
             while self._others_starting and time.monotonic() < deadline:
                 time.sleep(0.001)
         self._kill_every_process()
+        for folder in self._folders.copy():
+            shutil.rmtree(folder, ignore_errors=True)
         os._exit(exit_code)
 
     def _kill_every_process(self) -> None:
@@ -996,6 +1005,32 @@ def deferred_signal_region() -> Iterator[None]:
         _defer_depth -= 1
         if _defer_depth == 0:
             check_deferred_signal()
+
+
+@contextmanager
+def temporary_folder(fill: Callable[[Path], None]) -> Iterator[Path]:
+    """A new folder that only its user can open, with what *fill* writes into
+    it. It is gone after the ``with`` block, and also when a second signal ends
+    this process, which runs no ``finally``.
+
+    :meth:`CancellationToken.starting` makes such a signal wait until *fill* is
+    done: a file that another thread writes just then would stay. A first
+    signal raises nothing while the folder is made or removed, which would
+    leave it, or a part of it.
+    """
+    token = get_token()
+    folder: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        with deferred_signal_region(), token.starting():
+            folder = tempfile.TemporaryDirectory()
+            token._folders.add(folder.name)
+            fill(Path(folder.name))
+        yield Path(folder.name)
+    finally:
+        with deferred_signal_region():
+            if folder is not None:
+                folder.cleanup()
+                token._folders.discard(folder.name)
 
 
 def submit_with_context(

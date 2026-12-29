@@ -73,6 +73,10 @@ impl Signals {
             _ = self.logoff.recv() => SIGHUP,
         }
     }
+
+    /// From here on, each of them ends the process again. tokio's handler stays, but
+    /// passes an event on once nobody waits for it any more, and so does ours.
+    pub fn give_back(self) {}
 }
 
 /// Without it the token only hears of an event through [`Signals::next`].

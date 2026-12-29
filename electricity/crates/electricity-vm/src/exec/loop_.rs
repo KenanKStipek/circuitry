@@ -796,6 +796,8 @@ fn handle_loop_bounds_error(
     token: &CancellationToken,
 ) -> Result<(), VmError> {
     match on_error {
+        // As for a step that fails once the signal is there.
+        OnError::Fail if token.is_set() => Err(VmError::Cancelled),
         OnError::Fail => Err(VmError::Raised {
             py_class: PyExc::ValueError,
             message: bounds_text,

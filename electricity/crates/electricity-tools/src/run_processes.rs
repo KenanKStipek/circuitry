@@ -6,8 +6,15 @@
 //! Not only those of a `finally:`, whose token no signal sets: the second
 //! signal can come before the run has seen the first one, and ended what its
 //! body had running.
+//!
+//! And the temporary folders whose content must not outlive the run, since
+//! nothing is dropped any more after a second signal.
 
+use crate::ToolError;
+use crate::agent_cli::TempDirGuard;
+use crate::subprocess_tool::temp_dir_error;
 use electricity_platform::process as platform;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,7 +35,9 @@ struct RunProcesses {
 
 struct List {
     running: Vec<Process>,
-    /// How many are being started: not in `running` yet.
+    folders: Vec<PathBuf>,
+    /// How many are being started: not in `running` yet. Or folders that are
+    /// being filled or removed.
     starting: usize,
     /// This process ends next. Nobody gets out of [`RunProcesses::lock`].
     is_ending: bool,
@@ -56,9 +65,32 @@ pub(crate) fn start<T, E>(
     OF_THIS_RUN.start(has_own_group, start)
 }
 
-/// Kills every process of the run. The caller must end this process next: a
-/// thread whose step's process dies here, or that is about to start another
-/// one, goes no further, so nothing records that step's end.
+/// A folder in [`List::folders`], until this is dropped, which removes it.
+pub(crate) struct ListedFolder {
+    all: &'static RunProcesses,
+    folder: Option<TempDirGuard>,
+}
+
+impl ListedFolder {
+    pub(crate) fn path(&self) -> &Path {
+        self.folder
+            .as_ref()
+            .map_or(Path::new(""), TempDirGuard::path)
+    }
+}
+
+/// `core/cancellation.py::temporary_folder`: a new folder that only its user
+/// can open, with what *fill* writes into it.
+pub(crate) fn temporary_folder(
+    fill: impl FnOnce(&Path) -> Result<(), ToolError>,
+) -> Result<ListedFolder, ToolError> {
+    OF_THIS_RUN.temporary_folder(fill)
+}
+
+/// Kills every process of the run, and removes each [`temporary_folder`]. The
+/// caller must end this process next: a thread whose step's process dies here,
+/// or that is about to start another one, goes no further, so nothing records
+/// that step's end.
 ///
 /// For a process that is being started this waits until it is, since it can't
 /// be killed before, and would stay.
@@ -85,6 +117,7 @@ impl RunProcesses {
         RunProcesses {
             list: Mutex::new(List {
                 running: Vec::new(),
+                folders: Vec::new(),
                 starting: 0,
                 is_ending: false,
             }),
@@ -113,16 +146,43 @@ impl RunProcesses {
         has_own_group: bool,
         start: impl FnOnce() -> Result<(T, Option<u32>), E>,
     ) -> Result<(T, Listed), E> {
-        self.lock().starting += 1;
-        let mut starting = Starting {
-            all: self,
-            started: None,
-        };
+        let mut starting = self.not_yet_the_end();
         let (child, pid) = start()?;
         starting.started = pid.map(|pid| Process { pid, has_own_group });
         let process = starting.started;
         drop(starting);
         Ok((child, Listed { all: self, process }))
+    }
+
+    fn temporary_folder(
+        &'static self,
+        fill: impl FnOnce(&Path) -> Result<(), ToolError>,
+    ) -> Result<ListedFolder, ToolError> {
+        // A second signal waits until the folder has all that is written into
+        // it: a file that comes while it is being removed would stay.
+        let until_filled = self.not_yet_the_end();
+        let folder = TempDirGuard::new("tmp").map_err(|err| temp_dir_error(&err))?;
+        self.lock_even_at_the_end()
+            .folders
+            .push(folder.path().to_path_buf());
+        let filled = fill(folder.path());
+        let folder = ListedFolder {
+            all: self,
+            folder: Some(folder),
+        };
+        // First: what removes the folder after an error waits for the end too.
+        drop(until_filled);
+        filled.map(|()| folder)
+    }
+
+    /// Has the end wait until this is dropped. Once that has begun, a thread
+    /// that calls this goes no further.
+    fn not_yet_the_end(&'static self) -> Starting {
+        self.lock().starting += 1;
+        Starting {
+            all: self,
+            started: None,
+        }
     }
 
     fn kill_every_one(&self) {
@@ -140,6 +200,9 @@ impl RunProcesses {
             }
         }
         kill_groups(groups);
+        for folder in &list.folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 }
 
@@ -164,6 +227,16 @@ impl Drop for Listed {
         if let Some(at) = list.running.iter().position(|p| Some(*p) == self.process) {
             list.running.swap_remove(at);
         }
+    }
+}
+
+impl Drop for ListedFolder {
+    fn drop(&mut self) {
+        let path = self.path().to_path_buf();
+        let _until_removed = self.all.not_yet_the_end();
+        drop(self.folder.take());
+        let mut list = self.all.lock_even_at_the_end();
+        list.folders.retain(|folder| *folder != path);
     }
 }
 
@@ -259,5 +332,50 @@ mod tests {
         assert!(matches!(child.try_wait(), Ok(None)));
         platform::kill_group(child.id());
         assert!(is_ended(child));
+    }
+
+    #[test]
+    fn the_end_removes_a_folder_and_waits_for_one_that_is_being_filled() {
+        let run = some_run();
+        let there = run.temporary_folder(|_| Ok(())).unwrap();
+        let (is_filling, fills) = channel();
+        std::thread::spawn(move || {
+            let fill = |folder: &Path| {
+                is_filling.send(folder.to_path_buf()).unwrap();
+                while !run.lock_even_at_the_end().is_ending {
+                    std::thread::yield_now();
+                }
+                std::fs::write(folder.join("late"), "x").unwrap();
+                Ok(())
+            };
+            // Kept: to drop it would wait for the end of this process.
+            std::mem::forget(run.temporary_folder(fill).unwrap());
+        });
+        let filled = fills.recv().unwrap();
+        let begin = Instant::now();
+        run.kill_every_one();
+        assert!(begin.elapsed() < START_WAIT);
+        assert!(!there.path().exists());
+        assert!(!filled.exists());
+        std::mem::forget(there);
+    }
+
+    #[test]
+    fn a_folder_is_gone_when_it_is_dropped_or_could_not_be_filled() {
+        let run = some_run();
+        let folder = run.temporary_folder(|_| Ok(())).unwrap();
+        let path = folder.path().to_path_buf();
+        assert!(path.exists());
+        drop(folder);
+        assert!(!path.exists());
+
+        let mut unfilled = PathBuf::new();
+        let failed = run.temporary_folder(|folder| {
+            unfilled = folder.to_path_buf();
+            Err(ToolError::message("no space"))
+        });
+        assert_eq!(failed.err().unwrap().message, "no space");
+        assert!(!unfilled.exists());
+        assert!(run.lock().folders.is_empty());
     }
 }

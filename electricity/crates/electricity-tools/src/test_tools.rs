@@ -34,6 +34,10 @@ use electricity_value::{Dict, Value};
 /// -- the signal tests dispatch this inside a `finally:`/tree
 /// branch to prove a queued branch never starts, or that a second
 /// SIGINT during a blocking `finally` exits immediately.
+///
+/// With `params.blocking: true` it sleeps on one of the runtime's own blocking
+/// threads, which nothing can end: as the lookup of a host name does while a name
+/// server doesn't answer.
 pub struct SleepTool;
 
 fn seconds_param(params: &Value) -> f64 {
@@ -56,8 +60,15 @@ impl ToolPlugin for SleepTool {
     }
 
     async fn execute(&self, params: Value, _call: &ToolCall<'_>) -> Result<ToolResult, ToolError> {
-        let seconds = seconds_param(&params);
-        tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+        let seconds = std::time::Duration::from_secs_f64(seconds_param(&params));
+        let blocking = params
+            .as_dict()
+            .and_then(|d| d.get(&Value::Str("blocking".to_string())));
+        if matches!(blocking, Some(Value::Bool(true))) {
+            let _ = tokio::task::spawn_blocking(move || std::thread::sleep(seconds)).await;
+        } else {
+            tokio::time::sleep(seconds).await;
+        }
         Ok(ToolResult::new(
             Value::Dict(Dict::new()),
             Value::Dict(Dict::new()),

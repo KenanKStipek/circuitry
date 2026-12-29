@@ -711,6 +711,32 @@ def structural_cases() -> list[dict]:
 # ---------------------------------------------------------------------
 
 
+def question_mark_cases() -> list[dict]:
+    """Inside ``{...}`` and ``[...]`` a ``?`` is the sign of a key only with a
+    space after it. PyYAML's own loader takes every one for a sign."""
+    texts = [
+        "{question: Publish this?, options: [publish, stop]}\n",
+        "{url: http://x/y?z=1, b: 2}\n",
+        "[a?, ?, ?b, a ? b, a?b, ??, a?]\n",
+        "{a?: 1, ?b: 2, ? c: 3, ?: 4, a?b: 5}\n",
+        "{? a : b, ? c}\n",
+        "[? a : b, c]\n",
+        "[a? : b, ?a : b]\n",
+        "{a: b?\n  c?, d: ?\n  e}\n",
+        "{a: b? # c?\n, d: e}\n",
+        "[a?#b, a? #b\n]\n",
+        "[?#a, ?-, ?:, -?]\n",
+        "[1?, true?, null?, 2024-01-01?]\n",
+        "{a: 'b'?}\n",
+        "{a: b? c: d}\n",
+        "{a: b?]\n",
+        "{a?: 1, a?: 2}\n",
+        "a: b?\nc?: d\n? e?\n: ?f\n",
+        "- ?a\n- ? a\n- ?\n",
+    ]
+    return [case(text) for text in texts]
+
+
 def escape_position_cases() -> list[dict]:
     yaml_texts = [
         'a: "é\\q"\n',
@@ -993,6 +1019,7 @@ def build_corpus() -> list[dict]:
         + merge_cases()
         + duplicate_key_cases()
         + structural_cases()
+        + question_mark_cases()
         + escape_position_cases()
         + non_ascii_cases()
         + reader_edge_cases()

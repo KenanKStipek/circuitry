@@ -499,7 +499,7 @@ def test_a_container_that_does_not_start_is_no_failed_test(
 
 def test_the_trust_chapter_says_what_its_documents_ask_for() -> None:
     text = (GUIDEBOOK / "12-trust.md").read_text("utf-8")
-    words = text.split("## Six words")[1].split("## ")[0]
+    words = text.split("## Seven words")[1].split("## ")[0]
     assert re.findall(r"^\| `([\w-]+)` \|", words, re.MULTILINE) == list(CAPABILITIES)
 
     (asked,) = re.findall(r"^It uses: (.*)$", text, re.MULTILINE)

@@ -167,7 +167,9 @@ END
   lets a plan ask, or that uses one of these, whichever way the answers come. So a
   `shell` step before the question can't take its line away. In every other
   document, a program that a step starts reads the stdin of the run. A document
-  that a step of the run has only just written counts from when it starts.
+  that a step of the run has only just written counts from when it starts. If it
+  only asks through a document that it uses, it counts from when that one starts,
+  and a step before it can still take a line.
 
 **`--no-ask` looks first.** If a question has neither a default nor an answer,
 the run doesn't start, and says which. It looks into the documents that the

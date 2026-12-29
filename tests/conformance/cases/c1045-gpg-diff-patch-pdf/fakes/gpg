@@ -7,7 +7,10 @@ import os
 import sys
 
 args = sys.argv[1:]
-passphrase = args[args.index("--passphrase") + 1] if "--passphrase" in args else None
+passphrase = None
+if "--passphrase-file" in args:
+    with open(args[args.index("--passphrase-file") + 1], encoding="utf-8") as file:
+        passphrase = file.readline()
 if passphrase != os.environ["PASS_1045"]:
     print("gpg: no passphrase", file=sys.stderr)
     sys.exit(2)

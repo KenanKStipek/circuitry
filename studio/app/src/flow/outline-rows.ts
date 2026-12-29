@@ -22,7 +22,7 @@ export type OutlineRow = {
   isWritten: boolean;
   /** When it began, if it still runs: its time isn't there yet. */
   since: number | null;
-  /** Instead of a number, for what wasn't run. */
+  /** Instead of a number, for what wasn't run and for a value that a person wrote. */
   words: string;
 } & Record<Numbers, string>;
 
@@ -51,7 +51,7 @@ export function outlineRows(outline: Outline, view: RunView, overlay: Overlay): 
       isWritten,
       steers: false,
       since: null,
-      words: NOT_RUN.includes(status) ? STATUS_WORDS[status] : "",
+      words: NOT_RUN.includes(status) ? STATUS_WORDS[status] : row?.is_edited ? "edited" : "",
     };
     const numbers = { time: row?.time ?? "", tokens: row?.tokens ?? "", cost: row?.cost ?? "" };
     const plain = {

@@ -8,7 +8,8 @@ import { allSteps, nameOf, readersOf, readsOf } from "./steps";
 
 /** What the selected step reads, who reads it, and what it did in the latest run. */
 export function StepPane() {
-  const { writing, watching } = useStudio();
+  const studio = useStudio();
+  const { writing, watching } = studio;
   const step = createMemo(() => {
     const id = writing.selected();
     return allSteps(writing.inspection()?.outline.steps ?? []).find(({ step }) => step.document_path === id)?.step;
@@ -65,6 +66,13 @@ export function StepPane() {
             </section>
           </Show>
         </div>
+        <Show when={studio.stepHere()}>
+          <div class="pane-actions">
+            <Button class="btn" onClick={() => studio.tryStep()}>
+              Try This Step <kbd>r</kbd>
+            </Button>
+          </div>
+        </Show>
       </Show>
     </Pane>
   );

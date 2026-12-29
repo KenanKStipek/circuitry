@@ -17,7 +17,7 @@
 use electricity_compiler::Entry;
 use electricity_compiler::use_children::{RefProblem, check_use_refs};
 use electricity_config::preflight::{self, CheckResult as PreflightCheckResult};
-use electricity_value::Value;
+use electricity_value::{CancellationToken, Value};
 use electricity_vm::adapter::{
     Adapter, AdapterError, AdapterRegistry, CallContext, CheckResult, GenerateOptions,
     GenerateResult, PyExc,
@@ -310,11 +310,14 @@ pub fn library_refs(
 /// `false` (electricity has no `RunRequest.adapter`-equivalent
 /// injected-adapter path). Callers run [`unbuildable_known_adapter`]
 /// first -- this function assumes every referenced adapter name is
-/// either genuinely unknown or buildable in *adapters*.
+/// either genuinely unknown or buildable in *adapters*. A signal ends the
+/// check that waits, and no other one begins: the results are then only
+/// those from before it.
 pub async fn run_preflight(
     document: &Value,
     config_runtime: Option<&Value>,
     adapters: &AdapterRegistry,
+    token: &CancellationToken,
 ) -> Vec<PreflightResult> {
     let (mut adapter_refs, mut tool_refs) = preflight::preflight_refs(document, true);
     adapter_refs.sort();
@@ -325,7 +328,11 @@ pub async fn run_preflight(
     for name in adapter_refs {
         let label = format!("adapter:{name}");
         let result = match adapters.build(&name, &runtime_value) {
-            Ok(adapter) => call_adapter_check(adapter.as_ref()).await,
+            Ok(adapter) => tokio::select! {
+                biased;
+                () = token.cancelled() => return results,
+                result = call_adapter_check(adapter.as_ref()) => result,
+            },
             Err(err) if err.py_class == PyExc::RuntimeError => PreflightCheckResult {
                 ok: true,
                 missing: Vec::new(),
@@ -341,6 +348,9 @@ pub async fn run_preflight(
     }
 
     for name in tool_refs {
+        if token.is_set() {
+            return results;
+        }
         let label = format!("tool:{name}");
         let result = match electricity_tools::build_plugin(&name, &runtime_value) {
             Ok(tool) => call_tool_check(tool.as_ref()),
@@ -529,9 +539,24 @@ mod tests {
         );
         let document = Value::Dict(dict);
         let adapters = electricity_adapters::build_registry();
-        let results = run_preflight(&document, None, &adapters).await;
+        let results = run_preflight(&document, None, &adapters, &CancellationToken::new()).await;
         let labels: Vec<&str> = results.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, vec!["adapter:scripted", "tool:awk", "tool:json"]);
+    }
+
+    #[tokio::test]
+    async fn no_check_begins_after_a_signal() {
+        let adapters = electricity_adapters::build_registry();
+        let token = CancellationToken::new();
+        token.mark(2);
+        let tools = Value::List(vec![tool_effect("json")]);
+        for document in [
+            doc_with_adapter("scripted", vec![]),
+            dict_of(vec![("effects", tools)]),
+        ] {
+            let results = run_preflight(&document, None, &adapters, &token).await;
+            assert_eq!(results, vec![], "{document:?}");
+        }
     }
 
     fn tool_effect(provider: &str) -> Value {
@@ -686,7 +711,13 @@ mod tests {
             )]),
         )]);
         let runtime = preflight_runtime(None, Some(&run), &registry);
-        let results = run_preflight(&document, runtime.as_ref(), &registry).await;
+        let results = run_preflight(
+            &document,
+            runtime.as_ref(),
+            &registry,
+            &CancellationToken::new(),
+        )
+        .await;
         let (label, result) = &results[0];
         assert_eq!(label, "adapter:claude_alt");
         assert_eq!(
@@ -694,7 +725,7 @@ mod tests {
             vec!["binary:circuitry-test-missing-claude".to_string()]
         );
         // without the carry-over it is an unknown adapter
-        let results = run_preflight(&document, None, &registry).await;
+        let results = run_preflight(&document, None, &registry, &CancellationToken::new()).await;
         assert!(
             results[0]
                 .1
@@ -724,7 +755,13 @@ mod tests {
             Value::Dict(adapters_cfg),
         );
         let adapters = electricity_adapters::build_registry();
-        let results = run_preflight(&document, Some(&Value::Dict(runtime)), &adapters).await;
+        let results = run_preflight(
+            &document,
+            Some(&Value::Dict(runtime)),
+            &adapters,
+            &CancellationToken::new(),
+        )
+        .await;
         assert_eq!(results.len(), 1);
         assert!(!results[0].1.ok);
         assert!(
@@ -741,7 +778,7 @@ mod tests {
     async fn host_claude_is_reported_as_deferred() {
         let document = doc_with_adapter("host_claude", vec![]);
         let adapters = electricity_adapters::build_registry();
-        let results = run_preflight(&document, None, &adapters).await;
+        let results = run_preflight(&document, None, &adapters, &CancellationToken::new()).await;
         assert_eq!(results.len(), 1);
         assert!(results[0].1.ok);
         assert!(
@@ -758,7 +795,7 @@ mod tests {
     async fn an_unknown_adapter_reports_the_factory_message() {
         let document = doc_with_adapter("bogus", vec![]);
         let adapters = electricity_adapters::build_registry();
-        let results = run_preflight(&document, None, &adapters).await;
+        let results = run_preflight(&document, None, &adapters, &CancellationToken::new()).await;
         assert_eq!(results.len(), 1);
         assert!(!results[0].1.ok);
         assert!(
@@ -780,7 +817,7 @@ mod tests {
         );
         let document = Value::Dict(dict);
         let adapters = electricity_adapters::build_registry();
-        let results = run_preflight(&document, None, &adapters).await;
+        let results = run_preflight(&document, None, &adapters, &CancellationToken::new()).await;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].0, "tool:bogus");
         assert!(!results[0].1.ok);

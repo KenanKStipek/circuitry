@@ -59,6 +59,7 @@
 @import "./runs/runs.css";
 @import "./flow/flow.css";
 @import "./store/store.css";
+@import "./trying/trying.css";
 
 @layer base {
   html,
@@ -139,6 +140,19 @@
   }
   .top button {
     flex: none;
+  }
+  .top .run-from {
+    overflow: hidden;
+    flex: 0 1 auto;
+    min-width: 60px;
+    color: var(--c-accent-secondary);
+    font: inherit;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+  }
+  .top button.run-from:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .screen-tabs {
     display: flex;
