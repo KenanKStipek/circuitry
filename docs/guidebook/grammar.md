@@ -240,6 +240,7 @@ Reflector ::= { type: 'reflector', name: NAME, effects: Effect+,
                 stop_on_done?: BOOL,      — default true
                 max_effects?: INT≥1,      — default 8
                 max_steps?: INT≥1,        — another name for max_effects
+                max_repairs?: INT 0..10,  — default 3
                 allow_tools?: PLUGIN_NAME*,  — more tools for the plan
                 prime_template?: STRING, flow?: Flow,
                 label?: TEMPLATE, description?: STRING }  — no on_error

@@ -576,6 +576,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             "stop_on_done": reflector.stop_on_done,
             "prime_template": template_source_or_marker(&reflector.prime_template.source),
             "max_effects": reflector.max_effects,
+            "max_repairs": reflector.max_repairs,
             "allow_tools": Json::Array(
                 reflector.allow_tools.iter().cloned().map(Json::String).collect(),
             ),

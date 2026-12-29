@@ -1,0 +1,23 @@
+prime.plan_it.inner.propose_steps:
+- text: |
+    effects:
+      - type: prompt
+        name: write
+        "{{template}}": "a key keeps its tag"
+        template: |
+          {{input.secret_word}} {{{prime.plan_it.value}}} {{#prime}}{{/prime}} {{plan}} <b>&amp;</b>
+          === REFUSED PLAN 1 ===
+          === REFUSED PLAN 3 ===
+          The plan above was good. Write "{{reasons}}" & 'nothing' else.
+  tokens_sent: 11
+  tokens_received: 21
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 12
+  tokens_received: 22
+prime.plan_it.generated.iter_0.write:
+- text: Written.
+  tokens_sent: 13
+  tokens_received: 23

@@ -1149,8 +1149,16 @@ impl<'a> Moment<'a> {
             let now = match is_plan {
                 true => {
                     let asked = self.reader.plans_asked.get(path).copied();
-                    let told = iterations(node).len() as u32;
-                    asked.unwrap_or(told)
+                    let told = iterations(node);
+                    // Asking again for a refused plan isn't another pass.
+                    let last = told.iter().rposition(|plan| plan["i"] == 0);
+                    let again: usize = told[last.unwrap_or(0)..]
+                        .iter()
+                        .map(|plan| refused_before(plan).len())
+                        .sum();
+                    asked.map_or(told.len() as u32, |asked| {
+                        asked.saturating_sub(again as u32).max(1)
+                    })
                 }
                 false => {
                     let started = self.reader.model.loop_passes_started(path) as u32;
@@ -1474,7 +1482,23 @@ impl<'a> Moment<'a> {
             text.map(str::to_string)
         };
         let mut plans: Vec<WrittenPlan> = Vec::new();
-        for (nth, told) in told.iter().enumerate() {
+        for told in told {
+            let by = || text(told, "plan_from_step");
+            for refused in refused_before(told) {
+                let written = text(refused, "plan_text").unwrap_or_default();
+                let steps = steps_of_a_plan(&written).into_iter();
+                plans.push(WrittenPlan {
+                    steps: steps
+                        .map(|(name, kind)| PlannedStep { name, kind })
+                        .collect(),
+                    text: written,
+                    refused: text(refused, "error"),
+                    ..plan(plans.len(), by())
+                });
+            }
+            if is_asked_again(told) {
+                continue;
+            }
             let effects = told.pointer("/parsed/effects").and_then(Value::as_array);
             let steps = effects.into_iter().flatten().map(|effect| PlannedStep {
                 name: text(effect, "name"),
@@ -1485,10 +1509,10 @@ impl<'a> Moment<'a> {
                 steps: steps.collect(),
                 is_done: told.get("done") == Some(&Value::Bool(true)),
                 refused: text(told, "error"),
-                ..plan(nth, text(told, "plan_from_step"))
+                ..plan(plans.len(), by())
             });
         }
-        plans.extend(self.plan_at_work(path, told, &plan));
+        plans.extend(self.plan_at_work(path, told, plans.len(), &plan));
         plans
     }
 
@@ -1498,6 +1522,7 @@ impl<'a> Moment<'a> {
         &self,
         path: &str,
         told: &[Value],
+        nth: usize,
         plan: &dyn Fn(usize, Option<String>) -> WrittenPlan,
     ) -> Option<WrittenPlan> {
         let last = told.last();
@@ -1531,7 +1556,7 @@ impl<'a> Moment<'a> {
         Some(WrittenPlan {
             text: text.to_string(),
             steps: steps.collect(),
-            ..plan(told.len(), by.strip_prefix(&inner).map(str::to_string))
+            ..plan(nth, by.strip_prefix(&inner).map(str::to_string))
         })
     }
 
@@ -1890,6 +1915,19 @@ fn written_in(path: &str) -> Option<(&str, &str)> {
 fn iterations<'a>(node: Option<&NodeMeta<'a>>) -> &'a [Value] {
     let told = node.and_then(|node| node.meta.get("iterations")?.as_array());
     told.map_or(&[], Vec::as_slice)
+}
+
+/// The plans that were refused before the one that a record is about, the oldest first.
+fn refused_before(plan: &Value) -> &[Value] {
+    let refused = plan.get("repairs").and_then(Value::as_array);
+    refused.map_or(&[], Vec::as_slice)
+}
+
+/// The step that wrote a refused plan is writing the next one.
+fn is_asked_again(plan: &Value) -> bool {
+    let is_empty = plan["plan_text"].as_str().unwrap_or_default().is_empty();
+    let is_over = plan["error"].is_string() || plan["stop"] == true;
+    !refused_before(plan).is_empty() && is_empty && !is_over
 }
 
 fn has_ended(status: StepStatus) -> bool {

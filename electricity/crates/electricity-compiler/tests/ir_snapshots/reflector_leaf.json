@@ -82,6 +82,7 @@
                     },
                     "max_effects": 8,
                     "max_iterations": 1,
+                    "max_repairs": 3,
                     "plan_from_step": "propose_steps",
                     "prime_template": {
                       "composable": false,

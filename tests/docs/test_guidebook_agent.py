@@ -368,15 +368,37 @@ def test_a_refused_plan_is_written_again_with_the_reason(repo: Path) -> None:
     prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
 
     child = prime["look"]["research"]
-    refused, ran = child["research"]["meta"]["iterations"]
+    (plan,) = child["research"]["meta"]["iterations"]
+    (refused,) = plan["repairs"]
     assert "add 'git' to allow_tools" in refused["error"]
-    assert ran["error"] is None
+    assert plan["error"] is None
     planner = child["research"]["inner"]["propose_steps"]["meta"]["prompt_sent"]
     assert f"answer this question about a\nprogram: {ISSUE}" in planner
     assert "add 'git' to allow_tools" in planner
+    assert "Your last plan did not work" not in planner
     assert len(child["found"]["value"]) == 2
     asked = child["answer"]["meta"]["prompt_sent"]
     assert "Return the number of seconds in a duration." in asked
+    assert "Divide it by 60." in prime["summary"]["value"]
+
+
+def test_a_plan_that_failed_while_it_ran_is_planned_again_by_the_loop(repo: Path) -> None:
+    replies: dict[str, str | list[str]] = {
+        **QUESTION,
+        f"{RESEARCH}.research.inner.propose_steps": [
+            _plan(repo / "nowhere", "ripgrep"),
+            _plan(repo, "ripgrep"),
+        ],
+        f"{RESEARCH}.answer": "Divide it by 60.",
+    }
+    prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
+
+    child = prime["look"]["research"]
+    failed, ran = child["research"]["meta"]["iterations"]
+    assert "nowhere" in failed["error"] and ran["error"] is None
+    assert "repairs" not in failed and "repairs" not in ran
+    planner = child["research"]["inner"]["propose_steps"]["meta"]["prompt_sent"]
+    assert f"Your last plan did not work:\n{child['research']['meta']['iterations'][0]['error']}" in planner
     assert "Divide it by 60." in prime["summary"]["value"]
 
 
@@ -388,7 +410,7 @@ def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
 ) -> None:
     search = _plan(repo, "ripgrep")
     plans = {
-        "refused": [_plan(repo, "git")] * 3,
+        "refused": [_plan(repo, "git")] * 12,
         "done": ["done: true"],
         "done with steps": [search.replace("done: false", "done: true")],
         "no steps": ["done: false\neffects: []"],
@@ -402,7 +424,9 @@ def test_when_nothing_was_found_nobody_is_asked_for_an_answer(
     }
     prime = _run(EXAMPLES / "09-reflector.yml", repo, replies)["prime"]
     research = prime["look"]["research"]
-    assert len(research["research"]["meta"]["iterations"]) == len(plans[plan])
+    records = research["research"]["meta"]["iterations"]
+    assert len(records) == (3 if plan == "refused" else 1)
+    assert sum(1 + len(record.get("repairs", [])) for record in records) == len(plans[plan])
     assert research["research"]["value"] is (plan != "refused")
     assert "Made up." not in prime["summary"]["value"]
     assert "Nothing was found out." in prime["summary"]["value"]

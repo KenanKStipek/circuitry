@@ -1350,6 +1350,8 @@ pub(crate) async fn execute_prompt(
         }
     };
 
+    frame.note_question(&frame.effect_path(&op.path), &prompt_sent);
+
     // `resolved_model = defn.model or self.model` (`prompt.py:513`) --
     // Python's `or` is falsy for `""` too, not just `None` (PR #502): a
     // document that writes `model: ""` still

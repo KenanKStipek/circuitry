@@ -1,0 +1,13 @@
+name: c1021-plans-repaired-in-a-tree-of-documents
+adapter: scripted
+model: test
+interface:
+  inputs:
+    files: {type: array, default: [a, b]}
+effects:
+  - type: loop
+    name: files
+    flow: tree
+    each: {in: input.files, as: file}
+    body:
+      - {type: use, name: work, path: child.yml, inputs: {file: "{{file}}"}}

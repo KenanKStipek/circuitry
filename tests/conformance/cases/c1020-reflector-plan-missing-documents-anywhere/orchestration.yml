@@ -4,6 +4,7 @@ model: test
 effects:
   - type: reflector
     name: plan_it
+    max_repairs: 0
     prime_template: "Plan it."
     effects:
       - {type: prompt, name: propose_steps, template: "propose steps"}

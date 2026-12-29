@@ -849,7 +849,9 @@ def test_reflector_invalid_plan_records_error() -> None:
 
     planner = store.state["prime"]["planner"]
     assert planner["value"] is False
-    assert planner["meta"]["error"].startswith("parse_failed: ")
+    last = planner["meta"]["iterations"][0]["error"]
+    assert last.startswith("parse_failed: ")
+    assert planner["meta"]["error"] == f"4 plans were refused. The last one: {last}"
     # No `generated` child ever ran: nothing was left to hand use(inline).
     assert "iter_0" not in planner.get("generated", {})
 

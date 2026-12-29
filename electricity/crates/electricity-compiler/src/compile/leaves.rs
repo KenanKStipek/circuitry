@@ -5,7 +5,7 @@
 //! truthiness, an invalid `on_error` becoming `"fail"`).
 
 use crate::compile::Ctx;
-use crate::compile::coerce::{get_bool_default, get_truthy, py_int};
+use crate::compile::coerce::{get_bool_default, get_present, get_truthy, py_int};
 use crate::compile::containers::{check_resume_mode, compile_effects_in_scope, normalize_flow};
 use crate::compile::expect::{compile_expect, compile_retries};
 use crate::compile::params::{
@@ -1562,6 +1562,12 @@ pub(crate) fn compile_reflector(
     .map(py_int)
     .unwrap_or(electricity_bytecode::defaults::MAX_EFFECTS as i64)
     .clamp(0, i64::from(u32::MAX)) as u32;
+    let max_repairs = get_present(effect, "max_repairs")
+        .map_or(
+            i64::from(electricity_bytecode::defaults::MAX_REPAIRS),
+            py_int,
+        )
+        .clamp(0, i64::from(u32::MAX)) as u32;
     let allow_tools = compile_allow_tools(effect, "Reflector", effect_path)?;
 
     let op = ReflectorOp {
@@ -1572,6 +1578,7 @@ pub(crate) fn compile_reflector(
         stop_on_done,
         prime_template,
         max_effects,
+        max_repairs,
         allow_tools,
     };
     Ok(Op {

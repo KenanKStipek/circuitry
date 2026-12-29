@@ -211,6 +211,15 @@ pub struct Frame {
     /// In a `finally:`, the token that a stop of the run sets: what runs there
     /// gets one of its own, which nothing sets.
     stopped_by: Option<CancellationToken>,
+    /// The prompt that writes the plan of the reflector that is running.
+    plan_question: Option<Rc<PlanQuestion>>,
+}
+
+/// `core/prompt.py::PLAN_QUESTIONS_KEY`: what the prompt at *path* asked, as it
+/// was sent. A refused plan is asked for again with it.
+pub(crate) struct PlanQuestion {
+    pub(crate) path: EffectPath,
+    pub(crate) sent: RefCell<Option<String>>,
 }
 
 /// `core/library_ref.py::LibraryPins`: every library entry that a run has used,
@@ -335,6 +344,7 @@ impl Frame {
             stop_after: None,
             answers: None,
             stopped_by: None,
+            plan_question: None,
         }
     }
 
@@ -380,6 +390,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -418,6 +429,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -586,6 +598,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -626,6 +639,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -656,6 +670,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -687,6 +702,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -768,6 +784,7 @@ impl Frame {
             stop_after: self.stop_after.clone(),
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
+            plan_question: self.plan_question.clone(),
         }
     }
 
@@ -834,6 +851,21 @@ impl Frame {
     /// In a `finally:`, the token that says if the run was stopped.
     pub(crate) fn stopped_by(&self) -> Option<&CancellationToken> {
         self.stopped_by.as_ref()
+    }
+
+    /// This frame, for the planning of a reflector.
+    pub(crate) fn planning(mut self, question: Rc<PlanQuestion>) -> Frame {
+        self.plan_question = Some(question);
+        self
+    }
+
+    /// *asked* is what the prompt at *path* sends.
+    pub(crate) fn note_question(&self, path: &EffectPath, asked: &str) {
+        if let Some(question) = &self.plan_question {
+            if question.path == *path {
+                *question.sent.borrow_mut() = Some(asked.to_string());
+            }
+        }
     }
 
     /// This frame, for the effects of an `if` branch or a loop's body.

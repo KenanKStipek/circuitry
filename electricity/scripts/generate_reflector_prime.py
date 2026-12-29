@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Copy Circuitry's reflector prime byte for byte into electricity-compiler.
+"""Copy Circuitry's reflector prime, and what a planner is asked when its plan was
+refused, byte for byte into electricity-compiler.
 
 `core.primes.REFLECTOR_PRIME_V1` is `ReflectorDefinition.prime_template`'s
 default (issue #408's Scope section: "`prime_template` defaults to
@@ -17,35 +18,31 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from circuitry.core.primes import REFLECTOR_PRIME_V1
+from circuitry.core.primes import REFLECTOR_PRIME_V1, REFLECTOR_REPAIR_V1
 
-OUTPUT = (
-    Path(__file__).resolve().parent.parent
-    / "crates"
-    / "electricity-compiler"
-    / "src"
-    / "reflector_prime.txt"
-)
+SRC = Path(__file__).resolve().parent.parent / "crates" / "electricity-compiler" / "src"
+OUTPUTS = {
+    SRC / "reflector_prime.txt": REFLECTOR_PRIME_V1,
+    SRC / "reflector_repair.txt": REFLECTOR_REPAIR_V1,
+}
 
 
 def main() -> int:
-    # Bytes, not `read_text`/`write_text`: those translate newlines and
-    # decode/encode with the locale's encoding, not a byte-for-byte
-    # copy -- the prime contains non-ASCII (em dashes), and this
-    # crate's `include_str!` demands UTF-8 regardless of locale.
-    data = REFLECTOR_PRIME_V1.encode("utf-8")
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    if "--check" in sys.argv[1:]:
-        current = OUTPUT.read_bytes() if OUTPUT.exists() else b""
-        if current != data:
-            print(
-                f"{OUTPUT} is stale; run without --check to regenerate", file=sys.stderr
-            )
-            return 1
-        return 0
-    OUTPUT.write_bytes(data)
-    print(f"wrote {OUTPUT}")
-    return 0
+    stale = False
+    for output, text in OUTPUTS.items():
+        # Bytes, not `read_text`/`write_text`: those translate newlines and
+        # decode/encode with the locale's encoding, not a byte-for-byte
+        # copy -- the prime contains non-ASCII (em dashes), and this
+        # crate's `include_str!` demands UTF-8 regardless of locale.
+        data = text.encode("utf-8")
+        if "--check" in sys.argv[1:]:
+            if not output.exists() or output.read_bytes() != data:
+                print(f"{output} is stale; run without --check to regenerate", file=sys.stderr)
+                stale = True
+            continue
+        output.write_bytes(data)
+        print(f"wrote {output}")
+    return int(stale)
 
 
 if __name__ == "__main__":

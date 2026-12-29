@@ -1,0 +1,24 @@
+{"v":1,"seq":0,"ts":"2026-12-29T14:30:56.108Z","ev":"run_start","run_id":"465b40fd-6395-4fd7-b658-8cac236cc4b5","orchestration":"orchestration.yml","label":"c1021-planner-in-an-unnamed-group","config":"config.json","engine":"cof 0.4.1","pid":23676}
+{"v":1,"seq":1,"ts":"2026-12-29T14:30:56.109Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T14:30:56.110Z","ev":"start","id":1,"path":"prime.in_an_if"}
+{"v":1,"seq":3,"ts":"2026-12-29T14:30:56.110Z","ev":"start","id":2,"path":"prime.in_an_if.plan_it"}
+{"v":1,"seq":4,"ts":"2026-12-29T14:30:56.110Z","ev":"start","id":3,"path":"prime.in_an_if.plan_it.inner"}
+{"v":1,"seq":5,"ts":"2026-12-29T14:30:56.110Z","ev":"decision","path":"prime.in_an_if.plan_it.inner","kind":"if","mode":"cel","branch":"then","values":{}}
+{"v":1,"seq":6,"ts":"2026-12-29T14:30:56.111Z","ev":"start","id":4,"path":"prime.in_an_if.plan_it.inner.propose_steps"}
+{"v":1,"seq":7,"ts":"2026-12-29T14:30:56.115Z","ev":"end","id":4,"path":"prime.in_an_if.plan_it.inner.propose_steps","ok":true,"ms":4,"tokens_sent":11,"tokens_received":21}
+{"v":1,"seq":8,"ts":"2026-12-29T14:30:56.115Z","ev":"end","id":3,"path":"prime.in_an_if.plan_it.inner","ok":true,"ms":6}
+{"v":1,"seq":9,"ts":"2026-12-29T14:30:56.116Z","ev":"end","id":2,"path":"prime.in_an_if.plan_it","ok":false,"ms":6,"error":"parse_failed: while parsing a flow node\nexpected the node content, but found '<stream end>'\n  in \"<unicode string>\", line 1, column 11:\n    effects: [\n              ^"}
+{"v":1,"seq":10,"ts":"2026-12-29T14:30:56.116Z","ev":"end","id":1,"path":"prime.in_an_if","ok":false,"ms":6,"error":"in_an_if.plan_it: parse_failed: while parsing a flow node\nexpected the node content, but found '<stream end>'\n  in \"<unicode string>\", line 1, column 11:\n    effects: [\n              ^"}
+{"v":1,"seq":11,"ts":"2026-12-29T14:30:56.116Z","ev":"start","id":5,"path":"prime.in_a_loop"}
+{"v":1,"seq":12,"ts":"2026-12-29T14:30:56.116Z","ev":"start","id":6,"path":"prime.in_a_loop.plan_it"}
+{"v":1,"seq":13,"ts":"2026-12-29T14:30:56.116Z","ev":"start","id":7,"path":"prime.in_a_loop.plan_it.inner"}
+{"v":1,"seq":14,"ts":"2026-12-29T14:30:56.116Z","ev":"start","id":8,"path":"prime.in_a_loop.plan_it.inner.propose_steps"}
+{"v":1,"seq":15,"ts":"2026-12-29T14:30:56.116Z","ev":"end","id":8,"path":"prime.in_a_loop.plan_it.inner.propose_steps","ok":true,"ms":0,"tokens_sent":12,"tokens_received":22}
+{"v":1,"seq":16,"ts":"2026-12-29T14:30:56.117Z","ev":"decision","path":"prime.in_a_loop.plan_it.inner","kind":"while","mode":"cel","continue":false,"iteration":1,"values":{}}
+{"v":1,"seq":17,"ts":"2026-12-29T14:30:56.117Z","ev":"end","id":7,"path":"prime.in_a_loop.plan_it.inner","ok":true,"ms":1}
+{"v":1,"seq":18,"ts":"2026-12-29T14:30:56.117Z","ev":"start","id":9,"path":"prime.in_a_loop.plan_it.generated.iter_0"}
+{"v":1,"seq":19,"ts":"2026-12-29T14:30:56.118Z","ev":"end","id":9,"path":"prime.in_a_loop.plan_it.generated.iter_0","ok":false,"ms":2,"error":"prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, "}
+{"v":1,"seq":20,"ts":"2026-12-29T14:30:56.119Z","ev":"end","id":6,"path":"prime.in_a_loop.plan_it","ok":false,"ms":3,"error":"generated_exec_failed: use 'iter_0' -> inline: prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pyt"}
+{"v":1,"seq":21,"ts":"2026-12-29T14:30:56.119Z","ev":"end","id":5,"path":"prime.in_a_loop","ok":false,"ms":3,"error":"in_a_loop.plan_it: generated_exec_failed: use 'iter_0' -> inline: prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres"}
+{"v":1,"seq":22,"ts":"2026-12-29T14:30:56.119Z","ev":"end","id":0,"path":"prime","ok":true,"ms":9}
+{"v":1,"seq":23,"ts":"2026-12-29T14:30:56.119Z","ev":"run_end","ok":true}

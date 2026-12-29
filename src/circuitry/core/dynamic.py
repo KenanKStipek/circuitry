@@ -1064,6 +1064,46 @@ class DynamicRuntime:
         finally:
             pop_bare_effect_scope(bare_scope_token)
 
+    def ask_again(self, index: int, question: PromptDefinition, *, store: Store) -> None:
+        """Runs *question* in the place of the effect at *index*, after this dynamic
+        has ended: a reflector asks for its plan again, and nothing else runs. The
+        dynamic starts and ends around it, as around everything that it runs."""
+        self._child_ancestors = list(self._ancestors)
+        node = store.ensure_dict(self.defn.name)
+        meta = node["meta"]
+        node["value"] = None
+        meta.update(completed_at=None, error=None)
+        store.fire_effect_start(self.defn.name, node)
+        scope = push_bare_effect_scope(
+            own_name=self.defn.name,
+            own_effect_names=region_effect_names(self.defn.effects),
+            isolated=True,
+        )
+        failure: BaseException | None = None
+        try:
+            self._execute_effect(
+                question,
+                store=store.child(self.defn.name),
+                ctx=store.state,
+                region=RegionResume(False),
+                index=index,
+            )
+        except Exception as e:
+            failure = RuntimeError(f"{self._effect_path(effect=question, index=index)}: {e}")
+            failure.__cause__ = e
+        except BaseException as e:
+            failure = e
+        finally:
+            pop_bare_effect_scope(scope)
+        node["value"] = failure is None
+        meta["error"] = None if failure is None else _error_text(failure)
+        meta["completed_at"] = _now_iso()
+        store.fire_effect_complete(self.defn.name, node)
+        if store.on_write:
+            store.on_write(store.root_state)
+        if failure is not None:
+            raise failure
+
     def _await_tree_branches(
         self,
         futures: dict[Any, int],

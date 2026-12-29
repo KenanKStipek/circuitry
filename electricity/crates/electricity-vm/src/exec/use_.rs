@@ -810,7 +810,7 @@ fn check_plan_documents(
     plan: &Value,
     orchestration_dir: &Path,
     runtime_config: &Value,
-) -> Result<(), String> {
+) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     for named in electricity_compiler::use_children::uses_that_must_resolve(plan) {
         let NamedUse { name, field, value } = named;
@@ -825,7 +825,7 @@ fn check_plan_documents(
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(errors.join("; "))
+        Err(errors)
     }
 }
 
@@ -949,6 +949,23 @@ impl<'a> Surroundings<'a> {
     }
 }
 
+/// Why a child can't be loaded, as one text, and each reason by itself where
+/// there is more than one.
+#[derive(Debug)]
+struct LoadError {
+    message: String,
+    reasons: Vec<String>,
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        LoadError {
+            message,
+            reasons: Vec::new(),
+        }
+    }
+}
+
 /// `core/use.py::UseRuntime._load_child_orch`, *validate*'s own
 /// structural check included (Python's own `if self.defn.validate:
 /// errors = structural_errors(...)` sits inside the same function for
@@ -967,7 +984,7 @@ fn load_child<R: ParamsCtx>(
     frame: &Frame,
     around: &Surroundings<'_>,
     is_retry: bool,
-) -> Result<LoadedChild, String> {
+) -> Result<LoadedChild, LoadError> {
     let compile = |document: &Value, origin: &electricity_compiler::DocumentOrigin| {
         electricity_compiler::compile_document(document, origin).map_err(|err| err.0)
     };
@@ -996,12 +1013,13 @@ fn load_child<R: ParamsCtx>(
                 // three outcomes apart.
                 match child.document {
                     Err(e @ electricity_yaml::YamlError::InvalidTimestampValue { .. }) => {
-                        return Err(e.cof_message());
+                        return Err(e.cof_message().into());
                     }
                     Err(e) => {
                         return Err(format!(
                             "Inline orchestration validation failed:\n  - YAML parse error: {e}"
-                        ));
+                        )
+                        .into());
                     }
                     Ok(parsed) => {
                         if let Err(errors) = validate_inline_yaml(&parsed) {
@@ -1012,7 +1030,8 @@ fn load_child<R: ParamsCtx>(
                                     .map(|e| format!("  - {e}"))
                                     .collect::<Vec<_>>()
                                     .join("\n")
-                            ));
+                            )
+                            .into());
                         }
                         parsed
                     }
@@ -1022,7 +1041,8 @@ fn load_child<R: ParamsCtx>(
                 if parsed.as_dict().is_none() {
                     return Err(
                         "Inline orchestration must be a YAML mapping with an 'effects' key."
-                            .to_string(),
+                            .to_string()
+                            .into(),
                     );
                 }
                 parsed
@@ -1068,21 +1088,22 @@ fn load_child<R: ParamsCtx>(
             let rendered = render_child_document(doc, &here, &mut clashes)?;
             let document = if validate {
                 if let Err(errors) = validate_inline_yaml(&rendered) {
-                    return Err(format!(
-                        "Inline orchestration validation failed:\n{}",
-                        errors
-                            .iter()
-                            .map(|e| format!("  - {e}"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    ));
+                    let list: Vec<String> = errors.iter().map(|e| format!("  - {e}")).collect();
+                    return Err(LoadError {
+                        message: format!(
+                            "Inline orchestration validation failed:\n{}",
+                            list.join("\n")
+                        ),
+                        reasons: errors,
+                    });
                 }
                 rendered
             } else {
                 if rendered.as_dict().is_none() {
                     return Err(
                         "Inline orchestration must be a YAML mapping with an 'effects' key."
-                            .to_string(),
+                            .to_string()
+                            .into(),
                     );
                 }
                 rendered
@@ -1171,10 +1192,9 @@ fn load_child<R: ParamsCtx>(
             if validate {
                 let errors = electricity_compiler::structural_errors(&document);
                 if !errors.is_empty() {
-                    return Err(validation_failed_text(
-                        &resolved.display().to_string(),
-                        &errors,
-                    ));
+                    return Err(
+                        validation_failed_text(&resolved.display().to_string(), &errors).into(),
+                    );
                 }
             }
             let digest = electricity_compiler::document_content_digest(
@@ -1380,6 +1400,17 @@ fn model_for_child(
     Ok(child)
 }
 
+/// The child is refused, for each of *reasons*, which *message* has together.
+fn refused(
+    out: &mut Option<Vec<String>>,
+    reasons: Vec<String>,
+    message: impl FnOnce(&[String]) -> String,
+) -> AttemptProblem {
+    let message = message(&reasons);
+    *out = Some(reasons);
+    not_retried(message)
+}
+
 fn not_retried(message: String) -> AttemptProblem {
     AttemptProblem::NotRetried {
         message,
@@ -1521,7 +1552,7 @@ pub fn child_loader(
             &around,
             true,
         )
-        .map_err(unreadable)?;
+        .map_err(|error| unreadable(error.message))?;
         let limits = limits_of_child(name, &loaded, &runtime_config).map_err(unreadable)?;
         let program = loaded.program.map_err(unreadable)?;
         let load = child_loader(
@@ -1624,7 +1655,11 @@ async fn attempt_once<R: ParamsCtx>(
     // this attempt never consulted it).
     child_resume: ChildResume<'_>,
     is_retry: bool,
+    // `core/use.py::UseRuntime.refused`: `None` as soon as the child begins, and
+    // each reason by itself where there is more than one before that.
+    refusal: &mut Option<Vec<String>>,
 ) -> Result<(), AttemptProblem> {
+    *refusal = Some(Vec::new());
     let loaded = load_child(
         name,
         &use_op.source,
@@ -1635,7 +1670,7 @@ async fn attempt_once<R: ParamsCtx>(
         &Surroundings::of(run_ctx),
         is_retry,
     )
-    .map_err(not_retried)?;
+    .map_err(|error| refused(refusal, error.reasons, |_| error.message))?;
     let child_limits =
         limits_of_child(name, &loaded, run_ctx.runtime_config).map_err(not_retried)?;
     if !is_retry {
@@ -1676,7 +1711,7 @@ async fn attempt_once<R: ParamsCtx>(
         let unknown =
             electricity_compiler::provider_names::unknown_tool_errors(&loaded.document, &is_known);
         if !unknown.is_empty() {
-            return Err(not_retried(unknown.join("; ")));
+            return Err(refused(refusal, unknown, |errors| errors.join("; ")));
         }
     }
 
@@ -1691,11 +1726,13 @@ async fn attempt_once<R: ParamsCtx>(
         false,
     );
     if !denials.is_empty() {
-        return Err(not_retried(format!(
-            "use '{name}': child {} failed allowlist enforcement: {}",
-            loaded.label,
-            denials.join("; ")
-        )));
+        return Err(refused(refusal, denials, |denials| {
+            format!(
+                "use '{name}': child {} failed allowlist enforcement: {}",
+                loaded.label,
+                denials.join("; ")
+            )
+        }));
     }
 
     // Generated-document ceiling (#772): a generated child -- forced by
@@ -1775,7 +1812,7 @@ async fn attempt_once<R: ParamsCtx>(
                 true,
             ));
             if !errors.is_empty() {
-                return Err(not_retried(errors.join("; ")));
+                return Err(refused(refusal, errors, |errors| errors.join("; ")));
             }
             (
                 true,
@@ -1832,10 +1869,9 @@ async fn attempt_once<R: ParamsCtx>(
     let group_errors =
         electricity_compiler::groups::unknown_group_errors(&child_program, &known_groups);
     if !group_errors.is_empty() {
-        return Err(not_retried(validation_failed_text(
-            &loaded.label,
-            &group_errors,
-        )));
+        return Err(refused(refusal, group_errors, |errors| {
+            validation_failed_text(&loaded.label, errors)
+        }));
     }
 
     if matches!(use_op.source, UseSource::InlineDocument(_)) {
@@ -1844,7 +1880,7 @@ async fn attempt_once<R: ParamsCtx>(
             &loaded.document_dir,
             child_limits.as_ref().unwrap_or(run_ctx.runtime_config),
         )
-        .map_err(not_retried)?;
+        .map_err(|errors| refused(refusal, errors, |errors| errors.join("; ")))?;
     }
 
     // Render `inputs:` -- a top-level `{from:}`/template/literal walk
@@ -2053,6 +2089,7 @@ async fn attempt_once<R: ParamsCtx>(
         supported: run_ctx.supported,
     };
 
+    *refusal = None;
     let (child_store, run_result) = run_isolated_inner(
         &child_program,
         Value::Dict(initial_state),
@@ -2443,6 +2480,29 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     // own node (`UseRuntime.execute`'s own read-before-reset order).
     resume: Resume,
 ) -> Result<(), VmError> {
+    execute_use_or_refuse(
+        op, use_op, store, parent, ctx, frame, run_ctx, observer, token, resume, &mut None,
+    )
+    .await
+}
+
+/// [`execute_use_with_ctx`], which leaves in *refusal* why the child was refused
+/// before any step of it could run, each reason by itself. `None` if it began,
+/// whatever became of it then.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
+    op: &Op,
+    use_op: &UseOp,
+    store: &Store,
+    parent: &NodeRef,
+    ctx: &R,
+    frame: &Frame,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+    resume: Resume,
+    refusal: &mut Option<Vec<String>>,
+) -> Result<(), VmError> {
     let name = op
         .name
         .as_deref()
@@ -2630,6 +2690,7 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             &mut attempt_children,
             child_resume,
             attempt_index > 0,
+            refusal,
         )
         .await;
 
@@ -2651,6 +2712,11 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             Err(AttemptProblem::NotRetried { message, .. })
             | Err(AttemptProblem::Retryable { message, .. }) => Some(message.clone()),
         };
+        if let (Some(reasons), Some(error)) = (refusal.as_mut(), &entry_error) {
+            if reasons.is_empty() {
+                reasons.push(error.clone());
+            }
+        }
         let entry_completed_at = if attempt_result.is_ok() {
             read_key(store, &meta_node, "completed_at")
         } else {
@@ -3244,6 +3310,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
 
@@ -3385,6 +3452,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
 
@@ -3712,6 +3780,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
         assert!(result.is_ok(), "a model expect answered 'yes' must succeed");
@@ -4018,6 +4087,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
     }
@@ -4098,7 +4168,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         };
         let description = loaded
             .document
@@ -4141,7 +4211,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             Ok(_) => panic!("expected load_child to fail"),
         };
         assert_eq!(
-            err,
+            err.message,
             "inline: '{{> nope}}' does not name a declared prompt or effect."
         );
     }
@@ -4247,6 +4317,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
         {
@@ -4351,6 +4422,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
         {
@@ -4465,7 +4537,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded.origin,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         }
     }
 
@@ -4494,7 +4566,11 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             let told = check_plan_documents(&plan, &library, config).err();
             // (One message has it as Python writes a string, `\` twice.)
             let written = Value::Str(file.clone()).py_repr();
-            told.map(|told| told.replace(&written, "'<file>'").replace(&file, "<file>"))
+            told.map(|told| {
+                told.join("; ")
+                    .replace(&written, "'<file>'")
+                    .replace(&file, "<file>")
+            })
         };
         let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
         let told = refusal(&here, &limited).unwrap();
@@ -4579,7 +4655,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         };
         assert_eq!(
             loaded.origin,
