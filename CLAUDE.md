@@ -13,7 +13,6 @@ and `oscilloscope/DESIGN.md`).
 ```
 pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt && pip install -r requirements-dev.txt
 pytest -q -n auto -m 'not integration'
-pytest -q -m 'alone and not integration'  # those that measure time; -n leaves them out
 ruff check .
 mypy src
 bash scripts/smoke-curation.sh

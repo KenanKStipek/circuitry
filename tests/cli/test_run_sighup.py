@@ -41,7 +41,7 @@ requires_sighup = pytest.mark.skipif(
 
 #: Long enough that a run only finishes early because it was actually
 #: cancelled, never because the branch happened to complete on its own.
-_BRANCH_SLEEP_SECONDS = 60
+_BRANCH_SLEEP_SECONDS = 90
 
 #: How long a cancelled run may take to actually exit — loose on purpose,
 #: what matters is "nowhere near _BRANCH_SLEEP_SECONDS", not a tight bound

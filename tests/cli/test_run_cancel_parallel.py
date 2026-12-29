@@ -40,7 +40,7 @@ requires_bash = pytest.mark.skipif(
 #: Each branch sleeps this long if never interrupted — long enough that a
 #: run only finishes early because it was actually cancelled, never because
 #: the branch happened to complete on its own first.
-_BRANCH_SLEEP_SECONDS = 60
+_BRANCH_SLEEP_SECONDS = 90
 
 #: How long a cancelled run may take to actually exit. Loose on purpose —
 #: what matters is "nowhere near _BRANCH_SLEEP_SECONDS", not a tight bound

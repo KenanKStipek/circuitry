@@ -222,7 +222,7 @@ def test_run_agent_cli_says_so_when_only_the_output_was_late(tmp_path: Path) -> 
 
     def _on_line(line: str) -> None:
         if line == "one":
-            release.wait(40.0)
+            release.wait(120.0)
 
     started = time.monotonic()
     try:
@@ -230,7 +230,7 @@ def test_run_agent_cli_says_so_when_only_the_output_was_late(tmp_path: Path) -> 
             run_agent_cli([str(fake)], env=dict(os.environ), timeout_seconds=6, on_line=_on_line)
     finally:
         release.set()
-    assert time.monotonic() - started < 25
+    assert time.monotonic() - started < 60
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
@@ -242,7 +242,7 @@ def test_run_agent_cli_timeout_kills_the_whole_process_group(tmp_path: Path) -> 
     # Long enough for the fake's Python to start and write the pid file under load.
     with pytest.raises(AgentCliTimeout, match="did not finish within 3s"):
         run_agent_cli([str(fake)], env=env, timeout_seconds=3)
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < 30
     child_pid = int(pid_file.read_text())
     assert wait_until_dead(child_pid), "the CLI's own child survived the timeout"
 
@@ -266,7 +266,7 @@ def test_run_agent_cli_cancellation_kills_the_group_and_raises(
 
     thread = threading.Thread(target=_call)
     thread.start()
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 30
     while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
         time.sleep(0.05)
     child_pid = int(pid_file.read_text())

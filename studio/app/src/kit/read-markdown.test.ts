@@ -79,11 +79,34 @@ it("reads a reply that is still written", () => {
   expect(read("Look:\n```python\ndef f(")).toEqual(["Look:", ["code", "python", "def f("]]);
 });
 
-it("stays quick with a text that is made to be slow", () => {
-  const start = performance.now();
-  for (const piece of ["*a ", "_a ", "[", "`a", "**", "> ", "- ", "[a](", "| a ", "*a_ ", "~~ a"]) {
-    markdown(piece.repeat(20_000));
-    markdown(`${piece}\n`.repeat(4_000));
+/**
+ * The milliseconds that this thread computes for *text*: the clock counts what other programs do, too. A measurement is
+ * as many runs as take ten milliseconds together.
+ */
+function computing(text: string): number {
+  const before = process.threadCpuUsage();
+  for (let runs = 1; ; runs++) {
+    markdown(text);
+    const { user, system } = process.threadCpuUsage(before);
+    if (user + system >= 10_000) return (user + system) / 1000 / runs;
   }
-  expect(performance.now() - start).toBeLessThan(3000);
+}
+
+/** Four times the text takes about four times as long, and sixteen times if each piece looks through all the others. */
+it("stays quick with a text that is made to be slow", { timeout: 120_000 }, () => {
+  for (const piece of ["*a ", "_a ", "[", "`a", "**", "> ", "- ", "[a](", "| a ", "*a_ ", "~~ a"]) {
+    for (const [text, times] of [
+      [piece, 5_000],
+      [`${piece}\n`, 1_000],
+    ] as const) {
+      const [small, large] = [text.repeat(times), text.repeat(times * 4)];
+      let [fewer, more] = [Infinity, Infinity];
+      // The fastest of five turns, and of up to ten while it is over.
+      for (let turn = 1; turn <= 10 && (turn <= 5 || more / fewer > 10); turn++) {
+        fewer = Math.min(fewer, computing(small));
+        more = Math.min(more, computing(large));
+      }
+      expect(more / fewer, `${JSON.stringify(text)}: ${fewer} and ${more} ms`).toBeLessThan(10);
+    }
+  }
 });

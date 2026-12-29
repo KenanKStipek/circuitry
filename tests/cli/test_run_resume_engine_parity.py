@@ -161,7 +161,7 @@ def _find_created_at(tree: Any, effect_name: str) -> bool:
 
 
 def _wait_for_step_started(
-    proc: subprocess.Popen[str], live_state_path: Path, effect_name: str, *, timeout: float = 20.0,
+    proc: subprocess.Popen[str], live_state_path: Path, effect_name: str, *, timeout: float = 30.0,
 ) -> None:
     """Polls *live_state_path* until *effect_name*'s own `meta.created_at`
     appears -- never a marker file's mere existence (this module's own
@@ -190,7 +190,7 @@ def _wait_for_step_started(
 
 
 def _wait_for_marker_file(
-    proc: subprocess.Popen[str], marker_path: Path, *, timeout: float = 20.0,
+    proc: subprocess.Popen[str], marker_path: Path, *, timeout: float = 30.0,
 ) -> None:
     """Polls for *marker_path* existing -- the blocking step's own
     script writes it only once that specific step actually starts

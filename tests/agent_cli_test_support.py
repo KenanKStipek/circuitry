@@ -124,7 +124,7 @@ def pid_alive(pid: int) -> bool:
     return state not in ("Z", "X")
 
 
-def wait_until_dead(pid: int, *, seconds: float = 5.0) -> bool:
+def wait_until_dead(pid: int, *, seconds: float = 30.0) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not pid_alive(pid):

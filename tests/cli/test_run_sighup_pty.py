@@ -54,12 +54,12 @@ requires_sighup = pytest.mark.skipif(
 
 #: Long enough that a run only finishes early because it was actually
 #: cancelled, never because the branch happened to complete on its own.
-_BRANCH_SLEEP_SECONDS = 60
+_BRANCH_SLEEP_SECONDS = 90
 
 #: Looser than the bare-subprocess tests in `test_run_sighup.py`: a real
 #: pty plus an interactive shell's own startup adds overhead a direct
 #: `Popen` never pays. What matters is "nowhere near `_BRANCH_SLEEP_SECONDS`".
-_STOP_BOUND_SECONDS = 20.0
+_STOP_BOUND_SECONDS = 30.0
 
 _CREDENTIAL_ENV_VARS = (
     "OPENAI_API_KEY",

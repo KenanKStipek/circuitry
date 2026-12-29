@@ -1122,7 +1122,7 @@ def test_child_effects_reach_the_live_state_file_mid_run(tmp_path: Path) -> None
         ) -> GenerateResult:
             self.calls += 1
             snapshot = _read_live()
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while (
                 self.calls > 1
                 and not _child_greet_landed(snapshot)

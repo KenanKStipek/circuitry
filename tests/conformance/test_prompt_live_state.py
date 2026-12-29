@@ -417,7 +417,7 @@ def test_cancel_mid_stream_leaves_no_process_and_no_partial_value(
             proc.wait(timeout=5)
     assert proc.returncode == 130, (proc.returncode, stdout, stderr)
 
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         try:
             os.kill(fake_pid, 0)

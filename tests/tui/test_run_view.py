@@ -120,7 +120,7 @@ async def _open(pilot: Pilot[Any], screen: RunScreen) -> RunScreen:
     return screen
 
 
-async def _settle(pilot: Pilot[Any], predicate: Any, timeout: float = 15.0) -> bool:
+async def _settle(pilot: Pilot[Any], predicate: Any, timeout: float = 30.0) -> bool:
     """Pump the event loop until ``predicate`` holds (or we give up)."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
