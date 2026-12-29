@@ -85,6 +85,7 @@ async fn run_case(case: &CorpusCase) -> Json {
         steps: Default::default(),
         answers: None,
         no_ask: true,
+        arguments: None,
     };
     let token = CancellationToken::new();
     let result = electricity::run_orchestration(&req, &token).await;

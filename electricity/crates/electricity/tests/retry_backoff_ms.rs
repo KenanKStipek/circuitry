@@ -100,6 +100,7 @@ async fn run_with_retries(name: &str, retries: &str) -> Duration {
         steps: Default::default(),
         answers: None,
         no_ask: true,
+        arguments: None,
     };
     let token = CancellationToken::new();
     let started = tokio::time::Instant::now();

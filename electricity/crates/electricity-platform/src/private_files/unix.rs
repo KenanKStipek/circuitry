@@ -1,3 +1,4 @@
+use super::Access;
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -13,6 +14,25 @@ pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
 /// *options* open no link that is the last name of a path.
 pub fn not_through_links(options: &mut OpenOptions) -> &mut OpenOptions {
     options.custom_flags(libc::O_NOFOLLOW)
+}
+
+/// As [`not_through_links`], and opening a pipe doesn't wait for its other end.
+pub fn without_waiting(options: &mut OpenOptions) -> &mut OpenOptions {
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+}
+
+/// Who gets into the folder *dir*.
+pub fn access(dir: &Path) -> io::Result<Access> {
+    let (link, found) = (dir.symlink_metadata()?, dir.metadata()?);
+    // SAFETY: it has no preconditions, and doesn't fail.
+    let user = unsafe { libc::geteuid() };
+    Ok(if link.uid() != user || found.uid() != user {
+        Access::OfAnotherUser
+    } else if found.mode() & 0o077 != 0 {
+        Access::OpenToOthers
+    } else {
+        Access::OnlyTheUser
+    })
 }
 
 /// Creates the folder *dir* for its owner only.
@@ -55,8 +75,18 @@ pub fn temp_dir(base: &Path) -> io::Result<PathBuf> {
 /// Locks *file* for this opening of it, and whether that worked: `false` when
 /// somebody else has it.
 pub fn try_lock(file: &File) -> io::Result<bool> {
+    locked(file, libc::LOCK_EX)
+}
+
+/// As [`try_lock`], but others can have it at the same time, if they ask for no
+/// more than this.
+pub fn try_share_lock(file: &File) -> io::Result<bool> {
+    locked(file, libc::LOCK_SH)
+}
+
+fn locked(file: &File, how: libc::c_int) -> io::Result<bool> {
     // SAFETY: a plain `flock` on a descriptor that is open.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), how | libc::LOCK_NB) } == 0 {
         return Ok(true);
     }
     let err = io::Error::last_os_error();
@@ -93,4 +123,38 @@ pub fn st_mode(_path: &Path, metadata: &Metadata) -> u32 {
 /// Whether *err* says that links lead in a circle.
 pub fn is_link_loop(err: &io::Error) -> bool {
     err.raw_os_error() == Some(libc::ELOOP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_lock_is_for_many_and_keeps_off_an_exclusive_one() {
+        let dir = temp_dir(&std::env::temp_dir().join("e-share-")).unwrap();
+        let open = || {
+            let mut options = OpenOptions::new();
+            let options = options.create(true).truncate(false).write(true);
+            options.open(dir.join("lock")).unwrap()
+        };
+        let (one, other, third) = (open(), open(), open());
+        assert!(try_share_lock(&one).unwrap());
+        assert!(try_share_lock(&other).unwrap());
+        assert!(!try_lock(&third).unwrap());
+        drop((one, other));
+        assert!(try_lock(&third).unwrap());
+        assert!(!try_share_lock(&open()).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn who_gets_into_a_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir(&std::env::temp_dir().join("e-access-")).unwrap();
+        assert_eq!(access(&dir).unwrap(), Access::OnlyTheUser);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o710)).unwrap();
+        assert_eq!(access(&dir).unwrap(), Access::OpenToOthers);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(access(&dir).is_err());
+    }
 }

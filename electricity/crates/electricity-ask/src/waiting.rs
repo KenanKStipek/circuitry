@@ -1,0 +1,320 @@
+//! How a run waits for the answer of a person (`ask/waiting.py`).
+//!
+//! [`People`] put the question into the folder of the run ([`crate::folder`]),
+//! say on stderr that it waits, and look for an answer there. All that answers a
+//! question goes through that folder, its countdown too.
+
+use crate::folder::{OpenQuestion, QuestionsOfRun, timestamp};
+use crate::{Form, Places, check_answer, default_answer, joined};
+use electricity_value::{CancellationToken, Dict, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// How often a question that waits looks for its answer.
+const POLL: Duration = Duration::from_millis(100);
+const CLOCK_MAY_BE_OFF_MS: i64 = 1000;
+
+pub const FOLDER_REMOVED: &str =
+    "somebody has removed the folder of this question, so nobody can answer it";
+
+/// What a step asks, for those who answer it.
+pub struct Question<'a> {
+    pub form: &'a Form,
+    pub places: Option<&'a dyn Places>,
+    /// Whether a model wrote it.
+    pub by_model: bool,
+    /// Called when the question is there, with `meta.question` as it is while it
+    /// waits, and the milliseconds of its countdown.
+    pub on_open: &'a dyn Fn(&Dict, Option<u64>),
+}
+
+/// The answer of a person, or of the countdown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waited {
+    pub given: Value,
+    pub source: String,
+    /// `meta.question` as it was while it waited.
+    pub record: Dict,
+    pub waited_ms: i64,
+}
+
+/// The time that a question still has. *now* counts from any moment, only goes
+/// forward, and doesn't while the computer sleeps.
+pub struct Countdown {
+    remaining: f64,
+    seen: Duration,
+    /// What a reader of `clock.json` goes by: what was left, when, and if it stood.
+    written: Option<(i64, Duration, bool)>,
+}
+
+impl Countdown {
+    pub fn new(remaining_ms: u64, now: Duration) -> Self {
+        Countdown {
+            remaining: remaining_ms as f64 / 1000.0,
+            seen: now,
+            written: None,
+        }
+    }
+
+    pub fn tick(&mut self, now: Duration, stands: bool) {
+        if !stands {
+            self.remaining -= now.saturating_sub(self.seen).as_secs_f64();
+        }
+        self.seen = now;
+    }
+
+    pub fn remaining_ms(&self) -> i64 {
+        (self.remaining * 1000.0).round().max(0.0) as i64
+    }
+
+    /// Whether a reader is more than a second off by now. *wall* is the time of
+    /// day, which readers have to go by.
+    pub fn has_to_be_written(&mut self, stands: bool, wall: Duration) -> bool {
+        if let Some((remaining, at, stood)) = self.written {
+            let passed_ms = match stood {
+                true => 0,
+                false => i64::try_from(wall.saturating_sub(at).as_millis()).unwrap_or(i64::MAX),
+            };
+            let shown = remaining.saturating_sub(passed_ms);
+            if stood == stands
+                && shown.saturating_sub(self.remaining_ms()).saturating_abs() <= CLOCK_MAY_BE_OFF_MS
+            {
+                return false;
+            }
+        }
+        self.written = Some((self.remaining_ms(), wall, stands));
+        true
+    }
+}
+
+/// The time in which a question was open and no step did anything.
+#[derive(Debug, Default)]
+pub struct PausedTime {
+    /// How many steps run at a path, and how many of them ask.
+    steps: RefCell<BTreeMap<String, (usize, usize)>>,
+    since: Cell<Option<Instant>>,
+    paused: Cell<Duration>,
+}
+
+impl PausedTime {
+    pub fn on_start(&self, path: &str) {
+        self.change(path, |(runs, _)| *runs += 1);
+    }
+
+    pub fn on_complete(&self, path: &str) {
+        self.change(path, |(runs, _)| *runs = runs.saturating_sub(1));
+    }
+
+    pub fn so_far(&self) -> Duration {
+        self.paused.get()
+    }
+
+    /// The step at *path* asks until this is dropped.
+    pub fn asking<'a>(&'a self, path: &'a str) -> Asking<'a> {
+        self.change(path, |(_, asks)| *asks += 1);
+        Asking { paused: self, path }
+    }
+
+    fn change(&self, path: &str, how: impl Fn(&mut (usize, usize))) {
+        let mut steps = self.steps.borrow_mut();
+        how(steps.entry(path.to_string()).or_default());
+        steps.retain(|_, counts| *counts != (0, 0));
+        let is_paused = is_paused(&steps);
+        match self.since.get() {
+            None if is_paused => self.since.set(Some(Instant::now())),
+            Some(since) if !is_paused => {
+                self.paused.set(self.paused.get() + since.elapsed());
+                self.since.set(None);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Somebody asks, and every step that runs has asked, or has another one in it
+/// that runs.
+fn is_paused(steps: &BTreeMap<String, (usize, usize)>) -> bool {
+    let has_one_in_it = |path: &str| {
+        let inside = format!("{path}.");
+        let mut below = steps.range(inside.clone()..);
+        below
+            .by_ref()
+            .take_while(|(other, _)| other.starts_with(&inside))
+            .any(|(_, (runs, _))| *runs > 0)
+    };
+    steps.values().any(|(_, asks)| *asks > 0)
+        && steps
+            .iter()
+            .all(|(path, (runs, asks))| runs <= asks || has_one_in_it(path))
+}
+
+pub struct Asking<'a> {
+    paused: &'a PausedTime,
+    path: &'a str,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.paused.change(self.path, |(_, asks)| *asks -= 1);
+    }
+}
+
+/// Whoever answers the questions of one run.
+#[derive(Debug)]
+pub struct People {
+    folder: RefCell<QuestionsOfRun>,
+    document: String,
+    paused: Rc<PausedTime>,
+}
+
+impl People {
+    pub fn new(folder: QuestionsOfRun, document: String, paused: Rc<PausedTime>) -> Self {
+        People {
+            folder: RefCell::new(folder),
+            document,
+            paused,
+        }
+    }
+
+    /// The answer to *question*, of the step at *path*, or None if *stop* came
+    /// first. Whoever drops this doesn't wait any more.
+    ///
+    /// # Errors
+    ///
+    /// If nobody can answer, or the countdown has ended without a whole answer.
+    pub async fn wait(
+        &self,
+        path: &str,
+        question: &Question<'_>,
+        stop: Option<&CancellationToken>,
+    ) -> Result<Option<Waited>, String> {
+        let asked_at = timestamp(chrono::Utc::now());
+        let started = Instant::now();
+        let countdown_ms = question.form.countdown_ms;
+        let mut entries = vec![
+            ("path", Value::from(path)),
+            ("asked_at", Value::from(asked_at.as_str())),
+            ("document", Value::from(self.document.as_str())),
+            ("by_model", Value::Bool(question.by_model)),
+        ];
+        entries.extend(countdown_ms.map(|ms| ("countdown_ms", Value::from(ms as i64))));
+        entries.push(("form", question.form.data.clone()));
+        let entries = entries.into_iter().map(|(key, it)| (Value::from(key), it));
+        let mut opened = self
+            .folder
+            .borrow_mut()
+            .ask(entries.collect())
+            .map_err(|err| err.to_string())?;
+        let mut countdown = countdown_ms.map(|ms| Countdown::new(ms, Duration::ZERO));
+        if let Some(countdown) = &mut countdown {
+            keep(countdown, started, &opened);
+        }
+        let record = Dict::from_iter([
+            (Value::from("id"), Value::from(opened.id.as_str())),
+            (Value::from("asked_at"), Value::Str(asked_at)),
+        ]);
+        (question.on_open)(&record, countdown_ms);
+        self.announce(path, question.form);
+        let asking = self.paused.asking(path);
+        loop {
+            if stop.is_some_and(CancellationToken::is_set) {
+                return Ok(None);
+            }
+            if let Some((given, source)) = look(&mut opened, question)? {
+                drop(asking);
+                return Ok(Some(Waited {
+                    given,
+                    source,
+                    record,
+                    waited_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+                }));
+            }
+            if let Some(countdown) = &mut countdown {
+                keep(countdown, started, &opened);
+                if countdown.remaining_ms() == 0 {
+                    take_the_defaults(&opened, question)?;
+                    continue;
+                }
+            }
+            if !opened.is_there() {
+                return Err(FOLDER_REMOVED.to_string());
+            }
+            let stopped = async {
+                match stop {
+                    Some(stop) => stop.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = stopped => {}
+                () = tokio::time::sleep(POLL) => {}
+            }
+        }
+    }
+
+    fn announce(&self, path: &str, form: &Form) {
+        let title = form
+            .data
+            .as_dict()
+            .and_then(|it| it.get(&Value::from("title")));
+        let title = title.and_then(Value::as_str).unwrap_or_default();
+        let run_id: String = self.folder.borrow().run_id.chars().take(8).collect();
+        say(&format!(
+            "{path} waits for an answer: {title}\nAnswer it with: cof answer {run_id}"
+        ));
+    }
+}
+
+/// The answer that is there, if it is a valid one. Others are refused.
+fn look(
+    opened: &mut OpenQuestion,
+    question: &Question<'_>,
+) -> Result<Option<(Value, String)>, String> {
+    while let Some(sent) = opened.answer() {
+        let errors = match &sent.unread {
+            Some(why) => vec![why.clone()],
+            None => match check_answer(&question.form.data, &sent.given, question.places) {
+                Ok(_) => {
+                    opened.take();
+                    return Ok(Some((sent.given, sent.source)));
+                }
+                Err(problems) => problems.iter().map(|it| it.sentence("")).collect(),
+            },
+        };
+        opened.refuse(&sent, errors).map_err(no_folder(opened))?;
+    }
+    Ok(None)
+}
+
+fn take_the_defaults(opened: &OpenQuestion, question: &Question<'_>) -> Result<(), String> {
+    let value = default_answer(&question.form.data, question.places).map_err(|problems| {
+        let why = joined(problems.iter().map(|it| it.sentence("")).collect());
+        format!("the countdown is over, and the defaults are no answer: {why}")
+    })?;
+    opened.send(value, "countdown").map_err(no_folder(opened))?;
+    Ok(())
+}
+
+fn no_folder(opened: &OpenQuestion) -> impl Fn(std::io::Error) -> String + '_ {
+    |err| match err.kind() {
+        std::io::ErrorKind::NotFound => FOLDER_REMOVED.to_string(),
+        _ => opened.unusable(err).to_string(),
+    }
+}
+
+fn keep(countdown: &mut Countdown, started: Instant, opened: &OpenQuestion) {
+    let stands = opened.is_held();
+    countdown.tick(started.elapsed(), stands);
+    let wall = SystemTime::now().duration_since(UNIX_EPOCH);
+    if countdown.has_to_be_written(stands, wall.unwrap_or_default()) {
+        let _ = opened.write_clock(countdown.remaining_ms(), stands);
+    }
+}
+
+/// On stderr, if anybody is there to read it.
+pub fn say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}

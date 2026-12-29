@@ -71,6 +71,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         steps: Default::default(),
         answers: None,
         no_ask: true,
+        arguments: None,
     }
 }
 

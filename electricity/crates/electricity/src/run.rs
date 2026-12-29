@@ -128,8 +128,12 @@ pub struct RunRequest {
     pub answers: Option<Dict>,
     /// `--no-ask`: the other questions take their defaults, and a run with one
     /// that has none doesn't start. So it is for whoever can't ask a person.
-    /// Without it, each takes a line of this process's stdin.
+    /// Without it, each takes a line of this process's stdin, and after the last
+    /// one waits for a person.
     pub no_ask: bool,
+    /// What repeats this run, as `last-run.json` has it, for the folder in which
+    /// its questions wait ([`electricity_ask::folder`]).
+    pub arguments: Option<Dict>,
 }
 
 /// `run_orchestration`'s own result -- success and failure both carry a

@@ -68,7 +68,7 @@ def _check_private(folder: Path) -> None:
     try:
         link, found = os.lstat(folder), os.stat(folder)
     except OSError as exc:
-        raise _unusable(f"{exc.strerror}: {folder}") from exc
+        raise unusable(exc, folder) from exc
     if not stat.S_ISDIR(found.st_mode):
         raise _unusable(f"{folder} isn't a folder.")
     if os.name != "posix":
@@ -83,6 +83,10 @@ def _check_private(folder: Path) -> None:
 
 def _unusable(why: str) -> FolderError:
     return FolderError(f"The folder for questions can't be used: {why}")
+
+
+def unusable(exc: OSError, folder: Path) -> FolderError:
+    return _unusable(f"{exc.strerror}: {folder}")
 
 
 def _new_file(path: Path, data: bytes) -> None:
@@ -273,7 +277,7 @@ class QuestionsOfRun:
                 identified = {"v": VERSION, "id": f"{self.run_id}/{self._count}", **question}
                 _put(folder, "question.json", identified)
             except OSError as exc:
-                raise _unusable(f"{exc.strerror}: {self._folder or questions_dir()}") from exc
+                raise unusable(exc, self._folder or questions_dir()) from exc
         return OpenQuestion(folder, identified["id"])
 
     def _make(self) -> Path:
@@ -345,17 +349,17 @@ class OpenQuestion:
     """A question of this run."""
 
     def __init__(self, folder: Path, question_id: str) -> None:
-        self._folder = folder
+        self.folder = folder
         self.id = question_id
         self._is_open = True
 
     def is_there(self) -> bool:
         """False if somebody has removed its folder."""
-        return (self._folder / "question.json").exists()
+        return (self.folder / "question.json").exists()
 
     def answer(self) -> Sent | None:
         """The answer that is there. It has to be taken or refused."""
-        found = _read(self._folder / "answer.json")
+        found = _read(self.folder / "answer.json")
         if found is None:
             return None
         if isinstance(found, _Unread):
@@ -381,21 +385,21 @@ class OpenQuestion:
     def send(self, answer: Any, *, source: str) -> bool:
         """An answer of the run's own, from its terminal or its countdown. False if
         there is one already."""
-        return _put_first(self._folder, "answer.json", Sent(answer, source, timestamp()).as_file())
+        return _put_first(self.folder, "answer.json", Sent(answer, source, timestamp()).as_file())
 
     def refuse(self, sent: Sent, errors: Sequence[str]) -> None:
         """The question stays open."""
-        _put(self._folder, "refused.json", {**sent.as_file(), "errors": list(errors)})
-        _unlink(self._folder / "answer.json")
+        _put(self.folder, "refused.json", {**sent.as_file(), "errors": list(errors)})
+        _unlink(self.folder / "answer.json")
 
     def take(self) -> None:
         """The question goes, and with it the answer, which counts."""
         self._is_open = False
-        gone = self._folder.with_name(f".{self._folder.name}")
+        gone = self.folder.with_name(f".{self.folder.name}")
         try:
-            _patiently(lambda: self._folder.rename(gone))
+            _patiently(lambda: self.folder.rename(gone))
         except OSError:
-            gone = self._folder
+            gone = self.folder
         shutil.rmtree(gone, ignore_errors=True)
 
     def close(self) -> None:
@@ -410,16 +414,16 @@ class OpenQuestion:
             sent = self.answer() or Sent(None, "", "")
             self.refuse(sent, [_WAS_CLOSED])
             self._is_open = False
-            _unlink(self._folder / "question.json")
+            _unlink(self.folder / "question.json")
         except OSError:
             self.take()
 
     def write_clock(self, remaining_ms: int, *, stands: bool) -> None:
-        _put(self._folder, "clock.json", {"remaining_ms": remaining_ms, "at": timestamp(), "stands": stands})
+        _put(self.folder, "clock.json", {"remaining_ms": remaining_ms, "at": timestamp(), "stands": stands})
 
     def is_held(self) -> bool:
         """If somebody is typing an answer."""
-        found = _read(self._folder / "hold.json")
+        found = _read(self.folder / "hold.json")
         until = _moment(found.get("until")) if isinstance(found, dict) else None
         if until is None:
             return False

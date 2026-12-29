@@ -1709,11 +1709,23 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                 Ok(_) if is_cel => evaluate_cel_tool(&dispatch_value, ctx),
                                                 Ok(_) => {
                                                     let path = effect_path.to_string();
-                                                    let asked = ask::answer(dispatch_value, name, &path, frame);
-                                                    asked.await.map(|(result, record)| {
-                                                        set_leaf(store, &meta_node, "question", record);
-                                                        result
-                                                    })
+                                                    let on_open = |record: &electricity_value::Dict, countdown_ms: Option<u64>| {
+                                                        set_leaf(store, &meta_node, "question", Value::Dict(record.clone()));
+                                                        observer.write();
+                                                        observer.ask(&effect_path, instance, countdown_ms);
+                                                    };
+                                                    let asked = ask::answer(dispatch_value, name, &path, frame, &on_open);
+                                                    match asked.await {
+                                                        Ok((result, record)) => {
+                                                            set_leaf(store, &meta_node, "question", record);
+                                                            Ok(result)
+                                                        }
+                                                        Err(err) => {
+                                                            // Nobody is asked any more, and there is no answer.
+                                                            pop_leaf(&meta_node, "question");
+                                                            Err(err)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         } else {
@@ -1775,6 +1787,9 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 drop(guard);
 
                                 let Some(dispatch) = dispatch else {
+                                    if is_ask {
+                                        pop_leaf(&meta_node, "question");
+                                    }
                                     return Err(VmError::Cancelled);
                                 };
                                 // A process-

@@ -1096,6 +1096,7 @@ def run(req: RunRequest) -> RunResult:
             # (the file vanished between then and now) shouldn't block a run
             # over a hash that only matters for a *future* --resume.
             document_hash = None
+        started_at = _now_iso()
         earlier = state["runtime"].get("last_run")
         earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
@@ -1106,7 +1107,7 @@ def run(req: RunRequest) -> RunResult:
             "dry_run": req.dry_run,
             "validate_only": req.validate_only,
             "verbose": req.verbose,
-            "started_at": _now_iso(),
+            "started_at": started_at,
             "completed_at": None,
         }
         if run_label:
@@ -1492,7 +1493,7 @@ def run(req: RunRequest) -> RunResult:
                     "engine": "cof",
                     "version": resolve_version(),
                     "cwd": os.path.abspath(os.curdir),
-                    "started_at": _now_iso(),
+                    "started_at": started_at,
                     "arguments": dict(req.arguments or {}),
                 },
             )

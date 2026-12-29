@@ -6,16 +6,19 @@
 //! `tests/ask/forms.json`, recorded from it, holds both to the same forms,
 //! values and words.
 //!
-//! Nothing here opens a file or a stream: a file that an answer names is looked
-//! for through [`Places`], and [`Lines`] get their bytes from whoever starts the
-//! run.
+//! A question that waits for a person is in a [`folder`], in which whoever shows
+//! it finds it. Nothing else here opens a file or a stream: a file that an answer
+//! names is looked for through [`Places`], and [`Lines`] get their bytes from
+//! whoever starts the run.
 
 mod answers;
+pub mod folder;
 mod form;
 mod lines;
 mod sources;
 mod step;
 mod texts;
+mod waiting;
 
 pub use answers::{check_answer, default_answer};
 pub use form::{Form, ReadOptions, Reading, read_form};
@@ -24,6 +27,7 @@ pub use sources::{ANY_PASS, Answer, Answers, NOBODY_ANSWERS, parts_after, value_
 pub use step::{REFUSED_STEP_KEYS, refused_step_keys};
 pub use texts::did_you_mean;
 pub use texts::{one_line, several_lines};
+pub use waiting::{Countdown, FOLDER_REMOVED, PausedTime, People, Question, Waited, say};
 
 /// A mistake in a form, or in an answer to one.
 #[derive(Debug, Clone, PartialEq, Eq)]

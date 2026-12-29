@@ -1,3 +1,4 @@
+use super::Access;
 use std::fs::{File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
@@ -22,6 +23,17 @@ pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
 /// *options* open no link that is the last name of a path.
 pub fn not_through_links(options: &mut OpenOptions) -> &mut OpenOptions {
     options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+}
+
+/// As [`not_through_links`]. Nothing waits here when it is opened.
+pub fn without_waiting(options: &mut OpenOptions) -> &mut OpenOptions {
+    not_through_links(options)
+}
+
+/// Who gets into the folder *dir*, which is private by where it is.
+pub fn access(dir: &Path) -> io::Result<Access> {
+    dir.metadata()?;
+    Ok(Access::OnlyTheUser)
 }
 
 /// Creates the folder *dir*, the user's by the one it is in.
@@ -127,11 +139,21 @@ pub fn temp_dir(base: &Path) -> io::Result<PathBuf> {
 /// Locks *file* for this opening of it, and whether that worked: `false` when
 /// somebody else has it.
 pub fn try_lock(file: &File) -> io::Result<bool> {
+    locked(file, LOCKFILE_EXCLUSIVE_LOCK)
+}
+
+/// As [`try_lock`], but others can have it at the same time, if they ask for no
+/// more than this.
+pub fn try_share_lock(file: &File) -> io::Result<bool> {
+    locked(file, 0)
+}
+
+fn locked(file: &File, how: u32) -> io::Result<bool> {
     // SAFETY: `file` is open, and the structure lives through the call, which
     // doesn't go on in the background: the file wasn't opened for that.
     let locked = unsafe {
         let mut whence: OVERLAPPED = std::mem::zeroed();
-        let how = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+        let how = how | LOCKFILE_FAIL_IMMEDIATELY;
         LockFileEx(file.as_raw_handle(), how, 0, 1, 0, &mut whence)
     };
     if locked != 0 {
@@ -195,6 +217,10 @@ mod tests {
         assert!(!try_lock(&other).unwrap());
         unlock(&one);
         assert!(try_lock(&other).unwrap());
+        unlock(&other);
+        assert!(try_share_lock(&one).unwrap());
+        assert!(try_share_lock(&other).unwrap());
+        assert!(!try_lock(&open()).unwrap());
         drop((one, other));
         std::fs::remove_dir_all(&dir).unwrap();
     }

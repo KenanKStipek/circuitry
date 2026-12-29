@@ -1,7 +1,7 @@
 //! The lines of a stream, one for each question (`tests/ask/test_lines.py`).
 
-use electricity_ask::{Answer, Answers, Lines, MAX_LINE_BYTES};
-use electricity_value::{CancellationToken, Dict};
+use electricity_ask::{Answer, Answers, Lines, MAX_LINE_BYTES, Question, ReadOptions, read_form};
+use electricity_value::{CancellationToken, Dict, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -12,6 +12,28 @@ fn lines_of(content: impl Into<Vec<u8>>) -> (Lines, Arc<AtomicUsize>) {
     let count = read.clone();
     let lines = Lines::new(move || Ok(content.get(count.fetch_add(1, Ordering::SeqCst)).copied()));
     (lines, read)
+}
+
+/// The answer for a step at *path* that asks for a text.
+async fn take(
+    answers: &Answers,
+    path: &str,
+    stop: Option<&CancellationToken>,
+) -> Result<Option<Answer>, String> {
+    let params = Dict::from_iter([(Value::from("question"), Value::from("Which?"))]);
+    let options = ReadOptions {
+        step: "go",
+        is_open: &|_| false,
+        more_to_come: false,
+        places: None,
+    };
+    let question = Question {
+        form: &read_form(&params, &options).form.unwrap(),
+        places: None,
+        by_model: false,
+        on_open: &|_, _| {},
+    };
+    answers.take(path, &question, stop).await
 }
 
 fn line(text: &str) -> Result<Option<String>, String> {
@@ -50,7 +72,7 @@ async fn a_stop_ends_the_wait_of_what_cleans_up() {
     let answers = Answers::new(&Dict::new(), false).or_from(Some(silent));
     let stop = CancellationToken::new();
     let taken = async {
-        tokio::join!(answers.take("prime.go", Some(&stop)), async {
+        tokio::join!(take(&answers, "prime.go", Some(&stop)), async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             stop.request(2);
         })

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.cancellation import get_token
-from .folder import OpenQuestion, QuestionsOfRun, timestamp
+from .folder import OpenQuestion, QuestionsOfRun, timestamp, unusable
 from .form import Form, Places, check_answer, default_answer, joined
 
 #: How often a question that waits looks for its answer, and for a stop.
@@ -186,6 +186,10 @@ class People:
             given, source = sent
             waited_ms = max(0, round((self._now() - started) * 1000))
             return Waited(given, source, record, waited_ms)
+        except FileNotFoundError:
+            raise ValueError(FOLDER_REMOVED) from None
+        except OSError as exc:
+            raise unusable(exc, opened.folder) from exc
         finally:
             opened.close()
 

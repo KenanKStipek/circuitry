@@ -4,7 +4,8 @@
 use super::now_iso;
 use crate::Frame;
 use electricity_ask::{
-    PlaceKind, Places, ReadOptions, joined, read_form, refused_step_keys, value_of,
+    Answer, PlaceKind, Places, Question, ReadOptions, joined, read_form, refused_step_keys,
+    value_of,
 };
 use electricity_bytecode::ToolOp;
 use electricity_tools::output_limit::MAX_OUTPUT_MB;
@@ -58,12 +59,14 @@ impl Places for RunPlaces {
 }
 
 /// The value of the step *name* at *path*, and its `meta.question`. It may wait
-/// for the answer.
+/// for the answer: *on_open* gets the record as it is then, and the milliseconds
+/// of the countdown.
 pub(super) async fn answer(
     params: Value,
     name: &str,
     path: &str,
     frame: &Frame,
+    on_open: &dyn Fn(&Dict, Option<u64>),
 ) -> Result<(ToolResult, Value), ToolError> {
     let mut params = params.as_dict().cloned().unwrap_or_default();
     params.shift_remove(&Value::from(MAX_OUTPUT_MB));
@@ -83,16 +86,25 @@ pub(super) async fn answer(
     let answer = match frame.answers() {
         None => None,
         Some(answers) => {
-            let taken = answers.take(path, frame.stopped_by()).await;
+            let question = Question {
+                form: &form,
+                places: Some(&RunPlaces),
+                by_model: frame.document_is_generated(),
+                on_open,
+            };
+            let taken = answers.take(path, &question, frame.stopped_by()).await;
             taken.map_err(value_error)?
         }
     };
     let value = value_of(&form, answer.as_ref(), Some(&RunPlaces)).map_err(value_error)?;
-    let from = answer.map_or("", |answer| answer.source());
-    let mut record = Dict::new();
+    let from = answer.as_ref().map_or("", Answer::source);
+    let (mut record, waited_ms) = match &answer {
+        Some(Answer::Waited(waited)) => (waited.record.clone(), waited.waited_ms),
+        _ => (Dict::new(), 0),
+    };
     record.insert(Value::from("answered_at"), now_iso());
     record.insert(Value::from("from"), Value::from(from));
-    record.insert(Value::from("waited_ms"), Value::from(0i64));
+    record.insert(Value::from("waited_ms"), Value::from(waited_ms));
     let result = ToolResult::new(value, Value::Dict(Dict::new()));
     Ok((result, Value::Dict(record)))
 }
