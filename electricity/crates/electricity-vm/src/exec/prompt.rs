@@ -513,12 +513,18 @@ fn record_reply(
             Value::Str(finish_reason.clone()),
         );
         match finish_reason.as_str() {
-            "length" | "max_tokens" | "max_output_tokens" => warnings.push(format!(
+            // Many servers send it for a full context window, too.
+            "length" => warnings.push(format!(
+                "the reply was cut off by the length limit (finish_reason: {finish_reason}); \
+                 raise params.max_tokens, or, if the model's context window is full, shorten \
+                 the prompt or use a model with a larger context"
+            )),
+            "max_tokens" | "max_output_tokens" => warnings.push(format!(
                 "the reply was cut off by the length limit (finish_reason: {finish_reason}); \
                  raise params.max_tokens"
             )),
             // `adapters/base.py::CONTEXT_WINDOW_FINISH_REASONS` (issue #1165).
-            "model_context_window_exceeded" => warnings.push(format!(
+            "model_context_window_exceeded" | "model_length" => warnings.push(format!(
                 "the reply was cut off because the model's context window is full \
                  (finish_reason: {finish_reason}); shorten the prompt or use a model with a \
                  larger context, a higher params.max_tokens doesn't help"

@@ -1,6 +1,6 @@
 {
   "spec_case": "issue #1165: a reply that fills the model's context window",
-  "description": "`finish_reason: model_context_window_exceeded` gets a warning with its own advice, since a higher `max_tokens` doesn't help.",
+  "description": "Anthropic's `finish_reason: model_context_window_exceeded` and Mistral's `model_length` get a warning with its own advice, since a higher `max_tokens` doesn't help.",
   "engines": ["python", "electricity"],
   "config": "config.json",
   "expect": "success"

@@ -1,1 +1,2 @@
-WARNING: prompt 'ask': the reply was cut off because the model's context window is full (finish_reason: model_context_window_exceeded); shorten the prompt or use a model with a larger context, a higher params.max_tokens doesn't help
+WARNING: prompt 'anthropic': the reply was cut off because the model's context window is full (finish_reason: model_context_window_exceeded); shorten the prompt or use a model with a larger context, a higher params.max_tokens doesn't help
+WARNING: prompt 'mistral': the reply was cut off because the model's context window is full (finish_reason: model_length); shorten the prompt or use a model with a larger context, a higher params.max_tokens doesn't help

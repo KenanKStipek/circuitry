@@ -95,20 +95,21 @@ OLLAMA_END = line({"response": "", "done": True, "done_reason": "stop"})
 def test_a_stream_goes_on_past_every_limit_while_something_comes(
     serve: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limits(monkeypatch, first=0.6, silence=0.6, whole=0.6)
-    url = serve([(0.2, OLLAMA_WORD)] * 6 + [(0.2, OLLAMA_END)])
+    limits(monkeypatch, first=1.2, silence=1.2, whole=1.2)
+    url = serve([(0.1, OLLAMA_WORD)] * 15 + [(0.1, OLLAMA_END)])
     started = time.monotonic()
-    assert OllamaAdapter(base_url=url).generate(model="m", prompt="p").text == "aaaaaa"
-    assert time.monotonic() - started > 1.2
+    assert OllamaAdapter(base_url=url).generate(model="m", prompt="p").text == "a" * 15
+    assert time.monotonic() - started > 1.5
 
 
 def test_a_comment_and_a_part_of_a_line_count_as_something(
     serve: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limits(monkeypatch, first=0.6, silence=0.6, whole=0.6)
+    # The comments alone take longer than the limit, and so do the parts.
+    limits(monkeypatch, first=0.9, silence=0.9, whole=0.9)
     answer = 'data: {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}\n\n'
-    parts = [(0.25, answer[i : i + 25]) for i in range(0, len(answer), 25)]
-    script = [(0.25, ": ping\n")] * 3 + parts + [(0.0, "data: [DONE]\n\n")]
+    parts = [(0.1, answer[i : i + 8]) for i in range(0, len(answer), 8)]
+    script = [(0.1, ": ping\n")] * 10 + parts + [(0.0, "data: [DONE]\n\n")]
     result = VllmAdapter(base_url=serve(script)).generate(model="m", prompt="p")
     assert result.text == "hi"
 
@@ -186,16 +187,16 @@ def test_a_set_limit_is_the_only_one(serve: Any, monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for pi")
 @pytest.mark.parametrize(
-    ("body", "words"),
+    ("body", "first", "words"),
     [
-        ("sleep 5", "nothing came for 0.5 seconds."),
-        ("echo '{}'; sleep 5", "nothing more came for 0.6 seconds."),
+        ("sleep 5", 0.5, "nothing came for 0.5 seconds."),
+        ("echo '{}'; sleep 5", 30, "nothing more came for 0.6 seconds."),
     ],
 )
 def test_a_silent_coding_agent_is_stopped(
-    body: str, words: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    body: str, first: float, words: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limits(monkeypatch, first=0.5, silence=0.6, whole=30)
+    limits(monkeypatch, first=first, silence=0.6, whole=30)
     fake = tmp_path / "pi"
     fake.write_text(f"#!/bin/sh\n{body}\n")
     fake.chmod(0o755)

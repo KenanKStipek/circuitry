@@ -3,5 +3,8 @@ adapter: scripted
 model: m
 effects:
   - type: prompt
-    name: ask
+    name: anthropic
+    template: "hi"
+  - type: prompt
+    name: mistral
     template: "hi"

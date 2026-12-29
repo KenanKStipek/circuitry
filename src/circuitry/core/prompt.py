@@ -1897,9 +1897,15 @@ class PromptRuntime:
         if finish_reason is not None:
             meta["finish_reason"] = finish_reason
             if finish_reason in TRUNCATED_FINISH_REASONS:
+                advice = "raise params.max_tokens"
+                if finish_reason == "length":
+                    advice += (
+                        ", or, if the model's context window is full, shorten the prompt "
+                        "or use a model with a larger context"
+                    )
                 warnings.append(
                     f"the reply was cut off by the length limit "
-                    f"(finish_reason: {finish_reason}); raise params.max_tokens"
+                    f"(finish_reason: {finish_reason}); {advice}"
                 )
             elif finish_reason in CONTEXT_WINDOW_FINISH_REASONS:
                 warnings.append(

@@ -115,8 +115,9 @@ def _start(
     settings: dict[str, Any],
     limits: str | None,
     effect: dict[str, Any],
+    tools: dict[str, Any] | None = None,
 ) -> subprocess.Popen[str]:
-    config = {"runtime": {"adapters": {adapter: settings}}}
+    config = {"runtime": {"adapters": {adapter: settings}, "tools": tools or {}}}
     (folder / "config.json").write_text(json.dumps(config))
     document = {"model": "m", "adapter": adapter, "effects": [effect]}
     (folder / "document.yml").write_text(json.dumps(document))
@@ -148,10 +149,10 @@ def _ask(engine: list[str], folder: Path, **kwargs: Any) -> tuple[int, dict[str,
 def test_a_stream_goes_on_past_every_limit_while_something_comes(
     engine: list[str], serve: Any, tmp_path: Path
 ) -> None:
-    server = serve([(0.2, PING)] * 4 + WORD * 2 + END)
+    server = serve([(0.1, PING)] * 13 + WORD * 2 + END)
     settings = {"base_url": f"http://127.0.0.1:{server.server_port}/v1"}
     code, state = _ask(
-        engine, tmp_path, adapter="lmstudio", settings=settings, limits="0.7,0.7,0.7"
+        engine, tmp_path, adapter="lmstudio", settings=settings, limits="1.2,1.2,1.2"
     )
     assert (code, state["value"]) == (0, "hihi")
 
@@ -250,6 +251,47 @@ def test_a_question_in_a_condition_has_the_same_limits(
 
 
 @pytest.mark.parametrize(
+    ("step", "tools", "words"),
+    [
+        ({"timeout_ms": 700}, {}, "the 1 second of the tool's `timeout_ms`"),
+        ({}, {"timeout_seconds": 1}, "the 1 second of `runtime.tools.timeout_seconds`"),
+    ],
+    ids=["of-the-step", "of-the-config"],
+)
+def test_the_expect_of_a_tool_names_the_tools_limit(
+    step: dict[str, Any],
+    tools: dict[str, Any],
+    words: str,
+    engine: list[str],
+    serve: Any,
+    tmp_path: Path,
+) -> None:
+    url = f"http://127.0.0.1:{serve(TRICKLE).server_port}/v1"
+    tool = {
+        "type": "tool",
+        "name": "ask",
+        "provider": "json",
+        "params": {"mode": "parse", "input": "1"},
+        "expect": {"mode": "model", "template": "?"},
+        **step,
+    }
+    code, state = _ask(
+        engine,
+        tmp_path,
+        adapter="lmstudio",
+        settings={"base_url": url, "timeout_seconds": 60},
+        limits="30,30,30",
+        effect=tool,
+        tools=tools,
+    )
+    assert code == 1
+    assert (
+        f"curl: (28) the call took longer than {words}. Raise it to wait longer."
+        in state["meta"]["error"]
+    )
+
+
+@pytest.mark.parametrize(
     ("body", "limits", "settings", "words"),
     [
         ("exec sleep 9", "0.5,30,30", {}, "nothing came for 0.5 seconds."),
@@ -289,10 +331,10 @@ def test_a_coding_agent_goes_on_for_as_long_as_it_writes(
     engine: list[str], tmp_path: Path
 ) -> None:
     fake = tmp_path / "pi"
-    fake.write_text("#!/bin/sh\nfor i in 1 2 3 4 5 6; do sleep 0.2; echo '{}'; done\nexit 3\n")
+    fake.write_text("#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 0.1; echo '{}'; done\nexit 3\n")
     fake.chmod(0o755)
     code, state = _ask(
-        engine, tmp_path, adapter="pi", settings={"binary": str(fake)}, limits="0.7,0.7,0.7"
+        engine, tmp_path, adapter="pi", settings={"binary": str(fake)}, limits="1.2,1.2,1.2"
     )
     assert code == 1
     assert "'error': 'pi exited with code 3" in state["meta"]["error"]

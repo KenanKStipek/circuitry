@@ -17,11 +17,14 @@ logger = logging.getLogger(__name__)
 DETERMINISTIC_SEED = 0
 
 #: ``finish_reason`` values that mean the provider stopped at its token cap.
+#: Many servers send ``length`` for a full context window, too (DeepSeek,
+#: Fireworks, vLLM, llama.cpp), so its warning has the advice for both.
 TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
 
 #: ``finish_reason`` values that mean prompt and reply together filled the
-#: model's context window, where a higher token cap doesn't help (#1165).
-CONTEXT_WINDOW_FINISH_REASONS = frozenset({"model_context_window_exceeded"})
+#: model's context window, where a higher token cap doesn't help (#1165):
+#: Anthropic's and Mistral's.
+CONTEXT_WINDOW_FINISH_REASONS = frozenset({"model_context_window_exceeded", "model_length"})
 
 
 @dataclass(frozen=True)

@@ -260,7 +260,7 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 - `meta.assets` — one `{kind, ref, media_type, size, sha256}` per local image (`{kind, ref}` for a URL). The image bytes never enter state.
 - `meta.finish_reason` — the provider's stop reason (`stop`, `length`, `end_turn`, `max_tokens`, ...) when it reports one.
 - `meta.citations` — the sources of the answer, one `{id, title, url, date, last_updated}` per source, from an adapter that searches the web (`perplexity`); an empty list when the reply names none. See [Perplexity](#perplexity-an-answer-with-its-sources).
-- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`) or because prompt and reply together fill the model's context window (`model_context_window_exceeded`, where a higher `max_tokens` doesn't help: shorten the prompt, or use a model with a larger context), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
+- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`) or because prompt and reply together fill the model's context window (`model_context_window_exceeded` from Anthropic, `model_length` from Mistral, where a higher `max_tokens` doesn't help: shorten the prompt, or use a model with a larger context; many other servers say `length` for both, so that warning names both remedies), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
 - `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`, `perplexity`). The run's `runtime.last_run.totals.cost_usd` sums it.
 - `meta.prompt_sent` / `meta.prompt_sent_sha256` / `meta.prompt_chars` — the text sent (as `runtime.state.prompt_sent` leaves it), and its SHA-256 and length in characters; always present. See [Recording the prompt text](#recording-the-prompt-text-runtimestateprompt_sent).
 - `meta.template_files` — one `{field, path, sha256, chars}` per `file: {from: ...}` source read at dispatch. See [Reading a prompt file at dispatch](#reading-a-prompt-file-at-dispatch-file-from-state-path).
@@ -307,7 +307,7 @@ A model that needs more than [ten minutes](#how-long-a-call-to-a-model-may-take)
 
 Without a setting, a limit is there only for a call that hangs:
 
-- **A streamed reply**, which is the default for most adapters (the table below), goes on for as long as something comes. Only silence ends it: ten minutes before the first byte, because a model on your computer may have to be loaded first and some models think without a word, and five minutes after that. A comment or a `ping` from the server counts as something, and so does every line that `pi` or `claude` prints.
+- **A streamed reply**, which is the default for most adapters (the table below), goes on for as long as something comes. Only silence ends it: ten minutes before the first byte, because a model on your computer may have to be loaded first and some models think without a word, and five minutes after that. A comment or a `ping` from the server counts as something, and so does every line that `pi` or `claude` prints. Both print one when they start, before the model has said anything, so for `pi` and `claude_code` the ten minutes end there: a model that `pi` has to load first gets five. Set `timeout_seconds` if yours needs more.
 - **A reply that isn't streamed** gets ten minutes in all: every adapter with `stream: false`, and `litellm`, `watsonx`, `replicate` and `cyberdiner`. (`replicate`'s server itself waits no longer than a minute for the model.)
 
 What you set limits the whole call instead, streamed or not: `runtime.adapters.<name>.timeout_seconds` in the config, for every call to that adapter, and a prompt's `timeout_ms`, for each of its attempts. With both, the shorter one holds. An adapter that a `provider:` names and that has no `timeout_seconds` of its own takes the one of the run's default adapter, if that is set.
@@ -321,7 +321,7 @@ the call took longer than the 60 seconds of the prompt's `timeout_ms`. Raise it 
 
 The attempt has failed then, and `retries` asks again. What had come of the reply isn't kept.
 
-A question to a model in an `if`, a `while` or an `expect:`, and a planner's call, have the limits of a prompt without `timeout_ms`. The `expect:` of a tool has the tool's own.
+A question to a model in an `if`, a `while` or an `expect:`, and a planner's call, have the limits of a prompt without `timeout_ms`. The `expect:` of a tool has the tool's own: its `timeout_ms`, or `runtime.tools.timeout_seconds`.
 
 #### Streaming adapters and a prompt's live progress
 

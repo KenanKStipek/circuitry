@@ -1,3 +1,6 @@
-prime.ask:
+prime.anthropic:
   - text: "partial ans"
     finish_reason: model_context_window_exceeded
+prime.mistral:
+  - text: "partial ans"
+    finish_reason: model_length

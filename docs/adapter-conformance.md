@@ -20,7 +20,7 @@ default and then end a streamed reply only when nothing comes for minutes
 - `finish_reason`: `str | None` — the provider's own stop reason (`stop`,
   `length`, `end_turn`, `max_tokens`, ...) when it reports one. The runtime
   records it as `meta.finish_reason` and warns on `length`/`max_tokens`/`max_output_tokens`
-  and on `model_context_window_exceeded`.
+  and on `model_context_window_exceeded`/`model_length`.
 - `warnings`: `tuple[str, ...]`, default empty — what the adapter could not
   honour, recorded on `meta.warnings`.
 - `cost_usd`: `float | None` — the call's cost in US dollars, when the provider
