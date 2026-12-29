@@ -30,6 +30,7 @@ from ..ask.folder import QuestionsOfRun
 from ..ask.lines import stdin_lines
 from ..ask.questions import questions_of, unknown_answer, without_answer
 from ..ask.sources import Answers
+from ..ask.terminal import terminal_of_run
 from ..ask.waiting import PausedTime, People
 from ..capability_gate import (
     APPROVED_FILES_KEY,
@@ -669,7 +670,6 @@ def run(req: RunRequest) -> RunResult:
     store_lock = threading.RLock()
     live_mirror: LiveStateMirror | None = None
     event_log: EventLog | None = None
-    questions_folder: QuestionsOfRun | None = None
     people: People | None = None
     # The result this run actually produced — read back in `finally:` below
     # to emit `run_end` (ok/error/signal) only once the result itself is
@@ -1501,6 +1501,7 @@ def run(req: RunRequest) -> RunResult:
                 questions_folder,
                 document=req.orchestration_path.name,
                 paused=totals_accumulator.paused,
+                terminal=terminal_of_run(),
                 on_ask=lambda path, countdown_ms: (
                     None if event_log is None else event_log.on_ask(path, countdown_ms)
                 ),
@@ -1944,8 +1945,8 @@ def run(req: RunRequest) -> RunResult:
         )
         return result
     finally:
-        if questions_folder is not None:
-            questions_folder.close()
+        if people is not None:
+            people.close()
         # The final flush, success or failure: everything recorded after the
         # last effect included, so the mirror ends equal to --out. `warnings`
         # is the same list every already-built RunResult above holds, so

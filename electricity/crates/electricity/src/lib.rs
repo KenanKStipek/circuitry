@@ -32,6 +32,8 @@ pub mod state;
 /// one function (issue #478).
 pub use electricity_adapters::write_leftover_export;
 use electricity_ask::folder::QuestionsOfRun;
+use electricity_ask::terminal::Terminal;
+pub use electricity_ask::terminal::others_write;
 use electricity_ask::{PausedTime, People};
 pub use electricity_vm::CancellationToken;
 pub use run::{DocumentText, RunRequest, RunResult, Signal};
@@ -1010,6 +1012,7 @@ impl RunObserver for Observer<'_> {
                 std::env::var_os("TERM").as_deref(),
             );
             let line = format_report_line(level, message, colors_enabled);
+            others_write();
             let _ = writeln!(std::io::stdout().lock(), "{line}");
         }
     }
@@ -2733,7 +2736,12 @@ pub async fn run_orchestration_with_config(
         );
         let document = req.orchestration_path.file_name().unwrap_or_default();
         let document = document.to_string_lossy().into_owned();
-        People::new(folder, document, Rc::clone(&totals.paused))
+        People::new(
+            folder,
+            document,
+            Rc::clone(&totals.paused),
+            Terminal::of_run(),
+        )
     });
     let answers = answers.or_of(people);
 

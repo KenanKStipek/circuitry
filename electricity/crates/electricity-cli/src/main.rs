@@ -1809,6 +1809,7 @@ impl log::Log for StderrWarnLogger {
             log::Level::Info => "INFO",
             log::Level::Debug | log::Level::Trace => "DEBUG",
         };
+        electricity::others_write();
         write_stderr(&format!("{levelname}: {}\n", record.args()));
     }
 

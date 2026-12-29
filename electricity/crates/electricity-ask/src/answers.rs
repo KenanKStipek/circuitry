@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 /// How many options a message names.
 const NAMED_OPTIONS: usize = 10;
+pub(crate) const NEEDS_AN_ANSWER: &str = "needs an answer";
 const TRUE_WORDS: [&str; 6] = ["true", "t", "yes", "y", "on", "1"];
 const FALSE_WORDS: [&str; 6] = ["false", "f", "no", "n", "off", "0"];
 
@@ -62,7 +63,7 @@ pub fn default_answer(form: &Value, places: Option<&dyn Places>) -> Result<Value
     values.map(Value::Dict)
 }
 
-fn fields_of(form: &Value) -> (Vec<Field>, bool) {
+pub(crate) fn fields_of(form: &Value) -> (Vec<Field>, bool) {
     let Some(form) = form.as_dict() else {
         return (Vec::new(), false);
     };
@@ -167,7 +168,7 @@ fn answered(
     let default = field.default.as_ref().and_then(|default| default.known());
     match raw.or(default) {
         Some(raw) => given(field, raw, places),
-        None if is_required(field) => Err("needs an answer".to_string()),
+        None if is_required(field) => Err(NEEDS_AN_ANSWER.to_string()),
         None => Ok(nothing(kind_of(field))),
     }
 }
@@ -207,7 +208,7 @@ pub(crate) fn given(
     }
     if is_blank(raw) {
         return match is_required(field) {
-            true => Err("needs an answer".to_string()),
+            true => Err(NEEDS_AN_ANSWER.to_string()),
             false => Ok(Value::None),
         };
     }
@@ -271,7 +272,7 @@ fn list(field: &Field, raw: &Value) -> Result<Value, String> {
     }
     if values.is_empty() {
         return match is_required(field) {
-            true => Err("needs an answer".to_string()),
+            true => Err(NEEDS_AN_ANSWER.to_string()),
             false => Ok(Value::List(values)),
         };
     }

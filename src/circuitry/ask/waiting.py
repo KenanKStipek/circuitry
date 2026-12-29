@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.cancellation import get_token
-from .folder import OpenQuestion, QuestionsOfRun, timestamp, unusable
+from .folder import OpenQuestion, QuestionsOfRun, hold, let_go, timestamp, unusable
 from .form import Form, Places, check_answer, default_answer, joined
+from .plain import PlainForm, answered, introduction
+from .terminal import LATER_KEY, Asked, Terminal, Typed, announcement
 
 #: How often a question that waits looks for its answer, and for a stop.
 _POLL_S = 0.1
@@ -136,7 +138,8 @@ class PausedTime:
 
 
 class People:
-    """Whoever answers the questions of one run."""
+    """Whoever answers the questions of one run. Without a *terminal*, one line on
+    stderr says of each that it waits."""
 
     def __init__(
         self,
@@ -144,12 +147,14 @@ class People:
         *,
         document: str,
         paused: PausedTime,
+        terminal: Terminal | None = None,
         on_ask: Callable[[str, int | None], None] = lambda path, countdown_ms: None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self._folder = folder
         self._document = document
         self._paused = paused
+        self._terminal = terminal
         self._on_ask = on_ask
         self._now = now
 
@@ -161,16 +166,17 @@ class People:
         token.check()
         asked_at, started = timestamp(), self._now()
         countdown_ms = question.form.countdown_ms
-        opened = self._folder.ask(
-            {
-                "path": path,
-                "asked_at": asked_at,
-                "document": self._document,
-                "by_model": question.by_model,
-                **({} if countdown_ms is None else {"countdown_ms": countdown_ms}),
-                "form": question.form.data,
-            }
-        )
+        data = {
+            "path": path,
+            "asked_at": asked_at,
+            "document": self._document,
+            "by_model": question.by_model,
+            **({} if countdown_ms is None else {"countdown_ms": countdown_ms}),
+            "form": question.form.data,
+        }
+        opened = self._folder.ask(data)
+        asked = self._shown_as(data, question)
+        said = None
         try:
             countdown = None if countdown_ms is None else Countdown(countdown_ms, now=self._now)
             if countdown is not None:
@@ -178,12 +184,17 @@ class People:
             record = {"id": opened.id, "asked_at": asked_at}
             question.on_open(dict(record))
             self._on_ask(path, countdown_ms)
-            self._announce(path, question)
+            if self._terminal is None:
+                say(announcement(path, asked.title, asked.elsewhere))
+            else:
+                self._terminal.ask(asked)
             with self._paused.asking(path):
-                sent = self._answer(opened, question, countdown)
-            if sent is None:
+                taken = self._answer(opened, question, countdown, asked)
+            if taken is None:
                 return None
-            given, source = sent
+            given, source, value = taken
+            where = "" if source == "terminal" else f" from {source}"
+            said = f"{path} has its answer{where}: {answered(question.form.data, value)}"
             waited_ms = max(0, round((self._now() - started) * 1000))
             return Waited(given, source, record, waited_ms)
         except FileNotFoundError:
@@ -192,12 +203,33 @@ class People:
             raise unusable(exc, opened.folder) from exc
         finally:
             opened.close()
+            if self._terminal is not None:
+                self._terminal.close(asked, said)
+
+    def close(self) -> None:
+        """The run has ended."""
+        self._folder.close()
+        if self._terminal is not None:
+            self._terminal.stop()
+
+    def _shown_as(self, data: Mapping[str, Any], question: Question) -> Asked:
+        elsewhere = f"Answer it from another terminal with: cof answer {self._folder.run_id[:8]}"
+        how = f"{LATER_KEY} puts it off, and Ctrl-C stops the run.\n{elsewhere}"
+        return Asked(
+            path=data["path"],
+            title=question.form.data["title"],
+            introduction=introduction(data, how=how, places=question.places),
+            form=PlainForm(question.form.data, places=question.places),
+            elsewhere=elsewhere,
+        )
 
     def _answer(
-        self, opened: OpenQuestion, question: Question, countdown: Countdown | None
-    ) -> tuple[Any, str] | None:
+        self, opened: OpenQuestion, question: Question, countdown: Countdown | None, asked: Asked
+    ) -> tuple[Any, str, Any] | None:
+        """What was given, where, and the value that it comes to."""
         token = get_token()
         form, places = question.form.data, question.places
+        typed: Typed | None = None
         while True:
             token.check()
             if token.is_set():
@@ -205,15 +237,23 @@ class People:
             sent = opened.answer()
             if sent is not None:
                 if sent.unread is not None:
-                    errors = [sent.unread]
+                    value, errors = None, [sent.unread]
                 else:
-                    _value, problems = check_answer(form, sent.given, places=places)
+                    value, problems = check_answer(form, sent.given, places=places)
                     errors = [problem.sentence() for problem in problems]
                 if not errors:
                     opened.take()
-                    return sent.given, sent.source
+                    return sent.given, sent.source, value
                 opened.refuse(sent, errors)
+                if sent.source == "terminal" and self._terminal is not None:
+                    self._terminal.refused(asked, joined(errors))
                 continue
+            if self._terminal is not None:
+                typed = typed or _turn(self._terminal, asked, opened)
+                # Not sent if there is another one, which may be refused yet.
+                if typed is not None and opened.send(typed.answer, source="terminal"):
+                    typed = None
+                    continue
             if countdown is not None:
                 _keep(countdown, opened)
                 if countdown.remaining_ms == 0:
@@ -227,9 +267,15 @@ class People:
                 raise ValueError(FOLDER_REMOVED)
             time.sleep(_POLL_S)
 
-    def _announce(self, path: str, question: Question) -> None:
-        title = question.form.data["title"]
-        say(f"{path} waits for an answer: {title}\nAnswer it with: cof answer {self._folder.run_id[:8]}")
+
+def _turn(terminal: Terminal, asked: Asked, opened: OpenQuestion) -> Typed | None:
+    """The answer, if somebody has typed all of it."""
+    typed = terminal.turn(asked)
+    if typed is None or typed.is_answered:
+        return typed
+    if (opened.folder / "clock.json").exists():
+        let_go(opened) if typed.is_put_off else hold(opened, by="terminal")
+    return None
 
 
 def _keep(countdown: Countdown, opened: OpenQuestion) -> None:
@@ -243,5 +289,5 @@ def _keep(countdown: Countdown, opened: OpenQuestion) -> None:
 def say(text: str) -> None:
     """On stderr, if anybody is there to read it."""
     with contextlib.suppress(OSError, ValueError, AttributeError):
-        sys.stderr.write(f"{text}\n")
+        sys.stderr.write(text)
         sys.stderr.flush()

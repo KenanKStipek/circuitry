@@ -342,10 +342,9 @@ class Engines:
         (self.folder / "answers.yml").write_text(text, encoding="utf-8")
         return ["--answers", "answers.yml"]
 
-    def start(
-        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
-    ) -> subprocess.Popen[str]:
-        """*engine* with ``run`` and *options*; ``--profile p`` is the file for electricity."""
+    def program(self, engine: str, *options: str) -> tuple[list[str], dict[str, str]]:
+        """*engine* with ``run`` and *options*, and its environment; ``--profile p`` is
+        the file for electricity."""
         program = [sys.executable, "-m", "circuitry.cli.app"]
         if engine == "electricity":
             program = [str(self.binary)]
@@ -358,10 +357,16 @@ class Engines:
             for name, value in os.environ.items()
             if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
         }
+        return [*program, "run", *options], {**kept, "HOME": str(self.folder / "home")}
+
+    def start(
+        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
+    ) -> subprocess.Popen[str]:
+        program, env = self.program(engine, *options)
         return subprocess.Popen(
-            [*program, "run", *options],
+            program,
             cwd=self.folder,
-            env={**kept, "HOME": str(self.folder / "home")},
+            env=env,
             stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -372,10 +377,14 @@ class Engines:
         self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
     ) -> subprocess.Popen[str]:
         """A run of the document, just started."""
+        return self.start(engine, *self.of_document(*options), stdin=stdin)
+
+    def of_document(self, *options: str) -> list[str]:
+        """What a run of the document is started with; nothing is there of the last one."""
         for name in ("out.json", "events.jsonl"):
             (self.folder / name).unlink(missing_ok=True)
-        saved = ("--config", "config.json", "--out", "out.json", "--events", "events.jsonl")
-        return self.start(engine, "doc.yml", *saved, *options, stdin=stdin)
+        saved = ["--config", "config.json", "--out", "out.json", "--events", "events.jsonl"]
+        return ["doc.yml", *saved, *options]
 
     def told(self, engine: str, *options: str, stdin: bytes = b"") -> dict[str, Any]:
         """What a run of the document comes to."""
@@ -389,9 +398,13 @@ class Engines:
             said, _ = process.communicate(timeout=60)
         finally:
             process.kill()
+        return self.saved(process.returncode, said)
+
+    def saved(self, code: int, said: str) -> dict[str, Any]:
+        """What a run has come to that has ended with *code*, and *said* this on stdout."""
         out, events = self.folder / "out.json", self.folder / "events.jsonl"
         return {
-            "code": process.returncode,
+            "code": code,
             "said": json.loads(said),
             "state": json.loads(out.read_text(encoding="utf-8")),
             "events": events.read_text(encoding="utf-8") if events.exists() else "",

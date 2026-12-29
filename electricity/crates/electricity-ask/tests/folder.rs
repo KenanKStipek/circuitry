@@ -303,9 +303,9 @@ fn the_countdown_is_held_only_for_a_while() {
     let question = run.ask(go()).unwrap();
     let waiting = place.waiting().questions.remove(0);
     assert!(!question.is_held());
-    hold(&waiting, "osi");
+    hold(&waiting.folder, "osi");
     assert!(question.is_held());
-    let_go(&waiting);
+    let_go(&waiting.folder);
     assert!(!question.is_held());
     let file = waiting.folder.join("hold.json");
     std::fs::write(

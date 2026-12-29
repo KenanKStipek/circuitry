@@ -77,6 +77,7 @@ _DIRECTION = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
 
+NEEDS_AN_ANSWER = "needs an answer"
 _QUOTES = "put quotes around it"
 _YES_AND_NO = "YAML reads yes, no, on and off as true and false"
 
@@ -183,7 +184,7 @@ def _quoted(text: str) -> str:
     return repr(text if len(text) <= 80 else text[:80] + "…")
 
 
-def _as_text(value: Any) -> str:
+def as_text(value: Any) -> str:
     """An option's value, as its label shows it."""
     return value if isinstance(value, str) else json.dumps(value)
 
@@ -489,7 +490,7 @@ class _Reader:
             value = option["value"]
             if value is _OPEN:
                 continue
-            first = seen.setdefault((_type_of(value), _as_text(value)), index)
+            first = seen.setdefault((_type_of(value), as_text(value)), index)
             if first != index:
                 self.wrong(
                     self._value_at(options, at, index),
@@ -525,7 +526,7 @@ class _Reader:
         return read
 
     def _label_of(self, value: Any) -> Any:
-        return value if value is _OPEN else one_line(_as_text(value))
+        return value if value is _OPEN else one_line(as_text(value))
 
     def _option_value(self, value: Any, at: str) -> Any:
         if value is _OPEN:
@@ -775,7 +776,7 @@ def _values(
             if unsure.intersection(free_identifiers(when)):
                 unsure.add(name)
                 continue
-            shown_now = _shows(when, values)
+            shown_now = shows(when, values)
             if shown_now is None:
                 problems.append(Problem(name, f"its 'when' gives neither true nor false here: {when}"))
                 unsure.add(name)
@@ -793,7 +794,7 @@ def _values(
             elif "default" in entry:
                 values[name] = _given(entry, entry["default"], places)
             elif entry["required"]:
-                raise _Bad("needs an answer")
+                raise _Bad(NEEDS_AN_ANSWER)
             else:
                 values[name] = _nothing(entry)
         except _Bad as bad:
@@ -802,11 +803,23 @@ def _values(
     return values, problems
 
 
+def answer_of_field(
+    entry: Mapping[str, Any], raw: Any, *, places: Places | None = None
+) -> tuple[Any, str | None]:
+    """The value of the one field *entry* for *raw*, or what is wrong with it."""
+    try:
+        return _given(entry, raw, places), None
+    except _Bad as bad:
+        return None, str(bad)
+
+
 def _as_text_key(key: Any) -> str:
     return json.dumps(key) if _type_of(key) is not None or key is None else _what_it_is(key)
 
 
-def _shows(when: str, values: Mapping[str, Any]) -> bool | None:
+def shows(when: str, values: Mapping[str, Any]) -> bool | None:
+    """What *when* gives with the *values* of the fields before it, or None if that
+    is neither true nor false."""
     try:
         result = evaluate_cel_names(when, values)
     except CelError:
@@ -826,7 +839,7 @@ def _without_default(fields: Sequence[Mapping[str, Any]]) -> list[str]:
         if when is not None:
             if any(values[read] is _OPEN for read in free_identifiers(when)):
                 continue
-            shown_now = _shows(when, {read: value for read, value in values.items() if value is not _OPEN})
+            shown_now = shows(when, {read: value for read, value in values.items() if value is not _OPEN})
             if shown_now is None:
                 continue
             if not shown_now:
@@ -851,7 +864,7 @@ def _given(entry: Mapping[str, Any], raw: Any, places: Places | None) -> Any:
         return _list(entry, raw)
     if _blank(raw):
         if entry["required"]:
-            raise _Bad("needs an answer")
+            raise _Bad(NEEDS_AN_ANSWER)
         return None
     if entry.get("options") is not None:
         value = _of_options(entry, raw, entry["type"])
@@ -900,7 +913,7 @@ def _list(entry: Mapping[str, Any], raw: Any) -> list[Any]:
         values = [value for _, value in sorted(zip(place, values, strict=True), key=lambda pair: pair[0])]
     if not values:
         if entry["required"]:
-            raise _Bad("needs an answer")
+            raise _Bad(NEEDS_AN_ANSWER)
         return values
     if "min" in entry and len(values) < entry["min"]:
         raise _Bad(f"needs at least {json.dumps(entry['min'])}, not {len(values)}")
@@ -970,7 +983,7 @@ def _find(options: Sequence[Mapping[str, Any]], raw: Any, kind: Any) -> Mapping[
     for matches in (
         lambda option: option["value"] == text,
         lambda option: option["label"] == text,
-        lambda option: _as_text(option["value"]).lower() == lowered,
+        lambda option: as_text(option["value"]).lower() == lowered,
         lambda option: option["label"].lower() == lowered,
     ):
         for option in options:

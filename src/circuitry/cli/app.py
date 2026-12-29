@@ -26,7 +26,13 @@ from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
 from ..core.yaml_load import load_yaml
-from ..output import ResilientConsole, console_on_stderr, print_text, without_controls
+from ..output import (
+    ResilientConsole,
+    console_on_stderr,
+    hidden_by_questions,
+    print_text,
+    without_controls,
+)
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
 # drives the exact same functions `circuitry.tui.chat.ChatScreen` does, so the
@@ -1939,7 +1945,7 @@ def run_cmd(
     # status spinner for the duration of the y/N ask (_status_pausing_prompt)
     # rather than this run losing the spinner outright on the mere chance one
     # might — most interactive runs never need to ask at all.
-    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else None
     # A run that starts from a step is repeated from the same state.
     starts_at = source_path if starts_from_step else state
     arguments: dict[str, Any] = {
@@ -1996,7 +2002,7 @@ def run_cmd(
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
         console_on_stderr() if tail or json_out else nullcontext(),
-        status_cm,
+        nullcontext() if status_cm is None else hidden_by_questions(status_cm),
         sigterm_as_interrupt(),
     ):
         if show_status:
@@ -2441,7 +2447,7 @@ def run_library_cmd(
         ),
     )
 
-    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else None
     arguments: dict[str, Any] = {
         "orchestration": str(asset.file_path),
         "cwd": _current_cwd_or_none(),
@@ -2481,7 +2487,7 @@ def run_library_cmd(
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
         console_on_stderr() if tail or json_out else nullcontext(),
-        status_cm,
+        nullcontext() if status_cm is None else hidden_by_questions(status_cm),
         sigterm_as_interrupt(),
     ):
         if show_status:

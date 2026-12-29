@@ -4,8 +4,12 @@
 //! say on stderr that it waits, and look for an answer there. All that answers a
 //! question goes through that folder, its countdown too.
 
-use crate::folder::{OpenQuestion, QuestionsOfRun, timestamp};
-use crate::{Form, Places, check_answer, default_answer, joined};
+use crate::folder::{OpenQuestion, QuestionsOfRun, hold, let_go, timestamp};
+use crate::terminal::{Asked, Shown, Terminal, Typed};
+use crate::{
+    Form, Places, PlainForm, answered, check_answer, default_answer, introduction, joined,
+};
+use electricity_platform::terminal::END_KEY;
 use electricity_value::{CancellationToken, Dict, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -162,20 +166,28 @@ impl Drop for Asking<'_> {
     }
 }
 
-/// Whoever answers the questions of one run.
+/// Whoever answers the questions of one run. Without a terminal, one line on stderr
+/// says of each that it waits.
 #[derive(Debug)]
 pub struct People {
     folder: RefCell<QuestionsOfRun>,
     document: String,
     paused: Rc<PausedTime>,
+    terminal: Option<Terminal>,
 }
 
 impl People {
-    pub fn new(folder: QuestionsOfRun, document: String, paused: Rc<PausedTime>) -> Self {
+    pub fn new(
+        folder: QuestionsOfRun,
+        document: String,
+        paused: Rc<PausedTime>,
+        terminal: Option<Terminal>,
+    ) -> Self {
         People {
             folder: RefCell::new(folder),
             document,
             paused,
+            terminal,
         }
     }
 
@@ -203,10 +215,11 @@ impl People {
         entries.extend(countdown_ms.map(|ms| ("countdown_ms", Value::from(ms as i64))));
         entries.push(("form", question.form.data.clone()));
         let entries = entries.into_iter().map(|(key, it)| (Value::from(key), it));
+        let data: Dict = entries.collect();
         let mut opened = self
             .folder
             .borrow_mut()
-            .ask(entries.collect())
+            .ask(data.clone())
             .map_err(|err| err.to_string())?;
         let mut countdown = countdown_ms.map(|ms| Countdown::new(ms, Duration::ZERO));
         if let Some(countdown) = &mut countdown {
@@ -217,20 +230,51 @@ impl People {
             (Value::from("asked_at"), Value::Str(asked_at)),
         ]);
         (question.on_open)(&record, countdown_ms);
-        self.announce(path, question.form);
+        let asked = self.shown_as(path, &data, question);
+        let mut shown = match &self.terminal {
+            Some(terminal) => {
+                let form = PlainForm::new(&question.form.data, question.places);
+                Some(terminal.ask(asked, form))
+            }
+            None => {
+                say(&asked.announcement());
+                None
+            }
+        };
+        // From the terminal, and not sent yet.
+        let mut typed: Option<Value> = None;
         let asking = self.paused.asking(path);
         loop {
             if stop.is_some_and(CancellationToken::is_set) {
                 return Ok(None);
             }
-            if let Some((given, source)) = look(&mut opened, question)? {
+            if let Some((given, source, value)) = look(&mut opened, question, &mut shown)? {
                 drop(asking);
+                if let Some(shown) = shown {
+                    let from = match source.as_str() {
+                        "terminal" => String::new(),
+                        source => format!(" from {source}"),
+                    };
+                    let value = answered(&question.form.data, &value);
+                    shown.is_answered(format!("{path} has its answer{from}: {value}"));
+                }
                 return Ok(Some(Waited {
                     given,
                     source,
                     record,
                     waited_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
                 }));
+            }
+            if let Some(shown) = &mut shown {
+                typed = typed.or_else(|| turn(shown, &opened, countdown.is_some()));
+                if let Some(answer) = &typed {
+                    let sent = opened.send(answer.clone(), "terminal");
+                    // Not sent if there is another one, which may be refused yet.
+                    if sent.map_err(no_folder(&opened))? {
+                        typed = None;
+                        continue;
+                    }
+                }
             }
             if let Some(countdown) = &mut countdown {
                 keep(countdown, started, &opened);
@@ -255,36 +299,58 @@ impl People {
         }
     }
 
-    fn announce(&self, path: &str, form: &Form) {
-        let title = form
-            .data
-            .as_dict()
-            .and_then(|it| it.get(&Value::from("title")));
-        let title = title.and_then(Value::as_str).unwrap_or_default();
+    fn shown_as(&self, path: &str, data: &Dict, question: &Question<'_>) -> Asked {
+        let title = question.form.data.as_dict();
+        let title = title.and_then(|it| it.get(&Value::from("title")));
         let run_id: String = self.folder.borrow().run_id.chars().take(8).collect();
-        say(&format!(
-            "{path} waits for an answer: {title}\nAnswer it with: cof answer {run_id}"
-        ));
+        let elsewhere = format!("Answer it from another terminal with: cof answer {run_id}");
+        let how = format!("{END_KEY} puts it off, and Ctrl-C stops the run.\n{elsewhere}");
+        Asked {
+            path: path.to_string(),
+            title: title
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            introduction: introduction(data, &how, question.places),
+            elsewhere,
+        }
     }
 }
 
-/// The answer that is there, if it is a valid one. Others are refused.
+/// The answer, if somebody has typed all of it.
+fn turn(shown: &mut Shown<'_>, opened: &OpenQuestion, has_a_countdown: bool) -> Option<Value> {
+    match shown.turn()? {
+        Typed::Answer(answer) => return Some(answer),
+        Typed::PutOff if has_a_countdown => let_go(&opened.folder),
+        Typed::Something if has_a_countdown => hold(&opened.folder, "terminal"),
+        _ => {}
+    }
+    None
+}
+
+/// The answer that is there, if it is a valid one, where it is from, and the value
+/// that it comes to. Others are refused.
 fn look(
     opened: &mut OpenQuestion,
     question: &Question<'_>,
-) -> Result<Option<(Value, String)>, String> {
+    shown: &mut Option<Shown<'_>>,
+) -> Result<Option<(Value, String, Value)>, String> {
     while let Some(sent) = opened.answer() {
         let errors = match &sent.unread {
             Some(why) => vec![why.clone()],
             None => match check_answer(&question.form.data, &sent.given, question.places) {
-                Ok(_) => {
+                Ok(value) => {
                     opened.take();
-                    return Ok(Some((sent.given, sent.source)));
+                    return Ok(Some((sent.given, sent.source, value)));
                 }
                 Err(problems) => problems.iter().map(|it| it.sentence("")).collect(),
             },
         };
+        let why = joined(errors.clone());
         opened.refuse(&sent, errors).map_err(no_folder(opened))?;
+        if let Some(shown) = shown.as_mut().filter(|_| sent.source == "terminal") {
+            shown.refused(&why);
+        }
     }
     Ok(None)
 }
@@ -316,5 +382,5 @@ fn keep(countdown: &mut Countdown, started: Instant, opened: &OpenQuestion) {
 
 /// On stderr, if anybody is there to read it.
 pub fn say(text: &str) {
-    let _ = writeln!(std::io::stderr(), "{text}");
+    let _ = write!(std::io::stderr(), "{text}");
 }

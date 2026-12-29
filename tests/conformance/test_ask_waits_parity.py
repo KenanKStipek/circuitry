@@ -189,6 +189,8 @@ def test_a_stop_ends_the_wait(start: Start, sent: signal.Signals, in_a_branch: b
     told = []
     for asking in start({"doc.yml": document(tree if in_a_branch else GO, X)}):
         asking.waiting(1 + in_a_branch)
+        # Else `paused_s` can be 0, and isn't there.
+        time.sleep(0.1)
         asking.process.send_signal(sent)
         told.append(asking.ends())
     assert_same(*told)
@@ -200,6 +202,7 @@ def test_a_stop_while_a_finally_waits_for_a_person(start: Start) -> None:
     told = []
     for asking in start({"doc.yml": document(X, **{"finally": [WITH_DEFAULT]})}):
         asking.waiting()
+        time.sleep(0.1)
         asking.process.send_signal(signal.SIGINT)
         told.append(asking.ends())
     assert_same(*told)

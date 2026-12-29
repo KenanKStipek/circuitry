@@ -218,7 +218,7 @@ fn get<'a>(file: &'a Dict, key: &str) -> Option<&'a Value> {
     file.get(&Value::from(key))
 }
 
-fn int_of(file: &Dict, key: &str) -> Option<i64> {
+pub(crate) fn int_of(file: &Dict, key: &str) -> Option<i64> {
     match get(file, key)?.as_int()? {
         IntValue::Small(number) => Some(*number),
         IntValue::Big(_) => None,
@@ -424,7 +424,7 @@ impl Sent {
 /// whoever has sent an answer in this moment reads that it wasn't taken.
 #[derive(Debug)]
 pub struct OpenQuestion {
-    folder: PathBuf,
+    pub folder: PathBuf,
     pub id: String,
     is_open: bool,
 }
@@ -753,16 +753,17 @@ pub fn send(
     }
 }
 
-/// The countdown stands from now on: with each key that somebody types.
-pub fn hold(question: &WaitingQuestion, by: &str) {
+/// The countdown of the question in *folder* stands from now on: with each key that
+/// somebody types.
+pub fn hold(folder: &Path, by: &str) {
     let until = Utc::now() + HOLD;
     let file = dict([
         ("by", Value::from(by)),
         ("until", Value::Str(timestamp(until))),
     ]);
-    let _ = put(&question.folder, "hold.json", file);
+    let _ = put(folder, "hold.json", file);
 }
 
-pub fn let_go(question: &WaitingQuestion) {
-    unlink(&question.folder.join("hold.json"));
+pub fn let_go(folder: &Path) {
+    unlink(&folder.join("hold.json"));
 }

@@ -549,12 +549,12 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         time.sleep(_POLL_S)
 
 
-def hold(question: WaitingQuestion, *, by: str) -> None:
+def hold(question: WaitingQuestion | OpenQuestion, *, by: str) -> None:
     """The countdown stands from now on: with each key that somebody types."""
     until = timestamp(datetime.now(timezone.utc) + HOLD)
     with contextlib.suppress(OSError):
         _put(question.folder, "hold.json", {"by": by, "until": until})
 
 
-def let_go(question: WaitingQuestion) -> None:
+def let_go(question: WaitingQuestion | OpenQuestion) -> None:
     _unlink(question.folder / "hold.json")
