@@ -71,6 +71,26 @@ describe("the drawing", () => {
     ]);
   });
 
+  it("says a line that counts only as it is said aloud", async () => {
+    const silent = (time: string): Overlay => ({
+      ...EXAMPLE_RUNS.review,
+      steps: { "effects[0]": { status: "running", line: `nothing for ${time}`, aloud: "nothing for a while" } },
+    });
+    await open("issue", silent("30s"));
+    const goal = step(/^goal/);
+    expect(goal.querySelector(".line")!.textContent).toBe("nothing for 30s");
+    expect(goal.getAttribute("aria-label")).toBe("goal · yield. Running, nothing for a while.");
+    expect(goal.querySelector("title")!.textContent).not.toContain("30s");
+  });
+
+  it("leaves out the seconds of a line that counts before it cuts it", async () => {
+    const line = (time: string) => ({ status: "running" as const, line: `nothing for ${time}`, aloud: "nothing for a while" });
+    const steps = { "effects[0]": line("45s"), "effects[1].then[0].body[1]": line("12m 10s") };
+    await open("issue", { ...EXAMPLE_RUNS.review, steps });
+    expect(step(/^goal/).querySelector(".line")!.textContent).toBe("nothing for 45s");
+    expect(step(/^review/).querySelector(".line")!.textContent).toBe("nothing for 12m");
+  });
+
   it("has all that is asked in a question's tooltip", async () => {
     await open("issue", EXAMPLE_RUNS.review);
     const tooltip = (name: RegExp) => step(name).querySelector("title")!.textContent;

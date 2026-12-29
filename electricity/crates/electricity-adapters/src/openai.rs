@@ -15,7 +15,7 @@ use crate::openai_compat::{
     chat_messages, parse_chat_response, parse_sse_stream, sampling_fields, stream_error_retry_info,
     stream_on_line_progress, usage_tokens,
 };
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -23,7 +23,8 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, GenerateOptions, GenerateResult,
+    PyExc, SetTimeout,
 };
 use electricity_vm::retry::RetryInfo;
 
@@ -391,6 +392,12 @@ pub struct OpenAiAdapter {
     pub api_key_env: String,
 }
 
+impl OpenAiAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, self.streams)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for OpenAiAdapter {
     fn name(&self) -> &str {
@@ -434,7 +441,7 @@ impl Adapter for OpenAiAdapter {
             })?;
 
         let headers = request_headers(&api_key);
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let (outcome, result) = if self.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
@@ -461,6 +468,10 @@ impl Adapter for OpenAiAdapter {
 
     fn distinguishes_thinking(&self) -> bool {
         true
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

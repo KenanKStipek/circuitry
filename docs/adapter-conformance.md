@@ -63,14 +63,20 @@ Error behavior requirements:
 
 ## Optional hooks
 
-Two hooks are optional. Adapters written before they existed keep working,
-so neither belongs to the `Adapter` Protocol and neither is called
+Three hooks are optional. Adapters written before they existed keep working,
+so none belongs to the `Adapter` Protocol and none is called
 directly — always go through its shim.
 
 | hook | shim | absent means |
 | --- | --- | --- |
 | `check() -> CheckResult` | `circuitry.preflight.call_check` | ready (`ok=True`) |
 | `list_models() -> list[str]` | `circuitry.adapters.models.call_list_models` | "I don't know" (`[]`) |
+| `reply_limit(timeout_seconds) -> ReplyLimit` | `circuitry.adapters.base.adapter_reply_limit` | "I don't know": a running prompt's `meta.live` has no `limit` |
+
+`reply_limit()` says when `generate` ends a call that takes too long, for the
+same `timeout_seconds`. Let `generate` use its result, so that both can't
+differ. `circuitry.reply_limit.reply_limit` makes one from the runtime's own
+defaults.
 
 ### `check()` and preflight's hard/soft classification
 

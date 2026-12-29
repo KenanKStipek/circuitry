@@ -18,6 +18,7 @@ from typing import ClassVar
 from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
+    OpenAICompatibleAdapter,
     OpenAICompatibleConfig,
     chat_completion,
     check_dependencies,
@@ -26,7 +27,7 @@ from .base import GenerateOptions, GenerateResult
 
 
 @dataclass(frozen=True)
-class NvidiaNimAdapter:
+class NvidiaNimAdapter(OpenAICompatibleAdapter):
     accepts_images: ClassVar[bool] = True
     #: Every delta from this adapter's own stream (``reasoning_content``/
     #: ``reasoning``, where the server sends one) tells a thinking delta

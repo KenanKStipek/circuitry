@@ -11,7 +11,7 @@ use crate::config::{
     resolve_required_api_key_env, rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -19,8 +19,8 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc, SetTimeout,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc, SetTimeout,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::cell::RefCell;
@@ -321,6 +321,12 @@ pub struct OpenAiCompatibleConfig {
 }
 
 impl OpenAiCompatibleConfig {
+    /// `_openai_compat.py::OpenAICompatibleConfig.reply_limit`, for an adapter
+    /// that is called *adapter_name*.
+    fn reply_limit(&self, adapter_name: &str, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(adapter_name, timeout, self.streams)
+    }
+
     pub(crate) fn new(
         base_url: impl Into<Value>,
         api_key_env: impl Into<String>,
@@ -425,7 +431,7 @@ pub async fn chat_completion(
         }
     }
 
-    let limit = reply_limit(adapter_name, timeout, cfg.streams);
+    let limit = cfg.reply_limit(adapter_name, timeout);
     let (outcome, result) = if cfg.streams {
         let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
         let outcome = run_curl_streaming(&url, &headers, Some(&body), &limit, &mut on_line)
@@ -1037,6 +1043,10 @@ impl Adapter for OpenAiCompatibleAdapter {
             call.on_progress,
         )
         .await
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.cfg.reply_limit(&self.provider_name, timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

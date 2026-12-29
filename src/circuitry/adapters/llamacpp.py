@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from ..preflight import CheckResult
 from ._openai_compat import (
+    OpenAICompatibleAdapter,
     OpenAICompatibleConfig,
     chat_completion,
     check_dependencies,
@@ -72,7 +73,7 @@ def forget_server_url() -> None:
 
 
 @dataclass(frozen=True)
-class LlamaCppAdapter:
+class LlamaCppAdapter(OpenAICompatibleAdapter):
     accepts_images: ClassVar[bool] = True
     #: Every delta from this adapter's own stream (``reasoning_content``/
     #: ``reasoning``, where the server sends one) tells a thinking delta

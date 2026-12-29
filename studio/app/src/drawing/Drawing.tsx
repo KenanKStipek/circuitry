@@ -336,7 +336,12 @@ function StepOrQuestion(props: { box: Box; look: Look; measure: Measure }) {
   const start = () => box().x + (box().folded ? FOLD_ROOM : 0);
   const titleX = () => start() + (isQuestion() ? QUESTION_START : sign() ? STEP_START : 14);
   // What a run says may be of any length. The tooltip has all of it.
-  const line = () => cut(lineOf(box(), props.look), lineRoom(box()), "note", props.measure);
+  const line = () => {
+    const fitted = (text: string) => cut(text, lineRoom(box()), "note", props.measure);
+    const whole = lineOf(box(), props.look);
+    // Without its seconds a time that counts is still true, and most boxes have room for it.
+    return props.look?.aloud && fitted(whole) !== whole ? fitted(whole.replace(/m \d\ds$/, "m")) : fitted(whole);
+  };
   const answer = () => cut(props.look?.answer ?? "", ANSWER_ROOM, "answer", props.measure);
   const answerWidth = () => props.measure(answer(), "answer") + 24;
   return (

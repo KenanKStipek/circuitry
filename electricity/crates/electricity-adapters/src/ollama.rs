@@ -6,14 +6,14 @@
 
 use crate::config::{cfg_value_or, rstrip_base_url, stream_flag};
 use crate::curl_text::{curl_failure_message, parse_error_body, redact_host_url};
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::transport::{CurlOutcome, TransportFailure, run_curl, run_curl_streaming};
 use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc, SetTimeout,
 };
 use electricity_vm::retry::RetryInfo;
 use std::time::Duration;
@@ -605,6 +605,12 @@ pub struct OllamaAdapter {
     pub streams: bool,
 }
 
+impl OllamaAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, self.streams)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for OllamaAdapter {
     fn name(&self) -> &str {
@@ -639,7 +645,7 @@ impl Adapter for OllamaAdapter {
                     py_class: PyExc::TypeError,
                 }
             })?;
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
+        let limit = self.reply_limit(call.timeout.as_ref());
         if self.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line(line, on_progress);
@@ -661,6 +667,10 @@ impl Adapter for OllamaAdapter {
 
     fn distinguishes_thinking(&self) -> bool {
         true
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

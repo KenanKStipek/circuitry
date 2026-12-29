@@ -16,7 +16,7 @@ from ..agent_cli import (
     run_agent_cli,
 )
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._agent_cli import agent_cli_call_errors, check_binary, generate_result
 from .base import GenerateOptions, GenerateProgress, GenerateResult
 
@@ -58,6 +58,12 @@ class PiAdapter:
     extra_args: tuple[str, ...] = ()
     # Values may be credentials-adjacent: never in the repr.
     env: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(
+            self.name, timeout_seconds, streamed=self.streams, agent_cli=True
+        )
 
     def generate(
         self,
@@ -104,9 +110,7 @@ class PiAdapter:
                 proc = run_agent_cli(
                     cmd,
                     env=child_env(self.unset_env, env={**TEXT_ONLY_ENV, **dict(self.env)}),
-                    timeout_seconds=reply_limit(
-                        self.name, timeout_seconds, streamed=self.streams, agent_cli=True
-                    ),
+                    timeout_seconds=self.reply_limit(timeout_seconds),
                     cwd=workdir,
                     on_line=_on_line if self.streams else None,
                 )

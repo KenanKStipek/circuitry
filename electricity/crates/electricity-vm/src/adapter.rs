@@ -187,6 +187,52 @@ pub struct CallContext<'a> {
     pub on_progress: Option<&'a dyn Fn(GenerateProgress)>,
 }
 
+/// What ends a call to a model that takes too long, for `meta.live.limit`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallLimit {
+    /// Seconds for the whole call, and the setting they come from, if somebody set them.
+    Whole {
+        seconds: f64,
+        set_by: Option<String>,
+    },
+    /// Seconds without anything from the server or the program, before the first byte and after it.
+    Silence { first_byte: f64, between: f64 },
+}
+
+impl CallLimit {
+    /// `reply_limit.py::ReplyLimit.as_live`.
+    pub(crate) fn as_live(&self) -> Value {
+        let mut told = electricity_value::Dict::new();
+        let mut tell = |name: &str, value: Value| {
+            told.insert(Value::Str(name.to_string()), value);
+        };
+        match self {
+            CallLimit::Whole { seconds, set_by } => {
+                tell("whole_s", number(*seconds));
+                if let Some(setting) = set_by {
+                    tell("set_by", Value::Str(setting.clone()));
+                }
+            }
+            CallLimit::Silence {
+                first_byte,
+                between,
+            } => {
+                tell("first_byte_s", number(*first_byte));
+                tell("silence_s", number(*between));
+            }
+        }
+        Value::Dict(told)
+    }
+}
+
+fn number(seconds: f64) -> Value {
+    if seconds.fract() == 0.0 {
+        Value::from(seconds as i64)
+    } else {
+        Value::Float(seconds)
+    }
+}
+
 /// A failed [`Adapter::generate`]/[`Adapter::check`]/registry build --
 /// `adapters/_retry.py::AdapterCallError`'s own shape (a message plus a
 /// [`RetryInfo`]), widened with a Python exception class name for the
@@ -270,6 +316,13 @@ pub trait Adapter {
     /// `scripted`/`pi`/`claude_code` ever stream.
     fn streams(&self) -> bool {
         false
+    }
+
+    /// What ends a call that takes too long: what [`Adapter::generate`]
+    /// goes by for the same *timeout* (`adapters/base.py::adapter_reply_limit`).
+    /// `None` for an adapter that can't say.
+    fn call_limit(&self, _timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        None
     }
 
     /// Whether this adapter's own event stream tells a thinking delta

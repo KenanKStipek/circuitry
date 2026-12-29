@@ -73,7 +73,7 @@ from .. import http_conventions
 from ..core.cancellation import acquire_promptly
 from ..curl_support import redact_host_url
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
 #: Terminal success. Both spellings are real: cookd's client polls for
@@ -264,6 +264,10 @@ class CyberdinerAdapter:
                 f"cyberdiner: non-JSON response from {display_url}: {text[:200]}"
             ) from exc
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=False)
+
     def generate(
         self,
         *,
@@ -308,7 +312,7 @@ class CyberdinerAdapter:
             model, self.default_tier, tuple(self.valid_tiers), adapter_name=self.name
         )
         base = self.expo_url.rstrip("/")
-        limit = reply_limit(self.name, timeout_seconds, streamed=False)
+        limit = self.reply_limit(timeout_seconds)
         assert limit.whole is not None
         req_timeout = max(0.001, min(float(self.timeout_seconds), limit.whole))
         deadline = time.monotonic() + limit.whole

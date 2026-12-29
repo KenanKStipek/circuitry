@@ -2463,6 +2463,7 @@ export type StepDetail_Deserialize = {
 	reply?: Shown | null,
 	/**  The reply is still written, and this is what there is of its end. */
 	is_part: boolean,
+	wait?: Wait | null,
 	reads: ReadValue_Deserialize[],
 	attempts: Attempt_Deserialize[],
 	/**  What a tool was given, as JSON. */
@@ -2496,6 +2497,7 @@ export type StepDetail_Serialize = {
 	reply: Shown | null,
 	/**  The reply is still written, and this is what there is of its end. */
 	is_part: boolean,
+	wait: Wait | null,
 	reads: ReadValue_Serialize[],
 	attempts: Attempt_Serialize[],
 	/**  What a tool was given, as JSON. */
@@ -2535,6 +2537,11 @@ export type StepRow_Deserialize = {
 	usual?: string | null,
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line?: string | null,
+	/**
+	 *  The last sign of the model that it waits for, whose reply comes piece by piece. The page
+	 *  counts from there, and says so after a while.
+	 */
+	silent_since?: number | null,
 	error?: string | null,
 	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
 	is_reused: boolean,
@@ -2570,6 +2577,11 @@ export type StepRow_Serialize = {
 	usual: string | null,
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line: string | null,
+	/**
+	 *  The last sign of the model that it waits for, whose reply comes piece by piece. The page
+	 *  counts from there, and says so after a while.
+	 */
+	silent_since: number | null,
 	error: string | null,
 	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
 	is_reused: boolean,
@@ -3209,6 +3221,16 @@ export type Values_Serialize = {
  *  and changed back, is still the same.
  */
 export type Version = string;
+
+/**  The wait for a model that runs. There is something to say of it once it has lasted a while. */
+export type Wait = {
+	/**  The model's last sign, in milliseconds after the run's start. */
+	since: number,
+	/**  The reply comes piece by piece, so that silence says something. */
+	is_streamed: boolean,
+	/**  What the silence can mean, and when the call ends by itself: a sentence each. */
+	about: string[],
+};
 
 /**  What came of a write. */
 export type Written = Written_Serialize | Written_Deserialize;

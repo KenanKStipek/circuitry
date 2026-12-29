@@ -4,6 +4,7 @@ import { STATUS_WORDS } from "../drawing/look";
 import { asksFirst } from "../drawing/words";
 import { allSteps } from "../write/steps";
 import { timeText } from "./clock";
+import { silenceOf } from "./silence";
 
 // Where a run is on the document that made it. Nothing here keeps anything: all of it follows from
 // the document's outline and the run's view.
@@ -81,6 +82,8 @@ const DECIDING = "deciding";
 
 function lookOfRow(row: StepRow, now: number): StepLook {
   const { status, kind, line, started, time } = row;
+  const silence = silenceOf(row, now);
+  if (silence !== null) return { status, line: `nothing for ${silence}`, aloud: "nothing from its model for a while" };
   if (status === "running") return { status, line: said(line, started === null ? null : timeText(now - started)) };
   if (status === "asks") return { status, line: STATUS_WORDS.asks };
   if (status === "failed" || status === "handled") return { status, line: said(STATUS_WORDS[status], time) };
