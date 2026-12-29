@@ -102,6 +102,7 @@ def test_a_wrong_answer_fails_the_step(runs: Runs) -> None:
     result = runs(ask(fields=fields), answers={"prime.approve": {"what": "publsh", "why": "x"}})
     assert "the answer in --answers can't be taken: what: 'publsh' isn't one" in str(result.error)
     assert "; why: " in str(result.error)
+    assert ".;" not in str(result.error)
 
 
 def loop(*body: dict[str, Any], **keys: Any) -> dict[str, Any]:
@@ -188,6 +189,14 @@ def test_a_missing_default_two_documents_deeper_is_found_before_the_run(tmp_path
     result = answered(deep(tmp_path, ask()), {key: "stop"}, no_ask=True)
     assert result.error is None
     assert "No step asks a question at" in str(answered(tmp_path / "main.yml", {key + "s": 1}).error)
+
+
+def test_a_resumed_run_that_had_ended_well_still_needs_the_defaults(tmp_path: Path) -> None:
+    path = write(tmp_path / "main.yml", with_default())
+    first = answered(path, no_ask=True)
+    write(path, with_default(), ask("new"))
+    again = answered(path, no_ask=True, resume=True, initial_state=first.state)
+    assert "have no default: prime.new." in str(again.error)
 
 
 def test_an_on_error_makes_a_missing_default_a_warning(tmp_path: Path, runs: Runs) -> None:

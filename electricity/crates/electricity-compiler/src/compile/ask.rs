@@ -4,7 +4,7 @@
 use crate::CompileError;
 use crate::compile::params::param_reference;
 use crate::finding::{Code, Correction};
-use electricity_ask::{ReadOptions, read_form, refused_step_keys};
+use electricity_ask::{ReadOptions, joined, read_form, refused_step_keys};
 use electricity_value::{Dict, Value};
 
 /// If *value* is a `{from: ...}` or a text with a tag in it.
@@ -68,6 +68,6 @@ pub(crate) fn check_ask_step(
     if parts.is_empty() {
         return Ok(());
     }
-    let message = format!("{owner}{}", sentences.join("; "));
+    let message = format!("{owner}{}", joined(sentences));
     Err(CompileError::new(Code::InvalidParams, "params", message).with_parts(parts))
 }

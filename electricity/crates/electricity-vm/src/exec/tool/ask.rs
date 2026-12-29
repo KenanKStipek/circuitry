@@ -3,7 +3,9 @@
 
 use super::now_iso;
 use crate::Frame;
-use electricity_ask::{PlaceKind, Places, ReadOptions, read_form, refused_step_keys, value_of};
+use electricity_ask::{
+    PlaceKind, Places, ReadOptions, joined, read_form, refused_step_keys, value_of,
+};
 use electricity_bytecode::ToolOp;
 use electricity_tools::output_limit::MAX_OUTPUT_MB;
 use electricity_tools::{ErrorCause, PyExc, ToolError, ToolResult};
@@ -34,7 +36,7 @@ pub(super) fn refused_of(tool: &ToolOp) -> Option<ToolError> {
         _ => unreachable!("every refused key is a field of the step"),
     });
     let sentences: Vec<String> = refused.into_iter().map(|it| it.message).collect();
-    (!sentences.is_empty()).then(|| value_error(sentences.join("; ")))
+    (!sentences.is_empty()).then(|| value_error(joined(sentences)))
 }
 
 /// The files of this computer, from the folder that the run works in.
@@ -75,7 +77,7 @@ pub(super) fn answer(
     );
     let Some(form) = reading.form else {
         let sentences = reading.problems.iter().map(|it| it.sentence("params"));
-        return Err(value_error(sentences.collect::<Vec<_>>().join("; ")));
+        return Err(value_error(joined(sentences.collect())));
     };
     let answer = match frame.answers() {
         None => None,

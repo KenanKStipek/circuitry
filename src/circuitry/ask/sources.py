@@ -18,7 +18,7 @@ from typing import Any, Literal
 from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
 from ..core.yaml_load import load_yaml
-from .form import Form, Places, check_answer, default_answer
+from .form import Form, Places, check_answer, default_answer, joined
 
 NOBODY_ANSWERS = (
     "nobody can answer this question: give the answer with --answers, "
@@ -83,7 +83,7 @@ def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any
         value, problems = check_answer(form.data, answer.given, places=places)
         what = "the answer in --answers can't be taken"
     if problems:
-        raise ValueError(f"{what}: " + "; ".join(problem.sentence() for problem in problems))
+        raise ValueError(f"{what}: {joined(problem.sentence() for problem in problems)}")
     return value
 
 

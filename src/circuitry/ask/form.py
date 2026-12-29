@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal, Protocol
@@ -96,6 +96,12 @@ class Problem:
         """*root* is what the place is in: ``params`` for a form."""
         place = f"{root}.{self.at}" if root and self.at else root or self.at
         return f"{place}: {self.message}" if place else self.message
+
+
+def joined(sentences: Iterable[str]) -> str:
+    """Several of them as one."""
+    *before, last = sentences
+    return "; ".join([*(sentence.removesuffix(".") for sentence in before), last])
 
 
 class Places(Protocol):

@@ -208,7 +208,8 @@ pub trait RunObserver {
     /// reaches a `meta` write at all; `exec::conditional`/`exec::loop_`
     /// call it the same way for a named model `if`/loop's own
     /// completing pass (#513). Default no-op, like every
-    /// other hook here -- only `electricity` (lib)'s own `Observer`
+    /// other hook here, and each `ask` step, whose `question` goes into the
+    /// `answer` line of `--events` -- only `electricity` (lib)'s own `Observer`
     /// implements it for real.
     fn record_totals(&self, _meta: &Value) {}
 

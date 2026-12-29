@@ -56,6 +56,17 @@ impl Problem {
     }
 }
 
+/// Several sentences as one.
+pub fn joined(mut sentences: Vec<String>) -> String {
+    let before = sentences.len().saturating_sub(1);
+    for sentence in &mut sentences[..before] {
+        if sentence.ends_with('.') {
+            sentence.pop();
+        }
+    }
+    sentences.join("; ")
+}
+
 /// What a path leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceKind {

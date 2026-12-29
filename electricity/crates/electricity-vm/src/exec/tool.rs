@@ -2335,7 +2335,8 @@ pub async fn execute_tool<R: ParamsCtx>(
             // dispatch call. `write_attempts` above already ran, so this
             // snapshot's own `meta.attempts` carries every attempt's `expect`,
             // retried ones included.
-            if total_tokens_sent.is_some()
+            if is_ask
+                || total_tokens_sent.is_some()
                 || total_tokens_received.is_some()
                 || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
             {
@@ -2427,7 +2428,8 @@ pub async fn execute_tool<R: ParamsCtx>(
         if attempt_index > 0 {
             write_attempts(store, &meta_node, &retry_attempts);
         }
-        if reported_tokens {
+        // The `answer` line of `--events` is made of an `ask` step's `meta`.
+        if reported_tokens || is_ask {
             observer.record_totals(&store.snapshot(&meta_node));
         }
         observer.effect_complete(

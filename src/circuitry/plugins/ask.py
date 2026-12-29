@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from ..ask.form import joined
 from ..ask.sources import Answer, value_of
 from ..ask.step import form_of_run
 from ..preflight import CheckResult
@@ -44,7 +45,7 @@ class AskPlugin:
         places = _RunPlaces()
         reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
-            raise ValueError("; ".join(p.sentence("params") for p in reading.problems))
+            raise ValueError(joined(p.sentence("params") for p in reading.problems))
         answer = take()
         value = value_of(reading.form, answer, places=places)
         assert answer is not None

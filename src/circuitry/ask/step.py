@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 from ..core.finding import Finding, Rename
-from .form import Places, Problem, Reading, read_form
+from .form import Places, Problem, Reading, joined, read_form
 
 PROVIDER = "ask"
 
@@ -83,5 +83,5 @@ def step_mistake(effect: Mapping[str, Any], *, name: str, effect_path: str) -> V
         )
     sentences = [part.removeprefix(owner) for part in parts]
     return ValueError(
-        Finding(owner + "; ".join(sentences), "invalid-params", None, at="params", parts=parts)
+        Finding(owner + joined(sentences), "invalid-params", None, at="params", parts=parts)
     )

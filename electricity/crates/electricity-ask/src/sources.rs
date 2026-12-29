@@ -2,7 +2,7 @@
 //! `--answers`, or the defaults with `--no-ask`. Reading the file is for whoever
 //! starts the run.
 
-use crate::{Form, Places, Problem, check_answer, default_answer};
+use crate::{Form, Places, Problem, check_answer, default_answer, joined};
 use electricity_value::{Dict, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -112,8 +112,8 @@ pub fn value_of(
         ),
     };
     value.map_err(|problems: Vec<Problem>| {
-        let sentences: Vec<String> = problems.iter().map(|it| it.sentence("")).collect();
-        format!("{what}: {}", sentences.join("; "))
+        let sentences = problems.iter().map(|it| it.sentence(""));
+        format!("{what}: {}", joined(sentences.collect()))
     })
 }
 
