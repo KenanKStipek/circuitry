@@ -2861,7 +2861,9 @@ mod tests {
     #[test]
     fn mutually_referencing_defs_are_each_walked_once() {
         let check_of = |n| (mutual_ref_schema(n), json!({"c": [{"c": []}]}));
-        assert_check_grows_at_most(60.0, [4, 20], true, check_of);
+        // Little more than twice the `$ref`s, and thirty times the paths.
+        assert_check_grows_at_most(10.0, [4, 6], true, check_of);
+        assert_check_grows_at_most(60.0, [6, 20], true, check_of);
     }
 
     /// A chain *depth* levels deep, each level's own two sibling properties
@@ -2887,10 +2889,10 @@ mod tests {
         json!({"$defs": defs, "$ref": "#/$defs/L0"})
     }
 
-    /// Four times the nodes, and four million times the paths.
+    /// A few times the nodes, and millions of times the paths.
     #[test]
     fn a_fan_out_chain_is_walked_node_by_node_not_path_by_path() {
         let check_of = |depth| (fan_out_chain_schema(depth), json!({}));
-        assert_check_grows_at_most(10.0, [8, 30], true, check_of);
+        assert_check_grows_at_most(10.0, [4, 30], true, check_of);
     }
 }

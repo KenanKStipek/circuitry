@@ -217,11 +217,12 @@ fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
 /// fallback instead of flattening, exactly like `with_prev_overlay`'s
 /// own fix for chain `each`'s `prev` overlay): 250 passes ≈ 5-10ms,
 /// 1000 passes ≈ 18-30ms, ≈2-4x -- at or under the ≈4x a truly linear
-/// cost gives, same as chain `each` above.
+/// cost gives, same as chain `each` above. A copied collection is only
+/// most of the work with more passes than that: 2,000 and 8,000.
 #[test]
 #[ignore]
-fn tree_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
-    assert_grows_at_most(8.0, [250, 1000], |n| {
+fn tree_each_loop_of_thousands_of_passes_stays_within_a_generous_ceiling() {
+    assert_grows_at_most(8.0, [2000, 8000], |n| {
         move || run_each_chain_of(n, LoopFlow::Tree, Some(8))
     });
 }
