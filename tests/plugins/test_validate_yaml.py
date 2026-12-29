@@ -296,3 +296,14 @@ def test_a_library_that_was_never_fetched_is_no_mistake_of_the_document(tmp_path
     source = {"type": "github", "name": "hub", "repo": "someone/library", "cache_dir": str(tmp_path)}
     verdict = _verdict_in_a_run(_use("hub:recipes/a"), {"library": {"sources": [source]}})
     assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])
+
+
+def test_a_librarys_document_is_not_told_which_libraries_there_are(tmp_path: Path) -> None:
+    from circuitry.capability_gate import LIBRARY_ROOT_KEY
+
+    ref = _use("utilities/critic")
+    (own,) = _verdict(yaml=ref)["errors"]
+    (of_library,) = _verdict_in_a_run(ref, {LIBRARY_ROOT_KEY: str(tmp_path)})["errors"]
+    assert "(curation)" in own
+    assert "utilities/critic" in of_library
+    assert "curation" not in of_library
