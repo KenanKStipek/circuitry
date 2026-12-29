@@ -97,9 +97,9 @@ export async function askedElsewhere(): Promise<StandInQuestion[]> {
 
 /**
  * Stands in for the questions of runs. `open` has the ones that wait, and `onAnswer` hears of an answer that is
- * taken: it takes the question away.
+ * taken: it takes the question away. With `hasForm` a step in Write has one, too.
  */
-export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: string) => void): Asks {
+export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: string) => void, hasForm = false): Asks {
   const drafts = new Map<string, FieldDraft[]>();
   const answered = new Set<string>();
   const find = (id: string) => {
@@ -129,6 +129,12 @@ export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: s
     },
     whatBecameOf: async (id) => (answered.has(id) ? { answered: "in the Studio" } : "closed"),
     choosePath: async (_question, folder) => (folder ? "notes" : "notes/plan.md"),
-    previewForm: async () => null,
+    // The tool of the stand-in's `release.yml` asks as the recorded form does.
+    async previewForm(path, _text, step, tried) {
+      if (path !== "release.yml" || step !== "effects[1]" || !hasForm) return null;
+      const form = (await recordedForms()).find(({ name }) => name === "release")!;
+      const draft = tried ?? form.draft;
+      return { form: form.form, draft, looked: lookLikeTheCore(form, draft), problems: [], is_open: true };
+    },
   };
 }

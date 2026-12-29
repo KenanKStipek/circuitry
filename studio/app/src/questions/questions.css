@@ -50,6 +50,13 @@
     align-items: center;
   }
 
+  .form-preview {
+    margin-bottom: 20px;
+  }
+  .form-preview > p {
+    margin-bottom: 10px;
+  }
+
   .form {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

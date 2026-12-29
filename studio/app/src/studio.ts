@@ -16,6 +16,7 @@ import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
 import { createAnswering } from "./questions/answering";
+import { createPreviewing } from "./questions/previewing";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
 import { visible } from "./kit/quoted";
@@ -89,6 +90,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     heardQuestions: (questions) => answering.hear(questions),
   });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
+  const previewing = createPreviewing({ core, failed });
   const trying = createTrying({
     core,
     failed,
@@ -332,6 +334,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     setOwnModel: (model: NamedModel | null) => change({ ...settings(), model }),
     trying,
     answering,
+    /** The form of the step that is written, to be tried. */
+    previewing,
     questionHere,
     /** Goes to where a question can be answered: the step in its run, or the line on the Runs screen. */
     goToQuestion: (id: string) => leaveTheme(() => void goToQuestion(id)),

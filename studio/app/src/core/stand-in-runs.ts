@@ -250,6 +250,7 @@ export function standInRuns(
       goesOn.get(id)?.();
       goesOn.delete(id);
     },
+    address.has("asks"),
   );
   const models = standInModels({ address, own, ofRun: modelsOfRun, hasRun: () => started.size > 0 });
   return {

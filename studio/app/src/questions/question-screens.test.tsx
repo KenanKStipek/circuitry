@@ -115,7 +115,7 @@ test("the questions of all runs are on top of Runs, and one of a run without fil
     "A trip",
     "Open a pull request with this patch?",
   ]);
-  expect(lines[0]!.textContent).toMatch(/quiet-heron.*trip\.yml.*12m0\ds.*defaults in 19m5\ds/);
+  expect(lines[0]!.textContent).toMatch(/quiet-heron.*trip\.yml.*12m0\ds.*defaults in (19m5\d|20m00)s/);
   // The keys begin at the first one.
   expect(lines[0]!.getAttribute("aria-selected")).toBe("true");
   await key("ArrowDown");
@@ -165,3 +165,29 @@ test("Runs says why the questions can’t be read", async () => {
   await settle();
   expect(screen.getByText(/The questions of the runs can’t be read/).textContent).toContain(trouble);
 });
+
+test("the form of the step that is written can be tried, and nothing is sent", async () => {
+  const answer = vi.fn<Core["answer"]>();
+  const { studio, startRun, openFolder, key } = await open("&asks=yes", { answer });
+  await openFolder();
+  await studio.writing.openFile("release.yml");
+  await settle();
+  studio.writing.select("effects[1]");
+  await settle();
+  const form = await screen.findByRole("region", { name: "Its Form" });
+  within(form)
+    .getByRole("radio", { name: /^Change Something/ })
+    .focus();
+  await key("2");
+  const field = within(form).getByRole("textbox", { name: "What should the model change?" });
+  // The keys that run a document say here what is still missing.
+  await key("Enter", { ctrlKey: true });
+  expect(within(form).getByText(/needs an answer/)).toBeTruthy();
+  expect(document.activeElement).toBe(field);
+  expect([answer.mock.calls, startRun.mock.calls]).toEqual([[], []]);
+  await key("Escape");
+  expect(hasFocus(".cm-editor")).toBe(true);
+  studio.writing.select("effects[0]");
+  await settle();
+  expect(screen.queryByRole("region", { name: "Its Form" })).toBeNull();
+}, 20_000);

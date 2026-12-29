@@ -53,6 +53,8 @@ const LeftPanes = () => (
 const RightPanes = () => (
   <Split
     id="write-right"
+    // A form needs more room than what else is said of a step.
+    instead={useStudio().previewing.shown() ? { id: "write-form", sizes: [40, 60] } : null}
     orientation="vertical"
     parts={[
       { name: "Flow", size: 72, min: "160px", content: () => <FlowPane /> },
