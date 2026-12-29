@@ -100,6 +100,8 @@ pub enum AgentCliRunError {
     /// `{name} did not finish within {timeout:g}s; it was stopped with
     /// everything it started.` (`agent_cli.py:258-262`).
     Timeout(String),
+    /// [`ProcError::Silent`], for a call with an [`AgentCliLimit::Silence`].
+    Silent { before_first_byte: bool },
     /// `{name} could not be started ({cmd[0]}): {exc}` (`agent_cli.py:263-264`).
     StartFailed(String),
     /// `ProcError::Decode`'s own `UnicodeDecodeError` text, unchanged.
@@ -114,12 +116,28 @@ impl fmt::Display for AgentCliRunError {
             AgentCliRunError::Timeout(message)
             | AgentCliRunError::StartFailed(message)
             | AgentCliRunError::Decode(message) => write!(f, "{message}"),
+            AgentCliRunError::Silent { .. } => write!(f, "nothing came for too long"),
             AgentCliRunError::Cancelled => write!(f, "cancelled"),
         }
     }
 }
 
 impl std::error::Error for AgentCliRunError {}
+
+/// What ends a call of [`run_agent_cli`].
+#[derive(Debug, Clone, Copy)]
+pub enum AgentCliLimit {
+    /// This many seconds in all.
+    Whole(f64),
+    /// Only silence of its stdout.
+    Silence(process::SilenceLimit),
+}
+
+impl From<f64> for AgentCliLimit {
+    fn from(seconds: f64) -> Self {
+        AgentCliLimit::Whole(seconds)
+    }
+}
 
 /// [`parse_claude_output`]/[`parse_pi_output`]'s own failure shape -- most
 /// branches raise a plain `AgentCliError(message)` in Python
@@ -394,12 +412,15 @@ pub fn claude_json_schema(schema: &Value) -> Value {
 /// once-a-second throttle) uses it to flush a publish
 /// its own throttle window denied, even through a stretch with no new
 /// stdout at all, without this module needing a timer of its own.
+///
+/// *limit* is a number of seconds for the whole call, or how long the CLI's
+/// stdout may stay silent (issue #1164).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_agent_cli(
     cmd: &[String],
     unset_env: &[String],
     env: &[(String, String)],
-    timeout_seconds: f64,
+    limit: impl Into<AgentCliLimit>,
     input: Vec<u8>,
     cwd: Option<PathBuf>,
     token: &CancellationToken,
@@ -407,8 +428,12 @@ pub async fn run_agent_cli(
     on_tick: Option<&dyn Fn()>,
 ) -> Result<process::Completed, AgentCliRunError> {
     let name = os_path_basename(&cmd[0]);
+    let (timeout_seconds, silence) = match limit.into() {
+        AgentCliLimit::Whole(seconds) => (Some(seconds), None),
+        AgentCliLimit::Silence(silence) => (None, Some(silence)),
+    };
     let opts = RunOpts {
-        timeout: Some(timeout_duration(timeout_seconds)),
+        timeout: timeout_seconds.map(timeout_duration),
         input: Some(input),
         cwd,
         env: None,
@@ -416,13 +441,17 @@ pub async fn run_agent_cli(
         env_set: env.to_vec(),
         new_session: true,
         output_limit: None,
+        silence,
     };
     match process::run_tracked(cmd, &opts, token, None, on_line, on_tick).await {
         Ok(completed) => Ok(completed),
         Err(ProcError::Timeout { .. }) => Err(AgentCliRunError::Timeout(timeout_message(
             &cmd[0],
-            timeout_seconds,
+            timeout_seconds.unwrap_or_default(),
         ))),
+        Err(ProcError::Silent { before_first_byte }) => {
+            Err(AgentCliRunError::Silent { before_first_byte })
+        }
         Err(ProcError::NotFound(_)) => Err(AgentCliRunError::StartFailed(format!(
             "{name} could not be started ({}): [Errno 2] No such file or directory: {}",
             cmd[0],
@@ -566,7 +595,7 @@ fn delta_from_sse_shape(delta: Option<&Value>, has_schema: bool) -> Option<Agent
 
 /// `os.path.basename`: the text after the last separator, or the whole
 /// string when there is none.
-fn os_path_basename(path: &str) -> &str {
+pub fn os_path_basename(path: &str) -> &str {
     match path.rfind(std::path::is_separator) {
         Some(index) => &path[index + 1..],
         None => path,
@@ -992,7 +1021,7 @@ fn no_answer_message(name: &str, proc: &process::Completed) -> String {
 /// (that one is `pub(crate)` to its own crate, and this module's own doc
 /// convention, like `process.rs`'s `describe_utf8_error`, is to carry a
 /// small duplicate rather than add a cross-crate dependency for it).
-pub(crate) fn py_format_g(x: f64) -> String {
+pub fn py_format_g(x: f64) -> String {
     if x == 0.0 {
         return if x.is_sign_negative() {
             "-0".to_string()

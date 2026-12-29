@@ -6,6 +6,7 @@ use crate::config::{
     DefaultModel, cfg_value_or, default_model, resolve_required_api_key_env, rstrip_base_url,
 };
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
+use crate::reply_limit::reply_limit;
 use crate::transport::{TransportFailure, run_curl};
 use async_trait::async_trait;
 use electricity_value::{Dict, Value};
@@ -46,7 +47,7 @@ pub fn interpret_outcome(
     target_model: &str,
     url: &str,
     api_token: &str,
-    wait: i64,
+    wait: u32,
     options: &GenerateOptions,
 ) -> Result<GenerateResult, AdapterError> {
     if outcome.returncode != 0 {
@@ -204,7 +205,10 @@ impl Adapter for ReplicateAdapter {
             });
         }
 
-        let wait = (call.timeout_seconds as i64).clamp(1, 60);
+        let wait = call
+            .timeout
+            .as_ref()
+            .map_or(60, |timeout| timeout.seconds.clamp(1, 60));
         let url = format!(
             "{}/models/{target_model}/predictions",
             rstrip_base_url(&self.base_url)?
@@ -231,7 +235,8 @@ impl Adapter for ReplicateAdapter {
             ("Authorization".to_string(), format!("Bearer {api_token}")),
             ("Prefer".to_string(), format!("wait={wait}")),
         ];
-        let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let outcome = run_curl(&url, &headers, Some(&body), &limit)
             .await
             .map_err(transport_failure_error)?;
         let result = interpret_outcome(
@@ -333,7 +338,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };

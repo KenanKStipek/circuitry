@@ -16,7 +16,7 @@ mod options;
 
 use std::rc::Rc;
 
-use crate::adapter::GenerateProgress;
+use crate::adapter::{GenerateProgress, SetTimeout};
 use crate::exec::{CtxChain, CtxSource, live_scope};
 use crate::observer::{InstanceId, ProgressData};
 use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Store, VmError};
@@ -279,24 +279,36 @@ pub(super) fn allowed_adapters(runtime_config: &Value) -> Option<Vec<String>> {
     }
 }
 
+/// What an error calls the time limit of a prompt.
+const PROMPT_TIMEOUT_SETTING: &str = "the prompt's `timeout_ms`";
+
 /// `_attempt_timeout_seconds`. *timeout_ms* is the effect's own
-/// `timeout_ms` already resolved for this attempt (issue #564).
-fn attempt_timeout_seconds(
+/// `timeout_ms` already resolved for this attempt (issue #564). `None` when
+/// nobody set a limit.
+fn attempt_timeout(
     adapter_name: &str,
     timeout_ms: Option<i64>,
     run_ctx: &RunContext<'_>,
-) -> u32 {
+) -> Option<SetTimeout> {
     let adapter_budget =
         electricity_config::configured_timeout_seconds(adapter_name, Some(run_ctx.runtime_config))
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(run_ctx.adapter_timeout_seconds);
+            .or_else(|| run_ctx.adapter_timeout.clone());
     // `if timeout_ms:` -- a negative value is still truthy (issue #536):
     // `crate::exec::effect_timeout_seconds` ports cof's own `max(1,
     // ceil(ms / 1000))` rule for it, same as `tool::resolve_timeout_
     // seconds`.
-    match timeout_ms {
-        Some(ms) if ms != 0 => crate::exec::effect_timeout_seconds(ms).min(adapter_budget),
-        _ => adapter_budget,
+    let effect_budget = match timeout_ms {
+        Some(ms) if ms != 0 => SetTimeout {
+            seconds: crate::exec::effect_timeout_seconds(ms),
+            setting: Some(PROMPT_TIMEOUT_SETTING.to_string()),
+        },
+        _ => return adapter_budget,
+    };
+    match adapter_budget {
+        Some(adapter_budget) if adapter_budget.seconds < effect_budget.seconds => {
+            Some(adapter_budget)
+        }
+        _ => Some(effect_budget),
     }
 }
 
@@ -500,14 +512,18 @@ fn record_reply(
             "finish_reason",
             Value::Str(finish_reason.clone()),
         );
-        if matches!(
-            finish_reason.as_str(),
-            "length" | "max_tokens" | "max_output_tokens"
-        ) {
-            warnings.push(format!(
+        match finish_reason.as_str() {
+            "length" | "max_tokens" | "max_output_tokens" => warnings.push(format!(
                 "the reply was cut off by the length limit (finish_reason: {finish_reason}); \
                  raise params.max_tokens"
-            ));
+            )),
+            // `adapters/base.py::CONTEXT_WINDOW_FINISH_REASONS` (issue #1165).
+            "model_context_window_exceeded" => warnings.push(format!(
+                "the reply was cut off because the model's context window is full \
+                 (finish_reason: {finish_reason}); shorten the prompt or use a model with a \
+                 larger context, a higher params.max_tokens doesn't help"
+            )),
+            _ => {}
         }
     }
     if !option_warnings.is_empty() {
@@ -623,7 +639,7 @@ async fn generate_with_fallbacks(
             }
         };
 
-        let timeout_seconds = attempt_timeout_seconds(adapter_name, timeout_ms, run_ctx);
+        let timeout = attempt_timeout(adapter_name, timeout_ms, run_ctx);
         let generate_options = crate::adapter::GenerateOptions {
             temperature: built.temperature,
             max_tokens: built.max_tokens,
@@ -786,7 +802,7 @@ async fn generate_with_fallbacks(
         };
         let call = crate::adapter::CallContext {
             path: call_path,
-            timeout_seconds,
+            timeout,
             token,
             on_progress: streaming.then_some(&on_progress as &dyn Fn(GenerateProgress)),
         };
@@ -2368,7 +2384,7 @@ mod tests {
     /// A bare-minimum [`RunContext`] -- mirrors `electricity_vm::lib`'s
     /// own `execute_root_runs_an_empty_document_to_completion` test
     /// helper, built fresh here since these helpers (`build_attempts`,
-    /// `attempt_timeout_seconds`, ...) are module-private.
+    /// `attempt_timeout`, ...) are module-private.
     fn test_run_ctx<'a>(
         registry: &'a ToolRegistry,
         limiter: &'a Limiter,
@@ -2389,7 +2405,7 @@ mod tests {
             adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: Path::new("."),
@@ -2542,8 +2558,51 @@ mod tests {
         );
     }
 
+    fn of_the_prompt(seconds: u32) -> Option<SetTimeout> {
+        Some(SetTimeout {
+            seconds,
+            setting: Some("the prompt's `timeout_ms`".to_string()),
+        })
+    }
+
     #[test]
-    fn attempt_timeout_seconds_with_no_timeout_ms_is_the_adapter_budget() {
+    fn a_prompts_limit_is_what_somebody_set_and_none_when_nobody_did() {
+        let registry = ToolRegistry::new();
+        let limiter = Limiter::new();
+        let runtime_config =
+            electricity_json::loads(r#"{"adapters": {"a": {"timeout_seconds": 60}}}"#).unwrap();
+        let complexity = ComplexitySettings::default();
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapters = AdapterRegistry::new();
+        let mut run_ctx = test_run_ctx(
+            &registry,
+            &limiter,
+            &runtime_config,
+            &complexity,
+            &declared_prompts,
+            &effect_names,
+            &adapters,
+        );
+        run_ctx.adapter_timeout = None;
+        let own = SetTimeout {
+            seconds: 60,
+            setting: Some("`runtime.adapters.a.timeout_seconds`".to_string()),
+        };
+        assert_eq!(attempt_timeout("b", None, &run_ctx), None);
+        assert_eq!(
+            attempt_timeout("b", Some(300_000), &run_ctx),
+            of_the_prompt(300)
+        );
+        assert_eq!(attempt_timeout("a", Some(300_000), &run_ctx), Some(own));
+        assert_eq!(
+            attempt_timeout("a", Some(60_000), &run_ctx),
+            of_the_prompt(60)
+        );
+    }
+
+    #[test]
+    fn attempt_timeout_with_no_timeout_ms_is_the_adapter_budget() {
         let registry = ToolRegistry::new();
         let limiter = Limiter::new();
         let runtime_config = Value::None;
@@ -2560,14 +2619,20 @@ mod tests {
             &effect_names,
             &adapters,
         );
-        assert_eq!(attempt_timeout_seconds("scripted", None, &run_ctx), 120);
+        assert_eq!(
+            attempt_timeout("scripted", None, &run_ctx),
+            Some(120.into())
+        );
         // `0` is "unset", same as `None` (`_attempt_timeout_seconds`'s
         // own `if timeout_ms` truthiness check).
-        assert_eq!(attempt_timeout_seconds("scripted", Some(0), &run_ctx), 120);
+        assert_eq!(
+            attempt_timeout("scripted", Some(0), &run_ctx),
+            Some(120.into())
+        );
     }
 
     #[test]
-    fn attempt_timeout_seconds_rounds_up_and_caps_at_the_adapter_budget() {
+    fn attempt_timeout_rounds_up_and_caps_at_the_adapter_budget() {
         let registry = ToolRegistry::new();
         let limiter = Limiter::new();
         let runtime_config = Value::None;
@@ -2585,13 +2650,23 @@ mod tests {
             &adapters,
         );
         // 1ms still rounds up to at least one second.
-        assert_eq!(attempt_timeout_seconds("scripted", Some(1), &run_ctx), 1);
+        assert_eq!(
+            attempt_timeout("scripted", Some(1), &run_ctx),
+            of_the_prompt(1)
+        );
         // 1500ms -> 2s, under the 120s adapter budget.
-        assert_eq!(attempt_timeout_seconds("scripted", Some(1500), &run_ctx), 2);
+        assert_eq!(
+            attempt_timeout("scripted", Some(1500), &run_ctx),
+            of_the_prompt(2)
+        );
+        assert_eq!(
+            attempt_timeout("scripted", Some(121_000), &run_ctx),
+            Some(120.into())
+        );
     }
 
     #[test]
-    fn attempt_timeout_seconds_with_a_negative_timeout_ms_floors_to_one_second() {
+    fn attempt_timeout_with_a_negative_timeout_ms_floors_to_one_second() {
         let registry = ToolRegistry::new();
         let limiter = Limiter::new();
         let runtime_config = Value::None;
@@ -2610,8 +2685,8 @@ mod tests {
         );
         // A negative `timeout_ms` is still truthy in cof (issue #536).
         assert_eq!(
-            attempt_timeout_seconds("scripted", Some(-5000), &run_ctx),
-            1
+            attempt_timeout("scripted", Some(-5000), &run_ctx),
+            of_the_prompt(1)
         );
     }
 

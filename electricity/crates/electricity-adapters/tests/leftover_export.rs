@@ -86,7 +86,7 @@ async fn load_via_generate_one(adapter: &dyn Adapter, path_str: &str) {
     );
     let call = electricity_vm::adapter::CallContext {
         path: &path,
-        timeout_seconds: 30,
+        timeout: Some(30.into()),
         token: &token,
         on_progress: None,
     };

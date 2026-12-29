@@ -852,7 +852,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 30,
+            timeout: Some(30.into()),
             token: &token,
             on_progress: None,
         };

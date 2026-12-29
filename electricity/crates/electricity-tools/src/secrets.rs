@@ -226,7 +226,9 @@ async fn command_output(
             "secret {}: {what} took longer than {timeout_seconds}s.",
             repr(&Value::Str(name.to_string()))
         ))),
-        Err(ProcError::Cancelled) => Err(ToolError::message("cancelled")),
+        Err(err @ (ProcError::Cancelled | ProcError::Silent { .. })) => {
+            Err(ToolError::message(err.to_string()))
+        }
         Err(ProcError::OutputLimit(error)) => Err(*error),
         Err(ProcError::Decode(_)) => Err(runtime_error(format!(
             "secret {}: {what} could not start ({}).",

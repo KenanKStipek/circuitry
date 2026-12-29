@@ -117,10 +117,10 @@ pub struct RunContext<'a> {
     /// A profile's run-level `model:` locks routing off for every prompt
     /// in the run (`model_reason` stays `"default"`).
     pub model_locked: bool,
-    /// `adapters/factory.py::configured_timeout_seconds(...) or 120` --
-    /// the run's own adapter dispatch timeout, before a per-prompt
-    /// `timeout_ms` can shorten it.
-    pub adapter_timeout_seconds: u32,
+    /// `adapters/factory.py::configured_timeout_seconds(...)` -- the
+    /// run's own adapter dispatch timeout, before a per-prompt
+    /// `timeout_ms` can shorten it. `None` when nobody set one.
+    pub adapter_timeout: Option<electricity_config::SetTimeout>,
     /// The resolved `runtime.complexity` settings (`electricity_config::
     /// complexity::validate_complexity`).
     pub complexity: &'a ComplexitySettings,
@@ -576,7 +576,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,

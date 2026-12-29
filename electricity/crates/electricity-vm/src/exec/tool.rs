@@ -2085,7 +2085,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         &meta_snapshot,
                                                         ctx,
                                                         &effect_path,
-                                                        timeout_seconds,
+                                                        Some(timeout_seconds.into()),
                                                         run_ctx,
                                                         token,
                                                     )
@@ -2579,7 +2579,7 @@ mod tests {
             adapters,
             default_adapter: std::rc::Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3624,7 +3624,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3730,11 +3730,11 @@ mod tests {
         assert_eq!(meta.get(&Value::from("expect")), None);
     }
 
-    /// Captures the *timeout_seconds* a tool's own model `expect:`
+    /// Captures the *timeout* a tool's own model `expect:`
     /// dispatches with, replying `"yes"` so the attempt succeeds.
     #[derive(Default)]
     struct TimeoutCapturingAdapter {
-        seen: std::cell::Cell<Option<u32>>,
+        seen: std::cell::RefCell<Option<crate::adapter::SetTimeout>>,
     }
 
     #[async_trait::async_trait(?Send)]
@@ -3750,7 +3750,7 @@ mod tests {
             _options: &crate::adapter::GenerateOptions,
             call: &crate::adapter::CallContext<'_>,
         ) -> Result<crate::adapter::GenerateResult, crate::adapter::AdapterError> {
-            self.seen.set(Some(call.timeout_seconds));
+            self.seen.replace(call.timeout.clone());
             Ok(crate::adapter::GenerateResult {
                 text: "yes".to_string(),
                 raw: Value::None,
@@ -3776,7 +3776,7 @@ mod tests {
     /// A tool's own model `expect:` (#513) must
     /// dispatch with [`resolve_timeout_seconds`]'s own result (this
     /// tool's `timeout_ms: 5000` resolves to 5s) -- never `run_ctx.
-    /// adapter_timeout_seconds` (120 here), which is only for `if`/
+    /// adapter_timeout` (120 here), which is only for `if`/
     /// `while`/a `use` expect instead (that's `use_.rs`'s own call
     /// site, pinned by its own sibling test).
     #[tokio::test]
@@ -3820,7 +3820,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter.clone(),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3845,10 +3845,10 @@ mod tests {
         .expect("a model expect answered 'yes' must succeed");
 
         assert_eq!(
-            adapter.seen.get(),
-            Some(5),
+            adapter.seen.take(),
+            Some(5.into()),
             "a tool's own model expect must dispatch with its own resolved timeout, \
-             never run_ctx.adapter_timeout_seconds"
+             never run_ctx.adapter_timeout"
         );
     }
 
@@ -3896,7 +3896,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -4065,7 +4065,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
