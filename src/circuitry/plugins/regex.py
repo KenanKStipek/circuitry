@@ -47,7 +47,7 @@ PARAMS = ToolParams(
     takes=(
         Param("pattern", "text", "The regular expression, as Python writes them.", needed=True),
         Param("input", "text", "The text to search.", needed=True),
-        Param("flags", "list[text]", "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\\\w` and the like to plain English letters.", values=tuple(_FLAG_MAP), any_case=True, default_about="none"),
+        Param("flags", "list[text]", "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\w` and the like to plain English letters.", values=tuple(_FLAG_MAP), any_case=True, default_about="none"),
         Param("replacement", "text", "What to put in place of what fits. `\\\\1` is the first group of the pattern.", modes=("sub",), needed=True),
         Param("count", "int", "How many to replace at most; `0` is all of them.", modes=("sub",), default=0),
     ),

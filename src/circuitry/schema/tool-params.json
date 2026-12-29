@@ -4318,7 +4318,7 @@
           "kinds": [
             "list[text]"
           ],
-          "about": "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\\\w` and the like to plain English letters.",
+          "about": "How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\w` and the like to plain English letters.",
           "needed": false,
           "default_about": "none",
           "values": [

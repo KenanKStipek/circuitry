@@ -268,7 +268,7 @@ Both `cof` and electricity run it.
 | `mode` | text | all | `findall` | What to do: one of the above. |
 | `pattern` | text | all | **an error** | The regular expression, as Python writes them. |
 | `input` | text | all | **an error** | The text to search. |
-| `flags` | list of texts | all | none | How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\\w` and the like to plain English letters. One of `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE` or `ASCII`. |
+| `flags` | list of texts | all | none | How to read the pattern: `IGNORECASE` makes upper and lower case the same, `MULTILINE` lets `^` and `$` fit at every line, `DOTALL` lets `.` fit a line break too, `VERBOSE` allows spaces and comments in the pattern, `ASCII` keeps `\w` and the like to plain English letters. One of `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE` or `ASCII`. |
 | `replacement` | text | `sub` | **an error** | What to put in place of what fits. `\\1` is the first group of the pattern. |
 | `count` | whole number | `sub` | `0` | How many to replace at most; `0` is all of them. |
 

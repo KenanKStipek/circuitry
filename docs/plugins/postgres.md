@@ -89,14 +89,20 @@ can carry a password.
 
 ## Params
 
-- `mode` (string, default `query`) — `query` | `execute` | `transaction`
-- `sql` (string, `query`/`execute`) — SQL with named placeholders (`%(name)s`)
-- `params` (dict, `query`/`execute`, optional) — bound values; a `dict` or
-  `list` value binds as `jsonb`
-- `statements` (list, `transaction`) — `[{sql, params}, ...]`, run in one
-  transaction, all or nothing
-- `read_only` (bool, optional, default `false`) — runs the statement(s) in a
-  read-only transaction
+<!-- params: postgres -->
+
+| Parameter | Value | Mode | Without it | What it does |
+| --- | --- | --- | --- | --- |
+| `mode` | text | all | `query` | What to do: one of the above. |
+| `sql` | text | `query`, `execute` | **an error** | The statement. A value stands in it as `%(name)s`, and comes from `params`. |
+| `params` | mapping | `query`, `execute` | none | The values for the statement, by name. The database never takes them for SQL. |
+| `statements` | list of mappings | `transaction` | **an error** | The statements, each with its `sql` and its `params`. |
+| `read_only` | true or false | all | `false` | The database then refuses to change anything. |
+
+<!-- /params -->
+
+The SQL names its values as `%(name)s`. A value that is a `dict` or a `list`
+binds as `jsonb`. A `transaction` runs all of its statements or none.
 
 Values are never interpolated into the SQL text — always bound.
 

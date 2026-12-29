@@ -92,11 +92,11 @@ List available bundled orchestrations (compiled-in extensions with `--extensions
 
 ## `cof info`
 
-Show details for a bundled orchestration.
+Show details for a bundled orchestration, or for a tool.
 
 | Option | What it does |
 | --- | --- |
-| `NAME` | Name of the orchestration. |
+| `NAME` | Name of the orchestration, or tool:\<name\> for a tool: what it needs, its parameters, and an example. |
 | `--json` | Output machine-readable JSON only. |
 | `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
 | `--profile` PROFILE | Named profile to layer in when resolving the complexity block, as `cof run --profile` would (see `cof run --help`). |

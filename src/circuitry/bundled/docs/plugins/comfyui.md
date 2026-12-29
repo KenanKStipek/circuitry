@@ -6,25 +6,32 @@ Generates images via ComfyUI REST API. Supports txt2img and img2img workflows us
 
 Image generation, illustration, visual content creation, style transfer, image-to-image transformation, character sheets, scene rendering.
 
-## Required fields
+## Params
 
-- `prompt` (string, top-level) — image generation prompt. Supports Mustache rendering (e.g. `{{prime.expand_prompt.value}}`).
-- `model` (string, top-level) — checkpoint filename (e.g. `flux1-dev-fp8.safetensors`)
+<!-- params: comfyui -->
 
-## Optional params
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `prompt` | text | **an error** | What the picture shows. It can also stand beside `params`, as the step's own `prompt`. |
+| `model` | text | the one in your config; without one, it is needed | Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`. |
+| `negative_prompt` | text | an empty text | What the picture should not show. |
+| `width` | whole number | `512` | How wide, in pixels. With a `reference_image` the picture is as large as that one. |
+| `height` | whole number | `512` | How high, in pixels. |
+| `steps` | whole number | `20` | How many times to work on the picture. More take longer. |
+| `cfg` | number | `7.0` | How closely to follow the prompt. |
+| `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
+| `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. |
+| `reference_image` | text | starts from nothing | The path of a picture to start from. |
+| `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
+| `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
+| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and one that a model wrote, can't save the picture and has to say `base64`. |
+| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and one that a model wrote, can't set it. |
 
-- `params.width` (int, default 512) — image width
-- `params.height` (int, default 512) — image height
-- `params.steps` (int, default 20) — sampling steps
-- `params.cfg` (float, default 7.0) — classifier-free guidance scale
-- `params.sampler_name` (string, default `euler`) — sampler algorithm
-- `params.scheduler` (string, default `normal`) — scheduler type
-- `params.seed` (int) — random seed (auto-generated if absent)
-- `params.negative_prompt` (string) — negative prompt for content to avoid
-- `params.reference_image` (string) — path to reference image; triggers img2img workflow
-- `params.denoise` (float, 0-1) — denoising strength for img2img (lower = closer to reference)
-- `params.image_output` (string: `path`|`base64`|`url`, default `path`) — output format
-- `params.image_dir` (string, default `./output/images`) — output directory for path mode
+<!-- /params -->
+
+With a `reference_image`, the picture is made from that one (img2img), and
+`denoise` says how much of it changes.
 
 `image_output: path` (the default) saves the image locally, under `network`
 capability consent alone — only a document run by path may use it, or leave

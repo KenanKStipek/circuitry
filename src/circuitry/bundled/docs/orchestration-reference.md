@@ -1189,7 +1189,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 | `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
-| `params` | object | no | `{}` | Plugin-specific parameters. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
+| `params` | object | no | `{}` | What the tool takes: [Tools and their parameters](tools.md) has every tool's, and `cof info tool:<name>` prints one of them. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
 | `params_json` | string | no | — | A Mustache template rendered to text and parsed as JSON, producing a real array/object instead of a Mustache-rendered string. Deep-merged over `params` (wins on overlapping keys). See [`params_json`](#params_json) below |
 | `timeout_ms` | integer or `{from, default}` | no | — | Per-effect timeout in milliseconds. Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
 | `retries` | object | no | — | `{max_attempts, backoff_ms}` — `backoff_ms: 0` means no wait between attempts; a missing `backoff_ms` is the default of 1000 ms. See [Retries](#tool-retries) below |
@@ -1549,21 +1549,27 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
 
 ##### comfyui params reference
 
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| `prompt` (top-level) | string | — | Image generation prompt text. Mustache-rendered |
-| `model` (top-level) | string | plugin default | Checkpoint filename (e.g. `flux1-schnell-fp8.safetensors`) |
-| `image_output` | string | `path` | `path`, `base64`, or `url` |
-| `image_dir` | string | `./output/images` | Directory for `image_output: path` |
-| `width` | integer | `512` | Image width in pixels |
-| `height` | integer | `512` | Image height in pixels |
-| `steps` | integer | `20` | Sampling steps |
-| `cfg` | float | `7.0` | CFG scale |
-| `sampler_name` | string | `euler` | Sampler name |
-| `scheduler` | string | `normal` | Noise scheduler |
-| `seed` | integer | random | Seed; auto-generated if absent or negative |
-| `negative_prompt` | string | `""` | Negative prompt |
-| `workflow` | object | — | Optional: full custom ComfyUI workflow (overrides built-in) |
+<!-- params: comfyui -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `prompt` | text | **an error** | What the picture shows. It can also stand beside `params`, as the step's own `prompt`. |
+| `model` | text | the one in your config; without one, it is needed | Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`. |
+| `negative_prompt` | text | an empty text | What the picture should not show. |
+| `width` | whole number | `512` | How wide, in pixels. With a `reference_image` the picture is as large as that one. |
+| `height` | whole number | `512` | How high, in pixels. |
+| `steps` | whole number | `20` | How many times to work on the picture. More take longer. |
+| `cfg` | number | `7.0` | How closely to follow the prompt. |
+| `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
+| `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. |
+| `reference_image` | text | starts from nothing | The path of a picture to start from. |
+| `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
+| `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |
+| `image_output` | text | the one in your config, else `path` | What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI. One of `path`, `base64` or `url`. A document from a library, and one that a model wrote, can't save the picture and has to say `base64`. |
+| `image_dir` | text | the one in your config, else `./output/images` | The folder to save the picture in, somewhere in the working folder. A document from a library, and one that a model wrote, can't set it. |
+
+<!-- /params -->
 
 - **Trust (#604).** `image_output` defaults to `path`, which saves the
   image to `image_dir` — only a document run by path may use `image_output:
