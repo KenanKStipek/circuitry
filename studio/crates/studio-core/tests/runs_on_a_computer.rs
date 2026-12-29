@@ -1744,8 +1744,11 @@ fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
     let of_it: Vec<_> = of_it.map(|line| &line.id).collect();
     assert_eq!(of_it, [&first]);
     assert_eq!(page.runs.going(), [&*first]);
+    // Quitting asks about it. The one that is done isn't told.
+    assert_eq!(page.runs.going_tries(), [&*slow]);
     page.runs.stop_try(&slow).unwrap();
     assert_eq!(page.end_of_try(&slow).status, TryStatus::Stopped);
+    assert!(page.runs.going_tries().is_empty());
     page.runs.stop(&first).unwrap();
     page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
 }

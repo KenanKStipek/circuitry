@@ -36,8 +36,8 @@ export const SCREEN_NAMES: Record<Screen, string> = {
 /** What the person is about to leave while these files, or a theme, have changes that aren't saved. */
 export type Leaving = { files: string[]; theme: string | null; go: () => void };
 
-/** The runs that go while the app quits, and why they couldn't be stopped, if that was tried. */
-export type LeavingRuns = { runs: string[]; problem: string | null };
+/** The runs and the tries that go while the app quits, and why they couldn't be stopped, if that was tried. */
+export type LeavingRuns = { runs: string[]; tries: string[]; problem: string | null };
 
 export type StudioStart = { core: Core; themes: Themes; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
@@ -161,7 +161,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     if (id === null || !(await watching.openOwn(id))) return;
     showTab("flow");
     // One comes to see what is different now: the value, and what follows from it.
-    if (step !== null) watching.selectRow(step);
+    if (step !== null) watching.selectOnceThere(id, step);
   };
 
   const [numbers, setNumbers] = createSignal<Numbers>("time");
@@ -318,19 +318,26 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The runs that go while the app quits. */
     leavingRuns,
     stayWithRuns: () => setLeavingRuns(null),
-    /** Quits. A run that couldn't be stopped is asked about again: the second time it ends at once. */
+    /** Quits. One that couldn't be stopped is asked about again: the second time it ends at once. */
     async leaveRuns(how: "going" | "stop") {
-      const runs = leavingRuns()?.runs ?? [];
+      const { runs, tries } = leavingRuns() ?? { runs: [], tries: [] };
       setLeavingRuns(null);
       if (how === "stop") {
         const problems = new Map<string, string>();
-        await Promise.all(runs.map((id) => core.stopRun(id).catch((error: unknown) => problems.set(id, wordsOf(error)))));
+        const refused = (id: string) => (error: unknown) => problems.set(id, wordsOf(error));
+        const stopping = [
+          ...runs.map((id) => core.stopRun(id).catch(refused(id))),
+          ...tries.map((id) => core.stopTry(id).catch(refused(id))),
+        ];
+        await Promise.all(stopping);
         // One that ended meanwhile can't be stopped either.
-        const going = problems.size === 0 ? [] : await core.goingRuns().catch(() => runs);
-        const left = going.filter((id) => problems.has(id));
-        if (left.length > 0) {
-          const problem = [...new Set(left.map((id) => problems.get(id)))].join("\n");
-          return void setLeavingRuns({ runs: left, problem });
+        const stillGoing = async (ask: () => Promise<string[]>, all: string[]) =>
+          problems.size === 0 ? [] : (await ask().catch(() => all)).filter((id) => problems.has(id));
+        const left = { runs: await stillGoing(core.goingRuns, runs), tries: await stillGoing(core.goingTries, tries) };
+        const all = [...left.runs, ...left.tries];
+        if (all.length > 0) {
+          const problem = [...new Set(all.map((id) => problems.get(id)))].join("\n");
+          return void setLeavingRuns({ ...left, problem });
         }
       }
       leaveApp();
@@ -354,8 +361,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (asked?.theme) own.discard();
       asked?.go();
     },
-    leaveWindow: (runs: string[]) =>
-      leave(allFiles(), own.edited(), () => (runs.length > 0 ? setLeavingRuns({ runs, problem: null }) : leaveApp())),
+    leaveWindow: (runs: string[], tries: string[]) =>
+      leave(allFiles(), own.edited(), () =>
+        runs.length + tries.length > 0 ? setLeavingRuns({ runs, tries, problem: null }) : leaveApp(),
+      ),
     closeFile: (path: string) => leave([path], null, () => writing.close(path)),
     newDocumentOpen,
     setNewDocumentOpen,

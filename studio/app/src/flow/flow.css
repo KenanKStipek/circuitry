@@ -171,6 +171,121 @@
     left: auto;
   }
 
+  .two-runs {
+    display: flex;
+    flex: none;
+    gap: 14px;
+    padding-top: 8px;
+  }
+  .run-names {
+    flex: none;
+    max-width: 130px;
+    font: 450 14px/24px var(--mono);
+  }
+  .run-names :is(button, .of-now) {
+    display: block;
+    overflow: hidden;
+    max-width: 100%;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .run-names button {
+    font: inherit;
+  }
+  .run-names button:hover {
+    color: var(--c-accent-primary);
+  }
+  .run-names .of-now {
+    color: var(--c-accent-primary);
+    font-weight: 600;
+  }
+  .both-lines {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  .both-lines .bar {
+    height: 21px;
+    background: var(--c-bg-surface);
+    line-height: 21px;
+  }
+  .both-lines .bar:is(.decision, .plan) {
+    background: color-mix(in oklab, var(--c-accent-secondary) 36%, var(--c-background));
+  }
+  .both-lines .bar.of-now {
+    background: var(--c-raised);
+  }
+  .both-lines .bar.of-now:is(.decision, .plan) {
+    background: color-mix(in oklab, var(--c-accent-secondary) 40%, var(--c-background));
+  }
+  .both-lines .bar.failed {
+    background: var(--c-error);
+  }
+  .both-lines .bar.handled {
+    background: var(--c-warning);
+  }
+  .both-lines .bar.of-now.running {
+    background: var(--c-accent-primary);
+  }
+  .parts {
+    position: absolute;
+    top: -8px;
+    border-left: 2.4px solid var(--c-accent-secondary);
+    pointer-events: none;
+  }
+  .parts-words {
+    position: absolute;
+    color: var(--c-accent-secondary);
+    font: 600 13.5px/24px var(--sans);
+    white-space: nowrap;
+  }
+  .parts-words.faint,
+  .parts-words .faint {
+    color: var(--c-dim);
+    font-weight: 450;
+  }
+
+  .value-before,
+  .value-own {
+    flex: none;
+    overflow: auto;
+    max-height: 30vh;
+  }
+  .value-before .md {
+    color: var(--c-fg-muted);
+  }
+  .value-own {
+    padding: 8px 12px;
+    border: 1.5px solid var(--c-border-focused);
+    border-radius: 6px;
+    background: var(--c-bg-inset);
+  }
+  .value-own .md > :last-child,
+  .value-before .md > :last-child {
+    margin-bottom: 0;
+  }
+  .value-before ~ .sub,
+  .value-own ~ .sub {
+    margin-top: 20px;
+  }
+  .since-then {
+    font: 450 14.4px/27px var(--mono);
+  }
+  .since-then li {
+    overflow-wrap: anywhere;
+  }
+  .since-then .decision .since-sign {
+    color: var(--c-accent-secondary);
+  }
+  .since-then :is(.passes .since-sign, .plan) {
+    color: var(--c-fg-muted);
+  }
+  .stays {
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
   .story-line {
     display: block;
     width: 100%;

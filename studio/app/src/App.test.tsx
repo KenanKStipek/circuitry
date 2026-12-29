@@ -118,7 +118,7 @@ describe("leaving the window", () => {
     let ask = () => {};
     const leave = vi.fn(async () => {});
     const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
-    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([]));
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([], []));
     const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
     await press("o", { ctrlKey: true });
     await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
@@ -327,7 +327,7 @@ describe("a theme that is being changed", () => {
   });
 
   it("stays on show when a file can't be saved and the window doesn't close", async () => {
-    let ask = (_runs: string[]) => {};
+    let ask = (_runs: string[], _tries: string[]) => {};
     const { press, studio } = await open({ core: { onLeave: async (asked) => void (ask = asked) } });
     await press("o", { ctrlKey: true });
     await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
@@ -345,7 +345,7 @@ describe("a theme that is being changed", () => {
     expect([studio.own.edited(), studio.usedTheme()]).toEqual(["paper", "catppuccin-mocha"]);
 
     (window as unknown as { studioDisk: Map<string, string> }).studioDisk.set("issue.yml", "theirs");
-    ask([]);
+    ask([], []);
     await settle();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
     await settle();

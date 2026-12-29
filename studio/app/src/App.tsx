@@ -85,7 +85,7 @@ export function App(props: AppProps) {
     width.addEventListener("change", onWidth);
     props.core
       .setMenu(menuCommands(), (id) => run(hereFor(id, studio), "menu"))
-      .then(() => props.core.onLeave((runs) => studio.leaveWindow(runs)))
+      .then(() => props.core.onLeave((runs, tries) => studio.leaveWindow(runs, tries)))
       .then(() => studio.watching.begin())
       .then(() => {
         isReady = true;

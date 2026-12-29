@@ -77,6 +77,8 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
   let valueId: string | null = null;
   let searched = "";
   let lastPath: string | null = null;
+  /** The row that is selected as soon as the run has it. */
+  let wanted: { run: string; row: string } | null = null;
   /** The runs that the Studio started, as far as it was told. */
   const own = new Set<string>();
 
@@ -179,6 +181,7 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
     setSelected(next);
   };
   const stopFollowing = () => {
+    wanted = null;
     isFollowing = false;
     setFollowing(false);
   };
@@ -186,6 +189,15 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
     const work = view && placeOfWork(view);
     // Between two steps nothing runs for a moment.
     if (work) goTo(work);
+  };
+
+  const goToWanted = () => {
+    if (!wanted || wanted.run !== view?.run.id) return;
+    const { row } = wanted;
+    const step = view.steps.find(({ id }) => id === row)?.step;
+    if (!step) return;
+    stopFollowing();
+    goTo({ step, row });
   };
 
   const hear = (news: RunNews) => {
@@ -217,12 +229,14 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
         isFollowing = true;
         setFollowing(true);
       }
+      goToWanted();
       if (isFollowing) follow();
       if (storeShown) askForStore();
     } else if (news.run_change && view?.run.id === news.run_change.id) {
       const before = view;
       view = applyRunChange(view, news.run_change);
       setRun(view);
+      goToWanted();
       if (isFollowing) follow();
       const rowIn = ({ steps }: RunView) => steps.find(({ id }) => id === place?.row);
       const [then, now] = [rowIn(before), rowIn(view)];
@@ -288,6 +302,8 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
     searchFor,
     /** The run that the open one goes on in, up to where they part and after it. */
     earlier,
+    /** What the run that the open one goes on in is called, as in the list if it is still there. */
+    earlierName: () => earlier()?.name ?? run()?.run.from?.name ?? "",
     /** What the step where the open run began was in the earlier one, if the person wrote it anew. */
     asItRan,
     /** Opens a run that the Studio has just started. */
@@ -334,14 +350,13 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
       stopFollowing();
       if (id !== undefined) goTo({ step, row: id });
     },
-    /** Selects a row by hand. */
-    selectRow(row: string) {
-      const step = view?.steps.find(({ id }) => id === row)?.step;
-      if (!step) return;
-      stopFollowing();
-      goTo({ step, row });
+    /** Selects a row of a run that was just opened as if by hand. The news of it can come later. */
+    selectOnceThere(run: string, row: string) {
+      wanted = { run, row };
+      goToWanted();
     },
     toggleFollowing() {
+      wanted = null;
       isFollowing = !isFollowing;
       setFollowing(isFollowing);
       if (!isFollowing) return;

@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function open(address = "", core: Partial<Core> = {}) {
-  let leave = (_runs: string[]) => {};
+  let leave = (_runs: string[], _tries: string[]) => {};
   const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
   const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
   const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
@@ -32,8 +32,8 @@ async function open(address = "", core: Partial<Core> = {}) {
     </StudioContext>
   ));
   await settle();
-  const quit = async (runs: string[]) => {
-    leave(runs);
+  const quit = async (runs: string[], tries: string[] = []) => {
+    leave(runs, tries);
     await settle();
   };
   const press = async (name: string | RegExp) => {

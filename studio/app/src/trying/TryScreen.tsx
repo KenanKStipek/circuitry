@@ -128,7 +128,8 @@ function InputPane() {
 }
 
 function Columns() {
-  const { trying } = useStudio();
+  const studio = useStudio();
+  const { trying } = studio;
   let place!: HTMLDivElement;
   const move = (by: number) => {
     trying.chooseBeside(by);
@@ -139,6 +140,15 @@ function Columns() {
     () => trying.chosen(),
     () => {
       requestAnimationFrame(() => cards()?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    },
+  );
+  // What had the focus can go: a try that is closed, or the button that stopped it.
+  createEffect(
+    () => trying.tries().map(({ id, status }) => `${id} ${status}`),
+    () => {
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && !studio.isDialogOpen()) cards()?.focus();
+      });
     },
   );
   return (

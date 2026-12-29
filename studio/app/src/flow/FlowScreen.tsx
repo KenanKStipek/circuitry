@@ -9,6 +9,8 @@ import { RUN_STATUS } from "../runs/status";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { DecisionPane } from "./DecisionPane";
+import { passOf } from "./goes-on";
+import { OwnValuePane } from "./OwnValuePane";
 import { RunOutline } from "./RunOutline";
 import { aboutOf, type About } from "./places";
 import { PlanPane } from "./PlanPane";
@@ -44,7 +46,15 @@ function Flow() {
     () => watching.selected(),
     () => void setAsStep(false),
   );
-  const kind = createMemo(() => (about().kind === "plan" && asStep() ? "step" : about().kind));
+  /** The step where the run began has its value from the person. */
+  const isOwnValue = () => {
+    const { from } = view().run;
+    return Boolean(from?.is_edited) && watching.selected()?.row === from?.step;
+  };
+  const kind = createMemo(() => {
+    if (isOwnValue()) return "value";
+    return about().kind === "plan" && asStep() ? "step" : about().kind;
+  });
 
   const aboutA = <K extends About["kind"]>(wanted: K) =>
     createMemo(() => (kind() === wanted ? (about() as Extract<About, { kind: K }>) : undefined));
@@ -71,7 +81,8 @@ function Flow() {
   function FlowPane() {
     const says = () => {
       if (watching.following() && watching.canFollow()) return "Following";
-      const { status } = view().run;
+      const { status, from } = view().run;
+      if (from && watching.canFollow()) return `Going On from ${passOf(from)}`;
       return watching.canFollow() ? "As It Runs" : RUN_STATUS[status].word;
     };
     return (
@@ -103,6 +114,9 @@ function Flow() {
         <Show when={decision()}>{(about) => <DecisionPane about={about()} />}</Show>
         <Show when={plans()}>
           {(about) => <PlanPane about={about()} chosen={plan()} onChoose={setPlan} onShowPrompt={() => setAsStep(true)} />}
+        </Show>
+        <Show when={kind() === "value"}>
+          <OwnValuePane />
         </Show>
         <Show when={kind() === "step"}>
           <StepPane onShowPlan={about().kind === "plan" ? () => setAsStep(false) : undefined} />

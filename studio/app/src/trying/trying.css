@@ -19,6 +19,9 @@
     height: 100%;
     min-height: 0;
   }
+  .try-prompt .btn:disabled {
+    opacity: 0.5;
+  }
   .try-file {
     margin-bottom: 6px;
   }
