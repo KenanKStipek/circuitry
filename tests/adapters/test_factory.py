@@ -118,6 +118,19 @@ def test_anthropic_config_passthrough() -> None:
     assert adapter.max_tokens == 2048
 
 
+@pytest.mark.parametrize(
+    ("configured", "sent"),
+    [({}, 64_000), ({"max_tokens": 0}, 64_000), ({"max_tokens": "8192"}, 8192)],
+    ids=["none", "zero", "text"],
+)
+def test_anthropic_max_tokens_from_config(configured: dict[str, object], sent: int) -> None:
+    adapter = build_adapter(
+        adapter_name="anthropic", runtime={"adapters": {"anthropic": configured}}
+    )
+    assert isinstance(adapter, AnthropicAdapter)
+    assert adapter.max_tokens == sent
+
+
 def test_litellm_config_passthrough() -> None:
     runtime = {
         "adapters": {
