@@ -80,7 +80,7 @@ MANIFEST_SCHEMA_VERSION = "2.0.0"
 #: The turn contract, as declared by the wizard's own ``interface.outputs``.
 #: `tests/tui/test_wizard_host.py` checks these against the YAML.
 TURN_PATHS: dict[str, str] = {
-    "say": "prime.turn.decide.respond.value.say",
+    "say": "prime.turn.decide.kept.value.say",
     "yaml": "prime.turn.decide.check.value.yaml",
     "done": "prime.turn.decide.done.value",
     "valid": "prime.turn.decide.check.value.ok",
@@ -319,13 +319,13 @@ class Conversation:
         The draft is put back through the validator here, so what the human
         sees is what the file on disk would be judged by. What the wizard's own
         check has against the draft counts, too: it is the one that looks for a
-        ``ref`` in the libraries of the run.
+        ``ref`` in the libraries of the run, and that says why a repair failed.
         """
         self.messages.append(Message("wizard", turn.say))
         if turn.yaml is not None:
             self.draft = turn.yaml
             status = validator(turn.yaml)
-            if status.ok and turn.valid is False:
+            if turn.valid is False and turn.errors:
                 status = DraftStatus(False, turn.errors)
             self.status = replace(status, warnings=turn.warnings)
         self.done = turn.done and self.can_save

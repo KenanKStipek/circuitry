@@ -42,8 +42,8 @@
 #
 # ─── OUTPUT STATE PATHS ──────────────────────────────────────────────────────
 #
-#   prime.plan.value.say        → one paragraph for a human: how it was split
-#   prime.plan.value.chunks     → the chunk plan, [{name, job}, ...]
+#   prime.kept.value.say        → one paragraph for a human: how it was split
+#   prime.kept.value.chunks     → the chunk plan, [{name, job}, ...]
 #   prime.check.value.yaml      → the validated orchestration YAML
 #   prime.check.value.ok        → whether that YAML validated
 #   prime.check.value.errors    → validator errors, if any
@@ -121,11 +121,11 @@ interface:
   outputs:
     say:
       type: string
-      path: prime.plan.value.say
+      path: prime.kept.value.say
       description: One paragraph for a human describing how the work was split.
     chunks:
       type: array
-      path: prime.plan.value.chunks
+      path: prime.kept.value.chunks
       description: The chunk plan — one {name, job} object per fanned-out unit.
     yaml:
       type: string
@@ -879,6 +879,27 @@ effects:
     params:
       yaml: "{{{prime.plan.value.yaml}}}"
 
+  # Valid, and the fan-out is between 2 and max_chunks wide.
+  - &fits
+    type: tool
+    name: fits
+    provider: cel
+    params:
+      expr: "state.prime.check.value.ok == true && size(state.prime.plan.value.chunks) <= state.input.max_chunks && size(state.prime.plan.value.chunks) >= 2"
+
+  # ─── Keep the best plan ──────────────────────────────────────────────────────
+  # A repair can end worse than what it began with, so the best plan so far is
+  # kept. See `kept` in the loop.
+  - type: tool
+    name: kept
+    provider: cel
+    params:
+      expr: >-
+        {'say': state.prime.plan.value.say,
+        'chunks': state.prime.plan.value.chunks,
+        'fits': state.prime.fits.value,
+        'check': state.prime.check.value}
+
   # ─── Step 3: Revise until valid AND within budget (bounded) ────────────────
   # The loop is UNNAMED on purpose, twice over. Its body writes `plan` and
   # `check` straight into the parent scope, overwriting the previous pass at a
@@ -896,6 +917,7 @@ effects:
   # the model declining to decompose.
   - type: loop
     max_iterations: 3
+    on_error: break
     while:
       mode: cel
       expr: "state.prime.check.value.ok == false || size(state.prime.check.value.warnings) > 0 || size(state.prime.plan.value.chunks) > state.input.max_chunks || size(state.prime.plan.value.chunks) < 2"
@@ -989,6 +1011,59 @@ effects:
         params:
           yaml: "{{{prime.plan.value.yaml}}}"
 
+      - *fits
+
+      # A plan that fits gives way only to one that fits too and has no more
+      # warnings. As long as none did, the latest counts.
+      - type: tool
+        name: kept
+        provider: cel
+        params:
+          expr: >-
+            !state.prime.kept.value.fits
+            || (state.prime.fits.value
+            && size(state.prime.check.value.warnings)
+            <= size(state.prime.kept.value.check.warnings))
+            ? {'say': state.prime.plan.value.say,
+            'chunks': state.prime.plan.value.chunks,
+            'fits': state.prime.fits.value,
+            'check': state.prime.check.value}
+            : state.prime.kept.value
+
+  # ─── Hand over the plan that was kept ───────────────────────────────────────
+  # The call for a repair can fail, too (`on_error: break` above). What was
+  # kept stays, and the failure is told: as a warning if that is valid, as an
+  # error if it isn't.
+  # `meta.error` is null after a good call, and a path to null counts as
+  # unset: so the key is looked up.
+  - type: tool
+    name: failed_call
+    provider: cel
+    params:
+      expr: >-
+        ["error"].filter(key, state.prime.plan.meta[key] != null)
+        .map(key, "The model couldn't be asked for a repair: " + string(state.prime.plan.meta[key]))
+
+  # If that isn't the last one, `check` gets its result back, so that yaml, ok,
+  # errors and warnings are all of the same plan. `plan` itself stays the last
+  # reply: a profile may give that name a model, and a tool must not get it.
+  - type: if
+    if:
+      mode: cel
+      expr: "state.prime.check.value != state.prime.kept.value.check || size(state.prime.failed_call.value) > 0"
+    then:
+      - type: tool
+        name: check
+        provider: cel
+        params:
+          expr: >-
+            {'ok': state.prime.kept.value.check.ok,
+            'errors': (state.prime.kept.value.check.ok ? [] : state.prime.failed_call.value)
+            + state.prime.kept.value.check.errors,
+            'warnings': (state.prime.kept.value.check.ok ? state.prime.failed_call.value : [])
+            + state.prime.kept.value.check.warnings,
+            'yaml': state.prime.kept.value.check.yaml}
+
   # ─── The output path, restated ─────────────────────────────────────────────
   # A constant, not a model call. The caller maps the emitted orchestration's
   # merged result back onto the original effect's state path, and this is the
@@ -1007,4 +1082,4 @@ effects:
     name: done
     provider: cel
     params:
-      expr: "state.prime.check.value.ok == true && size(state.prime.plan.value.chunks) <= state.input.max_chunks && size(state.prime.plan.value.chunks) >= 2"
+      expr: "state.prime.kept.value.fits"

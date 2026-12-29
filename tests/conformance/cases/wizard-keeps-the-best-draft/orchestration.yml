@@ -1,0 +1,46 @@
+name: wizard-keeps-the-best-draft
+effects:
+  - type: use
+    name: first
+    ref: agents/wizard
+    inputs: {goal: Greet somebody., always_draft: true}
+    outputs:
+      say: {path: prime.turn.decide.kept.value.say}
+      yaml: {path: prime.turn.decide.check.value.yaml}
+      done: {path: prime.turn.decide.done.value}
+      valid: {path: prime.turn.decide.check.value.ok}
+      errors: {path: prime.turn.decide.check.value.errors}
+      warnings: {path: prime.turn.decide.check.value.warnings}
+  - type: use
+    name: second
+    ref: agents/wizard
+    inputs: {goal: Greet somebody., always_draft: true}
+    outputs:
+      say: {path: prime.turn.decide.kept.value.say}
+      yaml: {path: prime.turn.decide.check.value.yaml}
+      done: {path: prime.turn.decide.done.value}
+      valid: {path: prime.turn.decide.check.value.ok}
+      errors: {path: prime.turn.decide.check.value.errors}
+      warnings: {path: prime.turn.decide.check.value.warnings}
+  - type: use
+    name: valid_offline
+    ref: agents/wizard
+    inputs: {goal: Greet somebody., always_draft: true}
+    outputs:
+      say: {path: prime.turn.decide.kept.value.say}
+      yaml: {path: prime.turn.decide.check.value.yaml}
+      done: {path: prime.turn.decide.done.value}
+      valid: {path: prime.turn.decide.check.value.ok}
+      errors: {path: prime.turn.decide.check.value.errors}
+      warnings: {path: prime.turn.decide.check.value.warnings}
+  - type: use
+    name: invalid_offline
+    ref: agents/wizard
+    inputs: {goal: Greet somebody., always_draft: true}
+    outputs:
+      say: {path: prime.turn.decide.kept.value.say}
+      yaml: {path: prime.turn.decide.check.value.yaml}
+      done: {path: prime.turn.decide.done.value}
+      valid: {path: prime.turn.decide.check.value.ok}
+      errors: {path: prime.turn.decide.check.value.errors}
+      warnings: {path: prime.turn.decide.check.value.warnings}

@@ -1,15 +1,22 @@
-{"v":1,"seq":0,"ts":"2026-12-29T04:40:06.002Z","ev":"run_start","run_id":"419733cb-14db-4bcf-a5c7-ea2b54347d36","orchestration":"orchestration.yml","label":"decompose-fail-continue","config":"config.json","engine":"cof 0.4.1","pid":20399}
-{"v":1,"seq":1,"ts":"2026-12-29T04:40:06.005Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-29T04:40:06.008Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-29T04:40:06.055Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-29T04:40:06.073Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":18}
-{"v":1,"seq":5,"ts":"2026-12-29T04:40:06.073Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-29T04:40:06.082Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":9}
-{"v":1,"seq":7,"ts":"2026-12-29T04:40:06.084Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":8,"ts":"2026-12-29T04:40:06.084Z","ev":"start","id":4,"path":"prime.big.result_path"}
-{"v":1,"seq":9,"ts":"2026-12-29T04:40:06.084Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":10,"ts":"2026-12-29T04:40:06.084Z","ev":"start","id":5,"path":"prime.big.done"}
-{"v":1,"seq":11,"ts":"2026-12-29T04:40:06.084Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":12,"ts":"2026-12-29T04:40:06.087Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":79,"error":"decomposition of 'big' failed (invalid_plan): the emitted orchestration has no top-level effect named 'merge', so nothing writes result_path 'prime.merge.value'"}
-{"v":1,"seq":13,"ts":"2026-12-29T04:40:06.087Z","ev":"end","id":0,"path":"prime","ok":true,"ms":81}
-{"v":1,"seq":14,"ts":"2026-12-29T04:40:06.087Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T06:18:00.255Z","ev":"run_start","run_id":"10a1a494-5eb4-4ecb-81e3-c1770c2e73e1","orchestration":"orchestration.yml","label":"decompose-fail-continue","config":"config.json","engine":"cof 0.4.1","pid":83470}
+{"v":1,"seq":1,"ts":"2026-12-29T06:18:00.259Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T06:18:00.264Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-29T06:18:00.339Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T06:18:00.345Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":6}
+{"v":1,"seq":5,"ts":"2026-12-29T06:18:00.345Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T06:18:00.355Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":10}
+{"v":1,"seq":7,"ts":"2026-12-29T06:18:00.355Z","ev":"start","id":4,"path":"prime.big.fits"}
+{"v":1,"seq":8,"ts":"2026-12-29T06:18:00.356Z","ev":"end","id":4,"path":"prime.big.fits","ok":true,"ms":1}
+{"v":1,"seq":9,"ts":"2026-12-29T06:18:00.356Z","ev":"start","id":5,"path":"prime.big.kept"}
+{"v":1,"seq":10,"ts":"2026-12-29T06:18:00.357Z","ev":"end","id":5,"path":"prime.big.kept","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2026-12-29T06:18:00.357Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":12,"ts":"2026-12-29T06:18:00.357Z","ev":"start","id":6,"path":"prime.big.failed_call"}
+{"v":1,"seq":13,"ts":"2026-12-29T06:18:00.358Z","ev":"end","id":6,"path":"prime.big.failed_call","ok":true,"ms":0}
+{"v":1,"seq":14,"ts":"2026-12-29T06:18:00.358Z","ev":"decision","path":"prime.big","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: prompt\n    name: b\n    template: \"Chunk B.\""},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: prompt\n    name: b\n    template: \"Chunk B.\""},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":15,"ts":"2026-12-29T06:18:00.358Z","ev":"start","id":7,"path":"prime.big.result_path"}
+{"v":1,"seq":16,"ts":"2026-12-29T06:18:00.358Z","ev":"end","id":7,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":17,"ts":"2026-12-29T06:18:00.359Z","ev":"start","id":8,"path":"prime.big.done"}
+{"v":1,"seq":18,"ts":"2026-12-29T06:18:00.359Z","ev":"end","id":8,"path":"prime.big.done","ok":true,"ms":0}
+{"v":1,"seq":19,"ts":"2026-12-29T06:18:00.361Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":97,"error":"decomposition of 'big' failed (invalid_plan): the emitted orchestration has no top-level effect named 'merge', so nothing writes result_path 'prime.merge.value'"}
+{"v":1,"seq":20,"ts":"2026-12-29T06:18:00.361Z","ev":"end","id":0,"path":"prime","ok":true,"ms":102}
+{"v":1,"seq":21,"ts":"2026-12-29T06:18:00.361Z","ev":"run_end","ok":true}

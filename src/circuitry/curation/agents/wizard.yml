@@ -30,7 +30,7 @@
 #
 # ─── OUTPUT STATE PATHS (the turn contract) ──────────────────────────────────
 #
-#   prime.turn.decide.respond.value.say   → what to show the human (string)
+#   prime.turn.decide.kept.value.say      → what to show the human (string)
 #   prime.turn.decide.check.value.yaml    → the validated draft, or null on a
 #                                           question turn (string|null)
 #   prime.turn.decide.done.value          → boolean; true ONLY when the model
@@ -78,7 +78,7 @@ interface:
   outputs:
     say:
       type: string
-      path: prime.turn.decide.respond.value.say
+      path: prime.turn.decide.kept.value.say
       description: The wizard's message to the human for this turn.
     yaml:
       type: string
@@ -624,6 +624,18 @@ effects:
                 params:
                   yaml: "{{{prime.turn.decide.respond.value.yaml}}}"
 
+              # ── Keep the best draft ──────────────────────────────────────────────
+              # A repair can end worse than what it began with, so the best draft so
+              # far is kept with what the wizard said of it. See `kept` in the loop.
+              - type: tool
+                name: kept
+                provider: cel
+                params:
+                  expr: >-
+                    {'say': state.prime.turn.decide.respond.value.say,
+                    'done': state.prime.turn.decide.respond.value.done,
+                    'check': state.prime.turn.decide.check.value}
+
               # ── Revise until it validates (bounded) ────────────────────────────
               # The loop is UNNAMED on purpose: its body writes `respond` and `check`
               # straight into this branch's scope, overwriting the previous pass at a
@@ -635,10 +647,11 @@ effects:
               # step writes runs, and gets nothing. What is left after the last pass is
               # in the turn's `warnings`.
               #
-              # Invalid drafts therefore never leave this turn unless three revisions
-              # in a row fail, and even then the `done` gate below refuses to finish.
+              # Invalid drafts therefore never leave this turn unless every revision
+              # fails, and even then the `done` gate below refuses to finish.
               - type: loop
                 max_iterations: 3
+                on_error: break
                 while:
                   mode: cel
                   expr: "state.prime.turn.decide.check.value.ok == false || size(state.prime.turn.decide.check.value.warnings) > 0"
@@ -703,16 +716,65 @@ effects:
                     params:
                       yaml: "{{{prime.turn.decide.respond.value.yaml}}}"
 
+                  # A valid draft gives way only to one that is valid too and has no
+                  # more warnings. As long as none was valid, the latest counts.
+                  - type: tool
+                    name: kept
+                    provider: cel
+                    params:
+                      expr: >-
+                        !state.prime.turn.decide.kept.value.check.ok
+                        || (state.prime.turn.decide.check.value.ok
+                        && size(state.prime.turn.decide.check.value.warnings)
+                        <= size(state.prime.turn.decide.kept.value.check.warnings))
+                        ? {'say': state.prime.turn.decide.respond.value.say,
+                        'done': state.prime.turn.decide.respond.value.done,
+                        'check': state.prime.turn.decide.check.value}
+                        : state.prime.turn.decide.kept.value
+
+              # ── Hand over the draft that was kept ───────────────────────────
+              # The call for a repair can fail, too (`on_error: break` above). What was
+              # kept stays, and the failure is told: as a warning if that is valid, as an
+              # error if it isn't.
+              # `meta.error` is null after a good call, and a path to null counts as
+              # unset: so the key is looked up.
+              - type: tool
+                name: failed_call
+                provider: cel
+                params:
+                  expr: >-
+                    ["error"].filter(key, state.prime.turn.decide.respond.meta[key] != null)
+                    .map(key, "The model couldn't be asked for a repair: " + string(state.prime.turn.decide.respond.meta[key]))
+
+              # If that isn't the last one, `check` gets its result back, so that the
+              # turn's yaml, valid, errors and warnings are all of the same draft.
+              - type: if
+                if:
+                  mode: cel
+                  expr: "state.prime.turn.decide.check.value != state.prime.turn.decide.kept.value.check || size(state.prime.turn.decide.failed_call.value) > 0"
+                then:
+                  - type: tool
+                    name: check
+                    provider: cel
+                    params:
+                      expr: >-
+                        {'ok': state.prime.turn.decide.kept.value.check.ok,
+                        'errors': (state.prime.turn.decide.kept.value.check.ok ? [] : state.prime.turn.decide.failed_call.value)
+                        + state.prime.turn.decide.kept.value.check.errors,
+                        'warnings': (state.prime.turn.decide.kept.value.check.ok ? state.prime.turn.decide.failed_call.value : [])
+                        + state.prime.turn.decide.kept.value.check.warnings,
+                        'yaml': state.prime.turn.decide.kept.value.check.yaml}
+
               # ── The done gate ──────────────────────────────────────────────────
               # `done` is never the model's word alone. It is true only when the
-              # model claims completion AND the final draft validated. It writes
+              # model claims completion AND the draft that was kept validated. It writes
               # prime.turn.decide.done.value — the same path the question branch
               # uses.
               - type: tool
                 name: done
                 provider: cel
                 params:
-                  expr: "state.prime.turn.decide.check.value.ok == true && state.prime.turn.decide.respond.value.done == true"
+                  expr: "state.prime.turn.decide.kept.value.check.ok == true && state.prime.turn.decide.kept.value.done == true"
         else:
           # Named, so the branch taken is recorded in prime.turn.decide.meta.
           - type: if
@@ -777,6 +839,13 @@ effects:
                   Return ONLY a JSON object:
                     {"say": "<your question>", "yaml": null, "done": false}
                   No markdown. No explanation.
+
+              # The same path for `say` as on the drafting branch.
+              - type: tool
+                name: kept
+                provider: cel
+                params:
+                  expr: "{'say': state.prime.turn.decide.respond.value.say}"
 
               # Deterministic false. A tool, not a model call — the `done` path must
               # exist on every branch and must never be the model's opinion.

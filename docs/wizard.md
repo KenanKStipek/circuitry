@@ -18,7 +18,7 @@ state {goal, conversation, draft}  →  wizard.yml  →  {say, yaml, done, valid
 
 | Output   | State path                              | Meaning |
 | -------- | --------------------------------------- | ------- |
-| `say`    | `prime.turn.decide.respond.value.say`   | What to show the human this turn. |
+| `say`    | `prime.turn.decide.kept.value.say`      | What to show the human this turn. |
 | `yaml`   | `prime.turn.decide.check.value.yaml`    | The validated draft; `null` on a question turn. |
 | `done`   | `prime.turn.decide.done.value`          | `true` only when the wizard is finished **and** the draft is valid. |
 | `valid`  | `prime.turn.decide.check.value.ok`      | Whether this turn's draft validated; `null` on a question turn. |
@@ -107,10 +107,16 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
    compiler).
 5. **Revision loop** — while the draft has errors **or warnings**, feed them and
    the exact document back for repair and re-validate. Bounded at 3 passes. The
-   human never sees the drafts in between. Errors that are left keep the turn from
-   being `done`. Warnings don't: they are in the output `warnings`.
+   human never sees the drafts in between. A repair never makes things worse: the
+   turn hands over the valid draft with the fewest warnings, and of equals the
+   later, with what the wizard said of that one (`kept`). Only if no draft was
+   valid does it hand over the last one, and its errors keep the turn from being
+   `done`. Warnings don't: they are in the output `warnings`. If the call for a
+   repair fails, the loop ends, and the turn says so: "The model couldn't be asked
+   for a repair: …" is one of the `warnings` of a valid draft, and the first of
+   the `errors` of an invalid one.
 6. **Done gate** — one `cel` tool step. `done` is true only when the model
-   claims completion *and* the final draft validated; on the question branch it
+   claims completion *and* the draft handed over validated; on the question branch it
    is the constant `false`.
 
 The turn runs two tools, `validate_yaml` and `cel`, so a config whose

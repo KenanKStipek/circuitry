@@ -418,8 +418,8 @@ def _output(result: RunResult) -> dict[str, Any]:
     prime = result.state["prime"]
     check = prime.get("check") or {}
     return {
-        "say": prime["plan"]["value"]["say"],
-        "chunks": prime["plan"]["value"]["chunks"],
+        "say": prime["kept"]["value"]["say"],
+        "chunks": prime["kept"]["value"]["chunks"],
         "yaml": check.get("value", {}).get("yaml"),
         "ok": check.get("value", {}).get("ok"),
         "errors": check.get("value", {}).get("errors"),
@@ -617,6 +617,94 @@ def test_a_warning_that_no_repair_removes_is_handed_over() -> None:
     assert len(adapter.prompts_matching(REPAIR_MARKER)) == _max_iterations() == 3
     (warning,) = out["warnings"]
     assert WRONG_PATH_WARNING in warning
+    assert out["ok"] is True
+    assert out["done"] is True
+
+
+@dataclass
+class NetworkDownForRepairs(ScriptedAdapter):
+    """Every call for a repair fails."""
+
+    def generate(
+        self, *, model: str, prompt: str, timeout_seconds: int = 120
+    ) -> GenerateResult:
+        reply = super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+        if REPAIR_MARKER in prompt:
+            raise RuntimeError("the network is down")
+        return reply
+
+
+@pytest.mark.parametrize("plan", [DECOMPOSITION_WITH_A_WRONG_PATH, INVALID_DECOMPOSITION])
+def test_a_failed_call_for_a_repair_is_told_and_loses_no_plan(plan: str) -> None:
+    scripted = _planner(
+        plans=[_plan_reply(yaml_text=plan, chunks=GOOD_CHUNKS)], repairs=["never read"]
+    )
+    adapter = NetworkDownForRepairs(replies=scripted.replies)
+
+    out = _output(_run_plan(adapter))
+
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 1
+    assert out["yaml"] == plan.strip()
+    assert out["chunks"] == GOOD_CHUNKS
+    is_valid = plan == DECOMPOSITION_WITH_A_WRONG_PATH
+    assert out["ok"] is out["done"] is is_valid
+    failed_call, *own = out["warnings" if is_valid else "errors"]
+    assert failed_call.startswith("The model couldn't be asked for a repair: ")
+    assert "the network is down" in failed_call
+    assert own
+    assert out["errors" if is_valid else "warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("plans", "handed_over"),
+    [
+        pytest.param(
+            [
+                (DECOMPOSITION_WITH_A_WRONG_PATH, GOOD_CHUNKS),
+                *[(INVALID_DECOMPOSITION, GOOD_CHUNKS)] * 3,
+            ],
+            0,
+            id="every repair is invalid",
+        ),
+        pytest.param(
+            [
+                (DECOMPOSITION_WITH_A_WRONG_PATH, GOOD_CHUNKS),
+                ("# 2\n" + DECOMPOSITION_WITH_A_WRONG_PATH, GOOD_CHUNKS),
+                *[(INVALID_DECOMPOSITION, GOOD_CHUNKS)] * 2,
+            ],
+            1,
+            id="the last two are invalid",
+        ),
+        pytest.param(
+            [
+                (DECOMPOSITION_WITH_A_WRONG_PATH, GOOD_CHUNKS),
+                *[(GOOD_DECOMPOSITION, GOOD_CHUNKS * 3)] * 3,
+            ],
+            0,
+            id="the repairs are over budget",
+        ),
+    ],
+)
+def test_a_repair_never_makes_the_plan_worse(
+    plans: list[tuple[str, list[dict[str, str]]]], handed_over: int
+) -> None:
+    """The plan that fits with the fewest warnings is handed over, with its own
+    chunks."""
+    first, *repairs = [
+        _plan_reply(yaml_text=text, chunks=chunks, say=f"Plan {number}.")
+        for number, (text, chunks) in enumerate(plans)
+    ]
+    adapter = _planner(plans=[first], repairs=repairs)
+
+    out = _output(_run_plan(adapter))
+
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 3
+    assert out["say"] == f"Plan {handed_over}."
+    assert out["yaml"] == plans[handed_over][0].strip()
+    assert out["chunks"] == GOOD_CHUNKS
+    (warning,) = out["warnings"]
+    assert WRONG_PATH_WARNING in warning
+    assert out["errors"] == []
     assert out["ok"] is True
     assert out["done"] is True
 
@@ -880,7 +968,7 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
     assert "name" not in loop
     assert loop["while"]["mode"] == "cel"
     assert loop["max_iterations"] >= 1
-    assert [e["name"] for e in loop["body"]] == ["plan", "check"]
+    assert [e["name"] for e in loop["body"]] == ["plan", "check", "fits", "kept"]
 
 
 def test_the_revision_condition_covers_validity_and_budget() -> None:
@@ -894,12 +982,15 @@ def test_the_revision_condition_covers_validity_and_budget() -> None:
 
 
 def test_done_gate_is_deterministic() -> None:
-    """`done` is decided by one `cel` step over the validation result and the
+    """`done` is decided by `cel` steps over the validation result and the
     chunk count, never by a prompt."""
-    (gate,) = [e for e in _decompose()["effects"] if e.get("name") == "done"]
-    assert gate["type"] == "tool"
-    assert gate["provider"] == "cel"
-    expr = gate["params"]["expr"]
+    effects = {e.get("name"): e for e in _decompose()["effects"]}
+    for name in ("fits", "kept", "done"):
+        assert effects[name]["type"] == "tool"
+        assert effects[name]["provider"] == "cel"
+    assert effects["done"]["params"]["expr"] == "state.prime.kept.value.fits"
+    assert effects["fits"] in _loop()["body"]
+    expr = effects["fits"]["params"]["expr"]
     assert "state.prime.check.value.ok == true" in expr
     assert "size(state.prime.plan.value.chunks) <= state.input.max_chunks" in expr
     assert "size(state.prime.plan.value.chunks) >= 2" in expr
@@ -913,10 +1004,13 @@ def test_validation_is_a_tool_not_a_prompt() -> None:
         for e in _prompt_or_tool(_decompose()["effects"])
         if e.get("name") == "check"
     ]
-    assert len(checks) == 2, "the repair pass is not re-validated"
-    for effect in checks:
+    *validations, handed_over = checks
+    assert len(validations) == 2, "the repair pass is not re-validated"
+    for effect in validations:
         assert effect["type"] == "tool"
         assert effect["provider"] == "validate_yaml"
+    # The result of the plan that was kept, if that isn't the last one.
+    assert "state.prime.kept.value.check.ok" in handed_over["params"]["expr"]
 
 
 def test_result_path_is_a_constant_not_a_model_call() -> None:

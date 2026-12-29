@@ -121,8 +121,8 @@ _DEFAULT_RESULT_PATH = "prime.merge.value"
 #: Where each planner output lives when the planner's interface does not say —
 #: the bundled planner's own paths, so a trimmed-down planner still reads.
 _CANONICAL_PLANNER_OUTPUTS: dict[str, str] = {
-    "say": "prime.plan.value.say",
-    "chunks": "prime.plan.value.chunks",
+    "say": "prime.kept.value.say",
+    "chunks": "prime.kept.value.chunks",
     "yaml": "prime.check.value.yaml",
     "done": "prime.done.value",
     "result_path": "prime.result_path.value",

@@ -56,7 +56,7 @@ def _wizard_state(
         "prime": {
             "turn": {
                 "decide": {
-                    "respond": {"value": {"say": say, "yaml": yaml_text, "done": True}},
+                    "kept": {"value": {"say": say}},
                     "check": {"value": {"ok": valid, "errors": errors or [], "yaml": yaml_text}},
                     "done": {"value": valid},
                 }

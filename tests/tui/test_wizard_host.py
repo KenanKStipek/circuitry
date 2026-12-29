@@ -65,7 +65,7 @@ def test_turn_from_state_unpacks_the_contract() -> None:
         "prime": {
             "turn": {
                 "decide": {
-                    "respond": {"value": {"say": "Here you go."}},
+                    "kept": {"value": {"say": "Here you go."}},
                     "check": {
                         "value": {"yaml": "effects: []", "ok": True, "errors": [], "warnings": ["w"]}
                     },
@@ -306,6 +306,14 @@ def test_conversation_believes_the_wizards_check_when_it_rejects() -> None:
     convo.record(Turn(say="Built it.", yaml=draft, valid=False, errors=("no 'no/such'",)))
     assert convo.status == DraftStatus(False, ("no 'no/such'",))
     assert not convo.can_save
+
+
+def test_conversation_says_what_the_wizards_check_says() -> None:
+    """It has more to say of an invalid draft: that the model couldn't be asked."""
+    errors = ("The model couldn't be asked for a repair: no network", "no effects")
+    convo = Conversation(SEED)
+    convo.record(Turn(say="Built it.", yaml="name: x\n", valid=False, errors=errors))
+    assert convo.status == DraftStatus(False, errors)
 
 
 def test_conversation_without_a_draft_cannot_be_saved() -> None:

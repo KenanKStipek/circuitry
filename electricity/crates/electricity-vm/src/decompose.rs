@@ -46,8 +46,8 @@ pub const DEFAULT_RESULT_PATH: &str = "prime.merge.value";
 /// `core/decompose.py::_CANONICAL_PLANNER_OUTPUTS`, Python's own
 /// dict order.
 pub const PLANNER_OUTPUTS: [(&str, &str); 5] = [
-    ("say", "prime.plan.value.say"),
-    ("chunks", "prime.plan.value.chunks"),
+    ("say", "prime.kept.value.say"),
+    ("chunks", "prime.kept.value.chunks"),
     ("yaml", "prime.check.value.yaml"),
     ("done", "prime.done.value"),
     ("result_path", "prime.result_path.value"),
@@ -2968,7 +2968,7 @@ mod tests {
     fn read_plan_resolves_the_five_canonical_paths_and_cleans_the_yaml() {
         let mut prime = Dict::new();
         prime.insert(
-            Value::Str("plan".to_string()),
+            Value::Str("kept".to_string()),
             dict(vec![(
                 "value",
                 dict(vec![

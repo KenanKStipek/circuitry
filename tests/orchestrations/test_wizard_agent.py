@@ -124,6 +124,11 @@ effects:
 # Valid, but its second step reads a path that no step writes.
 DRAFT_WITH_A_WRONG_PATH = SIMPLE_CHAIN.replace("prime.summarize.value", "prime.summary.value")
 WRONG_PATH_WARNING = "effects[1]: 'prime.summary' has no value — "
+DRAFT_WITH_TWO_WARNINGS = DRAFT_WITH_A_WRONG_PATH + """\
+  - type: yield
+    name: closing
+    template: "{{prime.polished.value}}"
+"""
 
 
 # ── Scripted adapter ─────────────────────────────────────────────────────────
@@ -213,7 +218,7 @@ def _turn_output(result: RunResult) -> dict[str, Any]:
     decide = result.state["prime"]["turn"]["decide"]
     check = decide.get("check") or {}
     return {
-        "say": decide["respond"]["value"]["say"],
+        "say": decide["kept"]["value"]["say"],
         "yaml": check.get("value", {}).get("yaml") if check else None,
         "done": decide["done"]["value"],
         "valid": check.get("value", {}).get("ok") if check else None,
@@ -427,6 +432,105 @@ def test_a_warning_that_no_repair_removes_is_handed_over() -> None:
     assert result.ok, result.error
     out = _turn_output(result)
     assert len(adapter.prompts_matching(REPAIR_MARKER)) == _max_iterations() == 3
+    (warning,) = out["warnings"]
+    assert warning.startswith(WRONG_PATH_WARNING)
+    assert out["errors"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
+
+
+FAILED_CALL = "The model couldn't be asked for a repair: "
+
+
+@dataclass
+class NetworkDownForRepairs(ScriptedAdapter):
+    """Every call for a repair fails."""
+
+    def generate(
+        self, *, model: str, prompt: str, timeout_seconds: int = 120
+    ) -> GenerateResult:
+        reply = super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+        if REPAIR_MARKER in prompt:
+            raise RuntimeError("the network is down")
+        return reply
+
+
+@pytest.mark.parametrize("draft", [DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT])
+def test_a_failed_call_for_a_repair_is_told_and_loses_no_draft(draft: str) -> None:
+    """A valid draft stays valid, and gets a warning; an invalid one an error."""
+    scripted = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=draft, done=True)], repairs=["never read"]
+    )
+    adapter = NetworkDownForRepairs(replies=scripted.replies)
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 1
+    out = _turn_output(result)
+    assert out["say"] == "Built it."
+    assert out["yaml"] == draft.strip()
+    is_valid = draft == DRAFT_WITH_A_WRONG_PATH
+    assert out["valid"] is out["done"] is is_valid
+    told, untold = ("warnings", "errors") if is_valid else ("errors", "warnings")
+    failed_call, *own = out[told]
+    assert failed_call.startswith(FAILED_CALL)
+    assert "the network is down" in failed_call
+    assert own == ValidateYamlPlugin().execute(params={"yaml": draft}).value[told] != []
+    assert out[untold] == []
+
+
+@pytest.mark.parametrize(
+    ("drafts", "handed_over"),
+    [
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, INVALID_DRAFT, INVALID_DRAFT],
+            0,
+            id="every repair is invalid",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, "# 2\n" + DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, ""],
+            1,
+            id="the last two are invalid",
+        ),
+        pytest.param(
+            [INVALID_DRAFT, DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, INVALID_DRAFT],
+            1,
+            id="only a repair is valid",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_TWO_WARNINGS],
+            0,
+            id="the repairs have more warnings",
+        ),
+        pytest.param(
+            [DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_A_WRONG_PATH, DRAFT_WITH_TWO_WARNINGS, INVALID_DRAFT],
+            1,
+            id="the fewest warnings are in the middle",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, *(f"# {n}\n" + DRAFT_WITH_A_WRONG_PATH for n in (2, 3, 4))],
+            3,
+            id="of equals the last",
+        ),
+    ],
+)
+def test_a_repair_never_makes_the_draft_worse(drafts: list[str], handed_over: int) -> None:
+    """The turn hands over the valid draft with the fewest warnings, with what
+    the wizard said of that one."""
+    first, *repairs = [
+        _json_turn(say=f"Draft {number}.", yaml_text=text, done=number == handed_over)
+        for number, text in enumerate(drafts)
+    ]
+    adapter = _drafting_adapter(drafts=[first], repairs=repairs)
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 3
+    out = _turn_output(result)
+    assert out["say"] == f"Draft {handed_over}."
+    assert out["yaml"] == drafts[handed_over].strip()
     (warning,) = out["warnings"]
     assert warning.startswith(WRONG_PATH_WARNING)
     assert out["errors"] == []
@@ -664,7 +768,7 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
     assert loop["while"]["mode"] == "cel"
     assert loop["max_iterations"] >= 1
     body_names = [e["name"] for e in loop["body"]]
-    assert body_names == ["respond", "check"]
+    assert body_names == ["respond", "check", "kept"]
 
 
 def test_done_gate_is_deterministic() -> None:
@@ -674,8 +778,8 @@ def test_done_gate_is_deterministic() -> None:
     assert gate["type"] == "tool"
     assert gate["name"] == "done"
     assert gate["provider"] == "cel"
-    assert "check.value.ok == true" in gate["params"]["expr"]
-    assert "respond.value.done == true" in gate["params"]["expr"]
+    assert "kept.value.check.ok == true" in gate["params"]["expr"]
+    assert "kept.value.done == true" in gate["params"]["expr"]
 
     question_done = _model_decide()["then"][-1]
     assert question_done["name"] == "done"

@@ -197,7 +197,7 @@ def _planner_returned_state(
 ) -> dict[str, Any]:
     return {
         "prime": {
-            "plan": {"value": {"say": say, "chunks": chunks}},
+            "kept": {"value": {"say": say, "chunks": chunks}},
             "check": {"value": {"yaml": yaml_text}},
             "done": {"value": done},
             "result_path": {"value": result_path},
