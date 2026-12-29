@@ -60,8 +60,10 @@ def _rejected_filename(run_id: str, effect_path: str, *, parses_as_data: bool) -
 def _parses_as_data(text: str) -> bool:
     import yaml as _yaml
 
+    from ..core.yaml_load import read_yaml
+
     try:
-        _yaml.safe_load(text)
+        read_yaml(text)
     except _yaml.YAMLError:
         return False
     return True

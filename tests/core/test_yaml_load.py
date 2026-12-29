@@ -7,6 +7,7 @@ mapping and names both lines instead.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -14,8 +15,10 @@ import yaml
 
 from circuitry.cli.orchestration_loader import load_orchestration_file
 from circuitry.cli.runtime_shim import validate
+from circuitry.core import yaml_load
+from circuitry.core.positions import compose_with_positions
 from circuitry.core.use import _validate_inline_yaml
-from circuitry.core.yaml_load import DuplicateKeyError, load_yaml
+from circuitry.core.yaml_load import DuplicateKeyError, load_yaml, read_yaml
 
 
 def test_duplicate_top_level_key_names_both_lines() -> None:
@@ -190,3 +193,66 @@ def test_inline_child_with_duplicate_key_fails_validation() -> None:
     )
     assert ok is False
     assert "duplicate key 'name' at line 4" in errors[0]
+
+
+# -- a question mark inside {...} and [...] ------------------------------------
+
+#: What PyYAML's own loader refuses, or takes for the sign of a key.
+QUESTION_MARKS: list[tuple[str, object]] = [
+    ("{question: Publish this?, options: [publish, stop]}", {"question": "Publish this?", "options": ["publish", "stop"]}),
+    ("{url: http://x/y?z=1, b: 2}", {"url": "http://x/y?z=1", "b": 2}),
+    ("[really?, ?, a ? b, ?c]", ["really?", "?", "a ? b", "?c"]),
+    ("{what?: 1, a?b: 2}", {"what?": 1, "a?b": 2}),
+    ("{a: b?\n  c, d: [e?]}", {"a": "b? c", "d": ["e?"]}),
+    ("{a: b? # c?\n}", {"a": "b?"}),
+    ("{a: 1?}", {"a": "1?"}),
+]
+
+
+@pytest.mark.parametrize(("text", "value"), QUESTION_MARKS)
+def test_a_question_mark_is_a_character(text: str, value: object) -> None:
+    assert load_yaml(text) == read_yaml(text) == value
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{? a : b}", "[? a : b, c]", "{? a b\n : c}", "? a?\n: b", "a: b?\n", "a:\n  - ?b\n", "{a: 'b?', \"c?\": d}"],
+)
+def test_other_question_marks_are_read_as_before(text: str) -> None:
+    assert load_yaml(text) == yaml.safe_load(text)
+
+
+@pytest.mark.parametrize("text", ['{a: "x"?}', "{a: b? c: d}", "[a?", "{a: b?]"])
+def test_what_is_wrong_beside_a_question_mark_stays_an_error(text: str) -> None:
+    with pytest.raises(yaml.YAMLError):
+        load_yaml(text)
+
+
+def test_a_repeated_key_with_a_question_mark_is_found() -> None:
+    with pytest.raises(DuplicateKeyError, match="duplicate key 'a\\?' at line 1, column 9"):
+        load_yaml("{a?: 1, a?: 2}")
+
+
+def test_the_places_of_a_document_with_question_marks_are_known() -> None:
+    text = "{template: Really? Yes., b: 1}"
+    document = compose_with_positions(text)
+    assert document is not None and document.root is not None
+    (_, template), (_, b) = document.root.pairs
+    assert [text[node.start : node.end] for node in (template, b)] == ["Really? Yes.", "1"]
+
+
+def test_every_document_is_read_with_the_same_loader() -> None:
+    """A check that can't read what the run can read would let it pass."""
+    source = Path(yaml_load.__file__).parents[1]
+    own = {"safe_load", "safe_load_all", "load", "load_all", "full_load", "parse", "scan", "compose", "SafeLoader", "Loader", "FullLoader", "CSafeLoader"}
+    found = []
+    for path in sorted(source.rglob("*.py")):
+        if path == Path(yaml_load.__file__):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id in ("yaml", "_yaml") and node.attr in own:
+                    found.append(f"{path.relative_to(source)}:{node.lineno}: {node.value.id}.{node.attr}")
+            elif isinstance(node, ast.ImportFrom) and node.module == "yaml":
+                found.append(f"{path.relative_to(source)}:{node.lineno}: from yaml import ...")
+    assert found == []

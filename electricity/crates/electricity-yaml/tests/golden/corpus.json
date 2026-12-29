@@ -1023,6 +1023,100 @@
     "column": 0
   },
   {
+    "yaml": "{question: Publish this?, options: [publish, stop]}\n",
+    "kind": "value",
+    "repr": "{'question': 'Publish this?', 'options': ['publish', 'stop']}"
+  },
+  {
+    "yaml": "{url: http://x/y?z=1, b: 2}\n",
+    "kind": "value",
+    "repr": "{'url': 'http://x/y?z=1', 'b': 2}"
+  },
+  {
+    "yaml": "[a?, ?, ?b, a ? b, a?b, ??, a?]\n",
+    "kind": "value",
+    "repr": "['a?', '?', '?b', 'a ? b', 'a?b', '??', 'a?']"
+  },
+  {
+    "yaml": "{a?: 1, ?b: 2, ? c: 3, ?: 4, a?b: 5}\n",
+    "kind": "value",
+    "repr": "{'a?': 1, '?b': 2, 'c': 3, '?': 4, 'a?b': 5}"
+  },
+  {
+    "yaml": "{? a : b, ? c}\n",
+    "kind": "value",
+    "repr": "{'a': 'b', 'c': None}"
+  },
+  {
+    "yaml": "[? a : b, c]\n",
+    "kind": "value",
+    "repr": "[{'a': 'b'}, 'c']"
+  },
+  {
+    "yaml": "[a? : b, ?a : b]\n",
+    "kind": "value",
+    "repr": "[{'a?': 'b'}, {'?a': 'b'}]"
+  },
+  {
+    "yaml": "{a: b?\n  c?, d: ?\n  e}\n",
+    "kind": "error",
+    "line": 1,
+    "column": 9
+  },
+  {
+    "yaml": "{a: b? # c?\n, d: e}\n",
+    "kind": "value",
+    "repr": "{'a': 'b?', 'd': 'e'}"
+  },
+  {
+    "yaml": "[a?#b, a? #b\n]\n",
+    "kind": "value",
+    "repr": "['a?#b', 'a?']"
+  },
+  {
+    "yaml": "[?#a, ?-, ?:, -?]\n",
+    "kind": "value",
+    "repr": "['?#a', '?-', {'?': None}, '-?']"
+  },
+  {
+    "yaml": "[1?, true?, null?, 2024-01-01?]\n",
+    "kind": "value",
+    "repr": "['1?', 'true?', 'null?', '2024-01-01?']"
+  },
+  {
+    "yaml": "{a: 'b'?}\n",
+    "kind": "error",
+    "line": 0,
+    "column": 7
+  },
+  {
+    "yaml": "{a: b? c: d}\n",
+    "kind": "error",
+    "line": 0,
+    "column": 8
+  },
+  {
+    "yaml": "{a: b?]\n",
+    "kind": "error",
+    "line": 0,
+    "column": 6
+  },
+  {
+    "yaml": "{a?: 1, a?: 2}\n",
+    "kind": "duplicate_key_error",
+    "message": "duplicate key 'a?' at line 1, column 9 (first defined at line 1, column 2); YAML would silently keep only the last one"
+  },
+  {
+    "yaml": "a: b?\nc?: d\n? e?\n: ?f\n",
+    "kind": "value",
+    "repr": "{'a': 'b?', 'c?': 'd', 'e?': '?f'}"
+  },
+  {
+    "yaml": "- ?a\n- ? a\n- ?\n",
+    "kind": "value",
+    "repr": "['?a', {'a': None}, {None: None}]"
+  },
+  {
     "yaml": "a: \"é\\q\"\n",
     "kind": "error",
     "line": 0,
@@ -3547,460 +3641,578 @@
     "original_index": 194
   },
   {
+    "yaml": "# non-ascii marker é\n{question: Publish this?, options: [publish, stop]}\n",
+    "kind": "value",
+    "repr": "{'question': 'Publish this?', 'options': ['publish', 'stop']}",
+    "original_index": 195
+  },
+  {
+    "yaml": "# non-ascii marker —\n{url: http://x/y?z=1, b: 2}\n",
+    "kind": "value",
+    "repr": "{'url': 'http://x/y?z=1', 'b': 2}",
+    "original_index": 196
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n[a?, ?, ?b, a ? b, a?b, ??, a?]\n",
+    "kind": "value",
+    "repr": "['a?', '?', '?b', 'a ? b', 'a?b', '??', 'a?']",
+    "original_index": 197
+  },
+  {
+    "yaml": "# non-ascii marker é\n{a?: 1, ?b: 2, ? c: 3, ?: 4, a?b: 5}\n",
+    "kind": "value",
+    "repr": "{'a?': 1, '?b': 2, 'c': 3, '?': 4, 'a?b': 5}",
+    "original_index": 198
+  },
+  {
+    "yaml": "# non-ascii marker —\n{? a : b, ? c}\n",
+    "kind": "value",
+    "repr": "{'a': 'b', 'c': None}",
+    "original_index": 199
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n[? a : b, c]\n",
+    "kind": "value",
+    "repr": "[{'a': 'b'}, 'c']",
+    "original_index": 200
+  },
+  {
+    "yaml": "# non-ascii marker é\n[a? : b, ?a : b]\n",
+    "kind": "value",
+    "repr": "[{'a?': 'b'}, {'?a': 'b'}]",
+    "original_index": 201
+  },
+  {
+    "yaml": "# non-ascii marker —\n{a: b?\n  c?, d: ?\n  e}\n",
+    "kind": "error",
+    "line": 2,
+    "column": 9,
+    "original_index": 202
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n{a: b? # c?\n, d: e}\n",
+    "kind": "value",
+    "repr": "{'a': 'b?', 'd': 'e'}",
+    "original_index": 203
+  },
+  {
+    "yaml": "# non-ascii marker é\n[a?#b, a? #b\n]\n",
+    "kind": "value",
+    "repr": "['a?#b', 'a?']",
+    "original_index": 204
+  },
+  {
+    "yaml": "# non-ascii marker —\n[?#a, ?-, ?:, -?]\n",
+    "kind": "value",
+    "repr": "['?#a', '?-', {'?': None}, '-?']",
+    "original_index": 205
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n[1?, true?, null?, 2024-01-01?]\n",
+    "kind": "value",
+    "repr": "['1?', 'true?', 'null?', '2024-01-01?']",
+    "original_index": 206
+  },
+  {
+    "yaml": "# non-ascii marker é\n{a: 'b'?}\n",
+    "kind": "error",
+    "line": 1,
+    "column": 7,
+    "original_index": 207
+  },
+  {
+    "yaml": "# non-ascii marker —\n{a: b? c: d}\n",
+    "kind": "error",
+    "line": 1,
+    "column": 8,
+    "original_index": 208
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n{a: b?]\n",
+    "kind": "error",
+    "line": 1,
+    "column": 6,
+    "original_index": 209
+  },
+  {
+    "yaml": "# non-ascii marker é\n{a?: 1, a?: 2}\n",
+    "kind": "duplicate_key_error",
+    "message": "duplicate key 'a?' at line 2, column 9 (first defined at line 2, column 2); YAML would silently keep only the last one",
+    "original_index": 210
+  },
+  {
+    "yaml": "# non-ascii marker —\na: b?\nc?: d\n? e?\n: ?f\n",
+    "kind": "value",
+    "repr": "{'a': 'b?', 'c?': 'd', 'e?': '?f'}",
+    "original_index": 211
+  },
+  {
+    "yaml": "a—: b?\nc?: d\n? e?\n: ?f\n",
+    "kind": "value",
+    "repr": "{'a—': 'b?', 'c?': 'd', 'e?': '?f'}",
+    "original_index": 211
+  },
+  {
+    "yaml": "# non-ascii marker 🙂\n- ?a\n- ? a\n- ?\n",
+    "kind": "value",
+    "repr": "['?a', {'a': None}, {None: None}]",
+    "original_index": 212
+  },
+  {
     "yaml": "# non-ascii marker é\na: \"é\\q\"\n",
     "kind": "error",
     "line": 1,
     "column": 6,
-    "original_index": 195
+    "original_index": 213
   },
   {
     "yaml": "aé: \"é\\q\"\n",
     "kind": "error",
     "line": 0,
     "column": 7,
-    "original_index": 195
+    "original_index": 213
   },
   {
     "yaml": "# non-ascii marker —\na: \"x\\q\"\n",
     "kind": "error",
     "line": 1,
     "column": 6,
-    "original_index": 196
+    "original_index": 214
   },
   {
     "yaml": "a—: \"x\\q\"\n",
     "kind": "error",
     "line": 0,
     "column": 7,
-    "original_index": 196
+    "original_index": 214
   },
   {
     "yaml": "# non-ascii marker 🙂\na: é\nb: 1\n",
     "kind": "value",
     "repr": "{'a': 'é', 'b': 1}",
-    "original_index": 197
+    "original_index": 215
   },
   {
     "yaml": "a🙂: é\nb: 1\n",
     "kind": "value",
     "repr": "{'a🙂': 'é', 'b': 1}",
-    "original_index": 197
+    "original_index": 215
   },
   {
     "yaml": "# non-ascii marker é\né: 1\n",
     "kind": "value",
     "repr": "{'é': 1}",
-    "original_index": 198
+    "original_index": 216
   },
   {
     "yaml": "# non-ascii marker —\na: — em dash\n",
     "kind": "value",
     "repr": "{'a': '— em dash'}",
-    "original_index": 199
+    "original_index": 217
   },
   {
     "yaml": "a—: — em dash\n",
     "kind": "value",
     "repr": "{'a—': '— em dash'}",
-    "original_index": 199
+    "original_index": 217
   },
   {
     "yaml": "# non-ascii marker 🙂\na: 🙂\n",
     "kind": "value",
     "repr": "{'a': '🙂'}",
-    "original_index": 200
+    "original_index": 218
   },
   {
     "yaml": "a🙂: 🙂\n",
     "kind": "value",
     "repr": "{'a🙂': '🙂'}",
-    "original_index": 200
+    "original_index": 218
   },
   {
     "yaml": "# non-ascii marker é\na: 中文\n",
     "kind": "value",
     "repr": "{'a': '中文'}",
-    "original_index": 201
+    "original_index": 219
   },
   {
     "yaml": "aé: 中文\n",
     "kind": "value",
     "repr": "{'aé': '中文'}",
-    "original_index": 201
+    "original_index": 219
   },
   {
     "yaml": "# non-ascii marker —\n# café — 🙂\na: 1\n",
     "kind": "value",
     "repr": "{'a': 1}",
-    "original_index": 202
+    "original_index": 220
   },
   {
     "yaml": "# café — 🙂\na—: 1\n",
     "kind": "value",
     "repr": "{'a—': 1}",
-    "original_index": 202
+    "original_index": 220
   },
   {
     "yaml": "# non-ascii marker 🙂\na: &x é\nb: *x\n",
     "kind": "value",
     "repr": "{'a': 'é', 'b': 'é'}",
-    "original_index": 203
+    "original_index": 221
   },
   {
     "yaml": "a🙂: &x é\nb: *x\n",
     "kind": "value",
     "repr": "{'a🙂': 'é', 'b': 'é'}",
-    "original_index": 203
+    "original_index": 221
   },
   {
     "yaml": "# non-ascii marker é\na: &x 1\nb: *x  # café 🙂\n",
     "kind": "value",
     "repr": "{'a': 1, 'b': 1}",
-    "original_index": 204
+    "original_index": 222
   },
   {
     "yaml": "aé: &x 1\nb: *x  # café 🙂\n",
     "kind": "value",
     "repr": "{'aé': 1, 'b': 1}",
-    "original_index": 204
+    "original_index": 222
   },
   {
     "yaml": "# non-ascii marker —\n# café\n!!str a: 1\n!!str a: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'a' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 205
+    "original_index": 223
   },
   {
     "yaml": "# non-ascii marker 🙂\né: 1\né: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'é' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 206
+    "original_index": 224
   },
   {
     "yaml": "# non-ascii marker é\na: é\nb: &x 1\nc: &x 2\n",
     "kind": "error",
     "line": 3,
     "column": 3,
-    "original_index": 207
+    "original_index": 225
   },
   {
     "yaml": "aé: é\nb: &x 1\nc: &x 2\n",
     "kind": "error",
     "line": 2,
     "column": 3,
-    "original_index": 207
+    "original_index": 225
   },
   {
     "yaml": "# non-ascii marker —\n﻿a: 1\n",
     "kind": "value",
     "repr": "{'\\ufeffa': 1}",
-    "original_index": 208
+    "original_index": 226
   },
   {
     "yaml": "# non-ascii marker 🙂\n﻿a: 1\na: 2\n",
     "kind": "value",
     "repr": "{'\\ufeffa': 1, 'a': 2}",
-    "original_index": 209
+    "original_index": 227
   },
   {
     "yaml": "﻿a: 1\na🙂: 2\n",
     "kind": "value",
     "repr": "{'a': 1, 'a🙂': 2}",
-    "original_index": 209
+    "original_index": 227
   },
   {
     "yaml": "# non-ascii marker é\na: \"\u001b[0m\"\n",
     "kind": "error",
     "line": null,
     "column": null,
-    "original_index": 210
+    "original_index": 228
   },
   {
     "yaml": "aé: \"\u001b[0m\"\n",
     "kind": "error",
     "line": null,
     "column": null,
-    "original_index": 210
+    "original_index": 228
   },
   {
     "yaml": "# non-ascii marker —\na: \n",
     "kind": "error",
     "line": null,
     "column": null,
-    "original_index": 211
+    "original_index": 229
   },
   {
     "yaml": "a—: \n",
     "kind": "error",
     "line": null,
     "column": null,
-    "original_index": 211
+    "original_index": 229
   },
   {
     "yaml": "# non-ascii marker 🙂\na: café\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 212
+    "original_index": 230
   },
   {
     "yaml": "a🙂: café\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 212
+    "original_index": 230
   },
   {
     "yaml": "# non-ascii marker é\na: \"naïve — résumé\"\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 213
+    "original_index": 231
   },
   {
     "yaml": "aé: \"naïve — résumé\"\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 213
+    "original_index": 231
   },
   {
     "yaml": "# non-ascii marker —\na: |\n  héllo\n  wörld\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 6, column 1 (first defined at line 5, column 1); YAML would silently keep only the last one",
-    "original_index": 214
+    "original_index": 232
   },
   {
     "yaml": "a—: |\n  héllo\n  wörld\nb: 1\nb: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 5, column 1 (first defined at line 4, column 1); YAML would silently keep only the last one",
-    "original_index": 214
+    "original_index": 232
   },
   {
     "yaml": "# non-ascii marker 🙂\na: 'x 🙂 y'\nk: 1\nk: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'k' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 215
+    "original_index": 233
   },
   {
     "yaml": "a🙂: 'x 🙂 y'\nk: 1\nk: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'k' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 215
+    "original_index": 233
   },
   {
     "yaml": "# non-ascii marker é\na: [é, ü, 🙂]\nb: {x: é, x: 1}\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'x' at line 3, column 11 (first defined at line 3, column 5); YAML would silently keep only the last one",
-    "original_index": 216
+    "original_index": 234
   },
   {
     "yaml": "aé: [é, ü, 🙂]\nb: {x: é, x: 1}\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'x' at line 2, column 11 (first defined at line 2, column 5); YAML would silently keep only the last one",
-    "original_index": 216
+    "original_index": 234
   },
   {
     "yaml": "# non-ascii marker —\nkey: value with ünïcödé\n  bad indent: 1\n",
     "kind": "error",
     "line": 2,
     "column": 12,
-    "original_index": 217
+    "original_index": 235
   },
   {
     "yaml": "# non-ascii marker 🙂\neffects: [{type: prompt, name: x, template: 'Hi 🙂'}, {type: tool, name: y, provider: shell, params: {cmd: echo é}}]\n",
     "kind": "value",
     "repr": "{'effects': [{'type': 'prompt', 'name': 'x', 'template': 'Hi 🙂'}, {'type': 'tool', 'name': 'y', 'provider': 'shell', 'params': {'cmd': 'echo é'}}]}",
-    "original_index": 218
+    "original_index": 236
   },
   {
     "yaml": "# non-ascii marker é\na: é\r\nb: 1\r\nb: 2\r\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 219
+    "original_index": 237
   },
   {
     "yaml": "aé: é\r\nb: 1\r\nb: 2\r\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 219
+    "original_index": 237
   },
   {
     "yaml": "# non-ascii marker —\na: é\rb: 1\rb: 2\r",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 4, column 1 (first defined at line 3, column 1); YAML would silently keep only the last one",
-    "original_index": 220
+    "original_index": 238
   },
   {
     "yaml": "a—: é\rb: 1\rb: 2\r",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'b' at line 3, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 220
+    "original_index": 238
   },
   {
     "yaml": "# non-ascii marker 🙂\n{é: 1, é: 2}\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'é' at line 2, column 8 (first defined at line 2, column 2); YAML would silently keep only the last one",
-    "original_index": 221
+    "original_index": 239
   },
   {
     "yaml": "# non-ascii marker é\nmsg: >\n  ün\n  zwei\nmsg: 2\n",
     "kind": "duplicate_key_error",
     "message": "duplicate key 'msg' at line 5, column 1 (first defined at line 2, column 1); YAML would silently keep only the last one",
-    "original_index": 222
+    "original_index": 240
   },
   {
     "yaml": "# non-ascii marker —\na: \"中文\" \nb: [1, 2\n",
     "kind": "error",
     "line": 3,
     "column": 0,
-    "original_index": 223
+    "original_index": 241
   },
   {
     "yaml": "a—: \"中文\" \nb: [1, 2\n",
     "kind": "error",
     "line": 2,
     "column": 0,
-    "original_index": 223
+    "original_index": 241
   },
   {
     "yaml": "# non-ascii marker 🙂\ndefaults: &d\n  retries: {max_attempts: 2, backoff_ms: 100}\n  on_error: continue\neffects:\n  - <<: *d\n    type: prompt\n    name: a\n    template: |\n      Résumé the text: {{{input.text}}}\n  - <<: *d\n    type: tool\n    name: b\n",
     "kind": "value",
     "repr": "{'defaults': {'retries': {'max_attempts': 2, 'backoff_ms': 100}, 'on_error': 'continue'}, 'effects': [{'retries': {'max_attempts': 2, 'backoff_ms': 100}, 'on_error': 'continue', 'type': 'prompt', 'name': 'a', 'template': 'Résumé the text: {{{input.text}}}\\n'}, {'retries': {'max_attempts': 2, 'backoff_ms': 100}, 'on_error': 'continue', 'type': 'tool', 'name': 'b'}]}",
-    "original_index": 224
+    "original_index": 242
   },
   {
     "yaml": "# non-ascii marker é\ninput: |\n  plain text",
     "kind": "value",
     "repr": "{'input': 'plain text'}",
-    "original_index": 225
+    "original_index": 243
   },
   {
     "yaml": "# non-ascii marker —\ninput: |+\n  keep text",
     "kind": "value",
     "repr": "{'input': 'keep text'}",
-    "original_index": 226
+    "original_index": 244
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: >\n  folded\n  text",
     "kind": "value",
     "repr": "{'input': 'folded text'}",
-    "original_index": 227
+    "original_index": 245
   },
   {
     "yaml": "# non-ascii marker é\ninput: >+\n  folded text",
     "kind": "value",
     "repr": "{'input': 'folded text'}",
-    "original_index": 228
+    "original_index": 246
   },
   {
     "yaml": "# non-ascii marker —\ninput: |\n  text\n  ",
     "kind": "value",
     "repr": "{'input': 'text\\n'}",
-    "original_index": 229
+    "original_index": 247
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |-\n  strip text",
     "kind": "value",
     "repr": "{'input': 'strip text'}",
-    "original_index": 230
+    "original_index": 248
   },
   {
     "yaml": "# non-ascii marker é\ninput: |2\n   text",
     "kind": "value",
     "repr": "{'input': ' text'}",
-    "original_index": 231
+    "original_index": 249
   },
   {
     "yaml": "# non-ascii marker —\ninput: >2\n   folded\n   text",
     "kind": "value",
     "repr": "{'input': ' folded\\n text'}",
-    "original_index": 232
+    "original_index": 250
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |\r\n  text",
     "kind": "value",
     "repr": "{'input': 'text'}",
-    "original_index": 233
+    "original_index": 251
   },
   {
     "yaml": "# non-ascii marker é\n|\n  text",
     "kind": "value",
     "repr": "'text'",
-    "original_index": 234
+    "original_index": 252
   },
   {
     "yaml": "# non-ascii marker —\ninput: |\n  text\n ",
     "kind": "value",
     "repr": "{'input': 'text\\n'}",
-    "original_index": 235
+    "original_index": 253
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |+\n  text\n ",
     "kind": "value",
     "repr": "{'input': 'text\\n'}",
-    "original_index": 236
+    "original_index": 254
   },
   {
     "yaml": "# non-ascii marker é\ninput: |\n  text\n    ",
     "kind": "value",
     "repr": "{'input': 'text\\n  '}",
-    "original_index": 237
+    "original_index": 255
   },
   {
     "yaml": "# non-ascii marker —\ninput: |\n  a-b",
     "kind": "value",
     "repr": "{'input': 'a-b'}",
-    "original_index": 238
+    "original_index": 256
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |+\n  --flag",
     "kind": "value",
     "repr": "{'input': '--flag'}",
-    "original_index": 239
+    "original_index": 257
   },
   {
     "yaml": "# non-ascii marker é\n- |\n  1-2",
     "kind": "value",
     "repr": "['1-2']",
-    "original_index": 240
+    "original_index": 258
   },
   {
     "yaml": "# non-ascii marker —\ninput: |\n",
     "kind": "value",
     "repr": "{'input': ''}",
-    "original_index": 241
+    "original_index": 259
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |\n        \n",
     "kind": "value",
     "repr": "{'input': ''}",
-    "original_index": 242
+    "original_index": 260
   },
   {
     "yaml": "# non-ascii marker é\ninput: |+\n",
     "kind": "value",
     "repr": "{'input': ''}",
-    "original_index": 243
+    "original_index": 261
   },
   {
     "yaml": "# non-ascii marker —\ninput: |+\n\n",
     "kind": "value",
     "repr": "{'input': '\\n'}",
-    "original_index": 244
+    "original_index": 262
   },
   {
     "yaml": "# non-ascii marker 🙂\ninput: |2+\n     ",
     "kind": "value",
     "repr": "{'input': '   '}",
-    "original_index": 245
+    "original_index": 263
   },
   {
     "yaml": "# non-ascii marker é\ninput: | # c\n  text",
     "kind": "value",
     "repr": "{'input': 'text'}",
-    "original_index": 246
+    "original_index": 264
   },
   {
     "yaml": "# non-ascii marker —\ninput: |+ # c\n  text",
     "kind": "value",
     "repr": "{'input': 'text'}",
-    "original_index": 247
+    "original_index": 265
   }
 ]

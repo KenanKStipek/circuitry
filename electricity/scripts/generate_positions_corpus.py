@@ -54,6 +54,7 @@ TEXTS = {
     "a document start and end": "%YAML 1.1\n---\na: 1\n...\n",
     "a value beside the document start": "--- {a: 1}\n",
     "explicit keys": "? a\n: b\n? c\n? - d\n  - e\n: f\n",
+    "question marks in flow notation": "a: {b: really? yes, ? c : ?d, e?f: [x?, ?]} # g?\nh: [i? j,\n  k?]\n",
     "steps without indentation": "effects:\n- type: tool\n  name: a\n-\n  type: use\nfinally:\n- x\n",
 }
 

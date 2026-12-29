@@ -30,6 +30,8 @@ from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
 
+from .yaml_load import yaml_events
+
 __all__ = [
     "Document",
     "Node",
@@ -238,7 +240,7 @@ class _Reader:
         self.anchors: dict[str, Node] = {}
 
     def read(self) -> None:
-        self.events = yaml.parse(self.text, Loader=yaml.SafeLoader)
+        self.events = yaml_events(self.text)
         for event in self.events:
             if isinstance(event, yaml.DocumentStartEvent):
                 if event.explicit:
