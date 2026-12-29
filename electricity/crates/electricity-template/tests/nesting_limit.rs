@@ -16,7 +16,7 @@
 //! on. `MAX_SECTION_DEPTH` (64) keeps a render at the limit cheap
 //! rather than merely stack-safe.
 
-use electricity_platform::test_support::{assert_grows_at_most, computing_time};
+use electricity_platform::test_support::{assert_takes_at_most, computing_time};
 use electricity_template::{MAX_SECTION_DEPTH, Value, render_template, template_syntax_error};
 
 fn run_on_2mib_stack<F: FnOnce() + Send + 'static>(f: F) {
@@ -121,7 +121,7 @@ fn rejection_is_cheap_even_though_rendering_at_this_depth_would_not_be() {
         move || computing_time(|| render_template(&template, &ctx, "t"))
     };
     let (deepest, too_deep) = (render(MAX_SECTION_DEPTH), render(n));
-    assert_grows_at_most(
+    assert_takes_at_most(
         1.0,
         || {
             let (rendered, took) = deepest();

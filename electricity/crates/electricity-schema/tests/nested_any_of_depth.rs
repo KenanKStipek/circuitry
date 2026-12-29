@@ -45,6 +45,6 @@ fn deeply_nested_any_of_through_a_recursive_ref_stays_linear() {
         }
     };
     // 1,024 times as long if every level doubles the work.
-    assert_grows_at_most(10.0, at_depth(8), at_depth(18));
+    assert_grows_at_most(10.0, [8, 18], at_depth);
     at_depth(30)();
 }

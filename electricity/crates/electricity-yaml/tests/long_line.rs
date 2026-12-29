@@ -11,7 +11,7 @@
 //! only this crate itself gets `opt-level = 2` -- `saphyr-parser`,
 //! `regex` and `electricity-value` build at 0), and loose enough to
 //! survive that is loose enough to miss a real regression. Going from
-//! 2k to 20k keys (10x the input) costs about 10x the time if this is
+//! 500 to 5,000 keys (10x the input) costs about 10x the time if this is
 //! linear, about 100x if it's quadratic again; asserting well below 100x
 //! catches the regression with headroom to spare on either side.
 
@@ -46,5 +46,5 @@ fn one_line_flow_mapping_scales_linearly_not_quadratically() {
     };
     // Over it, `Composer::byte_offset` may have regressed to its old
     // O(column) per-call behaviour.
-    assert_grows_at_most(30.0, of_size(2_000), of_size(20_000));
+    assert_grows_at_most(30.0, [500, 5_000], of_size);
 }

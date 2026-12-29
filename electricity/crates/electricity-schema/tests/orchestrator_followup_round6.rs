@@ -11,13 +11,13 @@ fn check(schema: &serde_json::Value, instance: &serde_json::Value) -> PromptSche
     validate_prompt_schema(&value_from_json(schema), &value_from_json(instance))
 }
 
-/// Fails if the check of *instance* against the schema of size *large* takes
-/// more than *most* times as long as against that of size *small*.
+/// Fails if the check of *instance* against the schema of the second of
+/// *sizes* takes more than *most* times as long as against that of the first.
 #[track_caller]
 fn assert_check_grows_at_most(
     most: f64,
     schema_of: fn(usize) -> serde_json::Value,
-    [small, large]: [usize; 2],
+    sizes: [usize; 2],
     instance: &serde_json::Value,
 ) {
     let instance = value_from_json(instance);
@@ -30,7 +30,7 @@ fn assert_check_grows_at_most(
             took
         }
     };
-    assert_grows_at_most(most, of_size(small), of_size(large));
+    assert_grows_at_most(most, sizes, of_size);
 }
 
 // --- lazy `is_valid` leaking into `anyOf`/`oneOf` branch evaluation,

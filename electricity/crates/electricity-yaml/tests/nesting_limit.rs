@@ -323,7 +323,7 @@ fn nested_anchors_around_a_large_aliased_subtree_do_not_multiply_memory() {
             took
         }
     };
-    assert_grows_at_most(3.0, around(10), around(100));
+    assert_grows_at_most(3.0, [10, 100], around);
 
     let text = nested_anchor_bypass_probe(450, 5);
     let value = run_on_small_stack(text).expect("legitimate, in-budget expansion must still load");

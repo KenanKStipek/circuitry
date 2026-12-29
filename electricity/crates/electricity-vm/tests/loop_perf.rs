@@ -197,11 +197,9 @@ fn run_each_chain_of(n: usize, flow: LoopFlow, max_concurrency: Option<u32>) -> 
 #[test]
 #[ignore]
 fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
-    assert_grows_at_most(
-        8.0,
-        || run_each_chain_of(250, LoopFlow::Chain, None),
-        || run_each_chain_of(1000, LoopFlow::Chain, None),
-    );
+    assert_grows_at_most(8.0, [250, 1000], |n| {
+        move || run_each_chain_of(n, LoopFlow::Chain, None)
+    });
 }
 
 /// Same guard, tree flow with bounded concurrency: isolated per-pass
@@ -223,11 +221,9 @@ fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
 #[test]
 #[ignore]
 fn tree_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
-    assert_grows_at_most(
-        8.0,
-        || run_each_chain_of(250, LoopFlow::Tree, Some(8)),
-        || run_each_chain_of(1000, LoopFlow::Tree, Some(8)),
-    );
+    assert_grows_at_most(8.0, [250, 1000], |n| {
+        move || run_each_chain_of(n, LoopFlow::Tree, Some(8))
+    });
 }
 
 fn named_while_loop(name: &str, max_iterations: u32) -> Op {
@@ -262,9 +258,9 @@ fn named_while_loop(name: &str, max_iterations: u32) -> Op {
     }
 }
 
-fn run_while_of(n: u32) -> Duration {
+fn run_while_of(n: usize) -> Duration {
     let store = Store::new();
-    let loop_op = named_while_loop("shots", n);
+    let loop_op = named_while_loop("shots", n as u32);
     let root = support::chain_dynamic(EffectPath::root(), "prime", OnError::Fail, vec![loop_op]);
 
     let registry = json_registry();
@@ -297,7 +293,7 @@ fn run_while_of(n: u32) -> Duration {
 #[test]
 #[ignore]
 fn while_loop_of_a_thousand_passes_stays_within_the_issues_own_ceiling() {
-    assert_grows_at_most(8.0, || run_while_of(250), || run_while_of(1000));
+    assert_grows_at_most(8.0, [250, 1000], |n| move || run_while_of(n));
 }
 
 /// A `use` effect's own body, inline so no file I/O enters the
@@ -361,9 +357,9 @@ fn named_while_use_loop(name: &str, max_iterations: u32) -> Op {
     }
 }
 
-fn run_while_use_of(n: u32) -> Duration {
+fn run_while_use_of(n: usize) -> Duration {
     let store = Store::new();
-    let loop_op = named_while_use_loop("shots", n);
+    let loop_op = named_while_use_loop("shots", n as u32);
     let root = support::chain_dynamic(EffectPath::root(), "prime", OnError::Fail, vec![loop_op]);
 
     let registry = json_registry();
@@ -389,5 +385,5 @@ fn run_while_use_of(n: u32) -> Duration {
 #[test]
 #[ignore]
 fn while_loop_of_a_thousand_passes_with_a_use_effect_stays_within_the_issues_own_ceiling() {
-    assert_grows_at_most(8.0, || run_while_use_of(250), || run_while_use_of(1000));
+    assert_grows_at_most(8.0, [250, 1000], |n| move || run_while_use_of(n));
 }

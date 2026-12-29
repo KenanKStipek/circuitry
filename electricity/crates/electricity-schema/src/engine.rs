@@ -3883,22 +3883,24 @@ fn extras_msg_values(extras: &[&Value]) -> (String, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
+    use electricity_platform::test_support::{
+        assert_grows_at_most, assert_takes_at_most, computing_time,
+    };
 
     /// Fails if [`has_duplicate`] compares every pair of the items *item_at*
     /// gives, which are unique: ten times the items take about ten times
     /// as long, and a hundred times if it does.
     #[track_caller]
     fn assert_uniq_items_is_not_quadratic(item_at: impl Fn(u64) -> Value) {
-        let of_size = |n: u64| {
-            let items: Vec<Value> = (0..n).map(&item_at).collect();
+        let of_size = |n: usize| {
+            let items: Vec<Value> = (0..n as u64).map(&item_at).collect();
             move || {
                 let (duplicate, took) = computing_time(|| has_duplicate(&items));
                 assert!(!duplicate);
                 took
             }
         };
-        assert_grows_at_most(35.0, of_size(5_000), of_size(50_000));
+        assert_grows_at_most(35.0, [5_000, 50_000], of_size);
     }
 
     /// Issue #778's own step 5: the brute-force `O(n^2)` `uniqueItems`
@@ -4200,6 +4202,6 @@ mod tests {
             assert_eq!(failed, 0, "the last branch should have matched");
             took
         };
-        assert_grows_at_most(10.0, each_branch, any_of);
+        assert_takes_at_most(10.0, each_branch, any_of);
     }
 }

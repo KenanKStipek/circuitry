@@ -347,7 +347,7 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use crate::plan::PlanTree;
-    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
+    use electricity_platform::test_support::{assert_takes_at_most, computing_time};
     use std::time::Duration;
 
     /// A row of prompts of these sizes, then `running` more.
@@ -485,7 +485,7 @@ mod tests {
         };
         let prompts = || time_of(CallKind::Prompt, 1);
         let agents = || time_of(CallKind::Agent, 2000);
-        assert_grows_at_most(10.0, prompts, agents);
+        assert_takes_at_most(10.0, prompts, agents);
     }
 
     /// Its passes have one path, so they are told apart by their start.

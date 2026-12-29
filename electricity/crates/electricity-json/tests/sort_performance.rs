@@ -24,5 +24,5 @@ fn sorting_a_large_reverse_ordered_string_keyed_dict_is_not_quadratic() {
         }
     };
     // Ten times the keys take about 13 times as long, and 100 times in O(n^2).
-    assert_grows_at_most(35.0, of_size(3_000), of_size(30_000));
+    assert_grows_at_most(35.0, [3_000, 30_000], of_size);
 }

@@ -69,35 +69,75 @@ fn time_of_one(run: &mut dyn FnMut() -> Duration) -> Duration {
     all / runs
 }
 
-/// Fails if *large* computes more than *most* times as long as *small*. Each does
-/// its work once and gives the time by [`computing_time`], so that what it needs
-/// for the work isn't in it.
+/// Fails if the work of size *large* computes more than *most* times as long as
+/// that of size *small*. *of_size* prepares the work of a size, which is then
+/// done once in each run and gives its time by [`computing_time`], so that what
+/// it needs isn't in it.
 ///
+/// The size doubles from *small* to *large*, and the first one that is over
+/// *most* already is the last: a function that has become quadratic fails in
+/// seconds, where the large size itself could take it hours.
+#[track_caller]
+pub fn assert_grows_at_most<Work: FnMut() -> Duration>(
+    most: f64,
+    [small, large]: [usize; 2],
+    of_size: impl Fn(usize) -> Work,
+) {
+    let mut of_small = of_size(small);
+    let budget = time_of_one(&mut of_small).mul_f64(most);
+    let mut size = small;
+    while size < large {
+        size = (size * 2).min(large);
+        let mut of_this = of_size(size);
+        if size == large || of_this() > budget {
+            let names = [small, size].map(|size| format!("size {size}"));
+            compare(most, names, &mut of_small, &mut of_this);
+        }
+    }
+}
+
+/// Fails if *work* computes more than *most* times as long as *measure*, which is
+/// another work to hold it against. Both give their time by [`computing_time`].
+#[track_caller]
+pub fn assert_takes_at_most(
+    most: f64,
+    mut measure: impl FnMut() -> Duration,
+    mut work: impl FnMut() -> Duration,
+) {
+    let names = ["the measure", "the work"].map(String::from);
+    compare(most, names, &mut measure, &mut work);
+}
+
 /// They run in turns, five times each, and the fastest of each counts: beside
 /// other programs a processor is slower too. One that is over *most* gets more
-/// turns, since a function that doesn't grow too fast is under it in the end.
+/// turns, since a function that doesn't grow too fast is under it in the end, but
+/// no more than three once they have computed for five seconds.
 #[track_caller]
-pub fn assert_grows_at_most(
+fn compare(
     most: f64,
-    mut small: impl FnMut() -> Duration,
-    mut large: impl FnMut() -> Duration,
+    [small_name, large_name]: [String; 2],
+    small: &mut dyn FnMut() -> Duration,
+    large: &mut dyn FnMut() -> Duration,
 ) {
     let mut fastest = [Duration::MAX; 2];
     let mut growth = f64::INFINITY;
+    let started = computed();
     for turn in 1..=20 {
-        fastest[0] = fastest[0].min(time_of_one(&mut small));
-        fastest[1] = fastest[1].min(time_of_one(&mut large));
+        fastest[0] = fastest[0].min(time_of_one(small));
+        fastest[1] = fastest[1].min(time_of_one(large));
         growth = fastest[1].as_secs_f64() / fastest[0].as_secs_f64();
-        if turn >= 5 && growth <= most {
+        let long = turn >= 3 && computed() - started > Duration::from_secs(5);
+        if long || (turn >= 5 && growth <= most) {
             break;
         }
     }
     let [small, large] = fastest;
-    eprintln!("{small:.2?} and {large:.2?}: {growth:.2} times as long, at most {most}");
-    assert!(
-        growth <= most,
-        "{small:.2?} and {large:.2?}: {growth:.1} times as long, and at most {most} is right"
+    let times = format!(
+        "{small_name} takes {small:.2?} and {large_name} {large:.2?}: \
+         {growth:.2} times as long, at most {most}"
     );
+    eprintln!("{times}");
+    assert!(growth <= most, "{times} is right");
 }
 
 /// A file that a test wrote can be executed. On Windows, its name says that.
@@ -332,15 +372,29 @@ mod tests {
 
     #[test]
     fn growth_is_what_is_measured() {
-        let [small, large] = [vec![1; 1_000], vec![1; 10_000]];
-        assert_grows_at_most(30.0, || read(&small, 100), || read(&large, 100));
+        let of_size = |n| {
+            let items = vec![1; n];
+            move || read(&items, 100)
+        };
+        assert_grows_at_most(30.0, [1_000, 10_000], of_size);
     }
 
     #[test]
-    #[should_panic(expected = "at most 30 is right")]
+    #[should_panic(expected = "times as long, at most 30 is right")]
     fn a_quadratic_function_grows_too_fast() {
-        let [small, large] = [vec![1; 200], vec![1; 2_000]];
-        assert_grows_at_most(30.0, || read(&small, 200), || read(&large, 2_000));
+        // The large size would take it weeks.
+        assert_grows_at_most(30.0, [200, 200_000_000], |n| {
+            assert!(n <= 200 * 64, "the size {n} isn't needed to see it");
+            let items = vec![1; n];
+            move || read(&items, n)
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "times as long, at most 3 is right")]
+    fn a_work_that_takes_too_long_fails() {
+        let items = vec![1; 1_000];
+        assert_takes_at_most(3.0, || read(&items, 100), || read(&items, 1_000));
     }
 
     #[test]

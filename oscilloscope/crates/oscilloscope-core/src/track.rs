@@ -1951,9 +1951,9 @@ effects:
     #[test]
     fn a_tree_loop_of_5000_passes_is_built_in_near_linear_time() {
         let grows_at_most = |most: f64, started: fn(u64) -> u64, again: bool| {
-            let few = building_a_tree_loop(500, started(500), again);
-            let many = building_a_tree_loop(5000, started(5000), again);
-            assert_grows_at_most(most, few, many);
+            assert_grows_at_most(most, [500, 5000], |passes| {
+                building_a_tree_loop(passes as u64, started(passes as u64), again)
+            });
         };
         let waiting = |_| 1;
         grows_at_most(5.0, waiting, false);

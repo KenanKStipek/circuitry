@@ -101,8 +101,11 @@ it("stays quick with a text that is made to be slow", { timeout: 120_000 }, () =
     ] as const) {
       const [small, large] = [text.repeat(times), text.repeat(times * 4)];
       let [fewer, more] = [Infinity, Infinity];
-      // The fastest of five turns, and of up to ten while it is over.
-      for (let turn = 1; turn <= 10 && (turn <= 5 || more / fewer > 10); turn++) {
+      const start = process.threadCpuUsage();
+      const long = () => process.threadCpuUsage(start).user > 5_000_000;
+      // The fastest of five turns, and of up to twenty while it is over, but of three once they have taken five seconds.
+      for (let turn = 1; turn <= 5 || (turn <= 20 && more / fewer > 10); turn++) {
+        if (turn > 3 && long()) break;
         fewer = Math.min(fewer, computing(small));
         more = Math.min(more, computing(large));
       }

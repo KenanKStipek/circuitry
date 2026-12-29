@@ -1121,7 +1121,7 @@ fn ahead_of(phases: &[LedgerPhase]) -> Option<Ahead> {
 mod tests {
     use super::*;
     use crate::model::ProcessState;
-    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
+    use electricity_platform::test_support::{assert_takes_at_most, computing_time};
     use serde_json::json;
 
     fn span(start_s: f64, end_s: f64, new: f64, cached: f64) -> InputSpan {
@@ -1428,7 +1428,7 @@ mod tests {
         };
         with_loop(&format!("{ASK}{CHECK}"), PASSES, &RUNNING, |source| {
             let build = || assert_eq!(rows_of(source, PASSES, &RUNNING).len() as u64, PASSES);
-            assert_grows_at_most(1.0, || computing_time(search).1, || computing_time(build).1);
+            assert_takes_at_most(1.0, || computing_time(search).1, || computing_time(build).1);
         });
     }
 

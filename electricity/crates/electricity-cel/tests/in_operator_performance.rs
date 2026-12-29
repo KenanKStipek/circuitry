@@ -31,8 +31,10 @@ use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_value::{IntValue, Value};
 use std::time::Duration;
 
-fn wide_list_state(len: i64) -> Value {
-    let items: Vec<Value> = (0..len).map(|i| Value::Int(IntValue::Small(i))).collect();
+fn wide_list_state(len: usize) -> Value {
+    let items: Vec<Value> = (0..len as i64)
+        .map(|i| Value::Int(IntValue::Small(i)))
+        .collect();
     let mut state = electricity_value::Dict::new();
     state.insert(Value::Str("l".to_string()), Value::List(items));
     Value::Dict(state)
@@ -61,8 +63,8 @@ fn filtering_a_wide_list_by_its_own_membership_stays_well_under_a_generous_deadl
 /// catching quadratic long before 16x, which it is when the container is copied
 /// again on every call.
 #[track_caller]
-fn assert_linear_not_quadratic(expr_for: impl Fn(i64) -> String) {
-    let of_size = |n: i64| {
+fn assert_linear_not_quadratic(expr_for: impl Fn(usize) -> String) {
+    let of_size = |n: usize| {
         let state = wide_list_state(n);
         let expr = expr_for(n);
         move || {
@@ -71,7 +73,7 @@ fn assert_linear_not_quadratic(expr_for: impl Fn(i64) -> String) {
             took
         }
     };
-    assert_grows_at_most(10.0, of_size(15_000), of_size(60_000));
+    assert_grows_at_most(10.0, [2_000, 8_000], of_size);
 }
 
 #[test]

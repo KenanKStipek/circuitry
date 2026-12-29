@@ -6999,7 +6999,7 @@ mod tests {
         };
         // Ten times the nodes; a scan of the state for every row took
         // 40 times as long as all the rest at this size.
-        assert_grows_at_most(30.0, of_size(200), of_size(2000));
+        assert_grows_at_most(30.0, [200, 2000], of_size);
     }
 
     /// Issue #613: folding runs on every rebuild too (at most once a
@@ -7033,7 +7033,7 @@ mod tests {
                 took
             }
         };
-        assert_grows_at_most(30.0, of_size(200), of_size(2000));
+        assert_grows_at_most(30.0, [200, 2000], of_size);
     }
 
     /// `build_folded` itself -- `build` plus folding, the path the TUI
@@ -7065,7 +7065,7 @@ mod tests {
                 took
             }
         };
-        assert_grows_at_most(30.0, of_size(200), of_size(2000));
+        assert_grows_at_most(30.0, [200, 2000], of_size);
     }
 
     // Issue #620: once a run has deterministically ended, "effects

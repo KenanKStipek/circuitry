@@ -3127,6 +3127,6 @@ mod tests {
     /// and up to a hundred times with a scan of them all for each one.
     #[test]
     fn a_store_of_2000_values_and_files_is_built_in_near_linear_time() {
-        assert_grows_at_most(30.0, building_a_store_of(200), building_a_store_of(2000));
+        assert_grows_at_most(30.0, [200, 2000], building_a_store_of);
     }
 }
