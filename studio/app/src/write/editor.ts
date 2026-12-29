@@ -128,6 +128,8 @@ export function editorFor(path: string, kind: FileKind, text: string, parts: Edi
           autocompletion({
             override: [completions(parts.vocabulary, parts.inspection, parts.lastRun)],
             icons: false,
+            // Between the name and what is beside it, or a screen reader reads them as one word.
+            addToOptions: [{ render: () => document.createTextNode(" "), position: 60 }],
             defaultKeymap: false,
           }),
         ]

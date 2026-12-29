@@ -1,0 +1,9 @@
+effects:
+  - type: tool
+    name: new_row
+    provider: notion
+    params:
+      mode: create_page
+      parent_id: "{{{input.database}}}"
+      properties:
+        Name: {title: [{text: {content: Write the report}}]}

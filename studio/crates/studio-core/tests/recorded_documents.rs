@@ -107,16 +107,19 @@ fn the_pages_recorded_documents_are_these() {
 }
 
 /// The tools whose parameters the page's tests need. All of them would be most of the recording.
-const RECORDED_TOOLS: [&str; 9] = [
+const RECORDED_TOOLS: [&str; 12] = [
     "7z",
     "ask",
     "email_smtp",
     "fs",
     "http",
+    "json",
     "notion",
     "regex",
+    "systemone",
     "tar",
     "uuid",
+    "vector_search",
 ];
 
 fn is_recorded(set: &str) -> bool {
@@ -148,6 +151,15 @@ fn the_pages_recorded_vocabulary_is_this() {
         recorded.replace("\r\n", "\n") == now,
         "recorded-vocabulary.json isn't what the core says now: UPDATE_RECORDED=1 writes it again"
     );
+}
+
+/// `write.spec.ts` types this step from nothing with what the editor offers.
+#[test]
+fn a_step_that_is_typed_with_what_is_offered_has_no_problems() {
+    let step = include_str!("typed-step.yml");
+    let problems = |text: &str| inspect(text).problems.len();
+    assert_eq!(problems(step), 0);
+    assert_ne!(problems(&step.replace("parent_id", "page_id")), 0);
 }
 
 /// Only `mistakes` is meant to have some.

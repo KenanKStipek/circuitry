@@ -1,88 +1,85 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
-import type { KeyValue_Serialize } from "../core/bindings";
+import type { Key_Serialize as Key, KeyValue_Serialize } from "../core/bindings";
 import type { Inspection, LastRun, Vocabulary } from "../core/core";
 import { quoted } from "../flow/decision-words";
 import { foundIn, stepAt } from "./found";
 import { lastOf } from "./last-run";
 import { allSteps, statePathsFor, type StatePath } from "./steps";
+import { paramOption } from "./tool-params";
+import { yamlPlace, type Entry } from "./yaml-place";
 
-/** A line `  - key: value`: where its key begins, and what it is. */
-type Line = { indent: number; item: boolean; key: string | null; value: string; empty: boolean };
+/** What can be written at a place in a document, and what is there already. */
+export type Around = {
+  /** The name of the set of keys that fit; none where something plain is written. */
+  keys: string | null;
+  /** The key whose value is written at the place. */
+  key: Key | null;
+  /** What the mapping has besides. */
+  others: Entry[];
+  /** What the step has that the place is in. */
+  step: Entry[];
+  typed: { what: "key" | "value"; from: number };
+};
 
-function lineOf(text: string): Line {
-  const [, spaces = "", dashes = "", rest = ""] = /^(\s*)((?:- +|-$)*)(.*)$/.exec(text) ?? [];
-  const [, key = null, value = ""] = /^([\w-]+):(?:\s+(.*))?$/.exec(rest) ?? [];
-  return { indent: spaces.length + dashes.length, item: dashes !== "", key, value, empty: rest === "" || rest.startsWith("#") };
-}
+const valueIn = (entries: Entry[], name: string) => entries.find(({ key }) => key === name)?.value;
+/** As the check compares names of tools and types. */
+const asName = (text: string | undefined) => (text ?? "").trim().toLowerCase();
 
-/** Which keys fit at a place in a document, and which it has there already. */
-export type Around = { keys: string; has: string[]; key: string | null };
-
-/**
- * Looks for the keys above by their indentation. This also works in a text that is only half
- * written, which is when one wants to know.
- */
+/** Goes from the document to the place, through the keys that the vocabulary has on the way. */
 export function aroundOf(text: Text, place: number, vocabulary: Vocabulary): Around | null {
-  const here = text.lineAt(place);
-  const own = lineOf(here.text);
-  const at = (number: number) => lineOf(text.line(number).text);
-
-  /** The keys beside the line `number` at this indentation, in the same item. */
-  const beside = (number: number, indent: number, item: boolean): Line[] => {
-    const lines: Line[] = [];
-    for (let up = number - 1; !item && up >= 1; up--) {
-      const line = at(up);
-      if (line.empty && !line.item) continue;
-      if (line.indent < indent) break;
-      if (line.indent === indent) lines.push(line);
-      if (line.indent === indent && line.item) break;
-    }
-    for (let down = number + 1; down <= text.lines; down++) {
-      const line = at(down);
-      if (line.empty && !line.item) continue;
-      if (line.indent < indent || (line.indent === indent && line.item)) break;
-      if (line.indent === indent) lines.push(line);
-    }
-    return lines;
-  };
-
-  // From the inside to the outside: the key whose value the lines are in, and the type beside it.
-  const path: { key: string; type: string | null }[] = [];
-  let { indent } = own;
-  for (let up = here.number; up > 1 && indent > 0;) {
-    up--;
-    const line = at(up);
-    if (line.key === null || line.indent >= indent) continue;
-    indent = line.indent;
-    const type = [line, ...beside(up, indent, line.item)].find(({ key }) => key === "type")?.value ?? null;
-    path.unshift({ key: line.key, type });
-  }
-
-  const typed = (keys: string, type: string | null) => (keys === "step" && type && vocabulary[type] ? type : keys);
+  const { mappings, typed } = yamlPlace(text, place);
+  if (!typed) return null;
+  const setOf = (name: string) => (Object.hasOwn(vocabulary, name) ? vocabulary[name] : undefined);
   let keys = "document";
-  for (const { key, type } of path) {
-    const next = vocabulary[typed(keys, type)]?.find(({ name }) => name === key)?.keys;
-    if (!next) return null;
-    keys = next;
+  let step: Entry[] = [];
+  for (let level = 0; level < mappings.length; level++) {
+    const { own, others } = mappings[level]!;
+    const all = own ? [own, ...others] : others;
+    if (keys === "step") {
+      const type = asName(valueIn(all, "type"));
+      if (setOf(type)) keys = type;
+      step = all;
+    }
+    const key: Key | null = setOf(keys)?.find(({ name }) => name === own?.key) ?? null;
+    if (level === mappings.length - 1) return { keys, key: typed.what === "value" ? key : null, others, step, typed };
+    const inside = keys === "tool" && own?.key === "params" ? `tool.params.${asName(valueIn(all, "provider"))}` : key?.keys;
+    const next = mappings[level + 1]!;
+    if (!inside && key?.list && next.item && !next.own && level + 2 === mappings.length)
+      return { keys: null, key, others: [], step, typed: { ...typed, what: "value" } };
+    if (!inside || !setOf(inside)) return null;
+    // The names on the next level are the document's own: nothing is known of them.
+    if (key?.param?.has_own_names && ++level === mappings.length - 1) return null;
+    keys = inside;
   }
-  const others = beside(here.number, own.indent, own.item);
-  const type = [own, ...others].find(({ key }) => key === "type")?.value ?? null;
-  return { keys: typed(keys, type), has: others.flatMap(({ key }) => key ?? []), key: own.key };
+  return null;
 }
 
 /** So much of a value is beside its path. */
 const DETAIL = 44;
 const cut = (text: string) => (text.length > DETAIL ? `${text.slice(0, DETAIL - 1).trimEnd()}…` : text);
 
-const valueOption = ({ text, about }: KeyValue_Serialize): Completion => ({
-  label: text,
-  type: "value",
+const inText = (name: string) => ["BlockLiteralContent", "QuotedLiteral", "Comment"].includes(name);
+
+const NAME = /^[\w-]*$/;
+/** A plain value, such as `text/plain` or `7z`. */
+const VALUE = /^[^\s"',{}[\]#]*$/;
+
+const keyOption = ({ about, required }: Key): Partial<Completion> => ({
+  boost: required ? 2 : 0,
+  ...(required ? { detail: "required" } : {}),
   ...(about ? { info: about } : {}),
 });
 
-const inText = (name: string) => name === "BlockLiteralContent" || name === "QuotedLiteral";
+const valueOption =
+  ({ param }: Key) =>
+  ({ text, about }: KeyValue_Serialize): Completion => ({
+    label: text,
+    type: "value",
+    ...(param?.default === text ? { detail: "default" } : {}),
+    ...(about ? { info: about } : {}),
+  });
 
 /** What one can write here: a key, one of its values, or the path of something in the state. */
 export function completions(
@@ -123,32 +120,29 @@ export function completions(
 
   const keysAndValues = (context: CompletionContext): CompletionResult | null => {
     const { state, pos } = context;
-    const line = state.doc.lineAt(pos);
-    const before = line.text.slice(0, pos - line.from);
     if (inText(syntaxTree(state).resolveInner(pos, -1).name)) return null;
-    const value = /^\s*(?:- +)*[\w-]+:\s+([\w-]*)$/.exec(before);
-    const key = /^\s*(?:- +)*([\w-]*)$/.exec(before);
-    if ((!value && !key) || (key && !key[1] && !context.explicit)) return null;
     const around = aroundOf(state.doc, pos, vocabulary());
-    const known = around && vocabulary()[around.keys];
-    if (!known) return null;
-    if (value) {
-      const values = known.find(({ name }) => name === around.key)?.values ?? [];
-      if (values.length === 0) return null;
-      return { from: pos - value[1]!.length, options: values.map(valueOption), validFor: /^[\w-]*$/ };
+    if (!around) return null;
+    const { keys, key, others, step, typed } = around;
+    const written = state.sliceDoc(typed.from, pos);
+    if (typed.what === "value") {
+      // The values of a list are for its items.
+      if (!key || key.values.length === 0 || (key.list && keys !== null) || !VALUE.test(written)) return null;
+      return { from: typed.from, options: key.values.map(valueOption(key)), validFor: VALUE };
     }
-    const hasValue = /^[\w-]*:/.test(line.text.slice(pos - line.from));
+    const known = keys === null ? undefined : vocabulary()[keys];
+    if (!known || !NAME.test(written) || (!written && !context.explicit)) return null;
+    const after = state.sliceDoc(pos, state.doc.lineAt(pos).to);
+    const hasValue = /^[\w-]*\s*:/.test(after);
     const options = known
-      .filter(({ name }) => !around.has.includes(name))
-      .map(({ name, about, required }): Completion => ({
-        label: name,
+      .filter(({ name }) => !others.some(({ key }) => key === name))
+      .map((key, place): Completion => ({
+        label: key.name,
         type: "key",
-        boost: required ? 2 : 0,
-        ...(hasValue ? {} : { apply: `${name}: ` }),
-        ...(required ? { detail: "required" } : {}),
-        ...(about ? { info: about } : {}),
+        ...(hasValue ? {} : { apply: `${key.name}: ` }),
+        ...(key.param ? paramOption(key.param, key, place, { others, step, known }) : keyOption(key)),
       }));
-    return { from: pos - key![1]!.length, options, validFor: /^[\w-]*$/ };
+    return { from: typed.from, options, validFor: NAME };
   };
 
   return (context: CompletionContext) => paths(context) ?? keysAndValues(context);
