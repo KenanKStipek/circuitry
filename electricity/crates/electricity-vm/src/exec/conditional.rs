@@ -89,22 +89,22 @@ pub(crate) fn execute_conditional<'a>(
                 };
                 store.set_leaf(&node, key("value"), Value::None);
                 let meta = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
+                // `--from` a step in here goes on after the decision. A condition of
+                // another kind than the recorded one has no answer of its own then.
+                let same_kind = matches!(
+                    store.peek(&meta, &key("mode")),
+                    Some(crate::Slot::Value(Value::Str(ref mode))) if mode == cond.mode()
+                );
+                super::condition_model::forget_question(
+                    &meta,
+                    resume.placed().is_some() && same_kind,
+                );
                 write_conditional_meta_start(store, &meta, cond, *threshold, op.labels.as_ref());
                 if resume == Resume::No && meta.borrow().contains_key(&key("branch")) {
                     // Its steps run anew. If the question fails now, a later
                     // resume must not take this branch, and what is in it,
                     // for this run's.
                     store.set_leaf(&meta, key("branch"), Value::None);
-                }
-                // Nor is what an earlier question took spent again if this one is
-                // interrupted.
-                for spent in ["tokens_sent", "tokens_received"] {
-                    if meta.borrow().contains_key(&key(spent)) {
-                        store.set_leaf(&meta, key(spent), Value::None);
-                    }
-                }
-                for spent in ["tokens_cached_in", "tokens_cache_write"] {
-                    super::pop_leaf(&meta, spent);
                 }
 
                 // An optional label (#861), rendered against the same
@@ -662,6 +662,10 @@ async fn decide_and_run<'a>(
     let mut region = RegionResume::new(branch_resume);
 
     if let Some((_, meta)) = named {
+        if !meta.borrow().contains_key(&key("condition_result")) {
+            // An earlier run's is there already. It comes after the new answer.
+            super::pop_leaf(meta, "branch");
+        }
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }

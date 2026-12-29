@@ -306,6 +306,7 @@ impl Listing {
         );
         let finished = registry::read_finished_entries(registry);
         discovery::leave_out_finished(&mut running, &finished);
+        running.retain(|run| !run_folder::is_a_try(places, &files_of(run).live_state));
         let source = |run: DiscoveredRun, end| {
             let files = files_of(&run);
             let name = own_name(places, &files.live_state);
@@ -507,15 +508,12 @@ fn entry_of(run: &mut Watched, zone: &dyn ClockZone, now: &str) -> Entry {
     let can_stop = run.source.note.is_some() && run.status.is_going();
     let can_open = run.source.note.is_some() || has_files(&run.reader.files);
     let moment = run.moment(&known, zone, now);
-    let header = &moment.header;
+    let spent = moment.spent();
     let ended_at = moment.head().ended;
     let entry = Entry {
-        tokens: header.tokens_sent
-            + header.tokens_received
-            + header.tokens_sent_live_estimate
-            + header.tokens_received_live_estimate,
-        usd: header.cost.map(|cost| cost.usd),
-        is_lower_bound: header.cost.is_some_and(|cost| cost.is_lower_bound),
+        tokens: spent.sent + spent.received + spent.estimate,
+        usd: spent.usd,
+        is_lower_bound: spent.is_lower_bound,
         line: RunLine {
             ended: ended_at.as_deref().and_then(|at| clock(at, zone, now)),
             can_open,

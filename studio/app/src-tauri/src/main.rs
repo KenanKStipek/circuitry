@@ -67,6 +67,17 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::dismiss_run,
             runs::run_document,
             runs::last_run,
+            runs::before_go_on,
+            runs::go_on,
+            runs::earlier_line,
+            runs::try_step_of,
+            runs::models,
+            runs::before_try,
+            runs::try_step,
+            runs::tries,
+            runs::stop_try,
+            runs::close_try,
+            runs::keep,
         ])
         .events(collect_events![
             menu::MenuChosen,

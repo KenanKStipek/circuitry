@@ -10,11 +10,14 @@ description = "Circuitry Studio without its window: documents, runs, themes and 
 base64 = "0.22"
 # The local clock.
 chrono = "0.4"
+electricity-bytecode = { path = "../../../electricity/crates/electricity-bytecode" }
 electricity-compiler = { path = "../../../electricity/crates/electricity-compiler" }
 electricity-config = { path = "../../../electricity/crates/electricity-config" }
 electricity-json = { path = "../../../electricity/crates/electricity-json" }
 electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
+# Where a run can begin that starts from a step of an earlier one.
+electricity-vm = { path = "../../../electricity/crates/electricity-vm" }
 electricity-yaml = { path = "../../../electricity/crates/electricity-yaml" }
 # Runs, their numbers and their words, as osi has them.
 oscilloscope-core = { path = "../../../oscilloscope/crates/oscilloscope-core" }

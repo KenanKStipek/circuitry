@@ -69,6 +69,15 @@ pub fn locate(root: &Path, name: &str) -> Result<PathBuf, String> {
     if inside { Ok(path) } else { Err(refused()) }
 }
 
+/// What the page calls the file at *path*, if it is in the open *folder*.
+pub fn name_in(folder: &Path, path: &Path) -> Option<String> {
+    let folder = folder.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    let parts = path.strip_prefix(folder).ok()?.components();
+    let parts = parts.map(|part| part.as_os_str().to_string_lossy());
+    Some(parts.collect::<Vec<_>>().join("/"))
+}
+
 /// What is in the file now, or nothing if there is no such file.
 pub fn read(root: &Path, name: &str) -> Result<Option<FileText>, String> {
     let path = locate(root, name)?;
@@ -384,5 +393,19 @@ mod tests {
         std::fs::write(folder.path().join("a.md"), [0xff, 0xfe, 0x00]).unwrap();
         let error = read(folder.path(), "a.md").unwrap_err();
         assert_eq!(error, "a.md isn’t text in UTF-8");
+    }
+
+    #[test]
+    fn a_file_of_a_run_has_a_name_only_in_the_open_folder() {
+        let outside = tempfile::tempdir().unwrap();
+        let folder = outside.path().join("project");
+        std::fs::create_dir_all(folder.join("flows")).unwrap();
+        for file in ["a.yml", "project/flows/b.yml"] {
+            std::fs::write(outside.path().join(file), "effects: []").unwrap();
+        }
+        let name = |path: &str| name_in(&folder, &outside.path().join(path));
+        assert_eq!(name("project/flows/b.yml").unwrap(), "flows/b.yml");
+        assert_eq!(name("a.yml"), None);
+        assert_eq!(name("project/gone.yml"), None);
     }
 }
