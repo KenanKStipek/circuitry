@@ -8,7 +8,8 @@ use studio_core::run_view::{Moment, PassWord, RunStatus, RunView, StepRow, StepS
 /// The changes, one after the other, give the page the same as the whole view would.
 #[test]
 fn a_run_that_is_played_changes_the_view_only_where_something_happened() {
-    for name in playback::all() {
+    let more = ["repaired".to_string()];
+    for name in playback::all().into_iter().chain(more) {
         let mut player = Player::new(&name);
         let mut shown: Option<RunView> = None;
         for at in player.recording.moments() {

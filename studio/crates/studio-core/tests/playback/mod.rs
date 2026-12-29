@@ -35,6 +35,11 @@ pub fn from_a_step() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/from-a-step")
 }
 
+/// The ones that the page's own list of runs doesn't have.
+pub fn more_runs() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/more-runs")
+}
+
 /// As the events have it: in whole milliseconds.
 fn instant(value: &Value) -> Option<Instant> {
     let at = DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
@@ -57,7 +62,7 @@ pub fn all() -> Vec<String> {
 
 impl Recording {
     pub fn open(name: &str) -> Self {
-        let folders = [recordings(), from_a_step()].map(|folder| folder.join(name));
+        let folders = [recordings(), more_runs(), from_a_step()].map(|folder| folder.join(name));
         let folder = folders.into_iter().find(|folder| folder.is_dir()).unwrap();
         let state = std::fs::read(folder.join("state.json")).unwrap();
         let events = std::fs::read_to_string(folder.join("events.jsonl")).unwrap();
@@ -240,11 +245,11 @@ impl Recording {
         node["meta"]["completed_at"] = json!(ended[nth].to_rfc3339());
         let plans = format!("/{}/meta/iterations", reflector.replace('.', "/"));
         let plans = self.state.pointer(&plans).and_then(Value::as_array);
-        let plans = plans.into_iter().flatten().flat_map(|plan| {
+        let mut plans = plans.into_iter().flatten().flat_map(|plan| {
             let refused = plan["repairs"].as_array();
             refused.into_iter().flatten().chain([plan])
         });
-        if let Some(plan) = plans.skip(nth).next() {
+        if let Some(plan) = plans.nth(nth) {
             node["value"] = plan["plan_text"].clone();
         }
     }
