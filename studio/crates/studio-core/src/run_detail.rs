@@ -268,7 +268,7 @@ impl Moment<'_> {
             depth: row.depth as u32,
             sign: match row.mark {
                 Mark::Stored => ValueSign::Stored,
-                Mark::Running => ValueSign::Running,
+                Mark::Running | Mark::Asks => ValueSign::Running,
                 Mark::Failed { handled: true } => ValueSign::Handled,
                 Mark::Failed { handled: false } => ValueSign::Failed,
                 Mark::Decision => ValueSign::Decision,
