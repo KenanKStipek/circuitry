@@ -136,6 +136,16 @@ If a document has run only with models on this computer, and the next run would 
 
 The **Runs** screen and the first line of the window say which model a run had, or how many different ones.
 
+### When a model says nothing for a while
+
+Some models think for minutes without a sign. After 30 seconds the step says so in the drawing, `nothing for 2m`, and it goes with the next word. The step's own panel counts the seconds, and says:
+
+- what it can mean: `pi` and Claude Code print nothing while a model thinks without showing it, and a model on this computer may still have to be loaded,
+- when the call ends by itself, for example after 30 minutes without a sign, or 60 seconds after its start because of the prompt's `timeout_ms`,
+- for `pi`, how to choose a lower thinking level, which answers sooner.
+
+It isn't an error, and there is nothing to do. If you don't want to wait, press **■ Stop**. For a prompt with `streaming: false`, whose reply comes in one piece, the panel says only when the call ends.
+
 ## When a run asks you
 
 A document can ask you something in the middle of a run, with an [`ask`](plugins/ask.md) step: whether to publish, what to change, which files to take. The run waits for your answer, and the Studio shows the question as a form.
