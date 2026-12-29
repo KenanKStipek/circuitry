@@ -1,6 +1,6 @@
 name: finally
 effects:
-  - {type: tool, name: server, provider: service, params: {command: [python3, -m, http.server]}}
+  - {type: tool, name: server, provider: service, params: {action: start, name: files, command: [python3, -m, http.server]}}
   - type: dynamic
     name: pages
     effects:
@@ -13,5 +13,5 @@ finally:
   - type: if
     if: {mode: cel, expr: "has(state.prime.server.value)"}
     then:
-      - {type: tool, name: stop, provider: service, params: {pid: "{{prime.server.value.pid}}"}}
+      - {type: tool, name: stop, provider: service, params: {action: stop, name: files}}
   - {type: report, name: stopped, message: "Stopped"}
