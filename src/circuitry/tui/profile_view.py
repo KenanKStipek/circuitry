@@ -12,6 +12,12 @@ thing that knows how to become a file. So what the editor saves is a plain
 profile document — the engine's loader reads it back with no notion that a
 TUI wrote it.
 
+A widget writes there in the moment that somebody uses it (:func:`_tell`), and
+what the screen itself puts into one is never heard (``prevent``). So the draft
+is always what was done up to now, in that order. Only the panels whose shape
+follows the document are built afterwards, by :meth:`ProfileScreen._build`,
+from the draft as it is by then.
+
 Two refusals are worth calling out, because both are the *engine's* rules
 rather than the view's:
 
@@ -27,13 +33,17 @@ Everything that is not a widget lives in :mod:`circuitry.tui.profile_edit`.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
+from textual.message import Message
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static, Switch
 
 from ..cli.config import CircuitryConfig, resolve_config
@@ -61,6 +71,7 @@ from .profile_edit import (
     EffectOverride,
     PersistenceDraft,
     ProfileDraft,
+    ProfileEditError,
     backend_by_name,
     build_effect_tree,
     condition_refusal,
@@ -143,6 +154,67 @@ class ConfirmDiscard(ResponsiveLayout, ModalScreen[bool]):
         self.dismiss(False)
 
 
+#: What a person does to the editor's widgets.
+_USES = (Select.Changed, Input.Changed, Switch.Changed, Input.Submitted, Button.Pressed)
+
+#: What the screen's own writes must not say.
+_CHANGES = (Select.Changed, Input.Changed, Switch.Changed)
+
+
+def _tell(widget: Widget, message: Message) -> bool:
+    """Tell the editor of ``message`` now, if that is what somebody did to ``widget``.
+
+    A message is heard later, and what was done after it is there by then: a save
+    would miss the last choice, and an old value could go into another profile's
+    draft. Returns whether it was such a message; it isn't posted then.
+    """
+    if not isinstance(message, _USES):
+        return False
+    if widget.check_message_enabled(message) and widget.is_attached:
+        screen = widget.screen
+        if isinstance(screen, ProfileScreen):
+            screen.hear(message)
+    return True
+
+
+class _List(Select[str]):
+    #: The step, the input or the backend's key that this is for.
+    about: EffectNode | str | None = None
+
+    def post_message(self, message: Message) -> bool:
+        return _tell(self, message) or super().post_message(message)
+
+
+class _Box(Input):
+    about: EffectNode | str | None = None
+
+    def post_message(self, message: Message) -> bool:
+        return _tell(self, message) or super().post_message(message)
+
+
+class _Switch(Switch):
+    about: EffectNode | str | None = None
+
+    def post_message(self, message: Message) -> bool:
+        return _tell(self, message) or super().post_message(message)
+
+
+class _Button(Button):
+    def post_message(self, message: Message) -> bool:
+        return _tell(self, message) or super().post_message(message)
+
+
+@dataclass(frozen=True)
+class _Row:
+    """The widgets of one step's row."""
+
+    node: EffectNode
+    provider: _List
+    model: _List
+    custom: _Box
+    enabled: _Switch
+
+
 class ProfileScreen(ViewScreen):
     """Effect-tree pickers, panels, and named-profile save/switch."""
 
@@ -205,42 +277,56 @@ class ProfileScreen(ViewScreen):
         self._choice: OrchestrationChoice | None = None
         self._orch: dict[str, Any] = {}
         self._tree: list[EffectNode] = []
-        #: Rows in render order; index is the suffix of every row widget id.
-        self._rows: list[EffectNode] = []
         self._input_fields: list[InputField] = []
+        #: What the box of each input says, also when it isn't a value of its type.
+        self._input_texts: dict[str, str] = {}
         self._backend_fields: list[BackendField] = []
-        #: The profile-picker value this screen last wrote, so the ``Changed``
-        #: that write echoes back is not mistaken for the user switching
-        #: profiles (which would discard the draft they are holding).
+        #: The entry of the list of profiles that the draft was opened from.
         self._picked = NEW_PROFILE
+        #: The names in that list.
+        self._listed: list[str] = []
+        #: The panels that :meth:`_build` still has to look at.
+        self._unbuilt: set[str] = set()
+        #: How often the draft was put into the widgets.
+        self._times_shown = 0
+        #: Rows as they are on the screen; index is the suffix of every row widget id.
+        self._rows: list[EffectNode] = []
+        #: The widgets of the panels as they are on the screen, ``None`` if none are.
+        self._row_widgets: list[_Row] | None = None
+        self._input_boxes: list[tuple[InputField, _Box]] | None = None
+        self._backend_boxes: list[tuple[BackendField, _Box]] = []
+        #: The backend and the fields that these boxes are for.
+        self._shown_backend: tuple[str, list[BackendField]] | None = None
         self.draft = ProfileDraft()
         self._status_text = EMPTY_STATE
-        #: Set while widgets are being repopulated, so the change handlers
-        #: do not mistake our own writes for the user's.
-        self._loading = False
 
     # -- composition ---------------------------------------------------------
 
     def compose_body(self) -> ComposeResult:
+        # A widget that is made in here doesn't tell of its first value either.
+        with self.prevent(*_CHANGES):
+            yield from self._form()
+
+    def _form(self) -> ComposeResult:
         yield Static(self.spec.name, classes="view-title")
         yield Static(self.spec.blurb, classes="view-blurb")
 
         yield Label("Orchestration", classes="form-label")
-        yield Select(
+        yield _List(
             as_text((choice.option, choice.key) for choice in self._choices),
             prompt="Pick an orchestration",
             id="profile-orchestration",
         )
 
         yield Label("Profile", classes="form-label")
-        yield Select(
+        yield _List(
             [(NEW_PROFILE, NEW_PROFILE)],
             value=NEW_PROFILE,
             allow_blank=False,
             id="profile-picker",
         )
         yield Label("Name", classes="form-label")
-        yield Input(value=self.draft.name, id="profile-name")
+        yield _Box(value=self.draft.name, id="profile-name")
 
         # The pickers that always exist are composed once and updated in
         # place. Only the panels whose *shape* follows the selected
@@ -260,11 +346,8 @@ class ProfileScreen(ViewScreen):
         yield Vertical(id="profile-effects")
 
         yield Static("Persistence", classes="panel-heading")
-        yield Select(
-            [
-                (NO_PERSISTENCE, NO_PERSISTENCE),
-                *((f"{spec.name} — {spec.blurb}", spec.name) for spec in BACKENDS),
-            ],
+        yield _List(
+            as_text(_backend_options(NO_PERSISTENCE)),
             value=NO_PERSISTENCE,
             allow_blank=False,
             id="persistence-backend",
@@ -274,9 +357,9 @@ class ProfileScreen(ViewScreen):
         yield Vertical(id="profile-orphans")
 
         yield Horizontal(
-            Button("Save", variant="primary", id="profile-save"),
-            Button("Save as…", id="profile-save-as"),
-            Button("Run with this profile", id="profile-run"),
+            _Button("Save", variant="primary", id="profile-save"),
+            _Button("Save as…", id="profile-save-as"),
+            _Button("Run with this profile", id="profile-run"),
             id="profile-actions",
         )
         yield Static(EMPTY_STATE, id="profile-status", markup=False)
@@ -284,42 +367,45 @@ class ProfileScreen(ViewScreen):
 
     def _on_mount(self, event: Mount) -> None:
         super()._on_mount(event)
-        self._sync_defaults()
-        self._refresh_dirty()
+        self._show()
 
     # -- orchestration selection ---------------------------------------------
 
-    async def on_select_changed(self, event: Select.Changed) -> None:
-        select_id = event.select.id or ""
-        if select_id == "profile-orchestration":
-            event.stop()
-            await self._select_orchestration(event.value)
-        elif select_id == "profile-picker":
-            event.stop()
-            await self._select_profile(event.value)
-        elif select_id == "profile-adapter":
-            event.stop()
-            self._on_default_changed("adapter", event.value)
-        elif select_id == "profile-model":
-            event.stop()
-            self._on_default_changed("model", event.value)
-        elif select_id == "persistence-backend":
-            event.stop()
-            await self._select_backend(event.value)
-        elif select_id.startswith("fx-provider-"):
-            event.stop()
-            self._on_row_select(event.select, "provider", event.value)
-        elif select_id.startswith("fx-model-"):
-            event.stop()
-            self._on_row_select(event.select, "model", event.value)
+    def hear(self, message: Message) -> None:
+        """Take in what somebody just did to a widget (see :func:`_tell`)."""
+        if isinstance(message, Select.Changed):
+            self._hear_list(message.select, message.value)
+        elif isinstance(message, Input.Changed):
+            self._hear_box(message.input, message.value)
+        elif isinstance(message, Switch.Changed):
+            self._hear_switch(message.switch, message.value)
+        elif isinstance(message, Input.Submitted):
+            # Enter commits rather than walking off the end of a long form.
+            self.action_save()
+        elif isinstance(message, Button.Pressed):
+            self._hear_button(message.button.id or "")
 
-    async def _select_orchestration(self, value: Any) -> None:
+    def _hear_list(self, select: Select[Any], value: Any) -> None:
+        select_id = select.id or ""
+        if select_id == "profile-orchestration":
+            self._select_orchestration(value)
+        elif select_id == "profile-picker":
+            self._select_profile(str(value))
+        elif select_id == "profile-adapter":
+            self._on_default_changed("adapter", value)
+        elif select_id == "profile-model":
+            self._on_default_changed("model", value)
+        elif select_id == "persistence-backend":
+            self._select_backend(str(value))
+        elif select_id.startswith("fx-provider-"):
+            self._on_row_select(select, "provider", value)
+        elif select_id.startswith("fx-model-"):
+            self._on_row_select(select, "model", value)
+
+    def _select_orchestration(self, value: Any) -> None:
         choice = next((c for c in self._choices if c.key == value), None)
         if choice is None:
-            self._choice = None
-            self._orch = {}
-            await self._render_tree([])
-            await self._render_inputs([])
+            self._close_orchestration()
             self._set_status(EMPTY_STATE)
             return
         try:
@@ -338,10 +424,7 @@ class ProfileScreen(ViewScreen):
                 trusted=came_in is None or self._config.trust_orchestration_runtime,
             )
         except Exception as exc:
-            self._choice = None
-            self._orch = {}
-            await self._render_tree([])
-            await self._render_inputs([])
+            self._close_orchestration()
             self._set_status(f"{choice.label} does not compile: {exc}", "-failed")
             return
 
@@ -349,339 +432,402 @@ class ProfileScreen(ViewScreen):
         self._came_in = came_in
         self._orch = orch
         self._tree = build_effect_tree(orch)
-        self._refresh_profile_picker()
-        self._sync_defaults()
-        await self._render_inputs(input_fields(orch))
-        await self._render_tree(self._tree)
-        await self._render_orphans()
+        self._input_fields = input_fields(orch)
         self._set_status(_ready_message(choice, self._tree))
+        # What was listed until now can still be chosen in this moment, and
+        # Textual ends the program for a choice that a list doesn't have.
+        self._list_profiles(NEW_PROFILE, also=self._listed)
+        self._build_later("profiles", "inputs", "effects", "orphans")
+        name = self.draft.name
+        if name in self._existing_names():
+            # This document's own one. With the draft of the document before it,
+            # the next save would put that into this one's file.
+            self._adopt(ProfileDraft(), NEW_PROFILE)
+            self._select_profile(name)
+        else:
+            self._show()
 
-    def _refresh_profile_picker(self) -> None:
-        """List the profiles this orchestration can already see."""
-        picker: Select[str] = self.query_one("#profile-picker", Select)
-        names = sorted(self._existing_names())
-        options = [(NEW_PROFILE, NEW_PROFILE), *((name, name) for name in names)]
-        self._picked = self.draft.name if self.draft.name in names else NEW_PROFILE
-        picker.set_options(as_text(options))
-        picker.value = self._picked
+    def _close_orchestration(self) -> None:
+        self._choice = None
+        self._orch = {}
+        self._input_fields = []
+        self._list_profiles(NEW_PROFILE)
+        self._show()
+        self._build_later("inputs", "effects")
 
-    # -- profile switching ---------------------------------------------------
+    def _list_profiles(self, picked: str, *, also: Iterable[str] = ()) -> None:
+        """List the profiles this orchestration can already see, on ``picked``."""
+        self._listed = sorted({*self._existing_names(), *also})
+        self._picked = picked if picked in self._listed else NEW_PROFILE
+        _fill(
+            self.query_one("#profile-picker", Select),
+            [(name, name) for name in (NEW_PROFILE, *self._listed)],
+            self._picked,
+        )
 
-    async def _select_profile(self, value: Any) -> None:
-        if self._choice is None or value == self._picked:
-            return
-        self._picked = str(value)
+    # -- profile switching -----------------------------------------------------
+
+    def _select_profile(self, value: str) -> None:
         if value == NEW_PROFILE:
-            await self._adopt(ProfileDraft())
+            self._adopt(ProfileDraft(), NEW_PROFILE)
             self._set_status("New profile — nothing overridden yet.")
             return
-        name = str(value)
         try:
+            if self._choice is None:
+                raise ProfileEditError("pick an orchestration first.")
             draft = load_draft(
-                name, orchestration_path=self._choice.path, **self._where_profiles_are()
+                value, orchestration_path=self._choice.path, **self._where_profiles_are()
             )
         except Exception as exc:
-            self._set_status(f"Could not open profile {name!r}: {exc}", "-failed")
+            self._set_status(f"Could not open profile {value!r}: {exc}", "-failed")
+            self._show_picked()
             return
-        await self._adopt(draft)
+        self._adopt(draft, value)
         orphans = self.draft.orphans(self._tree)
         if orphans:
             self._set_status(
-                f"{name} loaded — {len(orphans)} override"
+                f"{value} loaded — {len(orphans)} override"
                 f"{'s' if len(orphans) != 1 else ''} no longer exist "
                 "(Ctrl-O drops them).",
                 "-failed",
             )
         else:
-            self._set_status(f"{name} loaded.")
+            self._set_status(f"{value} loaded.")
 
-    async def _adopt(self, draft: ProfileDraft) -> None:
-        """Make ``draft`` the working copy and repaint every panel from it."""
+    def _adopt(self, draft: ProfileDraft, picked: str) -> None:
+        """Make ``draft`` the working copy, opened from the entry ``picked``."""
         self.draft = draft
+        self._picked = picked
+        self._show()
+        self._build_later("inputs", "effects", "persistence", "orphans")
+
+    # -- showing the draft -----------------------------------------------------
+
+    def _show(self) -> None:
+        """Put the draft into every widget there is. None of them tells of it."""
+        self._times_shown += 1
+        self._input_texts = {
+            spec.name: _input_text(self.draft.inputs.get(spec.name))
+            for spec in self._input_fields
+        }
+        self._backend_fields = _backend_fields(self.draft.persistence)
         self._show_name()
-        with self.prevent(Select.Changed):
-            # A save after the choice can have put the list back on the one before.
-            self.query_one("#profile-picker", Select).value = self._picked
-        self._sync_defaults()
-        await self._render_inputs(self._input_fields)
-        await self._render_tree(self._tree)
-        await self._render_persistence()
-        await self._render_orphans()
+        self._show_picked()
+        self._show_defaults()
+        self._show_inputs()
+        self._show_rows()
+        self._show_persistence()
         self._refresh_dirty()
 
+    def _build_later(self, *panels: str) -> None:
+        """Have :meth:`_build` look at ``panels``, on this screen's own turn."""
+        if not self._unbuilt:
+            self.call_later(self._build)
+        self._unbuilt.update(panels)
+
+    async def _build(self) -> None:
+        """Rebuild the panels whose shape isn't that of the document any more.
+
+        Whatever is done meanwhile goes into the draft, and marks a panel again
+        if it changes its shape.
+        """
+        while self._unbuilt:
+            panel = self._unbuilt.pop()
+            if panel == "profiles":
+                self._list_profiles(self._picked)
+            elif panel == "inputs":
+                await self._render_inputs(self._input_fields)
+            elif panel == "effects":
+                await self._render_tree(self._shown_tree)
+            elif panel == "persistence":
+                await self._render_persistence()
+            else:
+                await self._render_orphans()
+
     def _show_name(self) -> None:
-        """Put the draft's name into its field. The field doesn't tell of it: that
-        would be heard only later, when the draft can have another name already."""
-        with self.prevent(Input.Changed):
-            self.query_one("#profile-name", Input).value = self.draft.name
+        _put(self.query_one("#profile-name", Input), self.draft.name)
+
+    def _show_picked(self) -> None:
+        _put(self.query_one("#profile-picker", Select), self._picked)
 
     # -- run defaults panel ---------------------------------------------------
 
-    def _sync_defaults(self) -> None:
+    def _show_defaults(self) -> None:
         """Repoint the adapter/model pickers at the draft and this orchestration."""
-        self._loading = True
-        try:
-            _set_picker(
-                self.query_one("#profile-adapter", Select),
-                adapter_options(self._config),
-                self.draft.adapter,
-            )
-            _set_picker(
-                self.query_one("#profile-model", Select),
-                model_options(self._config, self._orch or None),
-                self.draft.model,
-            )
-            backend = self.query_one("#persistence-backend", Select)
-            backend.value = (
-                self.draft.persistence.backend
-                if self.draft.persistence is not None
-                else NO_PERSISTENCE
-            )
-        finally:
-            self._loading = False
+        models = model_options(self._config, self._orch or None)
+        for kind, options, current in (
+            ("adapter", adapter_options(self._config), self.draft.adapter),
+            ("model", models, self.draft.model),
+        ):
+            _fill_picker(self.query_one(f"#profile-{kind}", Select), options, current)
+            _hide(self.query_one(f"#profile-{kind}-custom", Input))
+        backend = self._backend
+        _fill(
+            self.query_one("#persistence-backend", Select), _backend_options(backend), backend
+        )
 
     def _on_default_changed(self, kind: str, value: Any) -> None:
-        resolved = self._resolve_picker(f"profile-{kind}-custom", value)
-        setattr(self.draft, kind, resolved)
+        box = self.query_one(f"#profile-{kind}-custom", Input)
+        setattr(self.draft, kind, self._resolve_picker(box, value))
         self._refresh_dirty()
 
-    def _resolve_picker(self, custom_id: str, value: Any) -> str | None:
+    def _resolve_picker(self, box: Input, value: Any) -> str | None:
         """Turn a picker value into what the profile should say.
 
         ``custom…`` reveals the free-text box next to it and hands the field
         over to whatever is typed there; anything else hides the box again.
         """
-        box = self.query_one(f"#{custom_id}", Input)
         if value == CUSTOM:
             box.display = True
-            box.focus()
+            # The list takes the focus back when it closes, which is after this.
+            self.call_later(self._focus_shown, box)
             return box.value.strip() or None
-        box.display = False
-        if box.value:
-            self._loading = True
-            try:
-                box.value = ""
-            finally:
-                self._loading = False
-        return None if value in (NO_OVERRIDE, Select.BLANK) else str(value)
+        _hide(box)
+        return None if value == NO_OVERRIDE else str(value)
+
+    def _focus_shown(self, box: Input) -> None:
+        if box.is_attached and box.display:
+            box.focus()
 
     # -- inputs panel ---------------------------------------------------------
 
     async def _render_inputs(self, fields: list[InputField]) -> None:
-        panel = self.query_one("#profile-inputs", Vertical)
-        await panel.remove_children()
-        self._input_fields = list(fields)
-        if not fields:
-            await panel.mount(
-                Static(
-                    "This orchestration declares no inputs.", classes="panel-note"
-                )
-            )
+        shown = self._input_boxes
+        if shown is not None and [spec for spec, _ in shown] == fields:
             return
-        self._loading = True
-        try:
+        panel = self.query_one("#profile-inputs", Vertical)
+        self._input_boxes = None
+        await panel.remove_children()
+        times_shown = self._times_shown
+        boxes: list[tuple[InputField, _Box]] = []
+        widgets: list[Widget] = []
+        # Never awaited in here: Textual's ``prevent`` holds for every widget of the
+        # program, and what somebody does in the meantime would be lost.
+        with self.prevent(*_CHANGES):
             for index, spec in enumerate(fields):
-                await panel.mount(
-                    Label(spec.label, classes="form-label", markup=False),
-                    Input(
-                        value=_input_text(self.draft.inputs.get(spec.name)),
-                        placeholder=placeholder_for(spec),
-                        id=f"pin-{index}",
-                    ),
+                box = _Box(
+                    value=self._input_texts.get(spec.name, ""),
+                    placeholder=placeholder_for(spec),
+                    id=f"pin-{index}",
                 )
-        finally:
-            self._loading = False
+                box.about = spec.name
+                boxes.append((spec, box))
+                widgets += [Label(spec.label, classes="form-label", markup=False), box]
+        if not widgets:
+            widgets = [
+                Static("This orchestration declares no inputs.", classes="panel-note")
+            ]
+        await panel.mount(*widgets)
+        self._input_boxes = boxes
+        if times_shown != self._times_shown:
+            self._show_inputs()
 
-    def _collect_inputs(self) -> dict[str, str]:
-        """Whatever the input boxes currently say, keyed by input name."""
-        raw: dict[str, str] = {}
-        for index, spec in enumerate(self._input_fields):
-            try:
-                box = self.query_one(f"#pin-{index}", Input)
-            except Exception:
-                continue
-            raw[spec.name] = box.value
-        return raw
+    def _show_inputs(self) -> None:
+        for spec, box in self._input_boxes or ():
+            _put(box, self._input_texts.get(spec.name, ""))
 
     def _sync_inputs(self) -> list[str]:
-        """Re-derive ``draft.inputs`` from the boxes; returns type errors."""
-        state, errors = build_initial_state(self._input_fields, self._collect_inputs())
+        """Re-derive ``draft.inputs`` from what the boxes say; returns type errors."""
+        state, errors = build_initial_state(self._input_fields, self._input_texts)
         # Only what was actually typed belongs in the profile: an untouched
         # optional field must not bake its declared default into the file.
-        typed = {name for name, text in self._collect_inputs().items() if text.strip()}
+        typed = {name for name, text in self._input_texts.items() if text.strip()}
         self.draft.inputs = {k: v for k, v in state.items() if k in typed}
         return [message for name, message in errors.items() if name in typed]
 
     # -- effect tree ----------------------------------------------------------
 
-    async def _render_tree(self, tree: list[EffectNode]) -> None:
-        panel = self.query_one("#profile-effects", Vertical)
-        await panel.remove_children()
-        self._rows = []
-        if not tree:
-            await panel.mount(Static(NO_EFFECTS, classes="panel-note"))
-            return
+    @property
+    def _shown_tree(self) -> list[EffectNode]:
+        """The tree of the open document; there is none without one."""
+        return self._tree if self._choice is not None else []
 
+    async def _render_tree(self, tree: list[EffectNode]) -> None:
+        if self._row_widgets is not None and self._rows == tree:
+            return
+        panel = self.query_one("#profile-effects", Vertical)
+        self._row_widgets = None
+        self._rows = []
+        await panel.remove_children()
+        times_shown = self._times_shown
         providers = adapter_options(self._config)
         models = model_options(self._config, self._orch or None)
-        self._loading = True
-        try:
-            for node in tree:
-                index = len(self._rows)
-                self._rows.append(node)
+        rows: list[_Row] = []
+        widgets: list[Widget] = []
+        with self.prevent(*_CHANGES):
+            for index, node in enumerate(tree):
                 if node.kind == "group":
-                    await panel.mount(
+                    widgets.append(
                         Static(node.row_label(), classes="row-group", markup=False)
                     )
                     continue
-                override = self.draft.override(node.path)
+                row = _row(index, node, self.draft.override(node.path), providers, models)
                 row_class = "row-condition" if node.kind == "condition" else ""
                 if node.is_reflector:
                     row_class = "row-reflector"
-                await panel.mount(
+                rows.append(row)
+                widgets.append(
                     Horizontal(
                         Static(node.row_label(), markup=False),
-                        *_row_controls(index, node, override, providers, models),
+                        row.provider,
+                        row.model,
+                        row.custom,
+                        row.enabled,
                         classes=f"effect-row {row_class}".strip(),
                         id=f"fx-row-{index}",
                     )
                 )
-        finally:
-            self._loading = False
+        await panel.mount(*(widgets or [Static(NO_EFFECTS, classes="panel-note")]))
+        self._rows = list(tree)
+        self._row_widgets = rows
+        if times_shown != self._times_shown:
+            self._show_rows()
+
+    def _show_rows(self) -> None:
+        providers = adapter_options(self._config)
+        models = model_options(self._config, self._orch or None)
+        for row in self._row_widgets or ():
+            override = self.draft.override(row.node.path)
+            _fill_picker(row.provider, providers, override.provider, custom=False)
+            _fill_picker(row.model, models, override.model)
+            _hide(row.custom)
+            _put(row.enabled, override.enabled is not False)
 
     def _on_row_select(self, select: Select[Any], kind: str, value: Any) -> None:
-        node = self._row_of(select)
-        if node is None:
+        node = self._node_of(select)
+        if node is None or select.parent is None:
             return
-        index = _index_of(select.id or "")
         if kind == "provider":
-            resolved = None if value in (NO_OVERRIDE, Select.BLANK) else str(value)
-            self.draft.set_provider(node.path, resolved)
-        else:
-            self.draft.set_model(
-                node.path, self._resolve_picker(f"fx-custom-{index}", value)
+            self.draft.set_provider(
+                node.path, None if value == NO_OVERRIDE else str(value)
             )
+        else:
+            box = select.parent.query_one(Input)
+            self.draft.set_model(node.path, self._resolve_picker(box, value))
         self._refresh_dirty()
 
-    def on_switch_changed(self, event: Switch.Changed) -> None:
-        widget_id = event.switch.id or ""
-        if not widget_id.startswith("fx-enabled-"):
-            return
-        event.stop()
-        node = self._row_of(event.switch)
+    def _hear_switch(self, switch: Switch, value: bool) -> None:
+        node = self._node_of(switch)
         if node is None:
             return
         if node.kind == "condition":
             # The engine's rule, in the engine's words — springing the switch
             # back is the only part of this the view decides.
-            self._reset_switch(event.switch, True)
+            _put(switch, True)
             self._set_status(
                 condition_refusal(node.path, profile_name=self.draft.name), "-failed"
             )
             return
-        self.draft.set_enabled(node.path, event.value)
+        self.draft.set_enabled(node.path, value)
         self._refresh_dirty()
-        if not event.value and node.is_container:
+        if not value and node.is_container:
             self._set_status(
                 f"{node.path} disabled — its whole subtree is skipped for this run."
             )
 
-    def _reset_switch(self, switch: Switch, value: bool) -> None:
-        self._loading = True
-        try:
-            switch.value = value
-        finally:
-            self._loading = False
+    def _node_of(self, widget: Any) -> EffectNode | None:
+        """The step of the open document that a row's widget is for.
 
-    def _row_of(self, widget: Any) -> EffectNode | None:
-        """The tree row a row widget belongs to, or ``None`` if it is stale.
-
-        Rebuilding the tree remounts every row, and Textual can still deliver
-        a ``Changed`` a departing widget posted on its way out. Checking that
-        the widget is still mounted keeps such an echo from writing an
-        override onto whatever row now holds its index.
+        ``None`` for a row of the document before, if this one has no such step:
+        those rows stay until :meth:`_build` gets to them.
         """
-        if not widget.is_mounted:
+        about = getattr(widget, "about", None)
+        if not isinstance(about, EffectNode):
             return None
-        index = _index_of(widget.id or "")
-        if 0 <= index < len(self._rows):
-            return self._rows[index]
-        return None
+        return next(
+            (
+                node
+                for node in self._shown_tree
+                if (node.path, node.kind) == (about.path, about.kind)
+            ),
+            None,
+        )
 
     # -- persistence panel -----------------------------------------------------
 
+    @property
+    def _backend(self) -> str:
+        persistence = self.draft.persistence
+        return persistence.backend if persistence is not None else NO_PERSISTENCE
+
     async def _render_persistence(self) -> None:
         """One labelled box per key the selected backend reads."""
-        panel = self.query_one("#profile-persistence", Vertical)
-        await panel.remove_children()
-        current = self.draft.persistence
-        self._backend_fields = _backend_fields(current)
-        if current is None:
-            await panel.mount(
-                Static(
-                    "This profile leaves persistence to the orchestration or "
-                    "config.",
-                    classes="panel-note",
-                )
-            )
+        fields = self._backend_fields
+        shown = (self._backend, fields)
+        if self._shown_backend == shown:
             return
-        self._loading = True
-        try:
-            for spec_field in self._backend_fields:
-                await panel.mount(
+        panel = self.query_one("#profile-persistence", Vertical)
+        self._shown_backend = None
+        self._backend_boxes = []
+        await panel.remove_children()
+        times_shown = self._times_shown
+        boxes: list[tuple[BackendField, _Box]] = []
+        widgets: list[Widget] = []
+        with self.prevent(*_CHANGES):
+            for spec_field in fields:
+                box = _Box(
+                    value=self._backend_text(spec_field.key),
+                    placeholder=spec_field.placeholder,
+                    id=f"pers-{spec_field.key}",
+                )
+                box.about = spec_field.key
+                boxes.append((spec_field, box))
+                widgets += [
                     Label(
                         f"{spec_field.label}{' *' if spec_field.required else ''}",
                         classes="form-label",
                         markup=False,
                     ),
-                    Input(
-                        value=current.values.get(spec_field.key, ""),
-                        placeholder=spec_field.placeholder,
-                        id=f"pers-{spec_field.key}",
-                    ),
+                    box,
+                ]
+        if shown[0] == NO_PERSISTENCE:
+            widgets = [
+                Static(
+                    "This profile leaves persistence to the orchestration or "
+                    "config.",
+                    classes="panel-note",
                 )
-        finally:
-            self._loading = False
+            ]
+        await panel.mount(*widgets)
+        self._backend_boxes = boxes
+        self._shown_backend = shown
+        if times_shown != self._times_shown:
+            self._show_persistence()
 
-    async def _select_backend(self, value: Any) -> None:
+    def _backend_text(self, key: str) -> str:
+        persistence = self.draft.persistence
+        return persistence.values.get(key, "") if persistence is not None else ""
+
+    def _show_persistence(self) -> None:
+        for spec_field, box in self._backend_boxes:
+            _put(box, self._backend_text(spec_field.key))
+
+    def _select_backend(self, value: str) -> None:
         current = self.draft.persistence
-        selected = current.backend if current is not None else NO_PERSISTENCE
-        if value == selected:
-            # Our own write echoing back (or a no-op re-pick): keep the values.
-            await self._render_persistence()
-            return
         if value == NO_PERSISTENCE:
             self.draft.persistence = None
         else:
-            name = str(value)
-            spec = backend_by_name(name)
+            spec = backend_by_name(value)
             declared = {f.key for f in spec.fields} if spec is not None else set()
             keep = current.values if current is not None else {}
             # Backends take disjoint keys; carrying a Mongo URI over into a
             # sqlite block would write a chimera the loader passes straight
             # through to the driver.
             self.draft.persistence = PersistenceDraft(
-                backend=name,
+                backend=value,
                 values={k: v for k, v in keep.items() if k in declared},
             )
-        await self._render_persistence()
+        self._backend_fields = _backend_fields(self.draft.persistence)
+        self._build_later("persistence")
         self._refresh_dirty()
 
-    def _sync_persistence(self) -> None:
+    def _set_backend_value(self, key: str, text: str) -> None:
         current = self.draft.persistence
-        if current is None:
-            return
-        values = dict(current.values)
-        for spec_field in self._backend_fields:
-            try:
-                box = self.query_one(f"#pers-{spec_field.key}", Input)
-            except Exception:
-                continue
-            text = box.value.strip()
-            if text:
-                values[spec_field.key] = text
-            else:
-                values.pop(spec_field.key, None)
+        if current is None or key not in {f.key for f in self._backend_fields}:
+            return  # A box of the backend before, which goes when `_build` gets to it.
+        values = {k: v for k, v in current.values.items() if k != key}
+        if text:
+            values[key] = text
         self.draft.persistence = PersistenceDraft(
             backend=current.backend, values=values, enabled=current.enabled
         )
@@ -711,7 +857,7 @@ class ProfileScreen(ViewScreen):
         if not dropped:
             self._set_status("No orphan overrides to drop.")
             return
-        self.call_later(self._render_orphans)
+        self._build_later("orphans")
         self._refresh_dirty()
         self._set_status(
             f"Dropped {len(dropped)} orphan override"
@@ -720,51 +866,34 @@ class ProfileScreen(ViewScreen):
 
     # -- text boxes -------------------------------------------------------------
 
-    def on_input_changed(self, event: Input.Changed) -> None:
-        if self._loading:
-            return
-        widget_id = event.input.id or ""
+    def _hear_box(self, box: Input, value: str) -> None:
+        widget_id = box.id or ""
+        text = value.strip()
+        about = getattr(box, "about", None)
         if widget_id == "profile-name":
-            event.stop()
-            self.draft.name = event.value.strip()
-            self._refresh_dirty()
+            self.draft.name = text
         elif widget_id in ("profile-adapter-custom", "profile-model-custom"):
-            event.stop()
             kind = "adapter" if "adapter" in widget_id else "model"
-            setattr(self.draft, kind, event.value.strip() or None)
-            self._refresh_dirty()
+            setattr(self.draft, kind, text or None)
         elif widget_id.startswith("fx-custom-"):
-            event.stop()
-            node = self._row_of(event.input)
+            node = self._node_of(box)
             if node is not None:
-                self.draft.set_model(node.path, event.value.strip() or None)
-                self._refresh_dirty()
-        elif widget_id.startswith("pin-"):
-            event.stop()
+                self.draft.set_model(node.path, text or None)
+        elif widget_id.startswith("pin-") and about in self._input_texts:
+            self._input_texts[about] = value
             self._sync_inputs()
-            self._refresh_dirty()
-        elif widget_id.startswith("pers-"):
-            event.stop()
-            self._sync_persistence()
-            self._refresh_dirty()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter commits rather than walking off the end of a long form."""
-        event.stop()
-        self.action_save()
+        elif widget_id.startswith("pers-") and isinstance(about, str):
+            self._set_backend_value(about, text)
+        self._refresh_dirty()
 
     # -- actions ----------------------------------------------------------------
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        button_id = event.button.id or ""
+    def _hear_button(self, button_id: str) -> None:
         if button_id == "profile-save":
-            event.stop()
             self.action_save()
         elif button_id == "profile-save-as":
-            event.stop()
             self.action_save_as()
         elif button_id == "profile-run":
-            event.stop()
             self.action_run_with_profile()
 
     def action_save(self) -> Path | None:
@@ -774,7 +903,6 @@ class ProfileScreen(ViewScreen):
             self._set_status("Pick an orchestration first.", "-failed")
             return None
         input_errors = self._sync_inputs()
-        self._sync_persistence()
         problems = [*input_errors, *self.draft.problems(self._orch)]
         orphans = self.draft.orphans(self._tree)
         if orphans:
@@ -795,10 +923,7 @@ class ProfileScreen(ViewScreen):
         except OSError as exc:
             self._set_status(f"Could not write the profile: {exc}", "-failed")
             return None
-        # The draft that was saved stays open. Filling the list tells of a choice that
-        # nobody made, and would load that profile again, over whatever came since.
-        with self.prevent(Select.Changed):
-            self._refresh_profile_picker()
+        self._list_profiles(self.draft.name)
         self._refresh_dirty()
         self._set_status(
             f"Saved {path} — cof run {self._choice.label} "
@@ -914,8 +1039,8 @@ def _picker_options(
 
 def _picker(
     widget_id: str, options: list[str], current: str | None, *, custom: bool = True
-) -> Select[str]:
-    return Select(
+) -> _List:
+    return _List(
         as_text(_picker_options(options, current, custom=custom)),
         value=current or NO_OVERRIDE,
         allow_blank=False,
@@ -923,41 +1048,73 @@ def _picker(
     )
 
 
-def _set_picker(select: Select[str], options: list[str], current: str | None) -> None:
+def _put(widget: Select[str] | Input | Switch, value: Any) -> None:
+    """Give ``widget`` a value that nobody chose, so it doesn't tell of it."""
+    with widget.prevent(*_CHANGES):
+        widget.value = value
+
+
+def _fill(select: Select[str], options: list[tuple[str, str]], value: str) -> None:
+    """Give ``select`` other entries. Textual picks the first one, then we ours."""
+    with select.prevent(*_CHANGES):
+        select.set_options(as_text(options))
+        select.value = value
+
+
+def _fill_picker(
+    select: Select[str], options: list[str], current: str | None, *, custom: bool = True
+) -> None:
     """Repoint an already-mounted picker without remounting it."""
-    select.set_options(as_text(_picker_options(options, current)))
-    select.value = current or NO_OVERRIDE
+    _fill(select, _picker_options(options, current, custom=custom), current or NO_OVERRIDE)
 
 
-def _custom_box(widget_id: str, placeholder: str) -> Input:
-    box = Input(value="", placeholder=placeholder, id=widget_id)
+def _hide(box: Input) -> None:
+    box.display = False
+    _put(box, "")
+
+
+def _backend_options(current: str) -> list[tuple[str, str]]:
+    """The backends, and the one that the file names if it isn't one of these
+    (``sqlite3`` is an alias that a run knows)."""
+    options = [
+        (NO_PERSISTENCE, NO_PERSISTENCE),
+        *((f"{spec.name} — {spec.blurb}", spec.name) for spec in BACKENDS),
+    ]
+    if current not in {value for _, value in options}:
+        options.append((current, current))
+    return options
+
+
+def _custom_box(widget_id: str, placeholder: str) -> _Box:
+    box = _Box(value="", placeholder=placeholder, id=widget_id)
     # Only revealed by choosing "custom…"; an enumerated value keeps it out
     # of the way, because the picker is already showing it.
     box.display = False
     return box
 
 
-def _row_controls(
+def _row(
     index: int,
     node: EffectNode,
     override: EffectOverride,
     providers: list[str],
     models: list[str],
-) -> list[Any]:
+) -> _Row:
     """The provider picker, model picker, free-text box and toggle for a row."""
-    disabled = node.kind == "condition"
     # The provider picker has no free-text box beside it: adapter names come
     # from a closed registry, and an unenumerated one is folded in by
     # ``_picker_options`` anyway.
-    provider = _picker(
-        f"fx-provider-{index}", providers, override.provider, custom=False
+    row = _Row(
+        node,
+        _picker(f"fx-provider-{index}", providers, override.provider, custom=False),
+        _picker(f"fx-model-{index}", models, override.model),
+        _custom_box(f"fx-custom-{index}", "model name"),
+        _Switch(value=override.enabled is not False, id=f"fx-enabled-{index}"),
     )
-    model = _picker(f"fx-model-{index}", models, override.model)
-    provider.disabled = disabled
-    model.disabled = disabled
-    custom = _custom_box(f"fx-custom-{index}", "model name")
-    switch = Switch(value=override.enabled is not False, id=f"fx-enabled-{index}")
-    return [provider, model, custom, switch]
+    row.provider.disabled = row.model.disabled = node.kind == "condition"
+    for widget in (row.provider, row.model, row.custom, row.enabled):
+        widget.about = node
+    return row
 
 
 def _backend_fields(current: PersistenceDraft | None) -> list[BackendField]:

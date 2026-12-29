@@ -522,10 +522,10 @@ def test_what_comes_right_after_a_save_stays(run_app: Any, tmp_path: Path, then:
     assert sorted(file.name for file in profiles.iterdir()) == ["fast-copy.yml", "fast.yml"]
 
 
-def test_a_save_before_the_choice_of_another_profile_is_heard(
+def test_a_save_right_after_the_choice_of_another_profile_saves_that_one(
     run_app: Any, tmp_path: Path
 ) -> None:
-    """It saves the one that is open. Then the other one opens, and the list says so."""
+    """The list shows it by then. The one that was open before is left as it is."""
     orchestration = _write(tmp_path, FIXTURE)
     profiles = tmp_path / "profiles"
     profiles.mkdir()
@@ -542,7 +542,8 @@ def test_a_save_before_the_choice_of_another_profile_is_heard(
             await pilot.pause()
         return saved, screen.draft.model, picker.value
 
-    assert run_app(scenario) == (profiles / "fast.yml", "slow", "slow")
+    assert run_app(scenario) == (profiles / "slow.yml", "slow", "slow")
+    assert (profiles / "fast.yml").read_text(encoding="utf-8") == "model: fast"
 
 
 @pytest.mark.parametrize("late", [None, "slow"])
