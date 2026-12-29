@@ -94,8 +94,8 @@ pub fn build_block(
     let end = identity.recorded_end;
     let state_of_run = match (header.status, &end) {
         (RunStatus::Ok, _) => RunState::Ended,
-        (RunStatus::Running, None) => RunState::Running,
-        (RunStatus::Running, Some(end)) if end.ok => RunState::Ended,
+        (RunStatus::Running | RunStatus::Waits, None) => RunState::Running,
+        (RunStatus::Running | RunStatus::Waits, Some(end)) if end.ok => RunState::Ended,
         _ => RunState::Failed,
     };
     // A failed run's row says what failed instead.

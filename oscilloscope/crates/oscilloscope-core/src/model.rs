@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::observe::{Event, duration_seconds};
 use crate::plan::{Flow, PlanTree};
+use crate::questions::{self, Asked, AskedAndWorked, StepNow, StepQuestion, epoch_ms};
 use crate::screens::SignalLastFinished;
 use crate::sightings::Sightings;
 
@@ -1095,6 +1096,9 @@ pub enum StatusKind {
     /// A tree container's unfinished children: running or queued,
     /// indistinguishable from state alone (DESIGN.md §2.1 rule 4).
     RunningOrQueued,
+    /// It waits for a person's answer, or is around steps that do and
+    /// nothing else in it runs.
+    Asks,
     Done,
     Failed,
     FailedHandled,
@@ -1106,6 +1110,11 @@ pub enum StatusKind {
 impl StatusKind {
     /// A step that hasn't ended, in a run that hasn't either.
     pub fn may_be_running(self) -> bool {
+        self.may_be_working() || self == StatusKind::Asks
+    }
+
+    /// [`Self::may_be_running`], and it doesn't wait for a person.
+    pub fn may_be_working(self) -> bool {
         matches!(
             self,
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
@@ -1144,10 +1153,18 @@ impl RowStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunStatus {
     Running,
+    /// A question to a person is open, and nothing else runs.
+    Waits,
     Ok,
     Failed,
     Cancelled,
     Aborted,
+}
+
+impl RunStatus {
+    pub fn is_going(self) -> bool {
+        matches!(self, RunStatus::Running | RunStatus::Waits)
+    }
 }
 
 /// Whether the engine process is still alive, and if not, how it ended
@@ -1414,6 +1431,12 @@ pub struct RunModel {
     /// filtering a report's state node out of the tree falls back to
     /// this set instead of `PlanTree::is_report_path`.
     report_event_paths: BTreeSet<String>,
+    /// The questions that the events tell of, in their order.
+    asked_by_events: Vec<Asked>,
+    /// Those that a state had, by their id: what counts without events.
+    asked_in_state: BTreeMap<String, Asked>,
+    /// [`Self::asked_and_worked`], set by `observe`.
+    asked_and_worked: AskedAndWorked,
     /// The path of the latest `start` line.
     last_started: Option<String>,
     /// What `if`s took and what was warned of. An event's path without
@@ -1945,6 +1968,9 @@ impl RunModel {
             latest_report: None,
             reports_by_path: BTreeMap::new(),
             report_event_paths: BTreeSet::new(),
+            asked_by_events: Vec::new(),
+            asked_in_state: BTreeMap::new(),
+            asked_and_worked: AskedAndWorked::default(),
             last_started: None,
             sightings: Sightings::default(),
             changes: 0,
@@ -2127,6 +2153,7 @@ impl RunModel {
                 cost_usd,
             } => {
                 self.effects_ended += 1;
+                self.close_questions(path, *id, ts);
                 self.ended_ms.insert(path.clone(), *ms);
                 self.note_event_ts(ts);
                 match id {
@@ -2225,6 +2252,9 @@ impl RunModel {
             } => {
                 self.run_end = Some((*ok, error.clone(), signal.clone()));
                 self.run_end_ts = Some(ts.clone());
+                for asked in &mut self.asked_by_events {
+                    asked.over_at.get_or_insert_with(|| ts.clone());
+                }
                 let interrupted = error
                     .as_deref()
                     .is_some_and(|e| e.starts_with("Interrupted"));
@@ -2275,6 +2305,13 @@ impl RunModel {
                 let side = if *took_else { Took::Else } else { Took::Then };
                 self.took.entry(path.clone()).or_insert(side);
             }
+            Event::Ask { ts, id, path } => self.asked_by_events.push(Asked {
+                path: path.clone(),
+                start: *id,
+                asked_at: ts.clone(),
+                over_at: None,
+            }),
+            Event::Answer { ts, id, path } => self.close_questions(path, *id, ts),
             Event::Pass {
                 path,
                 iteration,
@@ -3764,7 +3801,150 @@ impl RunModel {
             );
         }
 
+        self.note_questions(state, &flat);
+        let is_going = matches!(process, ProcessState::Running);
+        self.asked_and_worked = self.work_out_questions(&flat, &mut rows, is_going);
         rows
+    }
+
+    /// When a question was open, and when something worked, in milliseconds
+    /// since 1970. Empty for a run that never waited for a person.
+    pub fn asked_and_worked(&self) -> &AskedAndWorked {
+        &self.asked_and_worked
+    }
+
+    /// Every question that somebody had to wait for, the open ones included.
+    pub fn questions(&self) -> impl Iterator<Item = &Asked> {
+        // A state can be behind the events, which have them all.
+        let in_state = self.asked_in_state.values();
+        let in_state = in_state.filter(|_| self.asked_by_events.is_empty());
+        self.asked_by_events.iter().chain(in_state)
+    }
+
+    fn close_questions(&mut self, path: &str, start: Option<i64>, ts: &str) {
+        for asked in &mut self.asked_by_events {
+            let is_it = asked.start == start && asked.path == path;
+            if is_it && asked.over_at.is_none() {
+                asked.over_at = Some(ts.to_string());
+            }
+        }
+    }
+
+    fn note_questions(&mut self, state: &Value, flat: &BTreeMap<String, NodeMeta>) {
+        let of_state = flat.iter().filter_map(|(path, node)| {
+            let question = StepQuestion::of(node.meta)?;
+            let over_at = question.answered_at().or(node.completed_at.as_deref());
+            Some((path, question.id()?, question.asked_at()?, over_at))
+        });
+        let of_state: Vec<_> = of_state.collect();
+        let start = match of_state.is_empty() {
+            true => return,
+            false => self.run_start_instant(state),
+        };
+        for (path, id, asked_at, over_at) in of_state {
+            // An earlier run asked it, and this one has gone on from there.
+            let is_older = crate::diff::parse_instant(asked_at) < start;
+            if start.is_some() && is_older {
+                continue;
+            }
+            let asked = Asked {
+                path: path.clone(),
+                start: None,
+                asked_at: asked_at.to_string(),
+                over_at: over_at.map(str::to_string),
+            };
+            self.asked_in_state.insert(id.to_string(), asked);
+        }
+    }
+
+    /// Also gives the steps that wait for a person their status, and what is
+    /// around them and nothing that works.
+    fn work_out_questions(
+        &self,
+        flat: &BTreeMap<String, NodeMeta>,
+        rows: &mut BTreeMap<String, RowStatus>,
+        is_going: bool,
+    ) -> AskedAndWorked {
+        let (mut asked_spans, mut worked) = (Vec::new(), Vec::new());
+        let mut asks: BTreeSet<&str> = BTreeSet::new();
+        for asked in self.questions() {
+            asks.insert(&asked.path);
+            let over = asked.over_at.as_deref().map(epoch_ms);
+            if let (Some(from), Some(to)) = (
+                epoch_ms(&asked.asked_at),
+                over.map_or(Some(None), |to| to.map(Some)),
+            ) {
+                asked_spans.push((asked.path.clone(), (from, to)));
+            }
+        }
+        if asks.is_empty() {
+            return AskedAndWorked::default();
+        }
+        // The end of the run closes what the last state still has open.
+        let open: BTreeSet<&str> = match is_going {
+            true => {
+                let open = self.questions().filter(|asked| asked.over_at.is_none());
+                open.map(|asked| asked.path.as_str()).collect()
+            }
+            false => BTreeSet::new(),
+        };
+        let knows_starts = self.has_events();
+        let is_now = |kind: StatusKind| match knows_starts {
+            true => kind == StatusKind::Running,
+            false => kind.may_be_running(),
+        };
+        let going: Vec<StepNow> = rows
+            .iter()
+            .filter(|(_, row)| is_now(row.kind))
+            .map(|(path, _)| StepNow {
+                path,
+                asks: open.contains(path.as_str()),
+            })
+            .collect();
+        let working: BTreeSet<String> = questions::working(&going)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for path in &working {
+            let node = flat.get(path).and_then(|node| node.created_at.as_deref());
+            let started = self.event_started_at(path).or(node);
+            if let Some(from) = started.and_then(epoch_ms) {
+                worked.push((path.clone(), (from, None)));
+            }
+        }
+        let around: BTreeSet<&str> = self
+            .step_intervals
+            .iter()
+            .map(|it| it.path.as_str())
+            .collect();
+        let is_around = |path: &str| {
+            let inside = format!("{path}.");
+            let is_inside = |other: Option<&str>| other.is_some_and(|it| it.starts_with(&inside));
+            is_inside(around.range(inside.as_str()..).next().copied())
+                || is_inside(
+                    rows.range(inside.clone()..)
+                        .next()
+                        .map(|(path, _)| path.as_str()),
+                )
+        };
+        for step in &self.step_intervals {
+            if asks.contains(step.path.as_str()) || is_around(&step.path) {
+                continue;
+            }
+            if let Some((from, to)) = epoch_ms(&step.start_ts).zip(epoch_ms(&step.end_ts)) {
+                worked.push((step.path.clone(), (from, Some(to))));
+            }
+        }
+        for (path, row) in rows.iter_mut() {
+            let mut open = open.iter();
+            if row.kind.may_be_running() && open.any(|asks| questions::is_in(asks, path)) {
+                let inside = working.range(path.clone()..).next();
+                if !inside.is_some_and(|other| questions::is_in(other, path)) {
+                    row.kind = StatusKind::Asks;
+                }
+            }
+        }
+        AskedAndWorked::new(asked_spans, worked)
     }
 
     /// DESIGN.md §2.1 rule 1 / §2.2: a plan path with no node at all.

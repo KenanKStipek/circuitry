@@ -158,11 +158,12 @@ pub fn header_line(
     icon_frame: u64,
     current: Option<Screen>,
 ) -> Vec<HeaderSegment> {
-    let running = matches!(header.status, RunStatus::Running);
+    let running = header.status.is_going();
     let icon_text = crate::icon::header_trace_text(icon_frame, running, animate);
 
     let (status_text, status_role) = match header.status {
         RunStatus::Running => ("running", HeaderRole::Status),
+        RunStatus::Waits => ("waits", HeaderRole::Status),
         RunStatus::Ok => ("ok", HeaderRole::Status),
         RunStatus::Failed => ("failed", HeaderRole::Status),
         RunStatus::Cancelled => ("cancelled", HeaderRole::Status),
@@ -172,7 +173,10 @@ pub fn header_line(
     let clock_text = format_clock_time(now, zone).unwrap_or_default();
     // Issue #649: the whole-run ETA from history, once there are
     // enough runs, in place of the innermost loop's own.
-    let eta_text = if let Some(hhmmss) = header
+    // Nobody knows when a person answers.
+    let eta_text = if header.status == RunStatus::Waits {
+        None
+    } else if let Some(hhmmss) = header
         .history_eta_ts
         .as_deref()
         .and_then(|ts| format_clock_time(ts, zone))
@@ -1539,10 +1543,7 @@ fn tape_tool_what(
     // the engine actually writing its own node) -- never shows a
     // bare provider word with nothing beside it; it reads `starting`
     // until a real start time arrives.
-    let running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = row.status.kind.may_be_running();
     match (row.duration_s, command) {
         (Some(d), Some(cmd)) => format!("{} · {cmd}", crate::format::format_duration(d)),
         (Some(d), None) => crate::format::format_duration(d),
@@ -1785,7 +1786,10 @@ pub(crate) fn tape_step_preview(
             let template = ctx.plan.prompt_template(&row.path)?;
             return Some(whole(tape_preview_line(&template)));
         }
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => {
             if let Some(live) =
                 crate::model::prompt_live_figures(node, &row.path, ctx.model, ctx.now)
             {
@@ -2039,10 +2043,7 @@ fn build_tape_selected_detail(
             ..Default::default()
         };
     }
-    let is_running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let is_running = row.status.kind.may_be_running();
     // A running prompt's own `tokens_sent`/`tokens_received` are
     // always `null` (DESIGN.md), so `node_tokens` would otherwise
     // report a bogus `0`/`0` here -- `None` instead, so the Tokens
@@ -2471,7 +2472,7 @@ pub(crate) fn build_run_head(
         return TapeHead::Starting;
     }
     match header.status {
-        RunStatus::Running => TapeHead::Normal,
+        RunStatus::Running | RunStatus::Waits => TapeHead::Normal,
         RunStatus::Failed => {
             // The deepest failed leaf, not the root (`prime`
             // itself reads `Failed` too, by the same chain-
@@ -2552,7 +2553,10 @@ fn tape_loop_pass_counts(rows: &[Row], loop_path: &str) -> (u64, u64) {
         };
         let entry = per_pass.entry(idx).or_insert((false, true));
         match r.status.kind {
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+            StatusKind::Running
+            | StatusKind::LikelyRunning
+            | StatusKind::RunningOrQueued
+            | StatusKind::Asks => {
                 entry.0 = true;
             }
             StatusKind::Done | StatusKind::FailedHandled | StatusKind::Failed => {}
@@ -3069,12 +3073,7 @@ fn loop_story_lines(
 /// carries that op's kind and a `Pending` status on its own row while
 /// its steps run underneath.
 pub(crate) fn default_pass_path(rows: &[Row]) -> Option<&str> {
-    let live = |r: &Row| {
-        matches!(
-            r.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        )
-    };
+    let live = |r: &Row| r.status.kind.may_be_running();
     let passes = || {
         rows.iter()
             .filter(|r| crate::rail::is_pass_row_path(&r.path))
@@ -3096,12 +3095,7 @@ pub(crate) fn default_pass_path(rows: &[Row]) -> Option<&str> {
 /// running at all (the same fallback then lands on the first pass,
 /// or on nothing).
 pub fn default_follow_path(rows: &[Row]) -> Option<&str> {
-    let live = |r: &Row| {
-        matches!(
-            r.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        )
-    };
+    let live = |r: &Row| r.status.kind.may_be_running();
     let running = rows.iter().find(|r| {
         live(r) && matches!(r.kind, RowKind::Prompt | RowKind::Reflector | RowKind::Tool)
     })?;
@@ -3142,16 +3136,12 @@ fn build_selected_pass(
         .collect();
     let active = children
         .iter()
-        .find(|r| {
-            matches!(
-                r.status.kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            )
-        })
+        .find(|r| r.status.kind.may_be_running())
         .or_else(|| children.last())
         .copied();
+    let is_active = |r: &Row| matches!(r.status.kind, StatusKind::Running | StatusKind::Asks);
     let slot = active.and_then(|active| {
-        if active.status.kind != StatusKind::Running {
+        if !is_active(active) {
             return None;
         }
         let siblings: Vec<&Row> = rows
@@ -3159,7 +3149,7 @@ fn build_selected_pass(
             .filter(|r| {
                 crate::rail::is_pass_row_path(&r.path)
                     && r.path.starts_with(&format!("{loop_path}."))
-                    && r.status.kind == StatusKind::Running
+                    && is_active(r)
             })
             .collect();
         let mut ordered: Vec<(&str, Option<String>)> = siblings
@@ -3275,12 +3265,7 @@ fn build_selected_lane(
     }
     let active = children
         .iter()
-        .find(|r| {
-            matches!(
-                r.status.kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            )
-        })
+        .find(|r| r.status.kind.may_be_running())
         .or_else(|| children.last())
         .copied();
     let steps = selected_pass_steps(&children, flat, plan, header);
@@ -3922,6 +3907,7 @@ mod tests {
             history_step_usual: Default::default(),
             latest_report: None,
             engine_alive: true,
+            waits: Default::default(),
         }
     }
 

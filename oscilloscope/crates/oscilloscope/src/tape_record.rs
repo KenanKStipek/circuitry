@@ -414,6 +414,7 @@ impl Rows<'_> {
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
                 ('●', self.accent())
             }
+            StatusKind::Asks => ('?', crate::tui::asks_style(self.theme())),
             StatusKind::Done => ('✓', color(self.theme().status_done)),
             StatusKind::Pending | StatusKind::Skipped | StatusKind::Cancelled => {
                 ('·', self.faint())

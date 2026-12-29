@@ -97,7 +97,7 @@ impl Moment<'_> {
         let steps = self.steps();
         let asked = |path: &str| self.question_of(path).is_some_and(|it| it.id().is_some());
         let around: HashSet<&str> = steps.iter().filter_map(|step| parent(&step.id)).collect();
-        let mut both = AskedAndWorked::default();
+        let (mut open, mut worked) = (Vec::new(), Vec::new());
         for call in self.reader.model.step_intervals() {
             let from = self.after_start(&call.start_ts);
             let Some((from, to)) = from.zip(self.after_start(&call.end_ts)) else {
@@ -105,9 +105,9 @@ impl Moment<'_> {
             };
             let span = (call.path.clone(), (from.into(), Some(to.into())));
             if asked(&call.path) {
-                both.asked.push(span);
+                open.push(span);
             } else if !around.contains(call.path.as_str()) && !self.is_around(&call.path) {
-                both.worked.push(span);
+                worked.push(span);
             }
         }
         let working = working(&steps);
@@ -117,9 +117,9 @@ impl Moment<'_> {
             };
             let span = (step.id.clone(), (started.into(), None));
             if step.status == StepStatus::Asks {
-                both.asked.push(span);
+                open.push(span);
             } else if working.contains(step.id.as_str()) {
-                both.worked.push(span);
+                worked.push(span);
             }
         }
         for decision in &self.reader.decisions {
@@ -127,10 +127,10 @@ impl Moment<'_> {
             let asked = asked.and_then(|at| self.after_start(at));
             if let Some((from, to)) = asked.zip(self.after_start(&decision.at)) {
                 let span = (from.into(), Some(to.into()));
-                both.worked.push((decision.path.clone(), span));
+                worked.push((decision.path.clone(), span));
             }
         }
-        let paused = both.paused();
+        let paused = AskedAndWorked::new(open, worked).paused();
         Some(Paused {
             before: milliseconds(paused.before_ms()),
             since: paused.since().map(milliseconds),

@@ -94,7 +94,7 @@ impl TimelineCall {
 }
 
 pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
-    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let run_ended = !ctx.header.status.is_going();
     let run_start = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
     let run_start = parse_instant(run_start);
     let run_end = ctx

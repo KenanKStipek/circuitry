@@ -463,7 +463,7 @@ pub(crate) fn build_track(edges: Option<(Station, Station)>, ctx: &TrackCtx<'_>)
     if !ctx.positions.contains_key(ctx.host) {
         return Track::default();
     }
-    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let run_ended = !ctx.header.status.is_going();
     let (all_steps, steps) = level_steps(ctx);
     let usual_of = |path: &str| {
         let name = path.strip_prefix("prime.").filter(|_| edges.is_some())?;

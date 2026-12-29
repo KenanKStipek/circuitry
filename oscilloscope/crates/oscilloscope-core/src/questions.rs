@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use crate::diff::parse_instant;
+use crate::observe::duration_seconds;
+
 /// `meta.question` of a step that asks a person.
 #[derive(Debug, Clone, Copy)]
 pub struct StepQuestion<'a>(&'a Value);
@@ -27,7 +30,12 @@ impl<'a> StepQuestion<'a> {
 
     /// It waits for a person, if its step runs at all.
     pub fn is_open(self) -> bool {
-        self.id().is_some() && self.0.get("answered_at").is_none_or(Value::is_null)
+        self.id().is_some() && self.answered_at().is_none()
+    }
+
+    /// When it had its answer.
+    pub fn answered_at(self) -> Option<&'a str> {
+        self.text("answered_at")
     }
 
     pub fn asked_at(self) -> Option<&'a str> {
@@ -70,6 +78,25 @@ pub fn answered_from(from: &str) -> String {
     }
 }
 
+/// Where the step *path* is, in words: `notes › pass 1 › approve`.
+pub fn place(path: &str) -> String {
+    let path = path.strip_prefix("prime.").unwrap_or(path);
+    let words = path.split('.').map(|part| {
+        let pass = part.strip_prefix("iter_");
+        match pass.and_then(|pass| pass.parse::<u64>().ok()) {
+            Some(pass) => format!("pass {}", pass.saturating_add(1)),
+            None => electricity_ask::one_line(part),
+        }
+    });
+    words.collect::<Vec<_>>().join(" › ")
+}
+
+/// What to type in a terminal to answer the run *run_id*.
+pub fn answer_command(run_id: &str) -> String {
+    let id: String = electricity_ask::one_line(run_id).chars().take(8).collect();
+    format!("cof answer {id}")
+}
+
 /// A step that hasn't ended.
 #[derive(Debug, Clone, Copy)]
 pub struct StepNow<'a> {
@@ -92,7 +119,19 @@ pub fn working<'a>(going: &[StepNow<'a>]) -> BTreeSet<&'a str> {
     works.map(|step| step.path).collect()
 }
 
-/// From, and to if it is over: milliseconds after the start of the run.
+/// A question that somebody had to wait for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// The step that asks. A step without a name has the path of what it is in.
+    pub path: String,
+    /// The `id` of the step's `start`, if an event says it.
+    pub start: Option<i64>,
+    pub asked_at: String,
+    /// When it had its answer, or its step ended without one.
+    pub over_at: Option<String>,
+}
+
+/// From, and to if it is over: milliseconds, all since the same moment.
 pub type Span = (u64, Option<u64>);
 
 /// When a question was open, and when something worked: each with the path of its step.
@@ -104,6 +143,22 @@ pub struct AskedAndWorked {
 }
 
 impl AskedAndWorked {
+    pub fn new(asked: Vec<(String, Span)>, mut worked: Vec<(String, Span)>) -> Self {
+        // What is around others and goes on alone, such as a loop that decides about its next pass,
+        // has worked only since the last step in it ended.
+        for at in 0..worked.len() {
+            let (path, (from, None)) = &worked[at] else {
+                continue;
+            };
+            let inside = asked.iter().chain(&worked);
+            let inside = inside.filter(|(other, _)| other != path && is_in(other, path));
+            let last = inside.filter_map(|(_, (_, to))| *to).max();
+            let from = last.map_or(*from, |last| last.max(*from));
+            worked[at].1.0 = from;
+        }
+        AskedAndWorked { asked, worked }
+    }
+
     /// The time in which a question of the whole run was open and nothing else ran.
     pub fn paused(&self) -> Paused {
         self.paused_where(|_| true)
@@ -111,15 +166,24 @@ impl AskedAndWorked {
 
     /// The same for the step *path* and what is in it, whatever ran beside it.
     pub fn paused_in(&self, path: &str) -> Paused {
-        self.paused_where(|other| {
-            let rest = other.strip_prefix(path);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-        })
+        self.paused_where(|other| is_in(other, path))
     }
 
-    fn paused_where(&self, is_in: impl Fn(&str) -> bool) -> Paused {
+    /// The seconds from *from* to *to* in which the step *path* did something: without the time in
+    /// which it only waited for a person.
+    pub fn worked_s(&self, path: &str, from: &str, to: &str) -> Option<f64> {
+        let took = duration_seconds(from, to)?;
+        if self.asked.is_empty() {
+            return Some(took);
+        }
+        let between = epoch_ms(from).zip(epoch_ms(to));
+        let paused = between.map_or(0, |(from, to)| self.paused_in(path).between(from, to));
+        Some((took - paused as f64 / 1000.0).max(0.0))
+    }
+
+    fn paused_where(&self, counts: impl Fn(&str) -> bool) -> Paused {
         let spans = |steps: &[(String, Span)]| -> Vec<Span> {
-            let steps = steps.iter().filter(|(path, _)| is_in(path));
+            let steps = steps.iter().filter(|(path, _)| counts(path));
             steps.map(|(_, span)| *span).collect()
         };
         let asked = spans(&self.asked);
@@ -128,6 +192,17 @@ impl AskedAndWorked {
             false => only_asked(asked, spans(&self.worked)),
         }
     }
+}
+
+/// Whether *path* is that of the step *around*, or of one in it.
+pub fn is_in(path: &str, around: &str) -> bool {
+    let rest = path.strip_prefix(around);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The milliseconds since 1970 of a moment in a run's files.
+pub fn epoch_ms(at: &str) -> Option<u64> {
+    parse_instant(at)?.timestamp_millis().try_into().ok()
 }
 
 /// The spans in which a question was open and nothing else ran, one after the other.
@@ -248,6 +323,16 @@ mod tests {
         assert_eq!(both.paused_in("prime.ship").before_ms(), 60);
         assert_eq!(both.paused_in("prime.ship.ok").before_ms(), 60);
         assert_eq!(both.paused_in("prime.shipping").before_ms(), 0);
+    }
+
+    #[test]
+    fn what_goes_on_around_a_question_that_is_over_did_not_work_all_the_time() {
+        let step = |path: &str, span| (path.to_string(), span);
+        let asked = vec![step("prime.rounds.iter_0.ok", (10, Some(70)))];
+        let draft = step("prime.rounds.iter_0.draft", (0, Some(10)));
+        let worked = vec![draft, step("prime.rounds", (0, None))];
+        let both = AskedAndWorked::new(asked, worked);
+        assert_eq!(both.paused(), paused(&[(10, Some(70))]));
     }
 
     #[test]

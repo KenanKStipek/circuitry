@@ -92,6 +92,9 @@ pub(crate) fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: Statu
     if matches!(status, StatusKind::Pending | StatusKind::Skipped) {
         return '·';
     }
+    if status == StatusKind::Asks {
+        return '?';
+    }
     match kind {
         RowKind::If => '◆',
         RowKind::Loop => '⟳',
@@ -100,6 +103,7 @@ pub(crate) fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: Statu
             StatusKind::Failed | StatusKind::Cancelled | StatusKind::Aborted => '✗',
             StatusKind::FailedHandled => '✗',
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => '●',
+            StatusKind::Asks => '?',
             StatusKind::Pending | StatusKind::Skipped => '·',
         },
     }
@@ -132,14 +136,22 @@ pub(crate) fn tape_glyph_style(
                     .fg(theme.accent_primary)
                     .add_modifier(Modifier::BOLD)
             }
+            StatusKind::Asks => asks_style(theme),
             StatusKind::Pending | StatusKind::Skipped => Style::default().fg(theme.dim),
         },
     }
 }
 
+/// Of everything that waits for a person.
+pub(crate) fn asks_style(theme: &Theme) -> Style {
+    let style = Style::default().fg(theme.accent_secondary);
+    style.add_modifier(Modifier::BOLD)
+}
+
 fn tape_status_text(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Running => "Running",
+        RunStatus::Waits => "Waits for You",
         RunStatus::Ok => "Ended",
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
@@ -194,6 +206,11 @@ fn draw_tape_header_band(
                 ctx.theme.accent_primary,
                 tape_status_text(header.status),
             ),
+            RunStatus::Waits => (
+                '?',
+                ctx.theme.accent_secondary,
+                tape_status_text(header.status),
+            ),
             RunStatus::Ok => ('✓', ctx.theme.status_done, tape_status_text(header.status)),
             _ => (
                 '✗',
@@ -210,11 +227,7 @@ fn draw_tape_header_band(
     } else {
         format!(
             " {}  ",
-            oscilloscope_core::icon::header_trace_text(
-                icon_frame,
-                header.status == RunStatus::Running,
-                true
-            )
+            oscilloscope_core::icon::header_trace_text(icon_frame, header.status.is_going(), true)
         )
     };
     let osi_color = if ctx.no_animation {
@@ -239,7 +252,10 @@ fn draw_tape_header_band(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            oscilloscope_core::format::format_duration(header.elapsed_s),
+            // A run that waits stands: how long it has waited goes on.
+            oscilloscope_core::format::format_duration(
+                header.waits.paused_now_s.unwrap_or(header.elapsed_s),
+            ),
             Style::default().fg(ctx.theme.text).bg(bg),
         ),
     ];
@@ -442,8 +458,36 @@ fn shared_run_chrome_status_spans(
                 Span::styled(format!("· {summary}"), Style::default().fg(ctx.theme.dim)),
             ])
         }
-        TapeHead::Normal => None,
+        TapeHead::Normal => question_spans(header, ctx),
     }
+}
+
+/// The oldest question that is open, and how to answer it.
+fn question_spans(
+    header: &oscilloscope_core::render::Header,
+    ctx: &DrawCtx,
+) -> Option<Vec<Span<'static>>> {
+    use oscilloscope_core::{format::format_duration, names, questions};
+    let question = header.waits.open.first()?;
+    let place = questions::place(&question.path);
+    let place = names::truncate_display_width(&place, 36);
+    let ago = format_duration(question.waited_s);
+    let more = match header.waits.open.len() - 1 {
+        0 => String::new(),
+        more => format!("· and {more} more "),
+    };
+    let faint = Style::default().fg(ctx.theme.dim);
+    let command = header.run_id.as_deref().map(questions::answer_command);
+    let command = command.map_or(String::new(), |command| format!("· {command}"));
+    Some(vec![
+        Span::styled(" ? ", asks_style(ctx.theme)),
+        Span::styled(
+            format!("{place} asks "),
+            Style::default().fg(ctx.theme.text),
+        ),
+        Span::styled(format!("· {ago} ago {more}"), faint),
+        Span::styled(command, Style::default().fg(ctx.theme.text)),
+    ])
 }
 
 /// A run osi couldn't compile a plan for says so on the status line
@@ -1886,6 +1930,7 @@ fn tape_status_glyph_word_style(kind: StatusKind, theme: &Theme) -> (char, &'sta
                 .fg(theme.accent_primary)
                 .add_modifier(Modifier::BOLD),
         ),
+        StatusKind::Asks => ('?', "Waits for You", asks_style(theme)),
         StatusKind::Failed => ('✗', "Failed", Style::default().fg(theme.status_failed)),
         StatusKind::FailedHandled => ('✗', "Handled", Style::default().fg(theme.warning)),
         StatusKind::Pending | StatusKind::Skipped => {
@@ -2038,17 +2083,13 @@ fn tool_detail_fields(
 /// own real duration already said everything worth saying) or
 /// without the 3-run threshold history needs.
 fn tool_usual_busy_suffix(step: &oscilloscope_core::screens::FocusedStep) -> Option<String> {
-    use oscilloscope_core::model::StatusKind;
     if !matches!(
         step.detail,
         oscilloscope_core::screens::FocusDetail::Tool { .. }
     ) {
         return None;
     }
-    let running = matches!(
-        step.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = step.status.kind.may_be_running();
     if !running {
         return None;
     }
@@ -3173,6 +3214,7 @@ mod detail_renderer_tests {
             history_step_usual: Default::default(),
             latest_report: None,
             engine_alive: true,
+            waits: Default::default(),
         }
     }
 
@@ -3837,12 +3879,7 @@ fn tape_normal_detail_lines_and_end(
         if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
             lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
-        let running = matches!(
-            step.status.kind,
-            oscilloscope_core::model::StatusKind::Running
-                | oscilloscope_core::model::StatusKind::LikelyRunning
-                | oscilloscope_core::model::StatusKind::RunningOrQueued
-        );
+        let running = step.status.kind.may_be_running();
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
@@ -5058,7 +5095,6 @@ fn focused_step_full_lines(
     width: usize,
     ctx: &DrawCtx,
 ) -> Vec<Line<'static>> {
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let muted = Style::default().fg(ctx.theme.fg_muted);
     let default = Style::default().fg(ctx.theme.text);
@@ -5313,10 +5349,7 @@ fn focused_step_full_lines(
         if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
             lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
-        let running = matches!(
-            step.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        );
+        let running = step.status.kind.may_be_running();
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
@@ -5722,16 +5755,7 @@ fn agent_transcript_tail_lines(
             // `call.stopped` -- the step's own status (not running
             // any more) is enough on its own to call this
             // unfinished, not still running.
-            None if call.stopped
-                || !matches!(
-                    step.status.kind,
-                    oscilloscope_core::model::StatusKind::Running
-                        | oscilloscope_core::model::StatusKind::LikelyRunning
-                        | oscilloscope_core::model::StatusKind::RunningOrQueued
-                ) =>
-            {
-                text.push_str(" stopped")
-            }
+            None if call.stopped || !step.status.kind.may_be_running() => text.push_str(" stopped"),
             None => match call
                 .start_t
                 .as_deref()
@@ -7562,6 +7586,7 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
     match kind {
         StatusKind::Done => "Done",
         StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => "Running",
+        StatusKind::Asks => "Waits for You",
         StatusKind::Failed | StatusKind::Cancelled | StatusKind::Aborted => "Failed",
         StatusKind::FailedHandled => "Failed",
         StatusKind::Pending | StatusKind::Skipped => "Pending",
@@ -7667,15 +7692,11 @@ fn flow_selected_step_lines(
     content_width: usize,
     meta_unfolded: bool,
 ) -> Vec<Line<'static>> {
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let dim = Style::default().fg(ctx.theme.dim);
     let mut lines = flow_selected_step_head(step, content_width, ctx);
 
-    let running = matches!(
-        step.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = step.status.kind.may_be_running();
     let finished = matches!(
         step.status.kind,
         StatusKind::Done | StatusKind::Failed | StatusKind::FailedHandled
@@ -8089,7 +8110,6 @@ fn flow_now_text(header: &oscilloscope_core::render::Header, now: &str, ctx: &Dr
 #[cfg(test)]
 mod flow_layout_tests {
     use super::*;
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::render::RowKind;
 
     #[test]
@@ -12437,6 +12457,7 @@ mod highlight_tests {
                 history_step_usual: Default::default(),
                 latest_report: None,
                 engine_alive: true,
+                waits: Default::default(),
             },
             unfolded_rows: Vec::new(),
             rows: vec![Row {
@@ -13548,6 +13569,7 @@ mod tape_frame_goldens {
                 history_step_usual: Default::default(),
                 latest_report: None,
                 engine_alive: true,
+                waits: Default::default(),
             },
             unfolded_rows: Vec::new(),
             rows: Vec::new(),

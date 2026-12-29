@@ -2509,7 +2509,7 @@ fn build_flow_screen_if_active(
     // returns `None` -- the Flow must show whatever the selection
     // actually is then, the same as every other screen already does
     // post-run.
-    let still_running = render_state.header.status == RunStatus::Running;
+    let still_running = render_state.header.status.is_going();
     let nothing_selected = selected_path.as_deref() == root_path;
     // While following, the Flow keeps the run's own level, however
     // deep the work is. With follow off the level stays where
@@ -3335,7 +3335,7 @@ fn run_tui(
             // first row instead on an attach to an already-ended run
             // that never had a selection of its own yet.
             app.tape_select_run_end_once(
-                render_state.header.status == RunStatus::Running,
+                render_state.header.status.is_going(),
                 tape_run_end_default_target(&render_state.rows),
             );
             if app.selected_path.is_none() {
@@ -5416,7 +5416,7 @@ fn run_tui_watch(
             app.reconcile_folding(&render_state.rows);
             app.flow_rows = render_state.unfolded_rows.clone();
             app.tape_select_run_end_once(
-                render_state.header.status == RunStatus::Running,
+                render_state.header.status.is_going(),
                 tape_run_end_default_target(&render_state.rows),
             );
             if app.selected_path.is_none() {

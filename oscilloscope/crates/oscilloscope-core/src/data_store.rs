@@ -1651,7 +1651,7 @@ pub fn build_data_store(
         entry.is_phase = true;
     }
     let ctx = &builder.ctx;
-    let running = header.status == crate::model::RunStatus::Running;
+    let running = header.status.is_going();
     let sums: Vec<Sum> = entries.iter().map(Entry::sum).collect();
     let needle = view.search.map(str::to_lowercase).filter(|s| !s.is_empty());
     let mut files = written_files(file_calls, flat);

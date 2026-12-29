@@ -71,12 +71,7 @@ pub fn diff(old: Option<&RenderState>, new: &RenderState) -> Vec<String> {
                 // elapsed text must never highlight, whatever the
                 // status.
                 fn is_running_kind(kind: crate::model::StatusKind) -> bool {
-                    matches!(
-                        kind,
-                        crate::model::StatusKind::Running
-                            | crate::model::StatusKind::LikelyRunning
-                            | crate::model::StatusKind::RunningOrQueued
-                    )
+                    kind.may_be_running()
                 }
                 let skip_dim =
                     is_running_kind(prev.status.kind) || is_running_kind(row.status.kind);

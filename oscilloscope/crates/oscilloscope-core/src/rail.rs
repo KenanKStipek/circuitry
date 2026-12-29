@@ -40,9 +40,10 @@ pub enum EdgeStyle {
 pub fn edge_style(status: StatusKind) -> EdgeStyle {
     match status {
         StatusKind::Pending | StatusKind::Skipped => EdgeStyle::Ahead,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
-            EdgeStyle::Live
-        }
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => EdgeStyle::Live,
         StatusKind::Done
         | StatusKind::Failed
         | StatusKind::FailedHandled
@@ -425,7 +426,10 @@ fn prompt_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
                 },
             )
         }
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => {
             // Issue #703's rule 4: a running prompt's own station
             // reads its live received figure and rate the same way
             // the Tape's own row already does (`tape_running_prompt_
@@ -494,7 +498,10 @@ fn agent_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
                 },
             )
         }
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => {
             let live = ctx.flat.get(&row.path).and_then(|n| n.live.as_ref());
             let Some(live) = live else {
                 return (
@@ -555,7 +562,10 @@ fn tool_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
             Headline::Duration(row.duration_s.unwrap_or(0.0)),
             Detail::Command(command),
         ),
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => (
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => (
             Headline::Duration(row.duration_s.unwrap_or(0.0)),
             Detail::Command(command),
         ),
@@ -1638,7 +1648,10 @@ pub fn cap_running_lanes(items: &mut [RailItem], bound_for: &dyn Fn(&str) -> Opt
             if let Some(bound) = bound_for(&fork.path) {
                 let definite = |items: &[RailItem]| {
                     lane_has_status(items, &|k| {
-                        matches!(k, StatusKind::Running | StatusKind::LikelyRunning)
+                        matches!(
+                            k,
+                            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::Asks
+                        )
                     })
                 };
                 let mut running = fork
@@ -1740,7 +1753,7 @@ fn end_station(header: &Header) -> Station {
         crate::model::RunStatus::Ok => StatusKind::Done,
         crate::model::RunStatus::Failed | crate::model::RunStatus::Aborted => StatusKind::Failed,
         crate::model::RunStatus::Cancelled => StatusKind::Cancelled,
-        crate::model::RunStatus::Running => StatusKind::Pending,
+        crate::model::RunStatus::Running | crate::model::RunStatus::Waits => StatusKind::Pending,
     };
     Station {
         path: String::new(),
