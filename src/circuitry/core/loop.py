@@ -34,6 +34,7 @@ from .decision import (
     DecisionDef,
     ask_decision,
     decision_meta,
+    forget_question,
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
@@ -252,6 +253,16 @@ class LoopDefinition:
     label: str | None = None
 
 
+def _write_passes(meta: dict[str, Any], completed: list[int], failed: list[int]) -> None:
+    """Which passes ended well, and which didn't, when the loop ends. They come after the
+    other fields, also if an earlier run left some."""
+    for name in ("completed_passes", "failed_passes"):
+        meta.pop(name, None)
+    meta["completed_passes"] = sorted(set(completed))
+    if failed:
+        meta["failed_passes"] = list(failed)
+
+
 class LoopRuntime:
     """
     Executes a LoopDefinition:
@@ -448,30 +459,31 @@ class LoopRuntime:
             meta["error"] = None
             if self.defn.max_iterations is not None:
                 meta["max_iterations"] = self.defn.max_iterations
+            else:
+                meta.pop("max_iterations", None)
             meta["min_iterations"] = self.defn.min_iterations
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
-            # What an earlier call's questions took isn't spent again, also when this
-            # one ends before it asks its own.
-            for spent in ("tokens_sent", "tokens_received", "tokens_sent_total", "tokens_received_total"):
-                if spent in meta:
-                    meta[spent] = None
-            for cached in ("tokens_cached_in", "tokens_cache_write"):
-                meta.pop(cached, None)
-                meta.pop(f"{cached}_total", None)
             meta.pop("each_in_error", None)
+            forget_question(meta)
+            meta.pop("threshold", None)
+            if self.defn.while_def is not None:
+                meta.pop("each_in_path", None)
+                meta.pop("each_as", None)
             iterations_effects: list[dict[str, Any]] = []
 
             if placed:
                 if self.defn.while_def is not None or self.defn.flow == "chain":
                     resume_from = resume_pass = placed.level["pass"]
-                    completed_indices.extend(meta.get("completed_passes") or [])
-                    failed_passes.extend(meta.get("failed_passes") or [])
-                    iteration_count = len(completed_indices)
-                    if completed_indices:
-                        last_completed = completed_indices[-1]
-                        prev_writes = _local_writes_state(
-                            node[f"iter_{last_completed}"], frozenset(), self._body_names()
-                        )
+                # A `flow: tree` loop counts them anew when its passes come together.
+                # They are here in case it ends before that.
+                completed_indices.extend(meta.get("completed_passes") or [])
+                failed_passes.extend(meta.get("failed_passes") or [])
+                iteration_count = len(completed_indices)
+                if completed_indices:
+                    last_completed = completed_indices[-1]
+                    prev_writes = _local_writes_state(
+                        node[f"iter_{last_completed}"], frozenset(), self._body_names()
+                    )
             elif self.resume and (
                 self.defn.while_def is not None
                 or (self.defn.each_def is not None and self.defn.flow == "chain")
@@ -943,6 +955,10 @@ class LoopRuntime:
                         store.on_write(store.root_state)
 
                     # Assemble results in original order
+                    iterations_effects.clear()
+                    completed_indices.clear()
+                    failed_passes.clear()
+                    iteration_count, last_completed = 0, None
                     for idx in range(total):
                         if idx in results:
                             iterations_effects.append(results[idx])
@@ -1123,11 +1139,11 @@ class LoopRuntime:
                             termination_reason = "collection_exhausted"
 
             elif self.defn.while_def:
-                if placed:
-                    self._has_pass(placed.level["pass"], None, None, store)
                 # Condition-based iteration mode
                 if meta:
                     meta["mode"] = self.defn.while_def.mode
+                if placed:
+                    self._has_pass(placed.level["pass"], None, None, store)
 
                 # What the pass that just finished wrote. The condition is
                 # checked *between* passes, so it reads the previous
@@ -1413,11 +1429,7 @@ class LoopRuntime:
                 }
                 if meta:
                     meta["completed_at"] = _now_iso()
-                    meta["completed_passes"] = sorted(set(completed_indices))
-                    if failed_passes:
-                        meta["failed_passes"] = list(failed_passes)
-                    else:
-                        meta.pop("failed_passes", None)
+                    _write_passes(meta, completed_indices, failed_passes)
 
                 # collect: aggregate the named body effect's .value across all iterations
                 if self.defn.collect:
@@ -1439,11 +1451,7 @@ class LoopRuntime:
             # are on the record, so `--resume` goes on in the one that isn't.
             if meta is not None and node is not None:
                 node["value"] = None
-                meta["completed_passes"] = sorted(set(completed_indices))
-                if failed_passes:
-                    meta["failed_passes"] = list(failed_passes)
-                else:
-                    meta.pop("failed_passes", None)
+                _write_passes(meta, completed_indices, failed_passes)
                 if last_begun is not None:
                     _forget_passes_after(node, last_begun)
                 node.pop("last", None)
@@ -1471,7 +1479,7 @@ class LoopRuntime:
                 # Whatever passes this call did complete before the
                 # failure stay resumable, even though the loop as a whole
                 # didn't finish (#270 F5).
-                meta["completed_passes"] = sorted(set(completed_indices))
+                _write_passes(meta, completed_indices, failed_passes)
             if node:
                 node["value"] = {
                     "iterations": iteration_count,
@@ -1481,8 +1489,6 @@ class LoopRuntime:
                     },
                     "effects_by_iteration": iterations_effects,
                 }
-                if meta and failed_passes:
-                    meta["failed_passes"] = list(failed_passes)
                 if self.defn.collect:
                     node["collected"] = {
                         "value": self._collect_values(node, completed_indices)

@@ -93,15 +93,6 @@ pub(crate) fn small_int(value: Option<Value>) -> Option<u32> {
     }
 }
 
-/// Puts the numbers of *passes* into *meta*'s *field*, in their order.
-fn write_passes(store: &Store, meta: &NodeRef, field: &str, passes: &[u32]) {
-    let mut sorted = passes.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let numbers = sorted.into_iter().map(|i| Value::from(i64::from(i)));
-    store.set_leaf(meta, key(field), Value::List(numbers.collect()));
-}
-
 /// The numbers of passes in *meta*'s *field*.
 fn pass_numbers(store: &Store, meta: &NodeRef, field: &str) -> Vec<u32> {
     match store.peek(meta, &key(field)) {
@@ -158,6 +149,24 @@ impl RunState {
         if let Some(record) = &self.record {
             let passes = i64::from(self.passes_before) + self.completed_indices.len() as i64;
             store.set_leaf(record, key("passes"), Value::from(passes));
+        }
+    }
+
+    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, when the
+    /// loop ends. They come after the other fields, also if an earlier run left some.
+    fn write_passes(&self, store: &Store, meta: &NodeRef) {
+        for (field, passes) in [
+            ("completed_passes", &self.completed_indices),
+            ("failed_passes", &self.failed_passes),
+        ] {
+            super::pop_leaf(meta, field);
+            let mut sorted = passes.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            if field == "completed_passes" || !sorted.is_empty() {
+                let numbers = sorted.into_iter().map(|i| Value::from(i64::from(i)));
+                store.set_leaf(meta, key(field), Value::List(numbers.collect()));
+            }
         }
     }
 
@@ -267,6 +276,7 @@ pub(crate) async fn execute_loop(
         write_loop_meta_start(
             store,
             &meta,
+            spec,
             max_iterations,
             min_iterations,
             op.labels.as_ref(),
@@ -357,13 +367,15 @@ pub(crate) async fn execute_loop(
     // to keep.
     if let Some(placed) = &placed {
         if let Some(meta) = meta.as_ref() {
+            // A `flow: tree` loop counts them anew when its passes come together.
+            // They are here in case it ends before that.
+            kept_passes = pass_numbers(store, meta, "completed_passes");
             kept_failed = pass_numbers(store, meta, "failed_passes");
         }
         if !tree {
             resume_from = placed.pass;
             resume_pass = Some(placed.pass);
-            if let (Some(meta), Some(node)) = (&meta, &node) {
-                kept_passes = pass_numbers(store, meta, "completed_passes");
+            if let Some(node) = &node {
                 if let Some(last) = kept_passes.last() {
                     if let Ok(Some(last)) = store.child(node, &key(&format!("iter_{last}"))) {
                         resume_prev_writes =
@@ -444,9 +456,7 @@ pub(crate) async fn execute_loop(
     }
     state.completed_indices = kept_passes;
     state.passes_before = passes_before;
-    if !tree {
-        state.failed_passes = std::mem::take(&mut kept_failed);
-    }
+    state.failed_passes = kept_failed.clone();
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
@@ -507,12 +517,7 @@ pub(crate) async fn execute_loop(
         // are on the record, so `--resume` goes on in the one that isn't.
         if let (Some(node), Some(meta)) = (&node, &meta) {
             store.set_leaf(node, key("value"), Value::None);
-            write_passes(store, meta, "completed_passes", &state.completed_indices);
-            if state.failed_passes.is_empty() {
-                super::pop_leaf(meta, "failed_passes");
-            } else {
-                write_passes(store, meta, "failed_passes", &state.failed_passes);
-            }
+            state.write_passes(store, meta);
             state.forget_later_passes(store, node);
             super::pop_leaf(node, "last");
             super::pop_leaf(node, "collected");
@@ -550,18 +555,7 @@ pub(crate) async fn execute_loop(
         }
         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
 
-        write_passes(store, meta, "completed_passes", &state.completed_indices);
-        // `core/loop.py`: the success path pops `failed_passes` when
-        // empty; the `except` path only ever sets it (never pops),
-        // so a reused node's stale `failed_passes` from an earlier run
-        // survives a `LoopBoundsError` under `fail`.
-        if state.failed_passes.is_empty() {
-            if error_text.is_none() {
-                meta.borrow_mut().shift_remove(&key("failed_passes"));
-            }
-        } else {
-            write_passes(store, meta, "failed_passes", &state.failed_passes);
-        }
+        state.write_passes(store, meta);
 
         if let Some(collect_key) = collect {
             let values = collect_values(store, node, collect_key, &state.completed_indices);
@@ -646,6 +640,7 @@ fn build_termination(state: &RunState, error_text: Option<&str>) -> Value {
 fn write_loop_meta_start(
     store: &Store,
     meta: &NodeRef,
+    spec: &LoopSpec,
     max_iterations: Option<u32>,
     min_iterations: u32,
     labels: Option<&Value>,
@@ -655,6 +650,8 @@ fn write_loop_meta_start(
     store.set_leaf(meta, key("error"), Value::None);
     if let Some(m) = max_iterations {
         store.set_leaf(meta, key("max_iterations"), Value::from(i64::from(m)));
+    } else {
+        super::pop_leaf(meta, "max_iterations");
     }
     store.set_leaf(
         meta,
@@ -662,23 +659,13 @@ fn write_loop_meta_start(
         Value::from(i64::from(min_iterations)),
     );
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
-    // What an earlier call's questions took isn't spent again, also when
-    // this one ends before it asks its own.
-    for spent in [
-        "tokens_sent",
-        "tokens_received",
-        "tokens_sent_total",
-        "tokens_received_total",
-    ] {
-        if store.peek(meta, &key(spent)).is_some() {
-            store.set_leaf(meta, key(spent), Value::None);
-        }
-    }
-    for cached in ["tokens_cached_in", "tokens_cache_write"] {
-        super::pop_leaf(meta, cached);
-        super::pop_leaf(meta, &format!("{cached}_total"));
-    }
     super::pop_leaf(meta, "each_in_error");
+    super::condition_model::forget_question(meta, false);
+    super::pop_leaf(meta, "threshold");
+    if matches!(spec, LoopSpec::While(_)) {
+        super::pop_leaf(meta, "each_in_path");
+        super::pop_leaf(meta, "each_as");
+    }
 }
 
 fn write_loop_mode(store: &Store, meta: &NodeRef, spec: &LoopSpec) {
@@ -2083,6 +2070,12 @@ async fn run_each_tree<'a>(
     store.merge(write_parent, branches).map_err(store_err)?;
     observer.write();
 
+    state.iterations_effects.clear();
+    state.completed_indices.clear();
+    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
+    state.failed_passes.sort_unstable();
+    state.iteration_count = 0;
+    state.last_completed = None;
     for idx in 0..total {
         if let Some(record) = results.get(&idx) {
             state.iterations_effects.push(record.clone());
@@ -2103,8 +2096,6 @@ async fn run_each_tree<'a>(
         state.termination_reason = "collection_exhausted".to_string();
     }
 
-    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
-    state.failed_passes.sort_unstable();
     if let (true, Some(stop)) = (until, stop) {
         if unfinished && !(on_error == OnError::Fail && !errors.is_empty()) {
             return Err(VmError::Stopped);

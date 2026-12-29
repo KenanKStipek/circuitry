@@ -113,7 +113,7 @@ pub struct Node {
     ///    watermark counts against -- checked for every `shift_remove`
     ///    call site in this crate: every one operates on an effect's
     ///    own nested `meta` dict (`exec::tool`/`exec::use_`'s own
-    ///    `pop_leaf`, `exec::loop_`'s own `failed_passes` pop), never on
+    ///    `pop_leaf`, `exec::loop_`'s own ones), never on
     ///    a `prime`/loop-name node directly -- the only kind [`exec::
     ///    loop_::step_overlay`]/[`exec::loop_::with_prev_overlay`] ever
     ///    watermark or hide a key on. A `shift_remove` there would shift
