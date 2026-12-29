@@ -15,7 +15,7 @@
 
 use super::decision::Decision;
 use crate::adapter::{CallContext, GenerateOptions, GenerateResult, SetTimeout};
-use crate::{CancellationToken, RunContext, VmError};
+use crate::{CancellationToken, NodeRef, RunContext, VmError};
 use electricity_bytecode::{Condition, DecisionDef, EffectPath, Escape, TemplateText};
 use electricity_template::ScopeRoot;
 use electricity_tools::PyExc;
@@ -96,6 +96,33 @@ pub struct ModelConditionFailure {
 pub(crate) enum Judgement<'a> {
     Model(Option<GenerateResult>),
     Decision(&'a DecisionDef, Option<Decision>),
+}
+
+/// `core/decision.py::forget_question`: an `if` or a loop begins with the *meta* of an
+/// earlier run or pass. What that one was told isn't this one's, also when this one ends
+/// before it is told anything, or doesn't ask any more. *keeps_answer*: it goes on after
+/// the same question. The tokens aren't spent again either way.
+pub(crate) fn forget_question(meta: &NodeRef, keeps_answer: bool) {
+    for spent in [
+        "tokens_sent",
+        "tokens_received",
+        "tokens_cached_in",
+        "tokens_cache_write",
+    ] {
+        super::pop_leaf(meta, spent);
+        super::pop_leaf(meta, &format!("{spent}_total"));
+    }
+    if !keeps_answer {
+        for told in [
+            "condition_result",
+            "answer",
+            "probability",
+            "adapter",
+            "model",
+        ] {
+            super::pop_leaf(meta, told);
+        }
+    }
 }
 
 /// The token counts of one [`Judgement`].

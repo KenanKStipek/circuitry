@@ -157,6 +157,24 @@ def ask_decision(
     )
 
 
+#: What ``meta`` of an ``if`` or a ``while`` loop says of the answer to its question.
+_ANSWER = ("condition_result", "answer", "probability", "adapter", "model")
+_TOKENS = ("tokens_sent", "tokens_received", "tokens_cached_in", "tokens_cache_write")
+
+
+def forget_question(meta: dict[str, Any], *, keeps_answer: bool = False) -> None:
+    """An ``if`` or a loop begins with the *meta* of an earlier run or pass. What that
+    one was told isn't this one's, also when this one ends before it is told anything,
+    or doesn't ask any more. *keeps_answer*: it goes on after the same question. The
+    tokens aren't spent again either way."""
+    for name in _TOKENS:
+        meta.pop(name, None)
+        meta.pop(f"{name}_total", None)
+    if not keeps_answer:
+        for name in _ANSWER:
+            meta.pop(name, None)
+
+
 def decision_meta(defn: DecisionDef, decision: Decision | None) -> dict[str, Any]:
     """What a condition's node records of its last question; *decision* is
     ``None`` when that had no usable answer."""
