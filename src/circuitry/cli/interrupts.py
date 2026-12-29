@@ -270,7 +270,7 @@ def _kernel_queue() -> Any:
     if sys.platform == "linux" or sys.platform == "win32":
         return None
     watched = _watched_signals() - signal.pthread_sigmask(signal.SIG_BLOCK, ())
-    if signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
         watched -= {signal.SIGHUP}
     queue = select.kqueue()
     queue.control(
