@@ -1,0 +1,121 @@
+import type { Core, FieldDraft, FormField, LookedAt, OpenedQuestion, Questions, RecordedForm } from "./core";
+
+/** What the core makes of the forms in `studio-core/tests/forms`. */
+export async function recordedForms(): Promise<RecordedForm[]> {
+  const { default: recorded } = await import("./recorded-forms.json");
+  return recorded as RecordedForm[];
+}
+
+/** A form of the size that is still allowed, for how quick it is. */
+export function bigForm(fields: number, options: number): RecordedForm {
+  const field = (at: number): FormField => ({
+    name: `f${at}`,
+    question: `Question ${at + 1}`,
+    kind: "text",
+    options:
+      at === 0
+        ? Array.from({ length: options }, (_, n) => ({ label: `Option ${n + 1}`, description: null, preview: null }))
+        : null,
+    takes_own: false,
+    is_ordered: false,
+    lines: null,
+    min: null,
+    max: null,
+    format: null,
+    is_required: false,
+    page: null,
+  });
+  const all = Array.from({ length: fields }, (_, at) => field(at));
+  return {
+    name: "big",
+    form: { title: "A big form", details: "a line\n".repeat(28_000), is_single: false, fields: all },
+    draft: all.map(() => ({ text: "", chosen: [], own: null, yes: null })),
+    looked: { asked: all.map(() => true), problems: [] },
+    when: all.map(() => null),
+  };
+}
+
+const isEmpty = (draft: FieldDraft) =>
+  !draft.text.trim() && draft.chosen.length === 0 && !draft.own?.trim() && draft.yes === null;
+
+/** The values that the `when` of the recorded forms compare with, by the places of the options. */
+const VALUES: Record<string, string[]> = { release: ["publish", "change", "stop"], pull_request: ["open", "change", "stop"] };
+
+/** As the core says it, as far as the recorded forms need it: `a == 'b'`, `a > 7`, and what is missing. */
+export function lookLikeTheCore({ name, form, when }: RecordedForm, draft: FieldDraft[]): LookedAt {
+  const isAsked = (at: number): boolean => {
+    const [, field, sign, value] = /^(\w+) (==|>) '?(\w+)'?$/.exec(when[at] ?? "") ?? [];
+    if (!field) return true;
+    const other = draft[form.fields.findIndex((it) => it.name === field)]!;
+    if (sign === ">") return Number(other.text) > Number(value);
+    return VALUES[name]?.[other.chosen[0] ?? -1] === value;
+  };
+  const asked = form.fields.map((_, at) => isAsked(at));
+  const problemOf = ({ is_required, kind, min, max }: FormField, at: number) => {
+    const it = draft[at]!;
+    if (isEmpty(it)) return is_required ? "needs an answer" : null;
+    const isNumber = kind === "integer" || kind === "number";
+    const number = Number(it.text);
+    if (isNumber && Number.isNaN(number)) return `must be a number, not '${it.text}'`;
+    if (isNumber && min !== null && number < min) return `must be at least ${min}, not ${it.text}`;
+    if (isNumber && max !== null && number > max) return `must be at most ${max}, not ${it.text}`;
+    if (kind === "list" && max !== null && it.chosen.length > max) {
+      return `takes at most ${max}, not ${it.chosen.length}`;
+    }
+    return null;
+  };
+  const problems = form.fields.flatMap((field, at) => {
+    const message = asked[at] ? problemOf(field, at) : null;
+    return message ? [{ field: at, message }] : [];
+  });
+  return { asked, problems };
+}
+
+type Asks = Pick<
+  Core,
+  "questions" | "question" | "writeAnswer" | "putOff" | "answer" | "whatBecameOf" | "choosePath" | "previewForm"
+>;
+
+/** A question that waits in the stand-in, and what is done with its answer. */
+export interface StandInQuestion {
+  line: Questions["questions"][number];
+  form: RecordedForm;
+}
+
+/**
+ * Stands in for the questions of runs. `open` has the ones that wait, and `onAnswer` hears of an answer that is
+ * taken: it takes the question away.
+ */
+export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: string) => void): Asks {
+  const drafts = new Map<string, FieldDraft[]>();
+  const answered = new Set<string>();
+  const find = (id: string) => {
+    const found = open().find(({ line }) => line.id === id);
+    if (!found) throw new Error("This question isn't open any more");
+    return found;
+  };
+  return {
+    questions: async () => ({ questions: open().map(({ line }) => line), trouble: null }),
+    async question(id): Promise<OpenedQuestion> {
+      const { form } = find(id);
+      const kept = drafts.get(id);
+      const draft = kept ?? form.draft;
+      return { id, form: form.form, draft, is_begun: !!kept, looked: lookLikeTheCore(form, draft) };
+    },
+    async writeAnswer(id, draft) {
+      drafts.set(id, draft);
+      return lookLikeTheCore(find(id).form, draft);
+    },
+    putOff: async () => {},
+    async answer(id, draft) {
+      const looked = lookLikeTheCore(find(id).form, draft);
+      if (looked.problems.length > 0) return { wrong: looked };
+      answered.add(id);
+      onAnswer(id);
+      return "taken";
+    },
+    whatBecameOf: async (id) => (answered.has(id) ? { answered: "in the Studio" } : "closed"),
+    choosePath: async (_question, folder) => (folder ? "notes" : "notes/plan.md"),
+    previewForm: async () => null,
+  };
+}

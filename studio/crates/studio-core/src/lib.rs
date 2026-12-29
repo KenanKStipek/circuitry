@@ -10,6 +10,7 @@ mod earlier;
 pub mod engine;
 pub mod examples;
 pub mod files;
+pub mod form_preview;
 pub mod keep_prompt;
 mod library_consent;
 pub mod models;
