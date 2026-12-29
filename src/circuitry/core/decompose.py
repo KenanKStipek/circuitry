@@ -922,7 +922,6 @@ def _execute_plan(
     verbose: bool,
     display_depth: int,
 ) -> Any:
-
     text = plan.yaml or ""
     parsed = read_yaml(text)
     if not isinstance(parsed, dict):

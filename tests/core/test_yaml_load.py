@@ -8,6 +8,7 @@ mapping and names both lines instead.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -241,18 +242,54 @@ def test_the_places_of_a_document_with_question_marks_are_known() -> None:
     assert [text[node.start : node.end] for node in (template, b)] == ["Really? Yes.", "1"]
 
 
+#: What reads YAML in PyYAML, but for what only writes it, its errors and its kinds of nodes and events.
+_READERS = re.compile(r"(safe_|full_|unsafe_)?load(_all)?|parse|scan|compose(_all)?|C?[A-Za-z]*Loader|loader|cyaml")
+
+
+def _reads_yaml_itself(source: str) -> list[int]:
+    """The lines on which *source* reads YAML with PyYAML's own loaders, under whatever name it imports them."""
+    names, lines = set(), []
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {(each.asname or each.name).split(".")[0] for each in node.names if each.name.split(".")[0] == "yaml"}
+            lines += [node.lineno for each in node.names if each.name.startswith("yaml.")]
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "yaml" and not node.level:
+            lines += [node.lineno for each in node.names if each.name == "*" or _READERS.fullmatch(each.name)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in names:
+            lines += [node.lineno] if _READERS.fullmatch(node.attr) else []
+    return sorted(lines)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import yaml\nyaml.safe_load('')",
+        "import yaml as y\ny.compose_all('')",
+        "def f():\n    import yaml as _yaml\n    _yaml.load('', Loader=1)",
+        "from yaml import safe_load as read",
+        "from yaml.loader import SafeLoader",
+        "import yaml.loader",
+        "import yaml\nyaml.loader.SafeLoader('')",
+        "import yaml\nyaml.unsafe_load('')",
+    ],
+)
+def test_a_reader_of_yaml_is_found_under_any_name(source: str) -> None:
+    assert _reads_yaml_itself(source)
+
+
+def test_what_only_writes_yaml_is_no_reader() -> None:
+    source = "import yaml\nfrom yaml import YAMLError\nyaml.safe_dump({})\nyaml.ScalarEvent\nother.load('')"
+    assert not _reads_yaml_itself(source)
+
+
 def test_every_document_is_read_with_the_same_loader() -> None:
     """A check that can't read what the run can read would let it pass."""
     source = Path(yaml_load.__file__).parents[1]
-    own = {"safe_load", "safe_load_all", "load", "load_all", "full_load", "parse", "scan", "compose", "SafeLoader", "Loader", "FullLoader", "CSafeLoader"}
-    found = []
-    for path in sorted(source.rglob("*.py")):
-        if path == Path(yaml_load.__file__):
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                if node.value.id in ("yaml", "_yaml") and node.attr in own:
-                    found.append(f"{path.relative_to(source)}:{node.lineno}: {node.value.id}.{node.attr}")
-            elif isinstance(node, ast.ImportFrom) and node.module == "yaml":
-                found.append(f"{path.relative_to(source)}:{node.lineno}: from yaml import ...")
-    assert found == []
+    found = {
+        str(path.relative_to(source)): lines
+        for path in source.rglob("*.py")
+        if path != Path(yaml_load.__file__) and (lines := _reads_yaml_itself(path.read_text(encoding="utf-8")))
+    }
+    assert found == {}

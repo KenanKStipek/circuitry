@@ -42,6 +42,8 @@ class DocumentLoader(yaml.SafeLoader):
     There PyYAML takes every ``?`` for the sign of a key, so ``{question: Publish
     this?, options: [publish, stop]}`` and ``{url: http://x/y?z=1}`` are errors. In
     YAML it is one only with a space after it, and else a character like any other.
+    (A ``?`` alone, as in ``[?]``, is a text here as in electricity; YAML 1.2 has no
+    meaning for it.)
     """
 
     def check_key(self) -> bool:
@@ -132,10 +134,10 @@ def load_yaml(text: str) -> Any:
 
 
 def read_yaml(text: str) -> Any:
-    """``yaml.safe_load``: of a repeated key the last one counts."""
+    """As ``yaml.safe_load``, with :class:`DocumentLoader`: of a repeated key the last one counts."""
     return yaml.load(text, Loader=DocumentLoader)
 
 
 def yaml_events(text: str) -> Iterator[Any]:
-    """``yaml.parse``: the parts of a document, each with its place."""
+    """As ``yaml.parse``, with :class:`DocumentLoader`: the parts of a document, each with its place."""
     return yaml.parse(text, Loader=DocumentLoader)  # type: ignore[no-any-return]
