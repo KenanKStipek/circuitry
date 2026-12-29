@@ -1,18 +1,35 @@
-930x426
-step effects[0] at 10,14 194x62 "plan" "prompt"
-step effects[1] at 256,14 234x62 "check" "tool · validate_yaml"
-frame effects[2] at 10,132 910x166 "loop" "up to 3 passes" passes 3
-question effects[2].while in effects[2] at 38,164 403.5x66 "check.value.ok ==…alue.chunks) < 2" "while"
-step effects[2].body[0] in effects[2] at 493.5,166 153.5x62 "plan" "prompt"
-step effects[2].body[1] in effects[2] at 698.5,166 193.5x62 "check" "tool · validate_yaml"
-step effects[3] at 10,354 194x62 "result_path" "tool · json"
-step effects[4] at 256,354 194x62 "done" "tool · cel"
-wire effects[0] next effects[1]: 204,45 253,45
-wire effects[2].while yes effects[2].body[0]: 441.5,197 490.5,197
-wire effects[2].body[0] next effects[2].body[1]: 646.5,197 695.5,197
-wire effects[2].body[1] again effects[2].while: 795.5,228 795.5,272 239.5,272 239.5,233
-wire effects[1] next effects[2]: 373,76 373,129
-wire effects[2] next effects[3]: 107,298 107,351
-wire effects[3] next effects[4]: 204,385 253,385
-label yes of effects[2].while at 461,188
-label again of effects[2].body[1] again effects[2].while at 518,277
+930x784
+step effects[0] at 10,14 178.5x62 "plan" "prompt"
+step effects[1] at 240.5,14 218.5x62 "check" "tool · validate_yaml"
+step effects[2] at 511,14 178.5x62 "fits" "tool · cel"
+step effects[3] at 741.5,14 178.5x62 "kept" "tool · cel"
+frame effects[4] at 10,132 910x284 "loop" "up to 3 passes" passes 3
+question effects[4].while in effects[4] at 38,164 400x66 "check.value.ok =…alue.chunks) < 2" "while"
+step effects[4].body[0] in effects[4] at 490,166 150x62 "plan" "prompt"
+step effects[4].body[1] in effects[4] at 692,166 190x62 "check" "tool · validate_yaml"
+step effects[4].body[2] in effects[4] at 38,286 150x62 "fits" "tool · cel"
+step effects[4].body[3] in effects[4] at 240,286 150x62 "kept" "tool · cel"
+step effects[5] at 10,474 150x62 "failed_call" "tool · cel"
+question effects[6] at 212,472 330x66 "check.value !…ll.value) > 0" "if"
+step effects[6].then[0] at 302,594 150x62 "check" "tool · cel"
+step effects[7] at 634,474 150x62 "result_path" "tool · json"
+step effects[8] at 10,712 150x62 "done" "tool · cel"
+wire effects[0] next effects[1]: 188.5,45 237.5,45
+wire effects[1] next effects[2]: 459,45 508,45
+wire effects[2] next effects[3]: 689.5,45 738.5,45
+wire effects[4].while yes effects[4].body[0]: 438,197 487,197
+wire effects[4].body[0] next effects[4].body[1]: 640,197 689,197
+wire effects[4].body[1] next effects[4].body[2]: 787,228 787,258 113,258 113,283
+wire effects[4].body[2] next effects[4].body[3]: 188,317 237,317
+wire effects[4].body[3] again effects[4].while: 315,348 315,390 21,390 21,197 35,197
+wire effects[3] next effects[4]: 802,76 802,129
+wire effects[4] next effects[5]: 85,416 85,471
+wire effects[6] yes effects[6].then[0]: 377,538 377,591
+wire effects[5] next effects[6]: 160,505 209,505
+wire effects[6].then[0] next effects[7]: 452,625 562,625 562,505 631,505
+wire effects[6] no effects[7]: 542,505 631,505
+wire effects[7] next effects[8]: 709,536 709,684 85,684 85,709
+label yes of effects[4].while at 458,188
+label again of effects[4].body[3] again effects[4].while at 168,395
+label yes of effects[6] at 399,561
+label no of effects[6] at 562,496

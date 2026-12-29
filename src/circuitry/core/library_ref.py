@@ -214,6 +214,8 @@ class RefProblem(NamedTuple):
     message: str
     #: Whether the run goes on without it, by an `on_error` on the way there.
     is_absorbed: bool = False
+    #: Whether a source has to be fetched for it first.
+    needs_fetch: bool = False
 
 
 def check_use_refs(
@@ -222,6 +224,7 @@ def check_use_refs(
     root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
+    is_deep: bool = True,
 ) -> list[RefProblem]:
     """Walk the static `use` graph, reporting each `ref:` that a run couldn't
     follow: one into a source that was never fetched, with the command for it,
@@ -237,7 +240,8 @@ def check_use_refs(
     An `on_error` that absorbs a missing entry makes it a problem that
     `is_absorbed`. A source that was never fetched stays one that a command has
     to fix first. *came_in* as in
-    :func:`~circuitry.core.cycle_check.iter_use_children`.
+    :func:`~circuitry.core.cycle_check.iter_use_children`. *is_deep* false: only
+    the refs in *orch* itself, not in what it uses.
     """
     from .cycle_check import (
         _start,
@@ -265,7 +269,7 @@ def check_use_refs(
             if resolve_ref(ref, registry=registry) is not None:
                 return True
         except LibraryRefError as exc:
-            report(RefProblem(ref, str(exc)))
+            report(RefProblem(ref, str(exc), needs_fetch=True))
             return False
         if came_in is not None and registry.leads_to_the_users(ref, came_in):
             return False
@@ -283,6 +287,8 @@ def check_use_refs(
                 continue
             name = _text_in(effect, "name") or "use"
             if kind == "ref" and not is_there(value, name, is_absorbed, came_in):
+                continue
+            if not is_deep:
                 continue
             found = follow_use(
                 kind, value, parent_dir=folder, came_in=came_in, registry=registry,

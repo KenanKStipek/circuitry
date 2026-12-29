@@ -7,6 +7,9 @@ errors it returns are specific enough for a model to act on.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from circuitry.plugins import build_plugin
@@ -175,3 +178,203 @@ def test_boolean_params_survive_mustache_rendering(flag: object) -> None:
     string "false" — both spellings must mean the same thing."""
     verdict = _verdict(yaml=f"```yaml\n{VALID}```", strip_fences=flag)
     assert verdict["ok"] is False
+
+
+# ── What is no error: the warnings of `cof check` ──
+
+
+def _prompt(template: str, extra: str = "") -> str:
+    return f"effects:\n  - type: prompt\n    name: a\n    template: {template!r}\n{extra}"
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        (_prompt("{{prime.nothing.value}}"), "'prime.nothing' has no value"),
+        (_prompt("hi", "    max_tokenz: 3\n"), "unknown key 'max_tokenz'"),
+        (_prompt("hi", "    provider: olama\n"), "'ollama'"),
+        (
+            "flow: tree\n"
+            + _prompt("hi", "  - type: prompt\n    name: b\n    template: '{{> a}}'\n"),
+            "'a'",
+        ),
+    ],
+    ids=["a path that no step writes", "an ignored key", "an adapter", "a tree's sibling"],
+)
+def test_a_warning_is_told_and_changes_no_verdict(document: str, said: str) -> None:
+    verdict = _verdict(yaml=document)
+    assert verdict["ok"] is True
+    assert verdict["errors"] == []
+    (warning,) = verdict["warnings"]
+    assert said in warning
+
+
+def test_it_says_what_cof_check_says(tmp_path: Path) -> None:
+    """The same verdict, in the same sentences."""
+    from circuitry.cli.runtime_shim import validate
+
+    broken = _prompt("{{prime.nothing.value}}", "    max_tokenz: 3\n    provider: olama\n")
+    path = tmp_path / "broken.yml"
+    path.write_text(broken, encoding="utf-8")
+    verdict = _verdict(yaml=broken)
+    report = validate(path, skip_preflight=True)
+    assert len(verdict["warnings"]) == 3
+    assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
+
+
+@pytest.mark.parametrize("own", ["", "runtime: {complexity: {splitting: {enabled: false}}}\n"])
+def test_the_settings_are_those_of_a_run_as_in_cof_check(tmp_path: Path, own: str) -> None:
+    """The document's own `runtime:` goes over the configuration."""
+    from circuitry.cli.config import CircuitryConfig
+    from circuitry.cli.runtime_shim import validate
+
+    runtime = {"complexity": {"splitting": {"enabled": True, "max_input_tokens": 9000}}}
+    document = own + _prompt("hi", "    prompt_type: number\n")
+    path = tmp_path / "document.yml"
+    path.write_text(document, encoding="utf-8")
+    report = validate(path, skip_preflight=True, config=CircuitryConfig(runtime=runtime))
+    verdict = _verdict_in_a_run(document, runtime)
+    assert len(verdict["warnings"]) == (0 if own else 1)
+    assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
+
+
+def test_a_document_without_a_warning_has_none() -> None:
+    assert _verdict(yaml=VALID)["warnings"] == []
+    assert _verdict(yaml="effects: [")["warnings"] == []
+
+
+def test_warnings_are_capped_like_errors() -> None:
+    template = " ".join(f"{{{{prime.nothing{i}.value}}}}" for i in range(8))
+    warnings = _verdict(yaml=_prompt(template), max_errors=5)["warnings"]
+    assert len(warnings) == 6
+    assert warnings[-1].startswith("... and 3 more warning(s)")
+
+
+def test_a_tool_that_does_not_exist_is_an_error() -> None:
+    document = "effects:\n  - type: tool\n    name: a\n    provider: pdf_extrakt\n"
+    for compile_too in (True, False):
+        verdict = _verdict(yaml=document, compile=compile_too)
+        assert verdict["ok"] is False
+        assert "pdf_extrakt" in verdict["errors"][0]
+
+
+def test_a_name_that_cannot_be_read_is_an_error() -> None:
+    verdict = _verdict(yaml='name: "{{input.a"\n' + VALID)
+    assert verdict["ok"] is False
+    assert "name" in verdict["errors"][0]
+
+
+def test_a_group_that_is_not_configured_is_an_error() -> None:
+    """In the words of `cof check`. The configuration may have it, or the document."""
+    document = _prompt("hi", "    group: gpu\n")
+    (error,) = _verdict(yaml=document)["errors"]
+    assert error.startswith("group 'gpu' is not defined in runtime.concurrency_groups")
+    groups = {"concurrency_groups": {"gpu": 1}}
+    assert _verdict_in_a_run(document, groups)["ok"] is True
+    assert _verdict(yaml=f"runtime: {json.dumps(groups)}\n{document}")["ok"] is True
+    # Without the compiler, nobody has collected them.
+    assert _verdict(yaml=document, compile=False)["ok"] is True
+
+
+def test_a_limit_that_is_wrong_is_an_error_and_that_of_the_run_is_not() -> None:
+    verdict = _verdict(yaml="runtime: {limits: {tokens: many}}\n" + VALID)
+    assert verdict["ok"] is False
+    assert verdict["errors"][0].startswith("runtime.limits.tokens of the document must be")
+    limits = {"limits": {"tokens": 5}}
+    assert _verdict_in_a_run(f"runtime: {json.dumps(limits)}\n{VALID}", limits)["ok"] is True
+
+
+# ── `use: {ref: ...}` ──
+
+
+def _use(ref: str, extra: str = "") -> str:
+    return f"effects:\n  - type: use\n    name: a\n    ref: {ref}\n{extra}"
+
+
+def _verdict_in_a_run(document: str, runtime: dict[str, object]) -> dict:
+    plugin = build_plugin(plugin_name="validate_yaml", runtime=runtime)
+    return plugin.execute(params={"yaml": document}).value
+
+
+def test_a_ref_that_no_library_has_is_an_error() -> None:
+    assert _verdict(yaml=_use("utilities/critique"))["ok"] is True
+
+    verdict = _verdict(yaml=_use("utilities/critic"))
+    assert verdict["ok"] is False
+    (error,) = verdict["errors"]
+    assert "ref 'utilities/critic' did not resolve in any configured library" in error
+
+
+def test_a_ref_that_the_run_goes_on_without_is_a_warning() -> None:
+    verdict = _verdict(yaml=_use("utilities/critic", "    on_error: skip\n"))
+    assert verdict["ok"] is True
+    (warning,) = verdict["warnings"]
+    assert "utilities/critic" in warning
+
+
+def _own_library(folder: Path) -> list[dict[str, str]]:
+    """The sources of a library in *folder* that has `recipes/mine`."""
+    (folder / "recipes").mkdir()
+    (folder / "recipes" / "mine.yml").write_text(VALID, encoding="utf-8")
+    entry = {
+        "name": "recipes/mine", "file": "recipes/mine.yml", "category": "recipes", "intent": "Greet."
+    }
+    manifest = {"schema_version": "2.0.0", "entries": [entry]}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return [{"type": "folder", "name": "own", "path": str(folder)}]
+
+
+def test_the_libraries_of_the_run_count(tmp_path: Path) -> None:
+    sources = _own_library(tmp_path)
+    assert _verdict(yaml=_use("recipes/mine"))["ok"] is False
+    verdict = _verdict_in_a_run(_use("recipes/mine"), {"library": {"sources": sources}})
+    assert (verdict["ok"], verdict["errors"]) == (True, [])
+
+
+def test_the_libraries_that_the_document_names_count(tmp_path: Path) -> None:
+    def verdict(ref: str, sources: object) -> dict:
+        own = f"runtime: {json.dumps({'library': {'sources': sources}})}\n"
+        return _verdict(yaml=own + _use(ref))
+
+    sources = _own_library(tmp_path)
+    assert verdict("recipes/mine", sources)["ok"] is True
+    (error,) = verdict("recipes/other", sources)["errors"]
+    assert "ref 'recipes/other' did not resolve in any configured library" in error
+    (error,) = verdict("recipes/mine", 3)["errors"]
+    assert error.startswith("runtime.library.sources must be")
+
+
+@pytest.mark.parametrize("claimed", [{}, {"_library_root": None}])
+def test_a_librarys_document_learns_nothing_of_a_folder_that_it_names(
+    tmp_path: Path, claimed: dict[str, None]
+) -> None:
+    """Not even whether an entry is there, whatever the text says of where it is from."""
+    from circuitry.capability_gate import LIBRARY_ROOT_KEY
+
+    own = f"runtime: {json.dumps({**claimed, 'library': {'sources': _own_library(tmp_path)}})}\n"
+    there, missing = (
+        _verdict_in_a_run(own + _use(ref), {LIBRARY_ROOT_KEY: str(tmp_path / "lib")})
+        for ref in ("recipes/mine", "recipes/other")
+    )
+    assert there["errors"] == missing["errors"] == []
+
+
+def test_a_library_that_was_never_fetched_is_no_mistake_of_the_document(tmp_path: Path) -> None:
+    """Whether it has the entry depends on this computer."""
+    source = {"type": "github", "name": "hub", "repo": "someone/library", "cache_dir": str(tmp_path)}
+    verdict = _verdict_in_a_run(_use("hub:recipes/a"), {"library": {"sources": [source]}})
+    assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])
+
+
+@pytest.mark.parametrize("claimed", ["", "runtime: {_library_root: null}\n"])
+def test_a_librarys_document_is_not_told_which_libraries_there_are(
+    tmp_path: Path, claimed: str
+) -> None:
+    from circuitry.capability_gate import LIBRARY_ROOT_KEY
+
+    ref = _use("utilities/critic")
+    (own,) = _verdict(yaml=ref)["errors"]
+    (of_library,) = _verdict_in_a_run(claimed + ref, {LIBRARY_ROOT_KEY: str(tmp_path)})["errors"]
+    assert "(curation)" in own
+    assert "utilities/critic" in of_library
+    assert "curation" not in of_library

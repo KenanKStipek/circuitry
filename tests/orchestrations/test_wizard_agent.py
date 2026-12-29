@@ -15,6 +15,7 @@ What must hold, whatever the model says:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,15 @@ effects:
     name: no_template
 """
 
+# Valid, but its second step reads a path that no step writes.
+DRAFT_WITH_A_WRONG_PATH = SIMPLE_CHAIN.replace("prime.summarize.value", "prime.summary.value")
+WRONG_PATH_WARNING = "effects[1]: 'prime.summary' has no value — "
+DRAFT_WITH_TWO_WARNINGS = DRAFT_WITH_A_WRONG_PATH + """\
+  - type: yield
+    name: closing
+    template: "{{prime.polished.value}}"
+"""
+
 
 # ── Scripted adapter ─────────────────────────────────────────────────────────
 
@@ -208,11 +218,12 @@ def _turn_output(result: RunResult) -> dict[str, Any]:
     decide = result.state["prime"]["turn"]["decide"]
     check = decide.get("check") or {}
     return {
-        "say": decide["respond"]["value"]["say"],
+        "say": decide["kept"]["value"]["say"],
         "yaml": check.get("value", {}).get("yaml") if check else None,
         "done": decide["done"]["value"],
         "valid": check.get("value", {}).get("ok") if check else None,
         "errors": check.get("value", {}).get("errors") if check else None,
+        "warnings": check.get("value", {}).get("warnings") if check else None,
     }
 
 
@@ -386,6 +397,145 @@ def test_revision_loop_is_bounded_and_refuses_to_finish() -> None:
     assert out["valid"] is False
     assert out["errors"]
     assert out["done"] is False
+
+
+def test_a_draft_with_a_warning_is_repaired_like_an_invalid_one() -> None:
+    """A step that reads a path no step writes is valid, and gets nothing."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)],
+    )
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    out = _turn_output(result)
+    assert out["yaml"] == SIMPLE_CHAIN.strip()
+    assert out["warnings"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert WRONG_PATH_WARNING in repair
+    assert "a warning is something that will go" in repair
+
+
+def test_a_warning_that_no_repair_removes_is_handed_over() -> None:
+    """The repairs stop at the limit. The draft is valid and may be finished, and
+    the turn says what is left."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+    )
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    out = _turn_output(result)
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == _max_iterations() == 3
+    (warning,) = out["warnings"]
+    assert warning.startswith(WRONG_PATH_WARNING)
+    assert out["errors"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
+
+
+FAILED_CALL = "The model couldn't be asked for a repair: "
+
+
+@dataclass
+class NetworkDownForRepairs(ScriptedAdapter):
+    """Every call for a repair fails."""
+
+    def generate(
+        self, *, model: str, prompt: str, timeout_seconds: int = 120
+    ) -> GenerateResult:
+        reply = super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+        if REPAIR_MARKER in prompt:
+            raise RuntimeError("the network is down")
+        return reply
+
+
+@pytest.mark.parametrize("draft", [DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT])
+def test_a_failed_call_for_a_repair_is_told_and_loses_no_draft(draft: str) -> None:
+    """A valid draft stays valid, and gets a warning; an invalid one an error."""
+    scripted = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=draft, done=True)], repairs=["never read"]
+    )
+    adapter = NetworkDownForRepairs(replies=scripted.replies)
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 1
+    out = _turn_output(result)
+    assert out["say"] == "Built it."
+    assert out["yaml"] == draft.strip()
+    is_valid = draft == DRAFT_WITH_A_WRONG_PATH
+    assert out["valid"] is out["done"] is is_valid
+    told, untold = ("warnings", "errors") if is_valid else ("errors", "warnings")
+    failed_call, *own = out[told]
+    assert failed_call.startswith(FAILED_CALL)
+    assert "the network is down" in failed_call
+    assert own == ValidateYamlPlugin().execute(params={"yaml": draft}).value[told] != []
+    assert out[untold] == []
+
+
+@pytest.mark.parametrize(
+    ("drafts", "handed_over"),
+    [
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, INVALID_DRAFT, INVALID_DRAFT],
+            0,
+            id="every repair is invalid",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, "# 2\n" + DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, ""],
+            1,
+            id="the last two are invalid",
+        ),
+        pytest.param(
+            [INVALID_DRAFT, DRAFT_WITH_A_WRONG_PATH, INVALID_DRAFT, INVALID_DRAFT],
+            1,
+            id="only a repair is valid",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_TWO_WARNINGS],
+            0,
+            id="the repairs have more warnings",
+        ),
+        pytest.param(
+            [DRAFT_WITH_TWO_WARNINGS, DRAFT_WITH_A_WRONG_PATH, DRAFT_WITH_TWO_WARNINGS, INVALID_DRAFT],
+            1,
+            id="the fewest warnings are in the middle",
+        ),
+        pytest.param(
+            [DRAFT_WITH_A_WRONG_PATH, *(f"# {n}\n" + DRAFT_WITH_A_WRONG_PATH for n in (2, 3, 4))],
+            3,
+            id="of equals the last",
+        ),
+    ],
+)
+def test_a_repair_never_makes_the_draft_worse(drafts: list[str], handed_over: int) -> None:
+    """The turn hands over the valid draft with the fewest warnings, with what
+    the wizard said of that one."""
+    first, *repairs = [
+        _json_turn(say=f"Draft {number}.", yaml_text=text, done=number == handed_over)
+        for number, text in enumerate(drafts)
+    ]
+    adapter = _drafting_adapter(drafts=[first], repairs=repairs)
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 3
+    out = _turn_output(result)
+    assert out["say"] == f"Draft {handed_over}."
+    assert out["yaml"] == drafts[handed_over].strip()
+    (warning,) = out["warnings"]
+    assert warning.startswith(WRONG_PATH_WARNING)
+    assert out["errors"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
 
 
 def test_empty_yaml_counts_as_invalid_and_triggers_revision() -> None:
@@ -597,13 +747,12 @@ def test_prime_is_injected_unescaped() -> None:
 
 def test_yaml_bearing_state_paths_are_injected_unescaped() -> None:
     """Same trap, higher stakes: an escaped draft can never parse."""
-    import re
-
     text = WIZARD_PATH.read_text(encoding="utf-8")
     for path in (
         "prime.turn.decide.respond.value.yaml",
         "prime.turn.decide.check.value.yaml",
         "prime.turn.decide.check.value.errors",
+        "prime.turn.decide.check.value.warnings",
     ):
         uses = re.findall(r"\{{2,3}" + re.escape(path) + r"\}{2,3}", text)
         assert uses, f"{path} is never interpolated"
@@ -619,7 +768,7 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
     assert loop["while"]["mode"] == "cel"
     assert loop["max_iterations"] >= 1
     body_names = [e["name"] for e in loop["body"]]
-    assert body_names == ["respond", "check"]
+    assert body_names == ["respond", "check", "kept"]
 
 
 def test_done_gate_is_deterministic() -> None:
@@ -629,8 +778,8 @@ def test_done_gate_is_deterministic() -> None:
     assert gate["type"] == "tool"
     assert gate["name"] == "done"
     assert gate["provider"] == "cel"
-    assert "check.value.ok == true" in gate["params"]["expr"]
-    assert "respond.value.done == true" in gate["params"]["expr"]
+    assert "kept.value.check.ok == true" in gate["params"]["expr"]
+    assert "kept.value.done == true" in gate["params"]["expr"]
 
     question_done = _model_decide()["then"][-1]
     assert question_done["name"] == "done"
@@ -839,66 +988,113 @@ def test_prime_examples_name_current_models() -> None:
         assert stale not in WIZARD_PRIME_V1
 
 
+def _tool_params_lines() -> tuple[list[str], str]:
+    """TOOL PARAMS' rows, and the text after them about the tools that only run
+    the program of their name."""
+    section = _prime_section("TOOL PARAMS")
+    rows, rest = section.split("\nThese run the program of their name", 1)
+    lines = rows.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("cel "))
+    return lines[first:], rest
+
+
 def _prime_tool_rows() -> dict[str, str]:
-    """TOOL PROVIDERS' rows: provider name -> the text after it, a
+    """TOOL PARAMS' rows: provider name -> the text after it, a
     continuation line (indented) joined onto its row."""
     rows: dict[str, str] = {}
     last = ""
-    for line in _prime_section("TOOL PROVIDERS").splitlines()[2:]:
-        if line.startswith("Tokens "):
-            break
+    for line in _tool_params_lines()[0]:
         if line.startswith(" "):
-            rows[last] += ", " + line.strip()
+            rows[last] += " " + line.strip()
             continue
         last, _, rest = line.partition(" ")
         rows[last] = rest.strip()
     return rows
 
 
-def _prime_other_providers() -> list[str]:
-    section = _prime_section("TOOL PROVIDERS")
-    names = section.split("only when the human names one:", 1)[1]
-    return [name.strip() for name in names.strip().rstrip(".").split(",")]
+def _prime_program_tools() -> list[str]:
+    """The tools that TOOL PARAMS says run the program of their name."""
+    listed = _tool_params_lines()[1].split("(its output):", 1)[1].split(".", 1)[0]
+    return [name.strip() for name in listed.split(",")]
 
 
-def test_prime_names_only_registered_tool_providers() -> None:
-    """Every provider TOOL PROVIDERS names, with params or among the
-    others, is a built-in one (#916)."""
+def test_prime_says_once_where_secrets_come_from() -> None:
+    """A param that is a secret comes from an input; a token isn't a param."""
+    text = " ".join(_prime_section("TOOL PARAMS").split())
+    assert (
+        "Tokens come from the environment, other secrets (password, webhook_url) from "
+        "inputs, never the file."
+    ) in text
+    assert text.count("from inputs") == text.count("environment") == 1
+
+
+def test_prime_names_every_tool_with_its_purpose() -> None:
+    """TOOLS BY PURPOSE has each built-in tool once, and no other: its entries
+    are what `scripts/generate-guidebook-appendices.py` writes."""
     from circuitry.plugins.factory import PLUGIN_REGISTRY
 
-    rows = _prime_tool_rows()
-    others = _prime_other_providers()
-    assert "http" in rows and "slack" in rows
-    for name in [*rows, *others]:
-        assert name in PLUGIN_REGISTRY, f"the prime names unknown provider {name!r}"
-    assert not set(rows) & set(others)
-    assert set(rows) | set(others) == set(PLUGIN_REGISTRY), (
-        "TOOL PROVIDERS leaves out: "
-        f"{sorted(set(PLUGIN_REGISTRY) - set(rows) - set(others))}"
+    named: list[str] = []
+    for line in re.sub(r"\n  ", " ", _prime_section("TOOLS BY PURPOSE")).splitlines():
+        if ": " in line:
+            entries = line.split(": ", 1)[1].rstrip(".").split("; ")
+            named += [entry.split(" ", 1)[0] for entry in entries]
+    assert sorted(named) == sorted(PLUGIN_REGISTRY)
+
+
+def test_prime_prefers_a_tool_over_a_shell_command() -> None:
+    section = _prime_section("TOOLS")
+    assert "Prefer a tool of this list over a `shell` command" in section
+    assert "only when the human names one" not in WIZARD_PRIME_V1
+
+
+def test_prime_program_tools_are_the_ones_that_only_run_a_program() -> None:
+    """The tools under one row of params have exactly those params."""
+    from circuitry.plugins import build_plugin
+    from circuitry.plugins._subprocess import GenericSubprocessTool
+    from circuitry.plugins.factory import PLUGIN_REGISTRY
+
+    plain = [
+        name
+        for name in PLUGIN_REGISTRY
+        if type(build_plugin(plugin_name=name, runtime={})) is GenericSubprocessTool
+    ]
+    assert sorted(_prime_program_tools()) == sorted(plain)
+    assert not set(plain) & set(_prime_tool_rows())
+
+
+def test_prime_has_the_params_of_the_tools_people_need_most() -> None:
+    listed = {*_prime_tool_rows(), *_prime_program_tools()}
+    needed = (
+        "http slack pdf_extract pdf_render git gh postgres notion gcalendar gdrive "
+        "jira linear discord s3 xml pandoc ffmpeg agent ripgrep"
     )
+    assert set(needed.split()) <= listed
 
 
 def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
-    """Each param a TOOL PROVIDERS row names, and each `mode:`/`parse:`
+    """Each param a TOOL PARAMS row names, and each `mode:`/`parse:`
     value it lists, is a string literal in that plugin's own module."""
     import importlib
     import inspect
-    import re
 
-    modules = {"mcp": "mcp_client"}
+    modules = {"mcp": "mcp_client", "s3": "s3_tool"}
     for provider, text in _prime_tool_rows().items():
         module = importlib.import_module(
             f"circuitry.plugins.{modules.get(provider, provider)}"
         )
         source = inspect.getsource(module)
-        params_text = text
+        params_text = text.replace(" with %(name)s placeholders", "")
         while "(" in params_text:
             params_text = re.sub(r"\([^()]*\)", "", params_text)
-        for piece in params_text.split(","):
-            named = piece.split(".")[0].strip()
+        # A sentence after the params, or one that names the mode they are for.
+        params_text = re.sub(r"\. [A-Z].*", "", params_text)
+        params_text = params_text.replace(". create_page:", ",")
+        for piece in re.split(r",| and ", params_text):
+            named = piece.strip()
             if not named:
                 continue
             param, _, values = named.lstrip("*").partition(":")
+            assert re.fullmatch(r"[a-z_]+", param.strip()), f"{provider}: {piece!r}"
             assert f'"{param.strip()}"' in source, (
                 f"{provider}: the prime names param {param!r}"
             )
@@ -906,6 +1102,33 @@ def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
                 assert f'"{value}"' in source, (
                     f"{provider}: the prime names {param.strip()} value {value!r}"
                 )
+
+
+def test_prime_bounds_every_loop_that_nothing_else_does() -> None:
+    section = _prime_section("THE NINE PRIMITIVES")
+    loop = section[section.index("\n4) loop ") : section.index("\n5) tool ")]
+    assert "EVERY `while` loop gets a max_iterations" in loop
+    assert "an `each` loop over a list whose length somebody else decides" in loop
+
+
+def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
+    section = _prime_section("THE NINE PRIMITIVES")
+    use = section[section.index("\n6) use ") : section.index("\n7) reflector ")]
+    reflector = section[section.index("\n7) reflector ") : section.index("\n8) yield ")]
+    having = {
+        name
+        for name, spec in _schema()["$defs"].items()
+        if "allow_tools" in spec.get("properties", {})
+    }
+    assert having == {"UseEffect", "ReflectorEffect"}
+    assert "allow_tools" in use
+    assert "allow_tools: [web_fetch]. The default is none." in reflector
+
+
+def test_prime_says_what_a_run_cannot_do_yet() -> None:
+    section = _prime_section("NOT POSSIBLE YET")
+    assert "A run that waits for a person" in section
+    assert "Say so in `say`" in section
 
 
 def test_prime_forbids_fences_and_multiple_documents() -> None:
@@ -919,8 +1142,6 @@ def test_composing_prompts_example_passes_the_wizards_own_validator() -> None:
     runs that exact snippet through the same `validate_yaml` tool the
     wizard itself calls on every draft.
     """
-    import re
-
     start = WIZARD_PRIME_V1.index("=== COMPOSING PROMPTS ===")
     end = WIZARD_PRIME_V1.index("=== STATE PATHS ===")
     section = WIZARD_PRIME_V1[start:end]
