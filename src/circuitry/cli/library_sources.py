@@ -41,10 +41,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 
-import yaml  # type: ignore[import-untyped]
-
 from ..core.finding import Finding
 from ..core.prompt_files import NotFollowed, document_path, path_is_inside, real_path
+from ..core.yaml_load import read_yaml
 from .config import CircuitryConfig
 from .registry import _curation_dir, _name_matches, _normalise_entry, load_index
 
@@ -355,7 +354,7 @@ def derive_metadata(path: Path, *, name: str, rel: str) -> dict[str, Any]:
     text, data = "", None
     try:
         text = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(text) or {}
+        data = read_yaml(text) or {}
     except Exception:  # PyYAML raises more than its own errors.
         pass
     if isinstance(data, dict):

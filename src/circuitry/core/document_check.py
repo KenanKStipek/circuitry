@@ -32,6 +32,7 @@ from typing import Any
 from .finding import Finding, Rename, Replace
 from .interface_inputs import _TYPE_NAMES, _matches_type
 from .templates import template_syntax_error
+from .yaml_load import read_yaml
 
 __all__ = [
     "close_names",
@@ -520,7 +521,7 @@ def _unquote_hint(value: str, declared_type: str) -> str:
     import yaml
 
     try:
-        coerced = yaml.safe_load(value)
+        coerced = read_yaml(value)
     except yaml.YAMLError:
         return ""
     if not _matches_type(coerced, declared_type):
