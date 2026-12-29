@@ -3,7 +3,7 @@
 The lines of a run go on above it: they scroll in what is left of the terminal, and
 the cursor stands there while the form is shown. So whoever writes, also a program that
 writes to the terminal itself, writes above the form. electricity has a port in
-``electricity-platform/src/screen.rs``.
+``electricity-platform/src/screen/``.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import contextlib
 import os
 import select
 import signal
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -213,6 +214,8 @@ class Screen:
         """What Ctrl-Z does. Returns once the program goes on."""
         self.put_back()
         os.kill(0, signal.SIGTSTP)
+        # The system can take a moment to stop every thread.
+        time.sleep(0.05)
 
     def write(self, text: str) -> None:
         if not self._is_over:

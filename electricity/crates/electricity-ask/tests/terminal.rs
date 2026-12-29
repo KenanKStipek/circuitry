@@ -91,6 +91,7 @@ fn asks<'a>(terminal: &'a Terminal, name: &str, form: &'a Value) -> Shown<'a> {
         title: format!("{name}?"),
         introduction: format!("[{name}]\n"),
         elsewhere: format!("Elsewhere {name}."),
+        command: format!("cof answer {name}"),
     };
     terminal.ask(asked, PlainForm::new(form, None))
 }

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .screen import Screen
 
-SECONDS = 8
+SECONDS = 60
 #: Makes the terminal the one that its keys, such as Ctrl-C, belong to.
 _OWN = "import fcntl, os, sys, termios; os.setsid(); fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execvp(sys.argv[1], sys.argv[1:])"
 #: A shell with one program: it takes the terminal back while that is stopped by

@@ -135,7 +135,7 @@ def _name_of(params: str | None, final: str, *, is_alt: bool) -> str | Key | Non
 
 def _name_of_code(code: str, modifier: str) -> str | Key | None:
     """Of the terminals that send the character of a key, and what is held with it."""
-    if not code.isdecimal() or not 0 < int(code) < 0x110000:
+    if not code.isdecimal() or not 0 < int(code) < 0x110000 or 0xD800 <= int(code) < 0xE000:
         return None
     char = "\x7f" if int(code) == 127 else chr(int(code))
     is_alone = modifier in ("", "1")

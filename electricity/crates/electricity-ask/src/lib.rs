@@ -14,10 +14,13 @@
 mod answers;
 mod cell_table;
 pub mod cells;
+mod colors;
 mod draft;
 mod drawn;
+pub mod drawn_terminal;
 pub mod folder;
 mod form;
+mod keys;
 mod lines;
 mod plain;
 mod sources;
@@ -27,9 +30,11 @@ mod texts;
 mod waiting;
 
 pub use answers::{Looked, check_answer, default_answer, look_at_answer};
+pub use colors::Colors;
 pub use draft::{Draft, as_typed, first_drafts, look_at_drafts};
 pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, put_off};
 pub use form::{Form, ReadOptions, Reading, read_form};
+pub use keys::{Keys, Sent};
 pub use lines::{Lines, MAX_LINE_BYTES};
 pub use plain::{PlainForm, Reply, has_its_answer, introduction};
 pub use sources::{ANY_PASS, Answer, Answers, NOBODY_ANSWERS, parts_after, value_of};

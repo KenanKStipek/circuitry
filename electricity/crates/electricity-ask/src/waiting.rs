@@ -4,10 +4,12 @@
 //! say on stderr that it waits, and look for an answer there. All that answers a
 //! question goes through that folder, its countdown too.
 
+use crate::drawn_terminal::ShownForm;
 use crate::folder::{OpenQuestion, QuestionsOfRun, hold, let_go, timestamp};
-use crate::terminal::{Asked, Shown, Terminal, Typed};
+use crate::terminal::{Asked, RunTerminal, Shown, Typed};
 use crate::{
-    Form, Places, PlainForm, check_answer, default_answer, has_its_answer, introduction, joined,
+    Clock, DrawnForm, Form, Places, PlainForm, check_answer, default_answer, has_its_answer,
+    introduction, joined,
 };
 use electricity_platform::terminal::END_KEY;
 use electricity_value::{CancellationToken, Dict, Value};
@@ -19,6 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often a question that waits looks for its answer.
 const POLL: Duration = Duration::from_millis(100);
+/// How often a form that is drawn looks for a key.
+const KEYS: Duration = Duration::from_millis(10);
 const CLOCK_MAY_BE_OFF_MS: i64 = 1000;
 
 pub const FOLDER_REMOVED: &str =
@@ -125,6 +129,10 @@ impl PausedTime {
                 .map_or(Duration::ZERO, |since| since.elapsed())
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.counted().since.is_some()
+    }
+
     fn counted(&self) -> MutexGuard<'_, Counted> {
         self.counted.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -186,7 +194,7 @@ pub struct People {
     folder: RefCell<QuestionsOfRun>,
     document: String,
     paused: Arc<PausedTime>,
-    terminal: Option<Terminal>,
+    terminal: Option<RunTerminal>,
     run: CancellationToken,
 }
 
@@ -201,7 +209,7 @@ impl People {
         folder: QuestionsOfRun,
         document: String,
         paused: Arc<PausedTime>,
-        terminal: Option<Terminal>,
+        terminal: Option<RunTerminal>,
         run: CancellationToken,
     ) -> Self {
         People {
@@ -254,16 +262,7 @@ impl People {
         ]);
         (question.on_open)(&record, countdown_ms);
         let asked = self.shown_as(path, &data, question);
-        let mut shown = match &self.terminal {
-            Some(terminal) => {
-                let form = PlainForm::new(&question.form.data, question.places);
-                Some(terminal.ask(asked, form))
-            }
-            None => {
-                say(&asked.announcement());
-                None
-            }
-        };
+        let mut shown = self.show(asked, &data, question);
         // From the terminal, and not sent yet.
         let mut typed: Option<Value> = None;
         let asking = self.paused.asking(path);
@@ -271,12 +270,17 @@ impl People {
             if stop.is_some_and(CancellationToken::is_set) {
                 return Ok(None);
             }
-            if let Some((given, source, value)) = look(&mut opened, question, &mut shown)? {
+            let clock = Clock {
+                waited_s: started.elapsed().as_secs(),
+                remaining_ms: countdown.as_ref().map(Countdown::remaining_ms),
+                stands: countdown.is_some() && opened.is_held(),
+                is_paused: Some(self.paused.is_paused()),
+            };
+            if let Some((given, source, value)) = look(&mut opened, question, &mut shown, &clock)? {
                 drop(asking);
                 if let Some(shown) = shown {
                     let elsewhere = Some(source.as_str()).filter(|it| *it != "terminal");
-                    let said = has_its_answer(path, &question.form.data, &value, elsewhere);
-                    shown.is_answered(said);
+                    shown.has_come_to(path, &question.form.data, &value, elsewhere);
                 }
                 return Ok(Some(Waited {
                     given,
@@ -286,7 +290,7 @@ impl People {
                 }));
             }
             if let Some(shown) = &mut shown {
-                typed = typed.or_else(|| turn(shown, &opened, countdown.is_some()));
+                typed = typed.or_else(|| turn(shown, &opened, &clock));
                 if let Some(answer) = &typed {
                     let sent = opened.send(answer.clone(), "terminal");
                     // Not sent if there is another one, which may be refused yet.
@@ -314,16 +318,40 @@ impl People {
             };
             tokio::select! {
                 () = stopped => {}
-                () = tokio::time::sleep(POLL) => {}
+                () = something_typed(shown.as_ref()) => {}
             }
         }
+    }
+
+    fn show<'a>(
+        &'a self,
+        asked: Asked,
+        data: &Dict,
+        question: &Question<'a>,
+    ) -> Option<OnTerminal<'a>> {
+        let (form, places) = (&question.form.data, question.places);
+        Some(match &self.terminal {
+            Some(RunTerminal::Plain(terminal)) => {
+                OnTerminal::Plain(Box::new(terminal.ask(asked, PlainForm::new(form, places))))
+            }
+            Some(RunTerminal::Drawn(terminal)) => {
+                let today = chrono::Local::now().date_naive();
+                let form = DrawnForm::new(data, (0, 0), today, places);
+                OnTerminal::Drawn(Box::new(terminal.ask(asked, form)))
+            }
+            None => {
+                say(&asked.announcement());
+                return None;
+            }
+        })
     }
 
     fn shown_as(&self, path: &str, data: &Dict, question: &Question<'_>) -> Asked {
         let title = question.form.data.as_dict();
         let title = title.and_then(|it| it.get(&Value::from("title")));
         let run_id: String = self.folder.borrow().run_id.chars().take(8).collect();
-        let elsewhere = format!("Answer it from another terminal with: cof answer {run_id}");
+        let command = format!("cof answer {run_id}");
+        let elsewhere = format!("Answer it from another terminal with: {command}");
         let how = format!("{END_KEY} puts it off, and Ctrl-C stops the run.\n{elsewhere}");
         Asked {
             path: path.to_string(),
@@ -333,13 +361,58 @@ impl People {
                 .to_string(),
             introduction: introduction(data, &how, question.places),
             elsewhere,
+            command,
         }
     }
 }
 
+/// A question on the terminal of its run.
+enum OnTerminal<'a> {
+    Plain(Box<Shown<'a>>),
+    Drawn(Box<ShownForm<'a>>),
+}
+
+impl OnTerminal<'_> {
+    fn turn(&mut self, clock: &Clock) -> Option<Typed> {
+        match self {
+            OnTerminal::Plain(shown) => shown.turn(),
+            OnTerminal::Drawn(shown) => shown.turn(clock),
+        }
+    }
+
+    fn refused(&mut self, why: &str, clock: &Clock) {
+        match self {
+            OnTerminal::Plain(shown) => shown.refused(why),
+            OnTerminal::Drawn(shown) => shown.refused(why, clock),
+        }
+    }
+
+    /// It has its answer. *source* is where that is from, if not from here.
+    fn has_come_to(self, path: &str, form: &Value, value: &Value, source: Option<&str>) {
+        match self {
+            OnTerminal::Plain(shown) => {
+                shown.is_answered(has_its_answer(path, form, value, source))
+            }
+            OnTerminal::Drawn(shown) => shown.is_answered(form, value, source),
+        }
+    }
+}
+
+/// Until the next turn, which comes at once for a key.
+async fn something_typed(shown: Option<&OnTerminal<'_>>) {
+    let Some(OnTerminal::Drawn(shown)) = shown else {
+        return tokio::time::sleep(POLL).await;
+    };
+    let from = Instant::now();
+    while from.elapsed() < POLL && !shown.is_typed() {
+        tokio::time::sleep(KEYS).await;
+    }
+}
+
 /// The answer, if somebody has typed all of it.
-fn turn(shown: &mut Shown<'_>, opened: &OpenQuestion, has_a_countdown: bool) -> Option<Value> {
-    match shown.turn()? {
+fn turn(shown: &mut OnTerminal<'_>, opened: &OpenQuestion, clock: &Clock) -> Option<Value> {
+    let has_a_countdown = clock.remaining_ms.is_some();
+    match shown.turn(clock)? {
         Typed::Answer(answer) => return Some(answer),
         Typed::PutOff if has_a_countdown => let_go(&opened.folder),
         Typed::Something if has_a_countdown => hold(&opened.folder, "terminal"),
@@ -353,7 +426,8 @@ fn turn(shown: &mut Shown<'_>, opened: &OpenQuestion, has_a_countdown: bool) -> 
 fn look(
     opened: &mut OpenQuestion,
     question: &Question<'_>,
-    shown: &mut Option<Shown<'_>>,
+    shown: &mut Option<OnTerminal<'_>>,
+    clock: &Clock,
 ) -> Result<Option<(Value, String, Value)>, String> {
     while let Some(sent) = opened.answer() {
         let errors = match &sent.unread {
@@ -369,7 +443,7 @@ fn look(
         let why = joined(errors.clone());
         opened.refuse(&sent, errors).map_err(no_folder(opened))?;
         if let Some(shown) = shown.as_mut().filter(|_| sent.source == "terminal") {
-            shown.refused(&why);
+            shown.refused(&why, clock);
         }
     }
     Ok(None)
