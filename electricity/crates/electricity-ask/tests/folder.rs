@@ -5,7 +5,7 @@ use electricity_ask::folder::{
 };
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
@@ -321,6 +321,163 @@ fn the_countdown_is_held_only_for_a_while() {
     std::thread::sleep(Duration::from_millis(50));
     let (left, stands) = waiting.remaining().unwrap();
     assert!(!stands && left < Duration::from_secs(60) && left > Duration::from_secs(40));
+}
+
+fn written(folder: &Path, files: &[(&str, &str)]) {
+    for (name, data) in files {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, data).unwrap();
+    }
+}
+
+/// Every path in *folder*. Links are named, and not followed.
+fn tree(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let name = entry.file_name().into_string().unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            let inside = tree(&entry.path());
+            found.extend(inside.into_iter().map(|it| format!("{name}/{it}")));
+        }
+        found.push(name);
+    }
+    found.sort();
+    found
+}
+
+fn ages(file: &Path, seconds: u64) {
+    let at = std::time::SystemTime::now() - Duration::from_secs(seconds);
+    let file = std::fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+/// What a run that was killed has left, in all its parts.
+fn dead(within: &Path, name: &str) -> PathBuf {
+    let folder = within.join(name);
+    let run = format!(r#"{{"v": 1, "run_id": "{name}"}}"#);
+    let question = r#"{"v": 1, "id": "dead/1", "path": "prime.go"}"#;
+    let files = [
+        ("run.json", run.as_str()),
+        ("lock", ""),
+        (".0123456789abcdef", "{"),
+        ("1/question.json", question),
+        ("1/clock.json", "{}"),
+        ("1/hold.json", "{}"),
+        ("1/.fedcba9876543210", ""),
+        (".2/question.json", question),
+        ("3/answer.json", "{}"),
+        ("3/refused.json", "{}"),
+    ];
+    written(&folder, &files);
+    ages(&folder.join("3/answer.json"), 3600);
+    ages(&folder.join("3/refused.json"), 3600);
+    folder
+}
+
+/// A place whose folder is there.
+fn made() -> (Place, PathBuf) {
+    let place = Place::new();
+    std::fs::create_dir_all(place.0.join("state")).unwrap();
+    electricity_platform::private_files::create_dir(&place.questions()).unwrap();
+    let questions = place.questions();
+    (place, questions)
+}
+
+#[test]
+fn a_dead_run_goes_completely() {
+    let (place, questions) = made();
+    dead(&questions, "dead");
+    assert!(waiting_runs_in(&questions).unwrap().is_empty());
+    assert!(place.is_empty(), "{:?}", tree(&questions));
+}
+
+#[test]
+fn a_folder_that_is_no_run_is_left_alone() {
+    let abouts = [
+        r#"{"scripts": "mine"}"#,
+        "[1]",
+        "no JSON",
+        r#"{"v": 1, "run_id": "another"}"#,
+        r#"{"run_id": "thesis"}"#,
+        r#"{"v": true, "run_id": "thesis"}"#,
+        r#"{"v": 2, "run_id": "thesis"}"#,
+    ];
+    for about in abouts {
+        let (place, questions) = made();
+        let theirs = dead(&questions, "thesis");
+        written(&theirs, &[("run.json", about), ("chapters/1.md", "work")]);
+        let before = tree(&theirs);
+        assert!(waiting_runs_in(&questions).unwrap().is_empty(), "{about}");
+        let mut run = place.run();
+        let mut question = run.ask(go()).unwrap();
+        assert_eq!(place.waiting().questions.len(), 1);
+        question.take();
+        drop(run);
+        assert_eq!(tree(&theirs), before, "{about}");
+    }
+}
+
+#[test]
+fn what_others_have_put_into_a_run_stays() {
+    for theirs in ["notes.md", "1/notes.md", ".2/notes.md", "1/chapters/1.md"] {
+        let (_place, questions) = made();
+        let folder = dead(&questions, "dead");
+        written(&folder, &[(theirs, "work")]);
+        for _ in 0..2 {
+            assert!(waiting_runs_in(&questions).unwrap().is_empty());
+        }
+        let around = Path::new(theirs).ancestors();
+        let around = around.map(|it| it.to_str().unwrap().to_string());
+        let mut stays: Vec<String> = around.filter(|it| !it.is_empty()).collect();
+        stays.sort();
+        assert_eq!(tree(&folder), stays);
+    }
+    let (place, questions) = made();
+    let mut run = place.run();
+    let mut first = run.ask(go()).unwrap();
+    let second = run.ask(go()).unwrap();
+    let folder = questions.join("run-1");
+    written(&folder, &[("1/notes.md", "work"), ("2/notes.md", "work")]);
+    first.take();
+    drop((first, second, run));
+    assert_eq!(tree(&folder), [".1", ".1/notes.md", ".2", ".2/notes.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_isnt_followed() {
+    use std::os::unix::fs::symlink;
+    let (place, questions) = made();
+    let elsewhere = dead(&place.0.join("elsewhere"), "linked");
+    let before = tree(&elsewhere);
+    symlink(&elsewhere, questions.join("linked")).unwrap();
+    let dead = dead(&questions, "dead");
+    symlink(elsewhere.join("1"), dead.join("4")).unwrap();
+    let mut run = place.run();
+    let mut question = run.ask(go()).unwrap();
+    std::fs::remove_dir_all(&question.folder).unwrap();
+    symlink(elsewhere.join("1"), &question.folder).unwrap();
+    assert!(waiting_runs_in(&questions).unwrap().is_empty());
+    question.take();
+    drop((question, run));
+    assert_eq!(tree(&elsewhere), before);
+    assert_eq!(tree(&dead), ["4"]);
+    assert!(questions.join("linked").is_symlink());
+}
+
+#[test]
+fn what_has_become_of_an_answer_stays_for_a_minute() {
+    for name in ["3/answer.json", "3/refused.json"] {
+        let (place, questions) = made();
+        let file = dead(&questions, "dead").join(name);
+        ages(&file, 50);
+        assert!(waiting_runs_in(&questions).unwrap().is_empty());
+        assert!(file.exists());
+        ages(&file, 61);
+        assert!(waiting_runs_in(&questions).unwrap().is_empty());
+        assert!(place.is_empty(), "{:?}", tree(&questions));
+    }
 }
 
 /// `cof` asks, and this crate answers, forty times with eight answers at once.

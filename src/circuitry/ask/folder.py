@@ -6,7 +6,8 @@ and answers it with :func:`send`; the run looks for the answer, and takes or
 refuses it (:class:`OpenQuestion`). A file is written under another name first, so
 that nobody reads half of it, and an answer gets its name only if there is none
 yet, so that one of several counts. A run is there as long as it holds the lock in
-its folder. electricity has a port in ``electricity-ask/src/folder.rs``: whatever
+its folder. Nothing is ever removed that isn't of this format: the folder can be one in
+which the user has other things. electricity has a port in ``electricity-ask/src/folder.rs``: whatever
 one of the two writes, the other reads.
 """
 
@@ -15,8 +16,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
-import shutil
 import stat
 import sys
 import threading
@@ -37,6 +38,18 @@ _WRITTEN_WITHIN_S = 5.0
 _POLL_S = 0.05
 _PATIENCE_S = 2.0
 _MAX_FROM = 40
+
+#: All that a run's folder has besides those of its questions. `run.json` goes last: as
+#: long as it is there, somebody else removes what one that has died has left.
+_FILES_OF_RUN = ("lock", "run.json")
+#: `question.json` goes first: without it, nobody waits for an answer.
+_FILES_OF_QUESTION = ("question.json", "answer.json", "refused.json", "clock.json", "hold.json")
+#: The other name under which a file is written.
+_UNFINISHED = re.compile(r"\.[0-9a-f]{16}")
+#: The folder of a question. One with a dot before it has its answer.
+_NUMBERED = re.compile(r"[1-9][0-9]*")
+#: For so long, whoever has sent an answer may still look what has become of it.
+_IS_READ_WITHIN_S = 60.0
 
 NEWER_VERSION = "This question is of a newer version of Circuitry. Answer it with that one."
 _WAS_CLOSED = "the run doesn't wait for this answer any more"
@@ -105,6 +118,55 @@ def _new_file(path: Path, data: bytes) -> None:
 def _unlink(path: Path) -> None:
     with contextlib.suppress(OSError):
         path.unlink()
+
+
+def _is_folder(path: Path) -> bool:
+    """Whether it is one itself, and no link to one."""
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return False
+    is_link = getattr(found, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISDIR(found.st_mode) and not is_link
+
+
+def _remove(folder: Path, names: Sequence[str]) -> None:
+    """The files with these *names* go, and those that were never finished. The folder
+    goes only if there was nothing else in it."""
+    if not _is_folder(folder):
+        return
+    for child in _children(folder):
+        if _UNFINISHED.fullmatch(child.name):
+            _unlink(child)
+    for name in names:
+        _unlink(folder / name)
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
+def _remove_question(folder: Path) -> None:
+    _remove(folder, _FILES_OF_QUESTION)
+
+
+def _remove_run(folder: Path) -> None:
+    """For the folder of a run that has ended. It stays as long as somebody may look
+    there what has become of their answer: they remove it then."""
+    if not _is_folder(folder):
+        return
+    asked = [child for child in _children(folder) if _NUMBERED.fullmatch(child.name.removeprefix("."))]
+    if any(_may_be_read(question) for question in asked):
+        return
+    for question in asked:
+        _remove_question(question)
+    _remove(folder, _FILES_OF_RUN)
+
+
+def _may_be_read(question: Path) -> bool:
+    for name in ("answer.json", "refused.json") if _is_folder(question) else ():
+        with contextlib.suppress(OSError):
+            if abs(time.time() - os.lstat(question / name).st_mtime) < _IS_READ_WITHIN_S:
+                return True
+    return False
 
 
 @contextlib.contextmanager
@@ -299,7 +361,7 @@ class QuestionsOfRun:
         except BaseException:
             if lock is not None:
                 lock.release()
-            shutil.rmtree(folder, ignore_errors=True)
+            _remove_run(folder)
             raise
         self._folder, self._lock = folder, lock
         return folder
@@ -314,8 +376,7 @@ class QuestionsOfRun:
         # In this order: whoever has read it removes it, and then looks for the lock.
         if lock is not None:
             lock.release()
-        if not any(child.is_dir() for child in _children(folder)):
-            shutil.rmtree(folder, ignore_errors=True)
+        _remove_run(folder)
 
 
 def _make_folder(folder: Path) -> None:
@@ -401,7 +462,7 @@ class OpenQuestion:
             _patiently(lambda: self.folder.rename(gone))
         except OSError:
             gone = self.folder
-        shutil.rmtree(gone, ignore_errors=True)
+        _remove_question(gone)
 
     def close(self) -> None:
         """Nobody waits for it any more. Whoever has sent an answer in this moment
@@ -451,8 +512,7 @@ class WaitingQuestion:
 
     @property
     def is_of_a_newer_version(self) -> bool:
-        version = self.data.get("v")
-        return not isinstance(version, int) or version > VERSION
+        return not _is_known(self.data)
 
     def remaining_ms(self) -> tuple[int, bool] | None:
         """How long the countdown still takes, and if it stands. None without one."""
@@ -477,24 +537,31 @@ class WaitingRun:
         return _is_held(self.folder / "lock")
 
 
+def _is_known(data: Mapping[str, Any]) -> bool:
+    return type(data.get("v")) is int and data["v"] == VERSION
+
+
 def waiting_runs() -> list[WaitingRun]:
     """The runs that are there and have a question open, the oldest first. The
-    folder of one that isn't there any more is removed."""
+    folder of one that isn't there any more is removed, unless it is of another
+    version. What isn't the folder of a run is left alone."""
     parent = questions_dir()
     if not parent.exists():
         return []
     _check_private(parent)
     runs = []
     for folder in _children(parent):
-        about = _read(folder / "run.json")
-        if about is None:
+        about = _read(folder / "run.json") if _is_folder(folder) else None
+        if not isinstance(about, dict) or about.get("run_id") != folder.name:
             continue
-        run = WaitingRun(folder, about if isinstance(about, dict) else {})
+        run = WaitingRun(folder, about)
         if not run.is_there():
-            shutil.rmtree(folder, ignore_errors=True)
+            if _is_known(about):
+                _remove_run(folder)
             continue
         numbered = sorted(
-            (child for child in _children(folder) if child.name.isdecimal()), key=lambda it: int(it.name)
+            (child for child in _children(folder) if _NUMBERED.fullmatch(child.name) and _is_folder(child)),
+            key=lambda it: int(it.name),
         )
         for child in numbered:
             question = _read(child / "question.json")
@@ -517,7 +584,7 @@ class Outcome:
 
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer."""
-    if question.is_of_a_newer_version:
+    if question.is_of_a_newer_version or not _is_known(run.data):
         raise FolderError(NEWER_VERSION)
     sent = Sent(answer, source, timestamp())
     try:
@@ -535,9 +602,9 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         refused = _read(question.folder / "refused.json")
         if isinstance(refused, dict) and sent.is_in(refused):
             if not is_open:
-                shutil.rmtree(question.folder, ignore_errors=True)
+                _remove_question(question.folder)
                 if not run.is_there():
-                    shutil.rmtree(run.folder, ignore_errors=True)
+                    _remove_run(run.folder)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())
         if not is_waiting:

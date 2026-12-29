@@ -1,6 +1,7 @@
 //! The questions that wait for a person, as files that other programs answer
 //! (`ask/folder.py`, which says what the files are and why they are written as
-//! they are). Whatever one of the two writes, the other reads.
+//! they are). Whatever one of the two writes, the other reads. Nothing is ever removed
+//! that isn't of this format.
 //!
 //! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
 //! [`waiting_runs`] and answers it with [`send`].
@@ -28,6 +29,20 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const WRITTEN_WITHIN: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(50);
 const MAX_FROM: usize = 40;
+
+/// All that a run's folder has besides those of its questions. `run.json` goes last:
+/// as long as it is there, somebody else removes what one that has died has left.
+const FILES_OF_RUN: &[&str] = &["lock", "run.json"];
+/// `question.json` goes first: without it, nobody waits for an answer.
+const FILES_OF_QUESTION: &[&str] = &[
+    "question.json",
+    "answer.json",
+    "refused.json",
+    "clock.json",
+    "hold.json",
+];
+/// For so long, whoever has sent an answer may still look what has become of it.
+const IS_READ_WITHIN: Duration = Duration::from_secs(60);
 
 const WAS_CLOSED: &str = "the run doesn't wait for this answer any more";
 
@@ -98,8 +113,80 @@ fn unlink(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-fn remove_folder(folder: &Path) {
-    let _ = std::fs::remove_dir_all(folder);
+/// Whether it is one itself, and no link to one.
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_dir())
+}
+
+fn name_of(path: &Path) -> &str {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.unwrap_or_default()
+}
+
+/// The number of a question, if *name* is that of its folder.
+fn number_of(name: &str) -> Option<u64> {
+    let is_one = !name.starts_with('0') && name.bytes().all(|byte| byte.is_ascii_digit());
+    name.parse().ok().filter(|_| is_one)
+}
+
+/// The files with these *names* go, and those that were never finished, which have
+/// the name that [`UnderAnotherName`] gives. The folder goes only if there was nothing
+/// else in it.
+fn remove(folder: &Path, names: &[&str]) {
+    if !is_folder(folder) {
+        return;
+    }
+    let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    for child in children(folder) {
+        let random = name_of(&child).strip_prefix('.').unwrap_or_default();
+        if random.len() == 16 && random.bytes().all(is_hex) {
+            unlink(&child);
+        }
+    }
+    for name in names {
+        unlink(&folder.join(name));
+    }
+    let _ = std::fs::remove_dir(folder);
+}
+
+fn remove_question(folder: &Path) {
+    remove(folder, FILES_OF_QUESTION);
+}
+
+/// For the folder of a run that has ended. It stays as long as somebody may look there
+/// what has become of their answer: they remove it then.
+fn remove_run(folder: &Path) {
+    if !is_folder(folder) {
+        return;
+    }
+    let mut asked = children(folder);
+    // One with a dot has its answer.
+    asked.retain(|child| {
+        let name = name_of(child);
+        number_of(name.strip_prefix('.').unwrap_or(name)).is_some()
+    });
+    if asked.iter().any(|question| may_be_read(question)) {
+        return;
+    }
+    for question in asked {
+        remove_question(&question);
+    }
+    remove(folder, FILES_OF_RUN);
+}
+
+fn may_be_read(question: &Path) -> bool {
+    let is_new = |name| {
+        let changed = question.join(name).symlink_metadata()?.modified()?;
+        std::io::Result::Ok(age_of(changed) < IS_READ_WITHIN)
+    };
+    let mut names = ["answer.json", "refused.json"].into_iter();
+    is_folder(question) && names.any(|name| is_new(name).unwrap_or(false))
+}
+
+/// How far *at* is from now, whichever clock is ahead.
+fn age_of(at: SystemTime) -> Duration {
+    let since = SystemTime::now().duration_since(at);
+    since.unwrap_or_else(|err| err.duration())
 }
 
 /// Fails with `AlreadyExists` if there is one, and leaves none that isn't whole.
@@ -355,7 +442,7 @@ impl QuestionsOfRun {
                 Ok(folder)
             }
             Err(err) => {
-                remove_folder(&folder);
+                remove_run(&folder);
                 Err(err)
             }
         }
@@ -369,9 +456,7 @@ impl Drop for QuestionsOfRun {
         if let Some((folder, lock)) = self.made.take() {
             // In this order: whoever has read it removes it, and then looks for the lock.
             drop(lock);
-            if !children(&folder).iter().any(|child| child.is_dir()) {
-                remove_folder(&folder);
-            }
+            remove_run(&folder);
         }
     }
 }
@@ -441,10 +526,7 @@ impl OpenQuestion {
             Found::Nothing => return None,
             Found::File(file) => file,
             Found::Unread { why, changed } => {
-                let is_being_written = changed.is_some_and(|at| {
-                    let since = SystemTime::now().duration_since(at);
-                    since.unwrap_or_else(|err| err.duration()) < WRITTEN_WITHIN
-                });
+                let is_being_written = changed.is_some_and(|at| age_of(at) < WRITTEN_WITHIN);
                 return (!is_being_written).then(|| Sent::unread(why));
             }
         };
@@ -511,8 +593,8 @@ impl OpenQuestion {
             .with_file_name(format!(".{}", name.to_string_lossy()));
         // In one step: nobody puts an answer into a folder that is going.
         match replace(&self.folder, &gone) {
-            Ok(()) => remove_folder(&gone),
-            Err(_) => remove_folder(&self.folder),
+            Ok(()) => remove_question(&gone),
+            Err(_) => remove_question(&self.folder),
         }
     }
 
@@ -586,7 +668,7 @@ pub struct WaitingQuestion {
 
 impl WaitingQuestion {
     pub fn is_of_a_newer_version(&self) -> bool {
-        int_of(&self.data, "v").is_none_or(|version| version > VERSION)
+        !is_known(&self.data)
     }
 
     /// How long the countdown still takes, and if it stands. None without one.
@@ -618,8 +700,13 @@ impl WaitingRun {
     }
 }
 
-/// The runs that are there and have a question open, the oldest first. The
-/// folder of one that isn't there any more is removed.
+fn is_known(data: &Dict) -> bool {
+    int_of(data, "v") == Some(VERSION)
+}
+
+/// The runs that are there and have a question open, the oldest first. The folder of
+/// one that isn't there any more is removed, unless it is of another version. What
+/// isn't the folder of a run is left alone.
 ///
 /// # Errors
 ///
@@ -640,22 +727,28 @@ pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
     check_private(parent)?;
     let mut runs = Vec::new();
     for folder in children(parent) {
-        let data = match read(&folder.join("run.json")) {
-            Found::Nothing => continue,
-            found => found.file().unwrap_or_default(),
+        let about = is_folder(&folder).then(|| read(&folder.join("run.json")).file());
+        let Some(data) = about.flatten() else {
+            continue;
         };
+        if get(&data, "run_id").and_then(Value::as_str) != Some(name_of(&folder)) {
+            continue;
+        }
         let mut run = WaitingRun {
             folder,
             data,
             questions: Vec::new(),
         };
         if !run.is_there() {
-            remove_folder(&run.folder);
+            if is_known(&run.data) {
+                remove_run(&run.folder);
+            }
             continue;
         }
         let mut numbered: Vec<(u64, PathBuf)> = children(&run.folder)
             .into_iter()
-            .filter_map(|child| Some((child.file_name()?.to_str()?.parse().ok()?, child)))
+            .filter(|child| is_folder(child))
+            .filter_map(|child| Some((number_of(name_of(&child))?, child)))
             .collect();
         numbered.sort();
         for (_, folder) in numbered {
@@ -697,7 +790,7 @@ pub fn send(
     source: &str,
     wait: Duration,
 ) -> Result<Outcome, FolderError> {
-    if question.is_of_a_newer_version() {
+    if question.is_of_a_newer_version() || !is_known(&run.data) {
         return Err(FolderError(
             "This question is of a newer version of Circuitry. Answer it with that one."
                 .to_string(),
@@ -726,9 +819,9 @@ pub fn send(
         let is_open = question.folder.join("question.json").exists();
         if let Some(refused) = is_in("refused.json") {
             if !is_open {
-                remove_folder(&question.folder);
+                remove_question(&question.folder);
                 if !run.is_there() {
-                    remove_folder(&run.folder);
+                    remove_run(&run.folder);
                 }
             }
             let errors = get(&refused, "errors").and_then(Value::as_list);
