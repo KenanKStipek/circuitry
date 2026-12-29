@@ -75,10 +75,12 @@ fn terminal() -> (File, File) {
     };
     let (mut ours, mut theirs) = (0, 0);
     let (no_name, no_settings) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // Linux only reads it, macOS wants to be allowed to write.
+    let size = &raw mut size;
     // SAFETY: both numbers and the size live for the call, and nobody else has the
     // files that it opens.
     unsafe {
-        let done = libc::openpty(&mut ours, &mut theirs, no_name, no_settings, &mut size);
+        let done = libc::openpty(&mut ours, &mut theirs, no_name, no_settings, size);
         assert_eq!(done, 0, "no terminal");
         (File::from_raw_fd(ours), File::from_raw_fd(theirs))
     }
