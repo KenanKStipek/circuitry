@@ -148,7 +148,9 @@ step fails:
 
 - the steps that a model writes during the run,
 - how often a loop asks: an answer for one pass, or a list that is too short, looks
-  like enough.
+  like enough,
+- with `--resume`, a question that is asked again although it was answered, because a
+  step before it runs again.
 
 **With other options.** `--dry-run` asks nothing, and the value is `null`.
 `--resume` and `--from` don't ask again what they reuse, but a `finally:` always
