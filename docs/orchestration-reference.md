@@ -3759,7 +3759,9 @@ half-started or half-stopped one), and any plain Python-level step that
 never polls back in. A signal counts from the moment it arrives, for a
 branch too, however busy the computer is: no step of it, no attempt, no pass
 and no question to a model starts after that, except in a `finally:`. (On
-Windows, what starts before `cof`'s main thread gets its turn still starts.)
+Windows, what starts before `cof`'s main thread gets its turn still starts. On
+Linux, a step can still start in the instant in which another CPU is taking
+the signal in, which is rare.)
 Only a step the kill genuinely cannot reach (the three kinds listed above)
 can still run past the signal, exactly as described above.
 The main-thread handler keeps deciding exit codes and the

@@ -269,6 +269,9 @@ def _kernel_queue() -> Any:
     """
     if sys.platform == "linux" or sys.platform == "win32":
         return None
+    # Nor do Android, Cygwin, Solaris and AIX have one.
+    if not hasattr(select, "kqueue"):
+        return None
     watched = _watched_signals() - signal.pthread_sigmask(signal.SIG_BLOCK, ())
     if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
         watched -= {signal.SIGHUP}
@@ -387,7 +390,7 @@ class _SignalWatcher:
         writes to the pipe later, and :meth:`take` requests the cancellation
         again then, which changes nothing.
 
-        On Linux this thread handles it, before the second call here returns:
+        Elsewhere this thread handles it, before the second call here returns:
         ``pthread_sigmask`` delivers one that it unblocks and that is pending
         for the process (POSIX). What it can't see is a handler that has begun
         on another CPU and is a few instructions short of its write.

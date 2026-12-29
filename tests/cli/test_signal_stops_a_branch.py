@@ -474,6 +474,32 @@ needs_kqueue = pytest.mark.skipif(
 )
 
 
+def test_a_run_starts_where_there_is_neither_linux_nor_a_kqueue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Android, Cygwin, Solaris and AIX. A branch sees a signal there too."""
+    monkeypatch.setattr(sys, "platform", "android")
+    monkeypatch.delattr(select, "kqueue", raising=False)
+    answers: list[bool] = []
+    with pytest.raises(KeyboardInterrupt), sigterm_as_interrupt():
+        watcher = interrupts._active_watcher
+        assert watcher is not None
+        assert watcher._kernel_queue is None
+
+        def send_and_ask() -> None:
+            _signal_this_thread()
+            answers.append(get_token().is_set())
+
+        thread = threading.Thread(target=send_and_ask)
+        try:
+            thread.start()
+            thread.join(_LONG)
+        finally:
+            # The signal's exception can come out of either wait.
+            thread.join(_LONG)
+    assert answers == [True]
+
+
 _ASKS_AFTER_A_SIGNAL = """
 import os, signal, sys, threading
 from circuitry.cli import interrupts
