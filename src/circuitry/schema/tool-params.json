@@ -1127,7 +1127,7 @@
             "url"
           ],
           "any_case": false,
-          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture: they have to say `base64`."
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."
         },
         {
           "name": "image_dir",

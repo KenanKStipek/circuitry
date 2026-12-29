@@ -171,7 +171,7 @@ PARAMS = ToolParams(
         Param("reference_image", "text", "The path of a picture to start from.", default_about="starts from nothing"),
         Param("denoise", "number", "How much to change the `reference_image`: from 0, not at all, to 1, everything.", default_about="1.0, or 0.8 with a `reference_image`"),
         Param("workflow", "mapping", "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.", default_about="one that fits the parameters above"),
-        Param("image_output", "text", "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.", values=IMAGE_OUTPUTS, default_about="the one in your config, else `path`", trusted_only="A document from a library, and a plan that a model makes during a run, can't save the picture: they have to say `base64`."),
+        Param("image_output", "text", "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.", values=IMAGE_OUTPUTS, default_about="the one in your config, else `path`", trusted_only="A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."),
         Param("image_dir", "text", "The folder to save the picture in, somewhere in the working folder.", default_about="the one in your config, else `./output/images`", trusted_only="A document from a library, and a plan that a model makes during a run, can't set it."),
     ),
     programs=("curl",),
