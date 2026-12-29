@@ -20,9 +20,11 @@ test-tools = ["electricity-tools/test-tools"]
 [dependencies]
 electricity-adapters = { path = "../electricity-adapters" }
 electricity-bytecode = { path = "../electricity-bytecode" }
+electricity-ask = { path = "../electricity-ask" }
 electricity-compiler = { path = "../electricity-compiler" }
 electricity-config = { path = "../electricity-config" }
 electricity-platform = { path = "../electricity-platform" }
+electricity-yaml = { path = "../electricity-yaml" }
 electricity-json = { path = "../electricity-json" }
 electricity-redaction = { path = "../electricity-redaction" }
 electricity-template = { path = "../electricity-template" }

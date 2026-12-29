@@ -54,10 +54,12 @@ fn repr(value: &Value) -> String {
 /// `secrets.py::resolve_secret` -- the value of `runtime.secrets.<name>`.
 /// `Err` names the secret, never its value or anything its command
 /// printed, exactly as [`secrets.py::SecretError`]'s own messages do.
+/// *armed* is the run's own ([`crate::ToolCall::armed`]).
 pub async fn resolve_secret(
     name: &str,
     runtime_config: &Value,
     token: &CancellationToken,
+    armed: bool,
 ) -> Result<String, ToolError> {
     let secrets_cfg = runtime_config
         .as_dict()
@@ -155,7 +157,7 @@ pub async fn resolve_secret(
                 argv.push("-a".to_string());
                 argv.push(account);
             }
-            let output = command_output(name, &argv, "the Keychain lookup", token).await?;
+            let output = command_output(name, &argv, "the Keychain lookup", token, armed).await?;
             checked(name, output)
         }
         "command" => {
@@ -180,7 +182,7 @@ pub async fn resolve_secret(
                     }
                 }
             }
-            let output = command_output(name, &argv, "its command", token).await?;
+            let output = command_output(name, &argv, "its command", token, armed).await?;
             checked(name, output)
         }
         _ => Err(wrong_entry_shape(&label)),
@@ -199,12 +201,20 @@ async fn command_output(
     argv: &[String],
     what: &str,
     token: &CancellationToken,
+    armed: bool,
 ) -> Result<String, ToolError> {
     let opts = RunOpts {
         timeout: Some(Duration::from_secs(SECRET_COMMAND_TIMEOUT_SECONDS)),
+        new_session: armed,
         ..RunOpts::default()
     };
-    match process::run_tracked(argv, &opts, token, None, None, None).await {
+    // Dropped at a signal, it ends the program and everything that it started.
+    let ran = tokio::select! {
+        biased;
+        ran = process::run_tracked(argv, &opts, token, None, None, None) => ran,
+        () = token.cancelled() => Err(ProcError::Cancelled),
+    };
+    match ran {
         Ok(completed) => {
             if completed.exit_code != 0 {
                 return Err(runtime_error(format!(
@@ -226,7 +236,9 @@ async fn command_output(
             "secret {}: {what} took longer than {timeout_seconds}s.",
             repr(&Value::Str(name.to_string()))
         ))),
-        Err(ProcError::Cancelled) => Err(ToolError::message("cancelled")),
+        Err(err @ (ProcError::Cancelled | ProcError::Silent { .. })) => {
+            Err(ToolError::message(err.to_string()))
+        }
         Err(ProcError::OutputLimit(error)) => Err(*error),
         Err(ProcError::Decode(_)) => Err(runtime_error(format!(
             "secret {}: {what} could not start ({}).",
@@ -290,11 +302,12 @@ impl SecretValues {
         prefix: &str,
         runtime_config: &Value,
         token: &CancellationToken,
+        armed: bool,
     ) -> Result<String, ToolError> {
         let value = match self.values.get(name) {
             Some(value) => value.clone(),
             None => {
-                let value = resolve_secret(name, runtime_config, token).await?;
+                let value = resolve_secret(name, runtime_config, token, armed).await?;
                 self.values.insert(name.to_string(), value.clone());
                 self.add(value.clone(), format!("[secret:{name}]"));
                 value
@@ -512,7 +525,9 @@ mod tests {
         }
         let runtime = runtime_with_secret("api", env_entry(var));
         let token = CancellationToken::new();
-        let value = resolve_secret("api", &runtime, &token).await.unwrap();
+        let value = resolve_secret("api", &runtime, &token, false)
+            .await
+            .unwrap();
         assert_eq!(value, "value-123");
         unsafe {
             std::env::remove_var(var);
@@ -523,7 +538,9 @@ mod tests {
     async fn an_undefined_secret_names_itself() {
         let runtime = Value::Dict(Dict::new());
         let token = CancellationToken::new();
-        let err = resolve_secret("api", &runtime, &token).await.unwrap_err();
+        let err = resolve_secret("api", &runtime, &token, false)
+            .await
+            .unwrap_err();
         assert_eq!(
             err.message,
             "secret 'api' is not defined in runtime.secrets."
@@ -534,7 +551,9 @@ mod tests {
     async fn an_unset_env_var_names_the_secret_and_the_variable() {
         let runtime = runtime_with_secret("api", env_entry("ELECTRICITY_SECRETS_TEST_UNSET"));
         let token = CancellationToken::new();
-        let err = resolve_secret("api", &runtime, &token).await.unwrap_err();
+        let err = resolve_secret("api", &runtime, &token, false)
+            .await
+            .unwrap_err();
         assert_eq!(
             err.message,
             "secret 'api': environment variable 'ELECTRICITY_SECRETS_TEST_UNSET' is not set."
@@ -549,7 +568,9 @@ mod tests {
         }
         let runtime = runtime_with_secret("api", env_entry(var));
         let token = CancellationToken::new();
-        let err = resolve_secret("api", &runtime, &token).await.unwrap_err();
+        let err = resolve_secret("api", &runtime, &token, false)
+            .await
+            .unwrap_err();
         assert_eq!(err.message, "secret 'api' resolved to an empty value.");
         unsafe {
             std::env::remove_var(var);
@@ -568,8 +589,35 @@ mod tests {
         );
         let runtime = runtime_with_secret("api", Value::Dict(d));
         let token = CancellationToken::new();
-        let value = resolve_secret("api", &runtime, &token).await.unwrap();
+        let value = resolve_secret("api", &runtime, &token, false)
+            .await
+            .unwrap();
         assert_eq!(value, "token-xyz");
+    }
+
+    /// Also in a program that has this crate in it, where no process is in a group
+    /// of its own (`armed`).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_signal_ends_the_command() {
+        let command = ["sleep", "20"].map(|word| Value::Str(word.to_string()));
+        let mut entry = Dict::new();
+        entry.insert(
+            Value::Str("command".to_string()),
+            Value::List(command.into()),
+        );
+        let runtime = runtime_with_secret("api", Value::Dict(entry));
+        for armed in [false, true] {
+            let token = CancellationToken::new();
+            let begin = std::time::Instant::now();
+            let signal = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                token.request(2);
+            };
+            let (value, ()) = tokio::join!(resolve_secret("api", &runtime, &token, armed), signal);
+            assert_eq!(value.unwrap_err().message, "cancelled");
+            assert!(begin.elapsed() < Duration::from_secs(10));
+        }
     }
 
     /// A `{keychain: {service, account?}}` entry, resolved through a
@@ -634,7 +682,7 @@ mod tests {
         entry.insert(Value::Str("keychain".to_string()), Value::Dict(spec));
         let runtime = runtime_with_secret("api", Value::Dict(entry));
         let token = CancellationToken::new();
-        let result = resolve_secret("api", &runtime, &token).await;
+        let result = resolve_secret("api", &runtime, &token, false).await;
 
         // SAFETY: restoring the process' own PATH before this test
         // looks at anything else.

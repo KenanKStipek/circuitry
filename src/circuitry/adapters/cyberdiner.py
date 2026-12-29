@@ -73,6 +73,7 @@ from .. import http_conventions
 from ..core.cancellation import acquire_promptly
 from ..curl_support import redact_host_url
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
 #: Terminal success. Both spellings are real: cookd's client polls for
@@ -268,7 +269,7 @@ class CyberdinerAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         sem = self._in_flight
@@ -288,7 +289,7 @@ class CyberdinerAdapter:
         return replace(result, warnings=ignored_options_warning(self.name, options))
 
     def _generate(
-        self, *, model: str, prompt: str, timeout_seconds: int = 120
+        self, *, model: str, prompt: str, timeout_seconds: int | None = None
     ) -> GenerateResult:
         if not self.expo_url:
             raise RuntimeError(
@@ -307,8 +308,10 @@ class CyberdinerAdapter:
             model, self.default_tier, tuple(self.valid_tiers), adapter_name=self.name
         )
         base = self.expo_url.rstrip("/")
-        req_timeout = max(0.001, min(float(self.timeout_seconds), float(timeout_seconds)))
-        deadline = time.monotonic() + timeout_seconds
+        limit = reply_limit(self.name, timeout_seconds, streamed=False)
+        assert limit.whole is not None
+        req_timeout = max(0.001, min(float(self.timeout_seconds), limit.whole))
+        deadline = time.monotonic() + limit.whole
 
         submit_url = f"{base}/beta/jobs"
         job = _unwrap(
@@ -330,14 +333,14 @@ class CyberdinerAdapter:
         while _normalize_status(status) not in _TERMINAL_STATUSES:
             if time.monotonic() >= deadline:
                 raise RuntimeError(
-                    f"cyberdiner: timed out after {timeout_seconds}s waiting for "
-                    f"job {job_id} to complete (last status={status!r})."
+                    f"cyberdiner: job {job_id} wasn't complete in time "
+                    f"(last status={status!r}): {limit.whole_words()}"
                 )
             time.sleep(poll_interval_seconds)
             if time.monotonic() >= deadline:
                 raise RuntimeError(
-                    f"cyberdiner: timed out after {timeout_seconds}s waiting for "
-                    f"job {job_id} to complete (last status={status!r})."
+                    f"cyberdiner: job {job_id} wasn't complete in time "
+                    f"(last status={status!r}): {limit.whole_words()}"
                 )
             job = _unwrap(
                 self._request(

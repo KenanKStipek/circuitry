@@ -370,11 +370,9 @@ fn ollama_outcome_interpretation_matches_circuitry() {
     for case in list(&corpus(), "ollama_outcome_cases") {
         let outcome = outcome_from_case(case);
         let model = get(case, "model").as_str().unwrap();
-        let timeout_seconds = u32_val(get(case, "timeout_seconds"));
         let base_url = get(case, "base_url").as_str().unwrap();
         let url = format!("{base_url}/api/generate");
-        let actual =
-            ollama::interpret_outcome("ollama", &outcome, model, timeout_seconds, base_url, &url);
+        let actual = ollama::interpret_outcome("ollama", &outcome, model, base_url, &url);
         let expected = expected_from_result(get(case, "result"));
         assert_matches_expected(actual, &expected, &format!("ollama outcome {case:?}"));
     }
@@ -385,17 +383,9 @@ fn ollama_streaming_outcome_interpretation_matches_circuitry() {
     for case in list(&corpus(), "ollama_streaming_outcome_cases") {
         let outcome = outcome_from_case(case);
         let model = get(case, "model").as_str().unwrap();
-        let timeout_seconds = u32_val(get(case, "timeout_seconds"));
         let base_url = get(case, "base_url").as_str().unwrap();
         let url = format!("{base_url}/api/generate");
-        let actual = ollama::interpret_streaming_outcome(
-            "ollama",
-            &outcome,
-            model,
-            timeout_seconds,
-            base_url,
-            &url,
-        );
+        let actual = ollama::interpret_streaming_outcome("ollama", &outcome, model, base_url, &url);
         let expected = expected_from_result(get(case, "result"));
         assert_matches_expected(
             actual,
@@ -710,7 +700,7 @@ fn replicate_outcome_interpretation_matches_circuitry() {
     for case in list(&corpus(), "replicate_outcome_cases") {
         let outcome = outcome_from_case(case);
         let model = get(case, "model").as_str().unwrap();
-        let wait = i64_opt(get(case, "wait")).unwrap();
+        let wait = u32_val(get(case, "wait"));
         let options = GenerateOptions::default();
         let actual = replicate::interpret_outcome(
             "replicate",
@@ -805,7 +795,6 @@ fn ollama_streamed_success_matches_a_non_streamed_body_with_the_same_reply() {
         "ollama",
         &streamed,
         "m",
-        30,
         "http://localhost:11434",
         "http://localhost:11434/api/generate",
     )
@@ -826,7 +815,6 @@ fn ollama_streamed_success_matches_a_non_streamed_body_with_the_same_reply() {
         "ollama",
         &plain,
         "m",
-        30,
         "http://localhost:11434",
         "http://localhost:11434/api/generate",
     )

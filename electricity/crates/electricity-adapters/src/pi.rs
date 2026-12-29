@@ -16,6 +16,7 @@ use crate::agent_cli::{
 use crate::config::{
     EnvPairs, cfg_value_or, env_pairs, require_str, resolve_truthy_str, stream_flag, string_list,
 };
+use crate::reply_limit::agent_cli_reply_limit;
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
     DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command,
@@ -105,11 +106,12 @@ impl Adapter for PiAdapter {
                 }
             }
         };
+        let limit = agent_cli_reply_limit(&self.name, call.timeout.as_ref(), self.streams);
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
             &text_only_env(self.env.as_slice()),
-            f64::from(call.timeout_seconds),
+            limit.agent_cli_limit(),
             Vec::new(),
             Some(workdir.path().to_path_buf()),
             call.token,
@@ -117,7 +119,7 @@ impl Adapter for PiAdapter {
             None,
         )
         .await
-        .map_err(run_error_to_adapter)?;
+        .map_err(|err| run_error_to_adapter(err, binary, &limit))?;
         let result = parse_pi_output(&proc).map_err(parse_error_to_adapter)?;
         Ok(build_generate_result(&self.name, result, options))
     }
@@ -180,7 +182,7 @@ mod tests {
         CallContext {
             path,
             // (Git's `sh` takes a while to start on a busy Windows.)
-            timeout_seconds: if cfg!(windows) { 60 } else { 5 },
+            timeout: Some((if cfg!(windows) { 60 } else { 5 }).into()),
             token,
             on_progress: None,
         }
@@ -291,7 +293,7 @@ mod tests {
         let on_progress = |p: GenerateProgress| deltas.borrow_mut().push((p.kind, p.delta_text));
         let call = CallContext {
             path: &path,
-            timeout_seconds: if cfg!(windows) { 60 } else { 5 },
+            timeout: Some((if cfg!(windows) { 60 } else { 5 }).into()),
             token: &token,
             on_progress: Some(&on_progress),
         };
@@ -557,7 +559,7 @@ mod tests {
             path: &path,
             // Long enough for the fake to start and write its capture
             // file even on a loaded machine; it hangs far longer.
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };

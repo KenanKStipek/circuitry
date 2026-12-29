@@ -1,0 +1,10 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "Each line of stdin answers the next question: a JSON object for `fields`, the line as it is for `question`. A byte order mark, `\\r\\n` and `\\n` are no part of an answer. A line that is left over is not an error.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "stdin": "\ufeff{\"what\": \"change\", \"change\": \"K\u00fcrzer\"}\r\n{\"what\": \"change\", \"change\": \"Longer\"}\n{\"what\": \"publish\"}\nPublish\r\nnobody asks for this one"
+}

@@ -672,7 +672,9 @@ class GenerateResult:
 
 `finish_reason` is the provider's own stop reason, unnormalized (`"stop"`, `"length"`,
 `"end_turn"`, `"max_tokens"`, ...); `TRUNCATED_FINISH_REASONS = {"length", "max_tokens",
-"max_output_tokens"}` (`:20`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
+"max_output_tokens"}` (`:22`) is the set `core/prompt.py` checks to append a "cut off by the length limit" warning.
+`CONTEXT_WINDOW_FINISH_REASONS = {"model_context_window_exceeded", "model_length"}` (`:27`) is the one for a context
+window that is full, which has a warning with its own advice.
 
 ### 3.3 `GenerateOptions`
 

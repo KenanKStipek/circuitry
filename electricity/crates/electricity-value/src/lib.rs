@@ -19,9 +19,11 @@
 
 pub mod cancel;
 mod datetime_repr;
+pub mod difflib;
 mod float_repr;
 mod generated;
 pub mod int_value;
+pub mod number_text;
 mod numeric;
 pub mod pycompat;
 mod string_repr;

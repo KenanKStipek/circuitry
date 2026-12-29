@@ -16,6 +16,7 @@ from ..agent_cli import (
     run_agent_cli,
 )
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._agent_cli import agent_cli_call_errors, check_binary, generate_result
 from .base import GenerateOptions, GenerateProgress, GenerateResult
 
@@ -63,7 +64,7 @@ class PiAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         on_progress = options.on_progress if options is not None else None
@@ -103,9 +104,11 @@ class PiAdapter:
                 proc = run_agent_cli(
                     cmd,
                     env=child_env(self.unset_env, env={**TEXT_ONLY_ENV, **dict(self.env)}),
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=reply_limit(
+                        self.name, timeout_seconds, streamed=self.streams, agent_cli=True
+                    ),
                     cwd=workdir,
-                    on_line=_on_line if streaming else None,
+                    on_line=_on_line if self.streams else None,
                 )
                 result = parse_pi_output(proc)
         return generate_result(self.name, result, options)

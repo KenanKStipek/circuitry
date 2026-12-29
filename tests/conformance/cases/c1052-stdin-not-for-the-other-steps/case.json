@@ -1,0 +1,10 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "In a document that asks, a program that reads stdin before the question finds nothing there, and the question gets its line, also without a line break at its end.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "stdin": "publish"
+}

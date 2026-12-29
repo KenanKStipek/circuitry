@@ -6,10 +6,11 @@ import re
 import signal
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -24,6 +25,9 @@ from ..adapters.factory import (
 )
 from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
+from ..ask.lines import stdin_lines
+from ..ask.questions import questions_of, unknown_answer, without_answer
+from ..ask.sources import Answers
 from ..capability_gate import (
     APPROVED_FILES_KEY,
     CAPABILITY_ALLOW_KEY,
@@ -63,6 +67,7 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
+from ..core.program_stdin import empty_program_stdin, program_stdin_of_a_run
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
@@ -252,6 +257,13 @@ class RunRequest:
     # (``cli.app``'s console line for ``cof run`` rides this).
     report_observer: Callable[[str, str, str, Any], None] | None = None
     skip_preflight: bool = False
+    # `--answers`: what the questions of `ask` steps are answered with, by the
+    # paths of the steps (`ask.sources.Answers`).
+    answers: Mapping[str, Any] | None = None
+    # `--no-ask`: the other questions take their defaults, and a run with one that
+    # has none doesn't start. So it is for whoever can't ask a person. Without it,
+    # each takes a line of this process's stdin.
+    no_ask: bool = True
     # Caller-level overrides, ranked above the orchestration's own
     # ``adapter``/``model`` (the ``cli`` tier of resolve_effective_settings).
     # ``adapter_override`` is ignored when ``adapter`` supplies an instance —
@@ -620,6 +632,7 @@ def _library_around(
     return library_root(req.orchestration_path, runtime=runtime)
 
 
+@program_stdin_of_a_run()
 def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
@@ -1304,7 +1317,7 @@ def run(req: RunRequest) -> RunResult:
         )
 
         adapter: Adapter
-        timeout_seconds = 120
+        timeout_seconds: int | None = None
         # Resolve the adapter/model *names* first; the actual adapter object
         # (the factory call that raises on an unknown name) isn't built until
         # after preflight below, so an unknown default adapter fails with
@@ -1454,6 +1467,39 @@ def run(req: RunRequest) -> RunResult:
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
 
+        lines = None if req.no_ask or req.dry_run else stdin_lines()
+        answers = Answers(req.answers, no_ask=req.no_ask, lines=lines)
+        if not req.dry_run:
+            overrides = profile.effects if profile is not None else {}
+            questions_in = partial(
+                questions_of,
+                root_name=root_def.name,
+                root_path=document,
+                came_in=came_in,
+                runtime=effective.runtime,
+                providers={
+                    path: own["provider"] for path, own in overrides.items() if own.get("provider")
+                },
+            )
+            questions = questions_in(orch)
+            if not questions.is_empty:
+                empty_program_stdin()
+            problem = unknown_answer(questions, answers) if answers.given else None
+            if problem is None and answers.no_ask:
+                switched_off = {
+                    path for path, own in overrides.items() if own.get("enabled") is False
+                }
+                rest = orch if rewound is None else still_runs(orch, rewound.cursor)
+                problem, warning = without_answer(
+                    questions_in(without_disabled(rest, switched_off)),
+                    answers,
+                    finished=state if req.resume else {},
+                )
+                if warning is not None:
+                    warnings.append(warning)
+            if problem is not None:
+                raise ValueError(problem)
+
         if needs_real_adapter:
             if req.adapter is not None:
                 adapter = req.adapter
@@ -1471,9 +1517,7 @@ def run(req: RunRequest) -> RunResult:
                 adapter = build_adapter(
                     adapter_name=resolved_adapter, runtime=effective.runtime or {}
                 )
-            timeout_seconds = (
-                configured_timeout_seconds(resolved_adapter, effective.runtime) or 120
-            )
+            timeout_seconds = configured_timeout_seconds(resolved_adapter, effective.runtime)
         else:
             adapter = _NoOpAdapter()
 
@@ -1613,6 +1657,7 @@ def run(req: RunRequest) -> RunResult:
             decision=None if event_log is None else event_log.on_decision,
             open_instance_id=None if event_log is None else event_log.current_instance,
             pass_started=None if event_log is None else event_log.on_pass,
+            take_answer=answers.take,
             _lock=store_lock,
         )
 
@@ -2514,7 +2559,7 @@ def _validate(
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
-        return {"ok": False, "errors": [finding_of(e)], "warnings": lint_warnings}
+        return {"ok": False, "errors": finding_of(e).by_place(), "warnings": lint_warnings}
 
 
 def runtime_of_a_run(

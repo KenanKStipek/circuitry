@@ -21,6 +21,8 @@ pub mod label;
 pub mod live_state;
 pub mod out;
 pub mod preflight;
+mod questions;
+pub use questions::read_answers;
 pub mod run;
 pub mod state;
 
@@ -1371,11 +1373,11 @@ pub async fn run_orchestration_with_config(
     // (Ctrl-C/SIGINT)`/exit 130 there too, not the check's own text
     // (PR #441 -- this file's own earlier comment here
     // claimed the opposite, which was never actually true of cof).
-    // electricity has no equivalent mid-check interrupt point of its
-    // own (every check here runs to completion once started, unlike
-    // Python's per-bytecode-instruction signal delivery), so this is
-    // the next best thing: ask *once*, right when a check has already
-    // failed, whether a signal got there first.
+    // Here only the wait for an adapter ends in the middle
+    // (`preflight.rs`); every other check runs to completion once
+    // started, unlike Python's per-bytecode-instruction signal delivery.
+    // So this is the next best thing: ask *once*, right when a check has
+    // already failed, whether a signal got there first.
     macro_rules! fail {
         ($message:expr) => {{
             let totals = Totals::new();
@@ -2480,8 +2482,17 @@ pub async fn run_orchestration_with_config(
         Err(err) => fail!(err),
     };
     preflight_results.extend(
-        preflight::run_preflight(&loaded.document, preflight_runtime.as_ref(), &adapters).await,
+        preflight::run_preflight(
+            &loaded.document,
+            preflight_runtime.as_ref(),
+            &adapters,
+            token,
+        )
+        .await,
     );
+    if token.is_set() {
+        fail!(electricity_vm::VmError::Cancelled.to_string());
+    }
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
@@ -2517,6 +2528,26 @@ pub async fn run_orchestration_with_config(
         &adapters,
     ));
 
+    let given = req.answers.clone().unwrap_or_default();
+    let lines = (!req.no_ask).then(questions::stdin_lines).flatten();
+    let answers = electricity_ask::Answers::new(&given, req.no_ask).or_from(lines);
+    let saved = req.resume.then(|| store.snapshot(&store.root));
+    let asked = questions::Asked {
+        loaded: &loaded,
+        root_name: program.root.name.as_deref().unwrap_or("prime"),
+        runtime: effective.runtime.as_ref(),
+        overrides,
+        still_runs: &taken,
+        saved: saved.as_ref(),
+    };
+    let may_ask = match asked.check(&answers) {
+        Ok(checked) => {
+            warnings.extend(checked.warning);
+            checked.may_ask
+        }
+        Err(problem) => fail!(problem),
+    };
+
     // Step 14: the adapter build. `cli/runtime_shim.py::run`'s own
     // `_require_resolved_settings`, deferred to this same relative
     // position (right before the adapter is actually built) -- Python
@@ -2526,9 +2557,9 @@ pub async fn run_orchestration_with_config(
     // only preview concepts with no Python equivalent): this failure
     // has a direct one, and `cof run` writes `--out` with whatever
     // state existed when it raised.
-    let (default_adapter, adapter_timeout_seconds): (
+    let (default_adapter, adapter_timeout): (
         Rc<dyn electricity_vm::adapter::Adapter>,
-        u32,
+        Option<electricity_config::SetTimeout>,
     ) = if needs_real_adapter {
         let Some(adapter_name) = effective.adapter.as_deref().filter(|s| !s.is_empty()) else {
             fail!(format!(
@@ -2615,12 +2646,10 @@ pub async fn run_orchestration_with_config(
         let timeout = electricity_config::configured_timeout_seconds(
             adapter_name,
             effective.runtime.as_ref(),
-        )
-        .and_then(|seconds| u32::try_from(seconds).ok())
-        .unwrap_or(120);
+        );
         (adapter, timeout)
     } else {
-        (Rc::new(electricity_vm::adapter::NoopAdapter), 120)
+        (Rc::new(electricity_vm::adapter::NoopAdapter), None)
     };
     let model_locked = effective.model_locked;
 
@@ -2689,7 +2718,7 @@ pub async fn run_orchestration_with_config(
         adapters: &adapters,
         default_adapter,
         model_locked,
-        adapter_timeout_seconds,
+        adapter_timeout,
         complexity: &complexity,
         decomposition_depth: 0,
         orchestration_dir,
@@ -2717,7 +2746,7 @@ pub async fn run_orchestration_with_config(
     // bare `rt` runtime rather than `electricity-cli`'s `enable_all`
     // one) would otherwise panic on, for a feature it never asked for.
     let ctx_snapshot = store.snapshot(&store.root);
-    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root_until(
+    let running = electricity_vm::execute_root_until(
         &program,
         &store,
         &ctx_snapshot,
@@ -2726,7 +2755,9 @@ pub async fn run_orchestration_with_config(
         token,
         begin.resume,
         begin.stop_after.clone(),
-    ));
+        Some(Rc::new(answers)),
+    );
+    let mut exec_fut = std::pin::pin!(electricity_tools::program_stdin::of_a_run(may_ask, running));
     let exec_result = match &live_mirror {
         Some(mirror) => {
             const LIVE_STATE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(50);

@@ -35,11 +35,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn dict_get<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
     document.as_dict()?.get(&Value::Str(key.to_string()))
 }
 
-fn is_truthy(value: &Value) -> bool {
+pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::None => false,
         Value::Bool(b) => *b,
@@ -55,7 +55,7 @@ fn is_truthy(value: &Value) -> bool {
 
 /// Every effect dict anywhere under *effects*, ported from
 /// `core/cycle_check.py::_walk_effects`.
-fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
+pub(crate) fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
     let Value::List(items) = effects else {
         return;
     };
@@ -108,7 +108,7 @@ fn use_effect_dicts(document: &Value) -> Vec<&Dict> {
         .collect()
 }
 
-fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
+pub(crate) fn trimmed_str_field<'a>(effect: &'a Dict, field: &str) -> Option<&'a str> {
     effect
         .get(&Value::Str(field.to_string()))
         .and_then(Value::as_str)
@@ -128,7 +128,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn of(field: &str) -> Self {
+    pub(crate) fn of(field: &str) -> Self {
         match field {
             "ref" => Kind::Ref,
             "orchestration" => Kind::Orchestration,
@@ -497,7 +497,7 @@ fn read_leniently(path: &Path) -> Value {
 
 /// `core/cycle_check.py::_ABSORBING_ON_ERROR`: whether a step lets the run go
 /// on when anything in it fails.
-fn absorbs(effect_type: &str, on_error: &str) -> bool {
+pub(crate) fn absorbs(effect_type: &str, on_error: &str) -> bool {
     match effect_type {
         "use" | "dynamic" => matches!(on_error, "skip" | "continue"),
         "loop" => matches!(on_error, "break" | "continue"),
@@ -829,7 +829,7 @@ impl Walk<'_> {
 
 /// The document in an `inline:` child's unrendered *text*, if it parses as
 /// one without the code fences that the run drops too.
-fn parse_inline(text: &str) -> Option<Value> {
+pub(crate) fn parse_inline(text: &str) -> Option<Value> {
     let text = electricity_yaml::clean_yaml_fences(text);
     match electricity_yaml::load_yaml_last_key_wins(&text) {
         Ok(child @ Value::Dict(_)) => Some(child),

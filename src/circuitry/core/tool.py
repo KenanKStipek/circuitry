@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Literal
 
 from rich.markup import escape
@@ -21,6 +22,7 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
     status_is_retryable,
 )
+from ..ask.step import REFUSED_STEP_KEYS, is_ask, refused_step_keys
 from ..capability_gate import (
     LIBRARY_ROOT_KEY,
     as_the_document_reads_it,
@@ -33,6 +35,7 @@ from ..output import console as _console
 from ..output import live_region as _live_region
 from ..plugins._subprocess import GenericSubprocessTool, ParseFailure, ProcessExitError
 from ..plugins.agent import AgentPlugin
+from ..plugins.ask import AskPlugin
 from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
 from ..plugins.ffmpeg import FfmpegPlugin
@@ -40,6 +43,7 @@ from ..plugins.http import HttpPlugin
 from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
 from ..plugins.web_search import WebSearchPlugin
+from ..reply_limit import SetTimeout
 from ..secrets import (
     SecretError,
     SecretRef,
@@ -585,6 +589,10 @@ class ToolDefinition:
 #: ToolRuntime._resolve_timeout_seconds.
 DEFAULT_TOOL_TIMEOUT_SECONDS = 300
 
+#: What an error of a tool's ``expect:`` calls the limit that it has.
+_EFFECT_TIMEOUT_SETTING = "the tool's `timeout_ms`"
+_CONFIG_TIMEOUT_SETTING = "`runtime.tools.timeout_seconds`"
+
 
 class ToolRuntime:
     """
@@ -699,8 +707,9 @@ class ToolRuntime:
         self._ancestors = ancestors or []
         self._drop_parsed_stdout = drops_parsed_stdout(self.runtime_config)
 
-    def _resolve_timeout_seconds(self, ctx: dict[str, Any]) -> int:
-        """The tool's own timeout budget for one attempt, in whole seconds.
+    def _resolve_timeout_seconds(self, ctx: dict[str, Any]) -> SetTimeout:
+        """The tool's own timeout budget for one attempt, in whole seconds,
+        and the setting that changes it.
 
         ``timeout_ms`` on the effect wins when set (a ``{from: <path>}`` one
         is read from *ctx* now, #564), rounded up so a
@@ -717,20 +726,21 @@ class ToolRuntime:
             self.defn.timeout_ms, ctx, effect_label=f"Tool effect '{self.defn.name}'"
         )
         if timeout_ms:
-            return max(1, math.ceil(timeout_ms / 1000))
+            return SetTimeout(max(1, math.ceil(timeout_ms / 1000)), _EFFECT_TIMEOUT_SETTING)
+        default = SetTimeout(DEFAULT_TOOL_TIMEOUT_SECONDS, _CONFIG_TIMEOUT_SETTING)
         tools_cfg = self.runtime_config.get("tools")
         raw = tools_cfg.get("timeout_seconds") if isinstance(tools_cfg, dict) else None
         if raw is None:
-            return DEFAULT_TOOL_TIMEOUT_SECONDS
+            return default
         try:
-            return max(1, int(raw))
+            return SetTimeout(max(1, int(raw)), _CONFIG_TIMEOUT_SETTING)
         except (TypeError, ValueError):
             logger.warning(
                 "Invalid runtime.tools.timeout_seconds=%r; using %ds",
                 raw,
                 DEFAULT_TOOL_TIMEOUT_SECONDS,
             )
-            return DEFAULT_TOOL_TIMEOUT_SECONDS
+            return default
 
     def _secret_headers(self, rendered: dict[str, Any]) -> dict[str, SecretRef]:
         """The ``http`` headers whose value is a ``{secret: ...}`` reference
@@ -887,7 +897,9 @@ class ToolRuntime:
 
         # Retry policy: per-tool config, or one attempt (#273) — same key
         # names and backoff curve as prompts (core.prompt.RetryPolicyDef).
-        if self.defn.retries is not None:
+        asks = is_ask(self.defn.provider)
+        # A question is asked once: another attempt would take another answer.
+        if self.defn.retries is not None and not asks:
             max_attempts = max(1, self.defn.retries.max_attempts)
             backoff_ms = self.defn.retries.backoff_ms
         else:
@@ -970,6 +982,7 @@ class ToolRuntime:
             meta.pop("status_code", None)
             meta.pop("raw", None)
             meta.pop("expect", None)
+            meta.pop("question", None)
             meta.pop("retries_used", None)
             meta.pop("tokens_sent", None)
             meta.pop("tokens_received", None)
@@ -1035,6 +1048,14 @@ class ToolRuntime:
                         prompt_file_unread = True
                         raise
 
+                if asks:
+                    # A profile may have switched the step to `ask`.
+                    given = {key for key in REFUSED_STEP_KEYS if getattr(self.defn, key) is not None}
+                    if self.defn.retries is not None and self.defn.retries.max_attempts <= 1:
+                        given.discard("retries")
+                    refused = refused_step_keys(given)
+                    if refused:
+                        raise ValueError("; ".join(problem.message for problem in refused))
                 # Render top-level prompt/model, then merge with params (params take precedence)
                 top_level: dict[str, Any] = {}
                 declared = declared_prompts(self.runtime_config)
@@ -1173,7 +1194,8 @@ class ToolRuntime:
                 # reference that can't resolve is not retried: a retry reads
                 # the same state.
                 try:
-                    timeout_seconds = self._resolve_timeout_seconds(ctx)
+                    limit = self._resolve_timeout_seconds(ctx)
+                    timeout_seconds = int(limit)
                 except ValueError:
                     timeout_unresolved = True
                     raise
@@ -1216,7 +1238,7 @@ class ToolRuntime:
                     limiter.acquire(
                         group=self.defn.group, on_wait=_on_wait, on_acquired=_on_acquired
                     )
-                    if limiter is not None
+                    if limiter is not None and not asks
                     else nullcontext()
                 )
 
@@ -1293,7 +1315,13 @@ class ToolRuntime:
                         self.runtime_config if users_server else None
                     )
                     with live_cm, hidden, output_limited_to(output_limit):
-                        if isinstance(plugin, CelPlugin):
+                        if isinstance(plugin, AskPlugin):
+                            result, meta["question"] = plugin.answer(
+                                params=plugin_params,
+                                step=self.defn.name,
+                                take=partial(store.answer_for, self.defn.name),
+                            )
+                        elif isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):
                             result = plugin.execute(
@@ -1524,7 +1552,7 @@ class ToolRuntime:
                                 adapter=self.adapter,
                                 model=self.model
                     and model_argument(self.adapter, self.model, self.runtime_config),
-                                timeout_seconds=timeout_seconds,
+                                timeout_seconds=limit,
                                 effect_label=f"tool '{self.defn.name}'",
                             )
                     except Exception as expect_exc:

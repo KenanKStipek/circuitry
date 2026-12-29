@@ -43,6 +43,7 @@ from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
 from .outputs import normalize_outputs
+from .program_stdin import empty_program_stdin
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
     declared_prompts,
@@ -235,10 +236,10 @@ def _namespaced_decision_cb(
     return _forward
 
 
-def _namespaced_open_instance_id_cb(
+def _namespaced_query(
     callback: Callable[[str], Any] | None, node_path: str
 ) -> Callable[[str], Any] | None:
-    """Wrap ``open_instance_id`` the same way :func:`_namespaced_progress_cb`
+    """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_namespaced_progress_cb`
     wraps ``progress`` (#674) -- a query, not a notification, so this
     returns the parent's own answer for the nested path rather than
     forwarding void.
@@ -948,7 +949,7 @@ class _ChildModel:
     adapter: Adapter
     model: str
     model_locked: bool
-    timeout_seconds: int
+    timeout_seconds: int | None
 
 
 class UseRuntime:
@@ -966,7 +967,7 @@ class UseRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the composed child orchestration.
@@ -1712,9 +1713,7 @@ class UseRuntime:
         if adapter_name and adapter_name != getattr(adapter, "name", ""):
             require_adapter(adapter_name, allowed_adapters(child_runtime_config))
             adapter = build_adapter(adapter_name=adapter_name, runtime=child_runtime_config)
-            timeout_seconds = (
-                configured_timeout_seconds(adapter_name, child_runtime_config) or 120
-            )
+            timeout_seconds = configured_timeout_seconds(adapter_name, child_runtime_config)
             global_default = child_runtime_config.get(UNCHOSEN_MODEL_KEY)
             if global_default is not None:
                 model = unchosen_model(
@@ -2128,6 +2127,11 @@ class UseRuntime:
                     # bytes that digest already hashed.
                         file_cache=file_cache,
                     )
+                    from ..ask.questions import asks_itself
+
+                    # A step of this run can have written it.
+                    if asks_itself(child_orch):
+                        empty_program_stdin()
                     # "A child document run with `use` sees only its own
                     # declared prompts" (#396) — set fresh here rather than
                     # inherited, since `child_runtime_config` started as a
@@ -2236,9 +2240,8 @@ class UseRuntime:
                         report=_namespaced_report_cb(store.report, node_path),
                         progress=_namespaced_progress_cb(store.progress, node_path),
                         decision=_namespaced_decision_cb(store.decision, node_path),
-                        open_instance_id=_namespaced_open_instance_id_cb(
-                            store.open_instance_id, node_path
-                        ),
+                        open_instance_id=_namespaced_query(store.open_instance_id, node_path),
+                        take_answer=_namespaced_query(store.take_answer, node_path),
                         pass_started=_namespaced_pass_started_cb(store.pass_started, node_path),
                         _lock=store._lock,
                     )
@@ -2545,7 +2548,7 @@ def use_rerun_for_changed_inputs(
     model_locked: bool,
     runtime_config: dict[str, Any],
     dry_run: bool,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
 ) -> bool:
     """True when a finished ``use`` *effect*'s inputs, resolved now, no
     longer match *node*'s recorded ``meta.inputs`` (#584) -- the one extra

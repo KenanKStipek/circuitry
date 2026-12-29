@@ -220,7 +220,7 @@ async fn run_replies_case(case: RepliesCase, failures: &mut Vec<String>) {
                 let effect_path = path_from_dotted(&dotted);
                 let ctx = CallContext {
                     path: &effect_path,
-                    timeout_seconds: 30,
+                    timeout: Some(30.into()),
                     token: &token,
                     on_progress: None,
                 };

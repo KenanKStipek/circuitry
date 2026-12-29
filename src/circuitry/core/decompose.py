@@ -86,14 +86,15 @@ from .use import (
     _grafted_snapshot,
     _namespaced_decision_cb,
     _namespaced_effect_cb,
-    _namespaced_open_instance_id_cb,
     _namespaced_pass_started_cb,
     _namespaced_progress_cb,
+    _namespaced_query,
     _namespaced_report_cb,
     _record_children_enabled,
     _resolve_dot_path,
     _validate_inline_yaml,
 )
+from .yaml_load import read_yaml
 
 if TYPE_CHECKING:
     from ..adapters import Adapter
@@ -180,7 +181,7 @@ def maybe_decompose(
     model: str,
     resolved_model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int = 120,
+    timeout_seconds: int | None = None,
     verbose: bool = False,
     display_depth: int = 0,
 ) -> DecompositionResult | None:
@@ -590,7 +591,7 @@ def _run_planner(
     model: str,
     runtime_config: dict[str, Any],
     max_chunks: int,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> _Plan:
@@ -727,7 +728,7 @@ def _check_allowlists(yaml_text: str, runtime_config: Mapping[str, Any]) -> list
     from ..cli.allowlist import orchestration_denials
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -751,7 +752,7 @@ def _check_capability_ceiling(yaml_text: str, runtime_config: Mapping[str, Any])
     from ..cli.allowlist import document_capabilities
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -791,7 +792,7 @@ def _check_generated_tool_ceiling(
     from ..generated_doc import current_shell_allowlist, generated_document_errors
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError:
         return []  # already reported by the schema check
     if not isinstance(parsed, dict):
@@ -809,15 +810,18 @@ def _decomposition_allowed_providers(runtime_config: Mapping[str, Any]) -> froze
     """The tool-provider ceiling a decomposition plan runs under (#772): the
     enclosing context's own limits unchanged when it already has any,
     otherwise its providers plus ``DECOMPOSITION_SAFE_PROVIDERS`` (see
-    :func:`_check_generated_tool_ceiling`'s doc comment).
+    :func:`_check_generated_tool_ceiling`'s doc comment). The plan never asks
+    a person, also where the document around it may.
     """
     from ..generated_doc import (
+        ASK_PROVIDER,
         DECOMPOSITION_SAFE_PROVIDERS,
         GENERATED_DOCUMENT_IS_GENERATED_KEY,
         GENERATED_DOCUMENT_PROVIDERS_KEY,
     )
 
     enclosing = frozenset(runtime_config.get(GENERATED_DOCUMENT_PROVIDERS_KEY) or ())
+    enclosing -= {ASK_PROVIDER}
     if runtime_config.get(GENERATED_DOCUMENT_IS_GENERATED_KEY):
         return enclosing
     return enclosing | DECOMPOSITION_SAFE_PROVIDERS
@@ -870,7 +874,7 @@ def _check_merge_contract(yaml_text: str, result_path: str) -> list[str]:
     import yaml as _yaml
 
     try:
-        parsed = _yaml.safe_load(yaml_text or "")
+        parsed = read_yaml(yaml_text or "")
     except _yaml.YAMLError as exc:
         return [f"YAML parse error: {exc}"]
     if not isinstance(parsed, dict):
@@ -917,14 +921,12 @@ def _execute_plan(
     model: str,
     runtime_config: dict[str, Any],
     depth: int,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Any:
-    import yaml as _yaml
-
     text = plan.yaml or ""
-    parsed = _yaml.safe_load(text)
+    parsed = read_yaml(text)
     if not isinstance(parsed, dict):
         raise ValueError("the emitted orchestration is not a YAML mapping")
 
@@ -1067,9 +1069,7 @@ def _build_child_store(
         report=_namespaced_report_cb(parent_store.report, node_path),
         progress=_namespaced_progress_cb(parent_store.progress, node_path),
         decision=_namespaced_decision_cb(parent_store.decision, node_path),
-        open_instance_id=_namespaced_open_instance_id_cb(
-            parent_store.open_instance_id, node_path
-        ),
+        open_instance_id=_namespaced_query(parent_store.open_instance_id, node_path),
         pass_started=_namespaced_pass_started_cb(parent_store.pass_started, node_path),
         _lock=parent_store._lock,
     )
@@ -1082,7 +1082,7 @@ def _execute_in_store(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> None:
@@ -1130,7 +1130,7 @@ def _run_isolated(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Store:
@@ -1290,7 +1290,7 @@ def _maybe_split(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> DecompositionResult | None:
@@ -2028,7 +2028,7 @@ def _execute_split_plan(
     parts: list[Any],
     extra_state: Mapping[str, str],
     result_path: str,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Any:

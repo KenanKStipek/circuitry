@@ -35,8 +35,15 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from .core.cancellation import OutputNotHandedOver, get_token, run_tracked
+from .core.cancellation import (
+    OutputNotHandedOver,
+    OutputSilent,
+    SilenceLimit,
+    get_token,
+    run_tracked,
+)
 from .line_split import split_json_lines
+from .reply_limit import ReplyLimit
 
 #: Variables a parent pi or Claude Code session exports to its children.
 #: A CLI that inherits them acts as part of that session, so they are
@@ -407,7 +414,7 @@ def run_agent_cli(
     cmd: Sequence[str],
     *,
     env: Mapping[str, str],
-    timeout_seconds: float,
+    timeout_seconds: float | ReplyLimit,
     input: str = "",
     cwd: str | None = None,
     on_line: Callable[[str], None] | None = None,
@@ -426,25 +433,49 @@ def run_agent_cli(
 
     ``on_line``, when given, sees each line of stdout as it arrives (#636) --
     see :func:`circuitry.core.cancellation.run_tracked`.
+
+    A :class:`ReplyLimit` as ``timeout_seconds`` is for a call to a model
+    (the ``pi`` and ``claude_code`` adapters): the error says in its words
+    which limit it was. One without ``whole`` seconds needs ``on_line``.
     """
     name = os.path.basename(cmd[0])
+    limit, seconds = (
+        (timeout_seconds, timeout_seconds.whole)
+        if isinstance(timeout_seconds, ReplyLimit)
+        else (None, timeout_seconds)
+    )
+    silence = (
+        SilenceLimit(limit.first_byte, limit.silence)
+        if limit is not None and limit.whole is None
+        else None
+    )
     try:
         proc = run_tracked(
             cmd,
             input=input,
-            timeout=timeout_seconds,
+            timeout=seconds,
             cwd=cwd,
             env=dict(env),
             new_session=True,
             on_line=on_line,
+            silence=silence,
         )
     except OutputNotHandedOver as exc:
         raise AgentCliTimeout(
-            f"{name} exited, but its output was still being read after {timeout_seconds:g}s."
+            f"{name} exited, but its output was still being read after {seconds:g}s."
         ) from exc
     except subprocess.TimeoutExpired as exc:
+        if limit is not None:
+            words = (
+                limit.silence_words(before_first_byte=exc.before_first_byte)
+                if isinstance(exc, OutputSilent)
+                else limit.whole_words()
+            )
+            raise AgentCliTimeout(
+                f"{name} was stopped with everything it started: {words}"
+            ) from exc
         raise AgentCliTimeout(
-            f"{name} did not finish within {timeout_seconds:g}s; it was stopped "
+            f"{name} did not finish within {seconds:g}s; it was stopped "
             "with everything it started."
         ) from exc
     except OSError as exc:

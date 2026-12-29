@@ -443,7 +443,9 @@ fn check_generated_tool_ceiling(
 /// The tool-provider ceiling a decomposition plan runs under (#772) --
 /// see [`check_generated_tool_ceiling`]'s own doc comment.
 fn decomposition_allowed_providers(frame: &Frame) -> std::collections::BTreeSet<String> {
-    let enclosing = frame.document_tool_providers().clone();
+    let mut enclosing = frame.document_tool_providers().clone();
+    // The plan never asks a person, also where the document around it may.
+    enclosing.remove(crate::generated_doc::ASK_PROVIDER);
     if frame.document_is_generated() {
         enclosing
     } else {
@@ -930,7 +932,7 @@ fn child_run_ctx<'a>(
         adapters: run_ctx.adapters,
         default_adapter: Rc::clone(&run_ctx.default_adapter),
         model_locked: false,
-        adapter_timeout_seconds: run_ctx.adapter_timeout_seconds,
+        adapter_timeout: run_ctx.adapter_timeout.clone(),
         complexity,
         decomposition_depth,
         orchestration_dir: run_ctx.orchestration_dir,
@@ -3609,7 +3611,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: true,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 3,
             orchestration_dir: &dir,
@@ -3629,7 +3631,7 @@ mod tests {
         assert!(!child.dry_run);
         // Every other field is the caller's own, unchanged.
         assert_eq!(child.model, "m");
-        assert_eq!(child.adapter_timeout_seconds, 120);
+        assert_eq!(child.adapter_timeout, Some(120.into()));
     }
 
     #[test]
@@ -3652,7 +3654,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 5,
             orchestration_dir: &dir,

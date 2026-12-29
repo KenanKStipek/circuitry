@@ -64,6 +64,7 @@ TOOLS: dict[str, dict[str, str]] = {
     },
     "Programs, agents and other tools": {
         "agent": "gives a task to pi or Claude Code",
+        "ask": "asks a question, answered from a file, over stdin or with its default",
         "mcp": "calls a tool on an MCP server",
         "python_eval": "evaluates restricted Python",
         "service": "starts a background process, and stops it",

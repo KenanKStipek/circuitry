@@ -197,7 +197,7 @@ fn as_left(nodes: &mut Dict, name: &str, left: &Dict) {
 }
 
 /// `core/resume.py::effect_completed_ok` for a node's `meta`, or a record.
-pub(crate) fn finished_ok(meta: Option<&Dict>) -> bool {
+pub fn finished_ok(meta: Option<&Dict>) -> bool {
     meta.is_some_and(|meta| is_truthy(get(meta, "completed_at")) && !is_truthy(get(meta, "error")))
 }
 

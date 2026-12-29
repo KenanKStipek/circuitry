@@ -61,7 +61,7 @@ pub use allowlist::{
     tool_denial, walk_orchestration_refs,
 };
 pub use capabilities::{
-    ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root,
+    ASK, ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root,
     cached_tree_root, capabilities_of, consented_capabilities, expand_user, fetched_tree,
     image_capabilities, is_cache_path, prompt_capabilities, refusal_message, required_capabilities,
     safe_dir_name, tool_capabilities,
@@ -98,7 +98,7 @@ pub use profile::{
 };
 pub use prompt_sent::{PromptSentSetting, prompt_sent_errors, prompt_sent_setting};
 pub use runtime_env_secrets::runtime_env_secret_errors;
-pub use timeout::configured_timeout_seconds;
+pub use timeout::{SetTimeout, adapter_timeout_setting, configured_timeout_seconds};
 
 use electricity_value::Value;
 

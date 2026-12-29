@@ -1,0 +1,9 @@
+{"v":1,"seq":0,"ts":"2026-12-29T05:47:10.862Z","ev":"run_start","run_id":"26e62d7d-6148-4ce5-a0b6-5a269ad7eafe","orchestration":"orchestration.yml","label":"c1052-stdin-a-wrong-line-is-used-up","config":null,"engine":"cof 0.4.1","pid":90403}
+{"v":1,"seq":1,"ts":"2026-12-29T05:47:10.864Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T05:47:10.865Z","ev":"start","id":1,"path":"prime.go"}
+{"v":1,"seq":3,"ts":"2026-12-29T05:47:10.865Z","ev":"end","id":1,"path":"prime.go","ok":false,"ms":1,"error":"the line on stdin can't be taken: 'publsh' isn't one of the options ('publish', 'stop'). Did you mean 'publish'?"}
+{"v":1,"seq":4,"ts":"2026-12-29T05:47:10.866Z","ev":"start","id":2,"path":"prime.again"}
+{"v":1,"seq":5,"ts":"2026-12-29T05:47:10.866Z","ev":"answer","id":2,"path":"prime.again","from":"stdin","waited_ms":0}
+{"v":1,"seq":6,"ts":"2026-12-29T05:47:10.866Z","ev":"end","id":2,"path":"prime.again","ok":true,"ms":0}
+{"v":1,"seq":7,"ts":"2026-12-29T05:47:10.866Z","ev":"end","id":0,"path":"prime","ok":true,"ms":2}
+{"v":1,"seq":8,"ts":"2026-12-29T05:47:10.866Z","ev":"run_end","ok":true}

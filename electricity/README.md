@@ -22,7 +22,7 @@ subset of the language:
   `electricity --help` lists every option.
 - **Effects and tools.** `tool`, `dynamic`, `if`, `loop`, `use`, `yield`,
   `prompt` and `reflector` effects and `finally:` blocks run, with the
-  following <!-- doc-counts:start electricity-tool-count -->36<!-- doc-counts:end electricity-tool-count --> tool providers: <!-- doc-counts:start electricity-tool-list -->`7z`, `agent`, `awk`, `cel`, `clock`, `diff_patch`, `docker`, `env_vars`, `exiftool`, `ffmpeg`, `fs`, `gh`, `git`, `gpg`, `hash`, `http`, `imagemagick`, `json`, `kubectl`, `linter`, `mediainfo`, `ocr`, `pandoc`, `pdf_render`, `ping`, `pytest`, `regex`, `ripgrep`, `sed`, `service`, `shell`, `systemone`, `traceroute`, `uuid`, `validate_yaml` and `yt_dlp`<!-- doc-counts:end electricity-tool-list -->.
+  following <!-- doc-counts:start electricity-tool-count -->37<!-- doc-counts:end electricity-tool-count --> tool providers: <!-- doc-counts:start electricity-tool-list -->`7z`, `agent`, `ask`, `awk`, `cel`, `clock`, `diff_patch`, `docker`, `env_vars`, `exiftool`, `ffmpeg`, `fs`, `gh`, `git`, `gpg`, `hash`, `http`, `imagemagick`, `json`, `kubectl`, `linter`, `mediainfo`, `ocr`, `pandoc`, `pdf_render`, `ping`, `pytest`, `regex`, `ripgrep`, `sed`, `service`, `shell`, `systemone`, `traceroute`, `uuid`, `validate_yaml` and `yt_dlp`<!-- doc-counts:end electricity-tool-list -->.
   [What electricity can't run yet](#what-electricity-cant-run-yet), below,
   refuses anything else with a preview message pointing at `cof run`, before
   any state is written.
@@ -110,6 +110,11 @@ subset of the language:
   text of one file as if it stood in the other, as `cof run` does
   ([the reference](../docs/orchestration-reference.md#run-as)). The library takes the
   text itself, `RunRequest::text`, which needn't be in a file.
+- **Questions.** `electricity run` takes `--answers <file>` and `--no-ask` for a document's
+  [`ask`](../docs/plugins/ask.md) steps, and else a line of stdin for each, as `cof run` does.
+  `electricity <config> <document>` has none of it and takes the defaults. For the library
+  they are `RunRequest::answers` and `RunRequest::no_ask`: without the second it reads the
+  stdin of its process.
 - **Checking.** A document and its literal `use` children are checked
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.
@@ -124,7 +129,7 @@ subset of the language:
 
 ## What electricity can't run yet
 
-- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->36<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->77<!-- doc-counts:end tool-plugin-count --> tool plugins
+- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->37<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->78<!-- doc-counts:end tool-plugin-count --> tool plugins
   (the list above). A document, or one that it uses, naming any of the
   other <!-- doc-counts:start electricity-unsupported-count -->41<!-- doc-counts:end electricity-unsupported-count --> is
   refused before the run starts; a plan compiled
@@ -151,7 +156,7 @@ subset of the language:
   `--out`/`-o`, `--live-state`, `--events`, `--allow-capabilities`,
   `--adapter`, `--model`, `--label` and `--quiet` -- the same names, meaning and config discovery.
   `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set`,
-  `--until` and `--as` are accepted too (with the one narrowing above). Every other `cof run`
+  `--until`, `--as`, `--answers` and `--no-ask` are accepted too (with the one narrowing above). Every other `cof run`
   option is engine-specific, not yet accepted: `--profile` (name,
   not a path) and `--profile-from-state`; `--print`, `--dry-run`,
   `--validate-only`, `--json`, `--verbose`/`-v`, `--tail`,

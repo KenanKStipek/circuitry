@@ -49,8 +49,10 @@
 //!   [`electricity_bytecode::ExpectCondition::Cel`] by the time this
 //!   function sees it.
 
+mod ask;
 mod live;
 
+use crate::adapter::SetTimeout;
 use crate::params::{
     ParamsCtx, RenderParamsError, RenderParamsJsonError, deep_merge_params, render_params,
     render_params_json,
@@ -208,6 +210,11 @@ pub async fn run_tool(
 /// `core/tool.py::DEFAULT_TOOL_TIMEOUT_SECONDS`.
 const DEFAULT_TOOL_TIMEOUT_SECONDS: u32 = 300;
 
+/// `core/tool.py`'s own constants: what an error of a tool's `expect:` calls
+/// the limit that it has.
+const EFFECT_TIMEOUT_SETTING: &str = "the tool's `timeout_ms`";
+const CONFIG_TIMEOUT_SETTING: &str = "`runtime.tools.timeout_seconds`";
+
 /// `core/tool.py::_SECURITY_SENSITIVE_PARAM_KEYS`.
 const SECURITY_SENSITIVE_PARAM_KEYS: [&str; 1] = ["allowed_commands"];
 
@@ -249,25 +256,35 @@ fn resolve_timeout_seconds<R: ParamsCtx>(
     name: &str,
     ctx: &R,
     runtime_config: &Value,
-) -> Result<u32, String> {
+) -> Result<SetTimeout, String> {
     let timeout_ms = crate::exec::resolve_timeout_ms(
         tool.timeout_ms.as_ref(),
         ctx,
         &format!("Tool effect '{name}'"),
     )?;
-    Ok(literal_timeout_seconds(timeout_ms, runtime_config))
-}
-
-/// The rest of `_resolve_timeout_seconds`, once `timeout_ms` is a number.
-fn literal_timeout_seconds(timeout_ms: Option<i64>, runtime_config: &Value) -> u32 {
     // `if self.defn.timeout_ms:` -- falsy, so an explicit `timeout_ms: 0`
     // falls through to `runtime.tools.timeout_seconds` exactly like an
     // absent one does. A negative `timeout_ms` is still truthy (issue
     // #536): `crate::exec::effect_timeout_seconds` ports the same
     // `max(1, ceil(ms / 1000))` rule cof applies to it.
-    if let Some(ms) = timeout_ms.filter(|&ms| ms != 0) {
-        return crate::exec::effect_timeout_seconds(ms);
-    }
+    let (seconds, setting) = match timeout_ms.filter(|&ms| ms != 0) {
+        Some(ms) => (
+            crate::exec::effect_timeout_seconds(ms),
+            EFFECT_TIMEOUT_SETTING,
+        ),
+        None => (
+            configured_timeout_seconds(runtime_config),
+            CONFIG_TIMEOUT_SETTING,
+        ),
+    };
+    Ok(SetTimeout {
+        seconds,
+        setting: Some(setting.to_string()),
+    })
+}
+
+/// The rest of `_resolve_timeout_seconds`, without a `timeout_ms`.
+fn configured_timeout_seconds(runtime_config: &Value) -> u32 {
     let raw = runtime_config
         .as_dict()
         .and_then(|d| d.get(&Value::Str("tools".to_string())))
@@ -954,12 +971,19 @@ async fn resolve_detected_headers(
     detected: &IndexMap<String, electricity_bytecode::secrets::SecretRef>,
     runtime_config: &Value,
     token: &CancellationToken,
+    armed: bool,
     secrets: &mut electricity_tools::secrets::SecretValues,
 ) -> Result<Dict, electricity_tools::ToolError> {
     let mut new_headers = headers.clone();
     for (header_name, secret_ref) in detected {
         let resolved = secrets
-            .resolve(&secret_ref.name, &secret_ref.prefix, runtime_config, token)
+            .resolve(
+                &secret_ref.name,
+                &secret_ref.prefix,
+                runtime_config,
+                token,
+                armed,
+            )
             .await?;
         new_headers.insert(Value::Str(header_name.clone()), Value::Str(resolved));
     }
@@ -976,6 +1000,7 @@ async fn resolve_env_secrets(
     provider: &str,
     runtime_config: &Value,
     token: &CancellationToken,
+    armed: bool,
     secrets: &mut electricity_tools::secrets::SecretValues,
 ) -> Result<Option<Value>, electricity_tools::ToolError> {
     let normalized = electricity_value::pycompat::py_strip(provider).to_lowercase();
@@ -1014,7 +1039,13 @@ async fn resolve_env_secrets(
     let mut new_env = env.clone();
     for (var, secret_ref) in refs {
         let resolved = secrets
-            .resolve(&secret_ref.name, &secret_ref.prefix, runtime_config, token)
+            .resolve(
+                &secret_ref.name,
+                &secret_ref.prefix,
+                runtime_config,
+                token,
+                armed,
+            )
             .await?;
         new_env.insert(var, Value::Str(resolved));
     }
@@ -1107,7 +1138,12 @@ pub async fn execute_tool<R: ParamsCtx>(
     let effect_path = frame.effect_path(&op.path);
     let instance = observer.effect_start(&effect_path, label.as_deref());
 
-    let max_attempts = tool.retries.max_attempts.max(1);
+    let is_ask = ask::is_ask(&tool.provider);
+    // A question is asked once: another attempt would take another answer.
+    let max_attempts = match is_ask {
+        true => 1,
+        false => tool.retries.max_attempts.max(1),
+    };
     let base_backoff_ms = tool.retries.backoff_ms;
 
     if let Err(denial) = require_tool(&tool.provider, run_ctx.runtime_config) {
@@ -1191,6 +1227,7 @@ pub async fn execute_tool<R: ParamsCtx>(
         pop_leaf(&meta_node, "status_code");
         pop_leaf(&meta_node, "raw");
         pop_leaf(&meta_node, "expect");
+        pop_leaf(&meta_node, "question");
         pop_leaf(&meta_node, "retries_used");
         pop_leaf(&meta_node, "tokens_sent");
         pop_leaf(&meta_node, "tokens_received");
@@ -1296,6 +1333,10 @@ pub async fn execute_tool<R: ParamsCtx>(
         if let Some(Err(message)) = &agent_prompt_file {
             prompt_file_unread = true;
             failure = Some(electricity_tools::ToolError::message(message.clone()));
+        }
+
+        if let (true, Some(refused)) = (is_ask, ask::refused_of(tool)) {
+            failure = Some(refused);
         }
 
         let render_result = if failure.is_some() {
@@ -1429,6 +1470,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                             detected,
                             run_ctx.runtime_config,
                             token,
+                            run_ctx.armed,
                             &mut dispatch_secrets,
                         )
                         .await
@@ -1466,6 +1508,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                         &tool.provider,
                         run_ctx.runtime_config,
                         token,
+                        run_ctx.armed,
                         &mut dispatch_secrets,
                     )
                     .await
@@ -1487,7 +1530,8 @@ pub async fn execute_tool<R: ParamsCtx>(
                 let timeout_result =
                     resolve_timeout_seconds(tool, name, ctx, &effective_runtime_config);
                 timeout_unresolved = timeout_result.is_err();
-                let timeout_seconds = timeout_result.clone().unwrap_or_default();
+                let limit = timeout_result.clone().ok();
+                let timeout_seconds = limit.as_ref().map_or(0, |limit| limit.seconds);
 
                 // `core/tool.py::ToolRuntime.execute`'s own
                 // `build_plugin(...)` call (`tool.py:702`) runs *before*
@@ -1520,24 +1564,31 @@ pub async fn execute_tool<R: ParamsCtx>(
                     }
                     Ok(resolved) => {
                         let group = tool.group.as_deref();
-                        let acquire_future =
-                            run_ctx
-                                .limiter
-                                .acquire_reporting(group, |event| match event {
-                                    crate::limiter::SlotEvent::Waiting(label) => {
-                                        set_leaf(
-                                            store,
-                                            &meta_node,
-                                            "waiting_for",
-                                            Value::Str(label.to_string()),
-                                        );
-                                        observer.write();
-                                    }
-                                    crate::limiter::SlotEvent::Acquired => {
-                                        set_leaf(store, &meta_node, "waiting_for", Value::None);
-                                        observer.write();
-                                    }
-                                });
+                        let acquire_future = async {
+                            // A question takes no place from other steps.
+                            if is_ask {
+                                return Ok(None);
+                            }
+                            let acquired =
+                                run_ctx
+                                    .limiter
+                                    .acquire_reporting(group, |event| match event {
+                                        crate::limiter::SlotEvent::Waiting(label) => {
+                                            set_leaf(
+                                                store,
+                                                &meta_node,
+                                                "waiting_for",
+                                                Value::Str(label.to_string()),
+                                            );
+                                            observer.write();
+                                        }
+                                        crate::limiter::SlotEvent::Acquired => {
+                                            set_leaf(store, &meta_node, "waiting_for", Value::None);
+                                            observer.write();
+                                        }
+                                    });
+                            acquired.await.map(Some)
+                        };
                         // Biased: a free slot must be taken even if the token
                         // is already cancelled, never raced against it -- Python's
                         // own `_acquire_one` (`core/concurrency.py`) takes a free
@@ -1660,16 +1711,27 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 let dispatch = tokio::select! {
                                     biased;
                                     result = async {
-                                        if is_cel {
+                                        if is_cel || is_ask {
                                             // Its value isn't held to the limit, but a
                                             // setting that is no number fails it too.
-                                            electricity_tools::output_limit::resolve_output_limit(
+                                            let limit = electricity_tools::output_limit::resolve_output_limit(
                                                 &dispatch_value,
                                                 &normalized_provider,
                                                 &effective_runtime_config,
                                                 tool.limited,
-                                            )
-                                            .and_then(|_| evaluate_cel_tool(&dispatch_value, ctx))
+                                            );
+                                            match limit {
+                                                Err(err) => Err(err),
+                                                Ok(_) if is_cel => evaluate_cel_tool(&dispatch_value, ctx),
+                                                Ok(_) => {
+                                                    let path = effect_path.to_string();
+                                                    let asked = ask::answer(dispatch_value, name, &path, frame);
+                                                    asked.await.map(|(result, record)| {
+                                                        set_leaf(store, &meta_node, "question", record);
+                                                        result
+                                                    })
+                                                }
+                                            }
                                         } else {
                                             run_tool(
                                                 &resolved,
@@ -2085,7 +2147,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         &meta_snapshot,
                                                         ctx,
                                                         &effect_path,
-                                                        timeout_seconds,
+                                                        limit,
                                                         run_ctx,
                                                         token,
                                                     )
@@ -2308,7 +2370,8 @@ pub async fn execute_tool<R: ParamsCtx>(
             // dispatch call. `write_attempts` above already ran, so this
             // snapshot's own `meta.attempts` carries every attempt's `expect`,
             // retried ones included.
-            if total_tokens_sent.is_some()
+            if is_ask
+                || total_tokens_sent.is_some()
                 || total_tokens_received.is_some()
                 || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
             {
@@ -2400,7 +2463,8 @@ pub async fn execute_tool<R: ParamsCtx>(
         if attempt_index > 0 {
             write_attempts(store, &meta_node, &retry_attempts);
         }
-        if reported_tokens {
+        // The `answer` line of `--events` is made of an `ask` step's `meta`.
+        if reported_tokens || is_ask {
             observer.record_totals(&store.snapshot(&meta_node));
         }
         observer.effect_complete(
@@ -2427,7 +2491,8 @@ mod tests {
         let mut tool = tool_op(params);
         tool.timeout_ms = Some(electricity_bytecode::effects::TimeoutMs::Literal(-5000));
         assert_eq!(
-            resolve_timeout_seconds(&tool, "t", &Value::None, &Value::None),
+            resolve_timeout_seconds(&tool, "t", &Value::None, &Value::None)
+                .map(|limit| limit.seconds),
             Ok(1)
         );
     }
@@ -2579,7 +2644,7 @@ mod tests {
             adapters,
             default_adapter: std::rc::Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3624,7 +3689,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3730,11 +3795,11 @@ mod tests {
         assert_eq!(meta.get(&Value::from("expect")), None);
     }
 
-    /// Captures the *timeout_seconds* a tool's own model `expect:`
+    /// Captures the *timeout* a tool's own model `expect:`
     /// dispatches with, replying `"yes"` so the attempt succeeds.
     #[derive(Default)]
     struct TimeoutCapturingAdapter {
-        seen: std::cell::Cell<Option<u32>>,
+        seen: std::cell::RefCell<Option<crate::adapter::SetTimeout>>,
     }
 
     #[async_trait::async_trait(?Send)]
@@ -3750,7 +3815,7 @@ mod tests {
             _options: &crate::adapter::GenerateOptions,
             call: &crate::adapter::CallContext<'_>,
         ) -> Result<crate::adapter::GenerateResult, crate::adapter::AdapterError> {
-            self.seen.set(Some(call.timeout_seconds));
+            self.seen.replace(call.timeout.clone());
             Ok(crate::adapter::GenerateResult {
                 text: "yes".to_string(),
                 raw: Value::None,
@@ -3776,7 +3841,7 @@ mod tests {
     /// A tool's own model `expect:` (#513) must
     /// dispatch with [`resolve_timeout_seconds`]'s own result (this
     /// tool's `timeout_ms: 5000` resolves to 5s) -- never `run_ctx.
-    /// adapter_timeout_seconds` (120 here), which is only for `if`/
+    /// adapter_timeout` (120 here), which is only for `if`/
     /// `while`/a `use` expect instead (that's `use_.rs`'s own call
     /// site, pinned by its own sibling test).
     #[tokio::test]
@@ -3820,7 +3885,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter.clone(),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3845,10 +3910,13 @@ mod tests {
         .expect("a model expect answered 'yes' must succeed");
 
         assert_eq!(
-            adapter.seen.get(),
-            Some(5),
+            adapter.seen.take(),
+            Some(crate::adapter::SetTimeout {
+                seconds: 5,
+                setting: Some(EFFECT_TIMEOUT_SETTING.to_string()),
+            }),
             "a tool's own model expect must dispatch with its own resolved timeout, \
-             never run_ctx.adapter_timeout_seconds"
+             never run_ctx.adapter_timeout"
         );
     }
 
@@ -3896,7 +3964,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -4065,7 +4133,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),

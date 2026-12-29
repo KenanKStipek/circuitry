@@ -26,6 +26,7 @@ BUNDLED = REPO_ROOT / "src" / "circuitry" / "bundled" / "docs"
 PAGES = (
     "orchestration-reference.md",
     "plugins/agent.md",
+    "plugins/ask.md",
     "plugins/binary-tools.md",
     "plugins/comfyui.md",
     "plugins/ffmpeg.md",

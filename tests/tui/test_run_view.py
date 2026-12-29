@@ -921,6 +921,35 @@ def test_custom_swaps_the_dropdown_for_a_box_and_threads_the_value(
     assert captured[0].model_override == "gpt-oss:20b"
 
 
+@pytest.mark.parametrize("then", ["a document is chosen", "an adapter answers"])
+def test_a_typed_model_stays_when_the_dropdown_is_filled_again(
+    run_app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    monkeypatch.setattr(
+        "circuitry.tui.launch.list_adapter_models",
+        lambda *, adapter_name, runtime: ["phi3:mini"],
+    )
+    path = _write(tmp_path, TWO_INPUTS)
+
+    async def scenario(pilot: Pilot[Any]) -> str | None:
+        screen = _screen(path)
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        screen.query_one("#run-model", Select).value = CUSTOM_MODEL
+        await pilot.pause()
+        screen.query_one("#run-model-custom", Input).value = "mine"
+        if then == "a document is chosen":
+            screen.query_one("#run-orchestration", Select).value = screen._choices[0].key
+            await _settle(pilot, lambda: "echo-1" in _model_values(screen))
+        else:
+            screen.query_one("#run-adapter", Select).value = "ollama"
+            await _settle(pilot, lambda: "phi3:mini" in _model_values(screen))
+        await pilot.pause()
+        return screen._model_override()
+
+    assert run_app(scenario) == "mine"
+
+
 def test_an_empty_custom_box_gives_the_dropdown_back(
     run_app: Any, tmp_path: Path
 ) -> None:

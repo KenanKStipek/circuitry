@@ -2194,6 +2194,8 @@ def test_last_stash_is_byte_identical_between_engines_for_the_same_run(
         "label": None,
         "tail": False,
         "skip_preflight": False,
+        "answers": None,
+        "no_ask": False,
         "profile": None,
         "profile_from_state": None,
         "adapter": None,

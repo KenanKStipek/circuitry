@@ -1,0 +1,75 @@
+//! Which answer of `--answers` a step gets (`tests/ask/test_sources.py`).
+
+use electricity_ask::{Answer, Answers};
+use electricity_value::{CancellationToken, Dict, Value};
+
+fn answers(given: &[(&str, Value)], no_ask: bool) -> Answers {
+    let given = given
+        .iter()
+        .map(|(key, value)| (Value::from(*key), value.clone()));
+    Answers::new(&Dict::from_iter(given), no_ask)
+}
+
+fn text(text: &str) -> Value {
+    Value::from(text)
+}
+
+fn given(value: &str) -> Result<Option<Answer>, String> {
+    Ok(Some(Answer::Given(text(value))))
+}
+
+#[tokio::test]
+async fn a_key_needs_no_pass_numbers_and_the_one_with_the_most_wins() {
+    let answers = answers(
+        &[
+            ("prime.all.go", text("any")),
+            ("prime.all.iter_1.go", text("one")),
+            ("prime.a.iter_2.b.go", text("inner")),
+        ],
+        false,
+    );
+    for (path, wanted) in [
+        ("prime.all.iter_0.go", "any"),
+        ("prime.all.iter_1.go", "one"),
+        ("prime.all.iter_10.go", "any"),
+        ("prime.a.iter_2.b.iter_7.go", "inner"),
+    ] {
+        assert_eq!(answers.take(path, None).await, given(wanted), "{path}");
+    }
+    for path in [
+        "prime.a.iter_1.b.go",
+        "prime.all.go.deeper",
+        "prime.all.iter_x.go",
+    ] {
+        assert_eq!(answers.take(path, None).await, Ok(None), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_list_has_one_answer_for_each_time() {
+    let list = Value::List(vec![text("a"), text("b")]);
+    let answers = answers(&[("prime.all.go", list)], true);
+    assert_eq!(answers.take("prime.all.iter_0.go", None).await, given("a"));
+    assert_eq!(answers.take("prime.all.iter_1.go", None).await, given("b"));
+    let said = "--answers has no answer left for prime.all.go: 2 in the list";
+    assert_eq!(
+        answers.take("prime.all.iter_2.go", None).await,
+        Err(said.to_string())
+    );
+}
+
+#[tokio::test]
+async fn the_default_counts_with_no_ask_and_after_a_stop() {
+    let asks = answers(&[], false);
+    let stop = CancellationToken::new();
+    assert_eq!(asks.take("prime.go", Some(&stop)).await, Ok(None));
+    stop.request(2);
+    assert_eq!(
+        asks.take("prime.go", Some(&stop)).await,
+        Ok(Some(Answer::Default))
+    );
+    assert_eq!(
+        answers(&[], true).take("prime.go", None).await,
+        Ok(Some(Answer::Default))
+    );
+}

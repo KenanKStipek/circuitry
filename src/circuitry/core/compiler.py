@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from ..ask.step import is_ask, step_mistake
 from ..secrets import (
     has_secret_key,
     is_secret_ref,
@@ -2024,6 +2025,10 @@ def _compile_tool(
             field="params",
             loop_names=loop_names,
         )
+    if is_ask(provider):
+        found = step_mistake(effect, name=str(name), effect_path=effect_path)
+        if found is not None:
+            raise found
     for sensitive_key in _SECURITY_SENSITIVE_PARAM_KEYS & params.keys():
         _check_security_sensitive_param_leaf(
             params[sensitive_key], name=str(name), field=f"params.{sensitive_key}"

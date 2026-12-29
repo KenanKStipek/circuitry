@@ -15,8 +15,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-import yaml as _yaml  # type: ignore[import-untyped]
-
 from ..adapters import Adapter
 from ..cli.redaction import redact
 from .cancellation import get_token
@@ -29,6 +27,7 @@ from .store import Store
 from .template_quote import as_template
 from .templates import render_template
 from .use import ChildChangedError, UseDefinition, UseRuntime, _clean_yaml_fences
+from .yaml_load import read_yaml
 
 #: {context} is a summary, not a state dump — capped well under a model's
 #: context window so a run with a large plugin/runtime config never crowds
@@ -127,7 +126,7 @@ class ReflectorRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the inner and generated runs.
@@ -625,7 +624,7 @@ def _extract_done_flag(plan_text: str) -> tuple[bool, Any]:
     # Unparseable YAML (syntax or semantic, e.g. an invalid calendar date)
     # propagates to the caller as `parse_failed: {e}` -- there is no raw
     # text left to hand use(inline) to diagnose instead.
-    parsed = _yaml.safe_load(cleaned)
+    parsed = read_yaml(cleaned)
 
     if not isinstance(parsed, dict):
         # A bare list → treat as effects, not done

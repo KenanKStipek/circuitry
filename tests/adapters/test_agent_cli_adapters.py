@@ -194,7 +194,7 @@ def test_pi_timeout_stops_the_cli_and_its_children_and_is_retryable(
     monkeypatch.setenv("FAKE_CLI_CHILD_PID", str(pid_file))
     fake = write_fake_cli(tmp_path, "fake-pi", body=SPAWN_CHILD_AND_HANG)
     # Long enough for the fake's Python to start and write the pid file under load.
-    with pytest.raises(AdapterCallError, match="did not finish within 3s") as caught:
+    with pytest.raises(AdapterCallError, match="longer than its limit of 3 seconds") as caught:
         PiAdapter(binary=str(fake)).generate(model="", prompt="p", timeout_seconds=3)
     assert caught.value.retry_info.retryable is True
     assert wait_until_dead(int(pid_file.read_text()))

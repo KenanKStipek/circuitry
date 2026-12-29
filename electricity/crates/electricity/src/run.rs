@@ -6,7 +6,7 @@
 
 use crate::from_step::StepRange;
 pub use electricity_compiler::DocumentText;
-use electricity_value::{CancellationToken, Value};
+use electricity_value::{CancellationToken, Dict, Value};
 use std::path::PathBuf;
 
 /// Everything `electricity <config.json> <doc> ...` parses off its
@@ -127,6 +127,13 @@ pub struct RunRequest {
     /// `--from`, `--set` and `--until` (#1106). The first two start from the
     /// state at [`RunRequest::state_path`]; `resume` is off then.
     pub steps: StepRange,
+    /// `--answers`: what the questions of `ask` steps are answered with, by the
+    /// paths of the steps ([`electricity_ask::Answers`]).
+    pub answers: Option<Dict>,
+    /// `--no-ask`: the other questions take their defaults, and a run with one
+    /// that has none doesn't start. So it is for whoever can't ask a person.
+    /// Without it, each takes a line of this process's stdin.
+    pub no_ask: bool,
 }
 
 /// `run_orchestration`'s own result -- success and failure both carry a

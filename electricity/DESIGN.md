@@ -924,7 +924,8 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   host's process group, and a timeout there kills only the child, never the host's own group.
   In-flight network calls electricity holds open are cancelled where the client supports it;
   Circuitry does not cancel an in-flight MCP call, and electricity may, since the call's result is
-  discarded either way and state is unaffected;
+  discarded either way and state is unaffected. The program that a secret comes from
+  (`runtime.secrets.<name>.command`, or the Keychain's) is ended the same way (#1153);
 - a branch that has **not yet started** — a `dynamic flow: tree` branch, a tree-mode `each`
   pass — is never started, full stop, never merely left queued and run anyway;
 - a `TryFinally` region's `finally:` still runs, exactly as the unconditional-propagation rule
@@ -953,7 +954,8 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   `electricity_tools::run_processes`. Every process is in it from the start itself on: the
   second signal waits for a start that is under way, and no other one begins after it, so
   nothing is left however close the two signals are (#1083). A `service` is in it only until
-  it has its record.
+  it has its record. The temporary folder with a `gpg` step's passphrase is in the list too,
+  and the second signal removes it (#1063).
 - the state an interrupted run leaves is **otherwise unchanged**: an interrupted leaf's or
   branch's result is not recorded and not merged, whether it was already running or never
   started — an interrupted parallel/tree step is not merged, `--resume` reruns it like any other
@@ -1202,10 +1204,24 @@ runs, and tells a first signal from a second. It can get its turn milliseconds l
 computer, so a handler beside tokio's marks the signal in that token itself: from then on no step,
 attempt, pass or question to a model starts, and the run ends as interrupted, also when the signal
 came with its last step (#1147). A step that fails once the signal is there was interrupted, as in
-Circuitry: its failure isn't recorded, and `--resume` runs it again. A failure from before the
-signal stays the run's own, with exit code `1` (#799). A signal that comes while the run's files are
-being written changes the exit code and the summary alone: `--out` and `run_end` can already say
-that the run finished, which its steps have. Windows has no such handler.
+Circuitry: its failure isn't recorded, and `--resume` runs it again. One that succeeds all the same
+keeps its result here, where Circuitry usually drops it: the reference promises neither. A failure
+from before the signal stays the run's own, with exit code `1` (#799).
+
+A signal during the checks before a run (preflight) ends the one that waits for its adapter, and no
+other one begins. The run ends as interrupted, with `--out` and the summary, and without `--events`
+or `--live-state`, which begin with the first step, as in Circuitry (#1153).
+
+A signal that comes while the run's files are being written changes the exit code and the summary
+alone: `--out` and `run_end` can already say that the run finished, which its steps have. One that
+comes with the summary itself changes the exit code alone. Then the signals go back to what they did
+before the run, so Ctrl-C ends electricity as it ends any program, and a SIGHUP that was ignored
+stays ignored. A state that is printed can be longer than what a pipe holds, and maybe nobody reads
+it. So there they go back once the files are written, just before the state is printed (#1153). On
+Windows this needs nothing of its own: there tokio's handler passes an event on once nobody waits
+for it.
+
+Windows has no handler that interrupts a running thread.
 There the thread that the system wakes for Ctrl+C, or for another program's request, marks the token
 before anything else, and what starts before that thread has its turn still starts. A **second**
 SIGINT/SIGTERM delivered while that stop-and-unwind sequence is still running (§6.5) ends the process
@@ -2070,7 +2086,7 @@ parity-critical points, cited by section):
 | `json` (§2.2) | `stringify`: `ensure_ascii=False`, `default=str`, `indent` only when set — electricity's `electricity-json` writer is reused here directly. |
 | `fs` (§2.3) | no sandbox — parity means matching the *absence* of a jail, not inventing one; `delete` on a missing path is `value: false`, not an error. |
 | the command tools (§2.4) | the tools that only pass `params.args` to a command: `git`, `ripgrep`, `awk`, `gh` and 14 more. One table, `electricity-bytecode/src/command_tools.rs`, generated from the Python plugins (`scripts/generate_command_tools.py`), gives each one's name and the commands it looks for, in order (`awk, gawk, mawk`; `magick, convert`), so a tool can't differ from Circuitry's own. The registry, the refusal check, `meta.live` and `osi`'s command line all read it. `binary`/`env` only from `runtime.plugins.<name>`, never from params. |
-| `gpg`, `diff_patch`, `pdf_render` | their own ports, each held to the Python plugin by recorded calls (`scripts/generate_gpg_diff_pdf_corpus.py`). No `binary`/`env` setting and no `meta.live`, as in Circuitry. `gpg`'s passphrase shows as `***` in an error, `meta.stderr` and `meta.raw.args`; `diff_patch`'s `diff` mode is a port of `difflib.unified_diff` and starts no command. |
+| `gpg`, `diff_patch`, `pdf_render` | their own ports, each held to the Python plugin by recorded calls (`scripts/generate_gpg_diff_pdf_corpus.py`). No `binary`/`env` setting and no `meta.live`, as in Circuitry. `gpg` reads its passphrase from a file with mode 0600 in a temporary folder of its own (`run_processes::temporary_folder`), which is removed when `gpg` has ended, and by a second signal too. The passphrase and the name of the file show as `***` in an error, `meta.stderr` and `meta.raw.args`; `diff_patch`'s `diff` mode is a port of `difflib.unified_diff` and starts no command. |
 | `ffmpeg` (§2.5) | two metacharacter tiers: `flags`/`input`/`output`/`extra_inputs` reject `|`/`;` too; `filter_complex` does not, since those are legitimate filter-graph syntax there. |
 | `systemone` | `POST <base_url><path>/v1/systemone` over the shared HTTP client (any path prefix `base_url` names is kept); loopback-only unless `runtime.plugins.systemone.allow_remote`; `CIRCUITRY_SYSTEMONE_URL` overlays `base_url` the same way `CIRCUITRY_COMFYUI_URL` does; a 3xx/4xx/5xx is a returned `ok=false` result (never raised), a connection failure *is* raised, and a body-read failure on a 2xx is raised too (`http`'s own rule for the same case); every answer is checked against its question before it reaches state; tokens come from the response's own `usage` and reach the run's own totals, on a success or a failure alike, like a prompt's do. `state_file`/`within` confinement is checked at compile time and at every dispatch; §13 has this tool's one remaining accepted divergence (`cof check`'s own up-front validation of a malformed `model`/`questions`). |
 | `cel` | Evaluated with the same CEL evaluator and live scope `if`/`while` use; `params` stay literal (never rendered); the result is written as JSON with timestamps and durations as ISO 8601 and map keys in their authored order (the vendored `cel` crate, `electricity/vendor/cel`); `strict` and `schema` as `plugins/cel.py`. |

@@ -12,8 +12,9 @@ use electricity_compiler::{DocumentText, Entry};
 use electricity_compiler::{file_cache, load_document};
 use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
 use electricity_config::{
-    CircuitryConfig, ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL, applied_host_settings,
-    capabilities_of, redacted_env_pairs, required_capabilities, resolve_config_for_run,
+    ASK, CircuitryConfig, ENV, FS_READ, FS_WRITE, NETWORK, PYTHON_EVAL, SHELL,
+    applied_host_settings, capabilities_of, redacted_env_pairs, required_capabilities,
+    resolve_config_for_run,
 };
 use electricity_json::{WriteMode, dumps_default_str};
 use electricity_value::pycompat::py_strip;
@@ -31,13 +32,14 @@ use crate::run_model::RunModel;
 use crate::run_reader::Computer;
 
 /// In the order in which they matter to whoever is asked.
-const NEEDS: [(&str, &str); 6] = [
+const NEEDS: [(&str, &str); 7] = [
     (SHELL, "runs programs on this computer"),
     (PYTHON_EVAL, "runs Python code"),
     (FS_WRITE, "writes or deletes files"),
     (FS_READ, "reads files"),
     (NETWORK, "reaches other computers"),
     (ENV, "reads the environment, where keys are"),
+    (ASK, "asks you questions"),
 ];
 
 /// Something that a document needs besides a model.

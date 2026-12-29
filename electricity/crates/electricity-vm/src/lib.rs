@@ -55,6 +55,7 @@ pub use store::{
     node_with_fallback_hiding, node_with_fallback_watermarked,
 };
 
+use electricity_ask::Answers;
 use electricity_bytecode::Program;
 use electricity_config::ComplexitySettings;
 use electricity_tools::ToolRegistry;
@@ -117,10 +118,10 @@ pub struct RunContext<'a> {
     /// A profile's run-level `model:` locks routing off for every prompt
     /// in the run (`model_reason` stays `"default"`).
     pub model_locked: bool,
-    /// `adapters/factory.py::configured_timeout_seconds(...) or 120` --
-    /// the run's own adapter dispatch timeout, before a per-prompt
-    /// `timeout_ms` can shorten it.
-    pub adapter_timeout_seconds: u32,
+    /// `adapters/factory.py::configured_timeout_seconds(...)` -- the
+    /// run's own adapter dispatch timeout, before a per-prompt
+    /// `timeout_ms` can shorten it. `None` when nobody set one.
+    pub adapter_timeout: Option<electricity_config::SetTimeout>,
     /// The resolved `runtime.complexity` settings (`electricity_config::
     /// complexity::validate_complexity`).
     pub complexity: &'a ComplexitySettings,
@@ -438,11 +439,16 @@ pub async fn execute_root(
     // every call site but a genuinely resumed run passes `false`.
     resume: Resume,
 ) -> Result<(), VmError> {
-    execute_root_until(program, store, ctx, run_ctx, observer, token, resume, None).await
+    let (stop, answers) = (None, None);
+    execute_root_until(
+        program, store, ctx, run_ctx, observer, token, resume, stop, answers,
+    )
+    .await
 }
 
 /// [`execute_root`] for a run that ends after the step of *stop_after*
-/// (`--until`): it gives back [`VmError::Stopped`] if it ended there.
+/// (`--until`): it gives back [`VmError::Stopped`] if it ended there. Its `ask`
+/// steps get their answers from *answers*.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_root_until(
     program: &Program,
@@ -453,6 +459,7 @@ pub async fn execute_root_until(
     token: &CancellationToken,
     resume: Resume,
     stop_after: Option<Rc<StopAfter>>,
+    answers: Option<Rc<Answers>>,
 ) -> Result<(), VmError> {
     let chain: exec::CtxChain = match ctx {
         Value::None => Vec::new(),
@@ -464,6 +471,7 @@ pub async fn execute_root_until(
     let host_pin = crate::generated_doc::host_shell_pin(run_ctx.runtime_config);
     let frame = Frame::root()
         .until(stop_after)
+        .answered_by(answers)
         .with_document_tool_providers(
             crate::generated_doc::static_tool_providers_from_op(&program.root),
             crate::generated_doc::resolved_shell_allowlist(
@@ -576,7 +584,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
