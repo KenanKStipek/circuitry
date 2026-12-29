@@ -27,9 +27,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
-
 from ..core.prompt_files import document_folder, path_is_inside
+from ..core.yaml_load import read_yaml
 from .complexity_config import RoutingSettings, band_named
 from .redaction import REDACTED
 
@@ -371,7 +370,7 @@ def parse_profile_document(
     """
     from ..core.prompt_files import _decode_prompt_text, read_file_cached
 
-    raw = yaml.safe_load(_decode_prompt_text(read_file_cached(path, file_cache))) or {}
+    raw = read_yaml(_decode_prompt_text(read_file_cached(path, file_cache))) or {}
     if not isinstance(raw, dict):
         raise ProfileValidationError(
             f"Profile {name!r} at {path} must be a mapping/object at the root."
