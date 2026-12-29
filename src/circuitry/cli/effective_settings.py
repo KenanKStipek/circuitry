@@ -705,8 +705,8 @@ def resolve_effective_settings(
     # an orchestration setting a *different* adapter's config must not claim
     # this one's timeout — check the document's own `adapters.<adapter>`
     # sub-block, not just whether it touched `adapters` at all.
-    # "default" means the key was absent and the 120s fallback in
-    # runtime_shim applies.
+    # "default" means the key was absent and circuitry.reply_limit's limits
+    # apply.
     if adapter:
         adapters_cfg = runtime.get("adapters")
         this_adapter_cfg = (

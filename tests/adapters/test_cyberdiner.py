@@ -518,7 +518,7 @@ def test_generate_timed_out_status_is_terminal_and_stops_polling(
     assert len(scripted.calls) == 2
     assert clock.now == pytest.approx(0.5)
     # And it does not masquerade as the client-side timeout error.
-    assert "timed out after 600s" not in message
+    assert "complete in time" not in message
 
 
 def test_generate_timed_out_status_includes_expo_error_fields(
@@ -582,7 +582,7 @@ def test_poll_timeout_raises_naming_timeout_and_job_id(
     _patch_opener_open(monkeypatch, always_running)
 
     adapter = _adapter(poll_interval_ms=500)
-    with pytest.raises(RuntimeError, match=r"timed out after 1s.*job-5") as exc:
+    with pytest.raises(RuntimeError, match=r"job-5 wasn't complete in time .*its limit of 1 second\.") as exc:
         adapter.generate(model="cheap", prompt="hi", timeout_seconds=1)
     assert clock.now >= 1.0
     assert "job-5" in str(exc.value)
@@ -606,7 +606,7 @@ def test_poll_cadence_honors_poll_interval(monkeypatch: pytest.MonkeyPatch) -> N
     _patch_opener_open(monkeypatch, always_running)
 
     adapter = _adapter(poll_interval_ms=500)
-    with pytest.raises(RuntimeError, match="timed out"):
+    with pytest.raises(RuntimeError, match="complete in time"):
         adapter.generate(model="cheap", prompt="hi", timeout_seconds=2)
 
     # Poll calls (excluding the initial submit) should be ~0.5s apart.

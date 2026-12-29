@@ -1317,7 +1317,7 @@ def run(req: RunRequest) -> RunResult:
         )
 
         adapter: Adapter
-        timeout_seconds = 120
+        timeout_seconds: int | None = None
         # Resolve the adapter/model *names* first; the actual adapter object
         # (the factory call that raises on an unknown name) isn't built until
         # after preflight below, so an unknown default adapter fails with
@@ -1484,9 +1484,7 @@ def run(req: RunRequest) -> RunResult:
                 adapter = build_adapter(
                     adapter_name=resolved_adapter, runtime=effective.runtime or {}
                 )
-            timeout_seconds = (
-                configured_timeout_seconds(resolved_adapter, effective.runtime) or 120
-            )
+            timeout_seconds = configured_timeout_seconds(resolved_adapter, effective.runtime)
         else:
             adapter = _NoOpAdapter()
 

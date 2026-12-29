@@ -18,6 +18,7 @@ from ..curl_support import (
 )
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
+from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit
 from .base import (
     DETERMINISTIC_SEED,
@@ -199,12 +200,11 @@ class OllamaAdapter:
         *,
         proc: Any,
         url: str,
-        timeout_seconds: int,
         model: str | None,
         streaming: bool = False,
     ) -> None:
         # curl exit 7 = couldn't connect (daemon down / wrong base_url);
-        # 28 = --max-time elapsed (daemon reached, still generating);
+        # 28 = a time limit, which the message names itself;
         # 22 (--fail-with-body) = HTTP 4xx/5xx, body already parsed into
         # the message below. These are different problems — surface a
         # hint that names the actual next step instead of forcing the
@@ -217,13 +217,6 @@ class OllamaAdapter:
                 "Start it (`ollama serve`), or set "
                 f"`runtime.adapters.{self.name}.base_url` in your config. "
                 "Run `cof doctor` to verify connectivity."
-            )
-        elif proc.returncode == 28:
-            hint = (
-                f"The model didn't finish within {int(timeout_seconds)}s. "
-                f"Raise `runtime.adapters.{self.name}.timeout_seconds` in "
-                "your config (a prompt's `timeout_ms` can only shorten "
-                "it), or use a smaller/faster model."
             )
         elif proc.returncode == 22:
             body_message = parse_error_body(proc.stdout) or ""
@@ -256,7 +249,7 @@ class OllamaAdapter:
         url: str,
         method: str = "GET",
         payload: dict[str, Any] | None = None,
-        timeout_seconds: int = 120,
+        limit: ReplyLimit,
         model: str | None = None,
     ) -> dict[str, Any]:
         headers: dict[str, str] = {}
@@ -267,14 +260,14 @@ class OllamaAdapter:
 
         try:
             proc = run_curl(
-                url=url, headers=headers, data=body, timeout_seconds=timeout_seconds
+                url=url, headers=headers, data=body, timeout_seconds=limit
             )
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e
 
         if proc.returncode != 0:
             self._raise_curl_failure(
-                proc=proc, url=url, timeout_seconds=timeout_seconds, model=model
+                proc=proc, url=url, model=model
             )
 
         try:
@@ -289,7 +282,7 @@ class OllamaAdapter:
         *,
         url: str,
         payload: dict[str, Any],
-        timeout_seconds: int,
+        limit: ReplyLimit,
         model: str | None,
         on_progress: Any,
     ) -> tuple[dict[str, Any], str, str]:
@@ -344,7 +337,7 @@ class OllamaAdapter:
                 url=url,
                 headers={"Content-Type": "application/json"},
                 data=body,
-                timeout_seconds=timeout_seconds,
+                limit=limit,
                 on_line=on_line,
             )
         except FileNotFoundError as e:
@@ -352,7 +345,7 @@ class OllamaAdapter:
 
         if proc.returncode != 0:
             self._raise_curl_failure(
-                proc=proc, url=url, timeout_seconds=timeout_seconds, model=model, streaming=True
+                proc=proc, url=url, model=model, streaming=True
             )
 
         final_raw, text, saw_done, stream_error, skipped, first_skipped = _parse_ndjson_stream(
@@ -444,7 +437,7 @@ class OllamaAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         options = options or GenerateOptions()
@@ -453,11 +446,12 @@ class OllamaAdapter:
         )
         url = self.base_url.rstrip("/") + endpoint
         warning = ""
+        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
         if self.streams:
             raw, text, warning = self._curl_json_streaming(
                 url=url,
                 payload=payload,
-                timeout_seconds=timeout_seconds,
+                limit=limit,
                 model=model,
                 on_progress=options.on_progress,
             )
@@ -466,7 +460,7 @@ class OllamaAdapter:
                 url=url,
                 method="POST",
                 payload=payload,
-                timeout_seconds=timeout_seconds,
+                limit=limit,
                 model=model,
             )
             text = _delta_text(raw)

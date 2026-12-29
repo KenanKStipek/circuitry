@@ -658,6 +658,11 @@ panel whose backend dropdown reveals exactly that backend's keys. Switching
 backends drops the previous one's keys, because backends take disjoint keys and
 a partial overlay would produce a chimera.
 
+Each choice and each letter counts at once: a save has everything that you did
+before it. Choosing another orchestration opens its own profile of the name that
+is in the name box, if it has one. Edits that you haven't saved are lost then, so
+save them first. If it has none of that name, what you have stays open.
+
 A profile's `out:` key (the default `--out` path — see
 [Named Profiles → Precedence](profiles.md#precedence)) has no picker of its
 own yet; `ProfileDraft` still round-trips it, so a profile edited by hand to
@@ -686,6 +691,13 @@ Two refusals are the *engine's*, not the view's:
 The dirty indicator under the buttons tracks the draft against what is on disk.
 Navigating away with unsaved edits — number key, `Tab`, `q` or `Esc` — goes
 through `confirm_leave` and asks first.
+
+The editor's lists, boxes, switches and buttons don't post Textual's messages for
+what somebody does to them. They tell the screen right away (`_tell`), because a
+message is heard only after what comes next. What the screen itself puts into
+one is wrapped in `prevent`, so it tells nobody.
+`tests/tui/test_profile_view_orders.py` does random rows of steps with pauses and
+without any, and both have to end the same.
 
 Everything that is not a widget lives in `circuitry/tui/profile_edit.py`: the
 effect tree, `ProfileDraft` (the working copy, and the only thing that writes a

@@ -899,7 +899,7 @@ async fn golden_corpus_end_to_end() {
             adapters: &adapters,
             default_adapter: std::rc::Rc::new(electricity_vm::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: &tmp,

@@ -149,16 +149,15 @@ The [page about profiles](../profiles.md) has the rest.
 
 ## More time
 
-A large model on your own computer has to be loaded before it says its first word. A prompt gets two minutes if nobody says otherwise, and that can be too short:
+A model may write for as long as it likes. A prompt fails only when nothing comes any more: when there is no word for five minutes, or for ten minutes at the start, because a large model on your own computer has to be loaded first. With `pi` and `claude_code` it is half an hour, since they say nothing while their model thinks. Even that can be too short:
 
 ```
-The model didn't finish within 120s. Raise
-`runtime.adapters.ollama.timeout_seconds` in your config (a
-prompt's `timeout_ms` can only shorten it), or use a
-smaller/faster model.
+nothing came for 10 minutes. To wait longer, set
+`runtime.adapters.ollama.timeout_seconds`: it limits the
+whole call instead.
 ```
 
-How fast a computer is, a document can't know. So this limit is in the configuration, one for each adapter, as `timeout_seconds`. `cof setup` writes a generous one for the models on your computer. The `timeout_ms` of a prompt can only make it shorter.
+How fast a computer is, a document can't know. So this limit is in the configuration, one for each adapter, as `timeout_seconds`. It is for the whole answer, from the question to the last word, so make it generous. `cof setup` does that for the models on your computer. The `timeout_ms` of a prompt can only make it shorter.
 
 For tools it is the other way round. They get five minutes, and the `timeout_ms` of a step can be shorter or longer than that. For another limit than five minutes, set `timeout_seconds` under `runtime.tools`.
 

@@ -77,7 +77,7 @@
 
 use super::resume::{Level, Resume};
 use super::stop::StopAfter;
-use crate::adapter::Adapter;
+use crate::adapter::{Adapter, SetTimeout};
 use crate::exec::child_templates::{Around, render_child_document, render_child_text};
 use crate::exec::live_scope::LiveRoot;
 use crate::exec::prompt::{allowed_adapters, is_unbuildable};
@@ -1305,7 +1305,7 @@ struct ChildModel {
     adapter: Rc<dyn Adapter>,
     model: String,
     model_locked: bool,
-    timeout_seconds: u32,
+    timeout: Option<SetTimeout>,
     /// The child's `runtime_config`, when a profile chose its model.
     runtime_config: Option<Value>,
 }
@@ -1324,7 +1324,7 @@ fn model_for_child(
         adapter: Rc::clone(&run_ctx.default_adapter),
         model: run_ctx.model.to_string(),
         model_locked: run_ctx.model_locked,
-        timeout_seconds: run_ctx.adapter_timeout_seconds,
+        timeout: run_ctx.adapter_timeout.clone(),
         runtime_config: None,
     };
     let provider = use_op.provider.as_deref().unwrap_or_default();
@@ -1354,10 +1354,8 @@ fn model_for_child(
             .map_err(|err| not_retried(err.message))?
             .into();
         child.adapter_name = child.adapter.name().to_string();
-        child.timeout_seconds =
-            electricity_config::configured_timeout_seconds(adapter_name, Some(child_config))
-                .and_then(|seconds| u32::try_from(seconds).ok())
-                .unwrap_or(120);
+        child.timeout =
+            electricity_config::configured_timeout_seconds(adapter_name, Some(child_config));
         if let Some(global_default) = default_models::global_default_if_unchosen(child_config) {
             child.model =
                 default_models::unchosen_model(adapter_name, Some(child_config), global_default)
@@ -2038,7 +2036,7 @@ async fn attempt_once<R: ParamsCtx>(
         adapters: run_ctx.adapters,
         default_adapter: child_model.adapter,
         model_locked: child_model.model_locked,
-        adapter_timeout_seconds: child_model.timeout_seconds,
+        adapter_timeout: child_model.timeout,
         complexity: run_ctx.complexity,
         // `core/use.py::_run_isolated_child`'s child `RunConfig` copies
         // `_decomposition_depth` unchanged (`use.py:877-879`) -- only
@@ -2284,8 +2282,8 @@ async fn attempt_once<R: ParamsCtx>(
                 }
             }
             // `condition_model::evaluate_model_expect` -- issue
-            // #513. *timeout_seconds* here is the run adapter budget
-            // (`run_ctx.adapter_timeout_seconds`), never a resolved
+            // #513. *timeout* here is the run adapter budget
+            // (`run_ctx.adapter_timeout`), never a resolved
             // tool timeout -- a `use` effect has none of its own.
             // `Raised`'s own *py_class* decides the split `core/
             // use.py`'s `except (ValueError, RecursionError)` makes,
@@ -2312,7 +2310,7 @@ async fn attempt_once<R: ParamsCtx>(
                     &meta_snapshot,
                     ctx,
                     &effect_path,
-                    run_ctx.adapter_timeout_seconds,
+                    run_ctx.adapter_timeout.clone(),
                     run_ctx,
                     token,
                 )
@@ -3208,7 +3206,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -3349,7 +3347,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -3432,15 +3430,15 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         }
     }
 
-    /// Captures the *timeout_seconds* a `use` effect's own model
+    /// Captures the *timeout* a `use` effect's own model
     /// `expect:` dispatches with, replying `"yes"` so the attempt
     /// succeeds -- issue #513: a `use` effect has no
     /// timeout of its own, so this call site must forward
-    /// `run_ctx.adapter_timeout_seconds` verbatim, never a tool-shaped
+    /// `run_ctx.adapter_timeout` verbatim, never a tool-shaped
     /// resolved value (that's `tool.rs`'s own call site instead).
     #[derive(Default)]
     struct TimeoutCapturingAdapter {
-        seen: std::cell::Cell<Option<u32>>,
+        seen: std::cell::RefCell<Option<crate::adapter::SetTimeout>>,
     }
 
     #[async_trait::async_trait(?Send)]
@@ -3456,7 +3454,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             _options: &crate::adapter::GenerateOptions,
             call: &crate::adapter::CallContext<'_>,
         ) -> Result<crate::adapter::GenerateResult, crate::adapter::AdapterError> {
-            self.seen.set(Some(call.timeout_seconds));
+            self.seen.replace(call.timeout.clone());
             Ok(crate::adapter::GenerateResult {
                 text: "yes".to_string(),
                 raw: Value::None,
@@ -3551,7 +3549,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -3676,7 +3674,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: adapter.clone(),
             model_locked: false,
-            adapter_timeout_seconds: 77,
+            adapter_timeout: Some(77.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -3711,9 +3709,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         assert!(result.is_ok(), "a model expect answered 'yes' must succeed");
 
         assert_eq!(
-            adapter.seen.get(),
-            Some(77),
-            "a use effect's own model expect must dispatch with run_ctx.adapter_timeout_seconds, \
+            adapter.seen.take(),
+            Some(77.into()),
+            "a use effect's own model expect must dispatch with run_ctx.adapter_timeout, \
              never a tool-shaped resolved timeout"
         );
     }
@@ -3787,7 +3785,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -3982,7 +3980,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters: &adapters,
             default_adapter: Rc::new(FailingAdapter { py_class }),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir,
@@ -4045,7 +4043,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),

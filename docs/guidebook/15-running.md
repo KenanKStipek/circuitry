@@ -234,7 +234,7 @@ wizard  I wrote a single-chain orchestration: one deterministic
 defaults I assumed since nothing was specified: ...
 ```
 
-It wrote `changelog.yml`, 80 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took two and a half minutes. The small one didn't manage it: after two minutes there was an error and no file. `cof gen` never writes a document that isn't valid.
+It wrote `changelog.yml`, 80 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took two and a half minutes. The small one didn't manage it: there was an error and no file. `cof gen` never writes a document that isn't valid.
 
 Valid isn't the same as good. We ran it on our repository, which has two commits, one with the function and one with its tests:
 

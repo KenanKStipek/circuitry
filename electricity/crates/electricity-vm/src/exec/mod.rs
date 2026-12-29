@@ -938,7 +938,7 @@ fn dispatch_op<'a>(
 /// rounded up to whole seconds and floored at 1 so a negative or
 /// sub-second value still times out quickly rather than falling back
 /// to "no timeout set" (issue #536). Shared by `tool::resolve_timeout_
-/// seconds` and `prompt::attempt_timeout_seconds`, the two sites that
+/// seconds` and `prompt::attempt_timeout`, the two sites that
 /// read an effect's own `timeout_ms`.
 pub(crate) fn effect_timeout_seconds(timeout_ms: i64) -> u32 {
     let quotient = timeout_ms / 1000;

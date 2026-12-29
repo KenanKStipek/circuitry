@@ -25,7 +25,7 @@ class RunCancelled(BaseException):
 class HostPromptRequest:
     prompt: str
     model: str
-    timeout_seconds: int = 120
+    timeout_seconds: int | None = None
 
 
 _CLAUDE_MODEL_PATTERN: Pattern[str] = re.compile(r"^(claude(-.+)?|)$")
@@ -67,7 +67,7 @@ class HostClaudeAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         requested_model = model or self.default_model

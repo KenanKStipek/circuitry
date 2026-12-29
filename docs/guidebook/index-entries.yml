@@ -489,9 +489,6 @@
     - term: "\"did not resolve to a value\""
       at:
         - [05-tools, "If there is nothing at the path"]
-    - term: "\"didn't finish within 120s\""
-      at:
-        - [11-configuration, "A large model on your own computer"]
     - term: "\"expect failed\""
       at:
         - [18-testing, "Either the tests pass, or at least one"]
@@ -522,6 +519,9 @@
     - term: "\"not trusted — skipped\""
       at:
         - [11-configuration, "means that nobody has agreed to the file yet"]
+    - term: "\"nothing came for 10 minutes\""
+      at:
+        - [11-configuration, "A model may write for as long as it likes"]
     - term: "\"references unknown effect path(s)\""
       at:
         - [11-configuration, "A path that doesn't exist is an error"]
@@ -1588,7 +1588,7 @@
         - [15-running, "say in advance how much is too much"]
     - term: for a model
       at:
-        - [11-configuration, "A large model on your own computer"]
+        - [11-configuration, "A model may write for as long as it likes"]
     - term: "without a `timeout_ms`"
       at:
         - [06-errors, "A tool without a `timeout_ms` gets"]

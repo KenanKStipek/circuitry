@@ -546,7 +546,7 @@ def test_reflector_renders_root_goal_in_planning_prompt() -> None:
 
     captured_prompts: list[str] = []
 
-    def _generate(*, model: str, prompt: str, timeout_seconds: int) -> MagicMock:
+    def _generate(*, model: str, prompt: str, timeout_seconds: int = 120) -> MagicMock:
         captured_prompts.append(prompt)
         result = MagicMock()
         result.text = plan_yaml
@@ -598,7 +598,7 @@ def test_reflector_nested_under_tree_dynamic_still_renders_root_goal() -> None:
 
     captured_prompts: list[str] = []
 
-    def _generate(*, model: str, prompt: str, timeout_seconds: int) -> MagicMock:
+    def _generate(*, model: str, prompt: str, timeout_seconds: int = 120) -> MagicMock:
         captured_prompts.append(prompt)
         result = MagicMock()
         result.text = plan_yaml
@@ -649,7 +649,7 @@ def test_reflector_renders_redacted_effective_settings_as_context() -> None:
 
     captured_prompts: list[str] = []
 
-    def _generate(*, model: str, prompt: str, timeout_seconds: int) -> MagicMock:
+    def _generate(*, model: str, prompt: str, timeout_seconds: int = 120) -> MagicMock:
         captured_prompts.append(prompt)
         result = MagicMock()
         result.text = plan_yaml
@@ -713,7 +713,7 @@ def test_reflector_nested_under_sequential_loop_still_renders_root_goal() -> Non
 
     captured_prompts: list[str] = []
 
-    def _generate(*, model: str, prompt: str, timeout_seconds: int) -> MagicMock:
+    def _generate(*, model: str, prompt: str, timeout_seconds: int = 120) -> MagicMock:
         captured_prompts.append(prompt)
         result = MagicMock()
         result.text = plan_yaml
@@ -768,7 +768,7 @@ def test_reflector_context_truncated_at_max_chars() -> None:
 
     captured_prompts: list[str] = []
 
-    def _generate(*, model: str, prompt: str, timeout_seconds: int) -> MagicMock:
+    def _generate(*, model: str, prompt: str, timeout_seconds: int = 120) -> MagicMock:
         captured_prompts.append(prompt)
         result = MagicMock()
         result.text = plan_yaml
