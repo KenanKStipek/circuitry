@@ -242,10 +242,9 @@ test.describe("pictures", () => {
   test.use({ bypassCSP: true });
   for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
     test(`The questions of runs look as designed in ${theme}`, async ({ page }) => {
-      await page.clock.install({ time: new Date("2026-12-24T21:09:43Z") });
+      await page.clock.setFixedTime(new Date("2026-12-24T21:10:00Z"));
       await page.goto(`/?platform=linux&asks=all&theme=${theme}`);
       await page.waitForSelector("html[data-ready]");
-      await page.clock.pauseAt(new Date("2026-12-24T21:10:00Z"));
       await page.keyboard.press("0");
       await expect(page.getByRole("group", { name: "Waiting for You" }).getByRole("option")).toHaveCount(2);
       await expect.soft(page).toHaveScreenshot(`questions-${theme}.png`);
@@ -264,10 +263,12 @@ test.describe("pictures", () => {
       await expect.soft(page).toHaveScreenshot(`question-${theme}.png`);
     });
     test(`Every kind of field looks as designed in ${theme}`, async ({ page }) => {
-      await page.clock.install({ time: new Date("2026-12-24T21:09:43Z") });
+      await page.clock.setFixedTime(new Date("2026-12-24T21:10:00Z"));
       await page.setViewportSize({ width: 720, height: 1900 });
       await openForm(page, `every_kind&theme=${theme}`);
-      await expect.soft(page).toHaveScreenshot(`form-${theme}.png`);
+      // WebKit shows today's date there while it is empty, whatever the page's clock says.
+      const mask = [page.getByLabel("A day and a time")];
+      await expect.soft(page).toHaveScreenshot(`form-${theme}.png`, { mask });
     });
     test(`The form in Write looks as designed in ${theme}`, async ({ page }) => {
       await writeForm(page, `&theme=${theme}`);
