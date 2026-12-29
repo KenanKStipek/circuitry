@@ -25,6 +25,7 @@ from ..adapters.factory import (
 )
 from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
+from ..ask.lines import stdin_lines
 from ..ask.questions import questions_of, unknown_answer, without_answer
 from ..ask.sources import Answers
 from ..capability_gate import (
@@ -66,6 +67,7 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
+from ..core.program_stdin import empty_program_stdin, program_stdin_of_a_run
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
@@ -259,7 +261,8 @@ class RunRequest:
     # paths of the steps (`ask.sources.Answers`).
     answers: Mapping[str, Any] | None = None
     # `--no-ask`: the other questions take their defaults, and a run with one that
-    # has none doesn't start. So it is for whoever can't ask a person.
+    # has none doesn't start. So it is for whoever can't ask a person. Without it,
+    # each takes a line of this process's stdin.
     no_ask: bool = True
     # Caller-level overrides, ranked above the orchestration's own
     # ``adapter``/``model`` (the ``cli`` tier of resolve_effective_settings).
@@ -629,6 +632,7 @@ def _library_around(
     return library_root(req.orchestration_path, runtime=runtime)
 
 
+@program_stdin_of_a_run()
 def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
@@ -1463,7 +1467,8 @@ def run(req: RunRequest) -> RunResult:
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
 
-        answers = Answers(req.answers, no_ask=req.no_ask)
+        lines = None if req.no_ask or req.dry_run else stdin_lines()
+        answers = Answers(req.answers, no_ask=req.no_ask, lines=lines)
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(
@@ -1476,7 +1481,10 @@ def run(req: RunRequest) -> RunResult:
                     path: own["provider"] for path, own in overrides.items() if own.get("provider")
                 },
             )
-            problem = unknown_answer(questions_in(orch), answers) if answers.given else None
+            questions = questions_in(orch)
+            if not questions.is_empty:
+                empty_program_stdin()
+            problem = unknown_answer(questions, answers) if answers.given else None
             if problem is None and answers.no_ask:
                 switched_off = {
                     path for path, own in overrides.items() if own.get("enabled") is False

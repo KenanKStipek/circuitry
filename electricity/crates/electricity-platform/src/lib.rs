@@ -9,6 +9,7 @@ pub mod paths;
 pub mod private_files;
 pub mod process;
 pub mod run_place;
+pub mod stdin;
 pub mod stop;
 #[doc(hidden)]
 pub mod test_support;

@@ -57,8 +57,9 @@ impl Places for RunPlaces {
     }
 }
 
-/// The value of the step *name* at *path*, and its `meta.question`.
-pub(super) fn answer(
+/// The value of the step *name* at *path*, and its `meta.question`. It may wait
+/// for the answer.
+pub(super) async fn answer(
     params: Value,
     name: &str,
     path: &str,
@@ -82,7 +83,7 @@ pub(super) fn answer(
     let answer = match frame.answers() {
         None => None,
         Some(answers) => {
-            let taken = answers.take(path, frame.cleans_up_after_a_stop());
+            let taken = answers.take(path, frame.stopped_by()).await;
             taken.map_err(value_error)?
         }
     };

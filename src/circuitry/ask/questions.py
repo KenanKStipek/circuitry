@@ -19,6 +19,7 @@ from ..core.cycle_check import (
     _parse_inline,
     _start,
     _text_in,
+    _walk_effects,
     follow_use,
     load_orch,
 )
@@ -57,6 +58,12 @@ class Questions:
     asked: list[Question] = field(default_factory=list)
     #: The steps whose own steps are only known when they run.
     unknown: list[tuple[str, ...]] = field(default_factory=list)
+    #: If a plan that is written during the run may ask.
+    plans_may_ask: bool = False
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.asked and not self.plans_may_ask
 
 
 @dataclass(frozen=True)
@@ -101,6 +108,7 @@ class _Walk:
                     address=(*at.address, *named),
                     is_absorbed=at.is_absorbed or on_error in _ABSORBING.get(kind, ()),
                 )
+                found.plans_may_ask |= _lets_a_plan_ask(effect)
                 if kind == "tool":
                     provider = self._providers.get(".".join(own.address)) if is_root else None
                     if is_ask(provider or effect.get("provider")):
@@ -126,6 +134,7 @@ class _Walk:
 
     @staticmethod
     def _add(to: Questions, used: Questions, at: _At) -> None:
+        to.plans_may_ask |= used.plans_may_ask
         to.unknown += [(*at.path, *below) for below in used.unknown]
         to.asked += [
             replace(
@@ -184,6 +193,19 @@ def questions_of(
     own = walk.document(document, folder, came_in, is_root=True)
     walk._add(found, own, _At((root_name,)))
     return found
+
+
+def asks_itself(document: Mapping[str, Any]) -> bool:
+    """Whether *document* asks something, or lets a plan do it, those that it uses
+    left aside."""
+    steps = [*_walk_effects(document.get("effects") or document.get("steps"))]
+    steps += _walk_effects(document.get("finally"))
+    return any(is_ask(step.get("provider")) or _lets_a_plan_ask(step) for step in steps)
+
+
+def _lets_a_plan_ask(effect: Mapping[str, Any]) -> bool:
+    allowed = effect.get("allow_tools")
+    return isinstance(allowed, list) and any(is_ask(tool) for tool in allowed)
 
 
 def _question(effect: dict[str, Any], at: _At) -> Question:

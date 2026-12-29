@@ -67,6 +67,7 @@ from multiprocessing.process import BaseProcess
 from typing import Any, TypeVar
 
 from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
+from .program_stdin import program_stdin
 
 logger = logging.getLogger(__name__)
 
@@ -2208,6 +2209,8 @@ def run_tracked(
         popen_kwargs["stderr"] = subprocess.PIPE
     if input is not None:
         popen_kwargs["stdin"] = subprocess.PIPE
+    else:
+        popen_kwargs["stdin"] = program_stdin()
     if text:
         popen_kwargs["text"] = True
     if pass_fds:

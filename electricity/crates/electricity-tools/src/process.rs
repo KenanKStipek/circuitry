@@ -509,10 +509,7 @@ pub async fn run_tracked(
     if opts.input.is_some() {
         command.stdin(Stdio::piped());
     } else {
-        // `input=None` means the child **inherits** the parent's own
-        // stdin, not `/dev/null` -- `Stdio::inherit()` is tokio's own
-        // equivalent of `subprocess.Popen` leaving `stdin` unset.
-        command.stdin(Stdio::inherit());
+        command.stdin(crate::program_stdin::program_stdin());
     }
     platform::prepare(command.as_std_mut(), opts.new_session);
 
