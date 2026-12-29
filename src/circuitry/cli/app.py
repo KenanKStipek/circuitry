@@ -371,21 +371,21 @@ def _format_seconds(value: float) -> str:
     return f"{value:.1f}s"
 
 
-def _format_run_totals_line(totals: Any) -> str | None:
+def _format_run_totals_line(totals: Any, effects: int) -> str | None:
     """The one-line run summary (#271): wall time, effects, tokens, cost.
+
+    *effects* is ``RunResult.effects_ran``: ``totals["effects_run"]`` counts the
+    documents, too.
 
     ``None`` when ``totals`` isn't the dict ``run()`` writes — a caller on
     an old state shape, or a run that failed before totals were computed.
     """
-    if not isinstance(totals, dict):
+    if not isinstance(totals, dict) or "wall_time_s" not in totals:
         return None
-    bits: list[str] = []
-    wall_time_s = totals.get("wall_time_s")
-    if isinstance(wall_time_s, (int, float)):
-        bits.append(_format_seconds(wall_time_s))
-    effects_run = totals.get("effects_run")
-    if isinstance(effects_run, int):
-        bits.append(f"{effects_run} effects")
+    bits = [
+        _format_seconds(totals["wall_time_s"]),
+        f"{effects} effect" if effects == 1 else f"{effects} effects",
+    ]
     tokens_sent = totals.get("tokens_sent")
     tokens_received = totals.get("tokens_received")
     if isinstance(tokens_sent, int) or isinstance(tokens_received, int):
@@ -393,18 +393,14 @@ def _format_run_totals_line(totals: Any) -> str | None:
     cost_usd = totals.get("cost_usd")
     if isinstance(cost_usd, (int, float)):
         bits.append(f"${cost_usd:.4f}")
-    if not bits:
-        return None
     return "  ·  ".join(bits)
 
 
-def _format_reused_line(reused: Any) -> str | None:
+def _format_reused_line(reused: Any, effects: int) -> str | None:
     """What a run that starts from a step takes from the earlier one."""
-    if not isinstance(reused, dict) or not reused.get("effects"):
+    if not isinstance(reused, dict) or not effects:
         return None
-    return _format_run_totals_line(
-        {**reused, "wall_time_s": reused["ms"] / 1000, "effects_run": reused["effects"]}
-    )
+    return _format_run_totals_line({**reused, "wall_time_s": reused["ms"] / 1000}, effects)
 
 
 def _print_what_a_run_reuses(
@@ -2006,7 +2002,8 @@ def run_cmd(
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
-                result.state.get("runtime", {}).get("last_run", {}).get("totals")
+                result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+                result.effects_ran,
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
@@ -2042,10 +2039,10 @@ def run_cmd(
             _print_what_a_run_reuses(result.reused_steps, from_path, until_path)
         elif not print_state:
             print_run_result(console, result, resumed=bool(resume) or starts_from_step)
-        totals_line = _format_run_totals_line(last_run.get("totals"))
+        totals_line = _format_run_totals_line(last_run.get("totals"), result.effects_ran)
         if totals_line:
             console.print(f"[bold]Totals:[/bold] {totals_line}")
-        reused_line = _format_reused_line(last_run.get("reused"))
+        reused_line = _format_reused_line(last_run.get("reused"), result.effects_reused)
         if reused_line:
             console.print(f"[bold]Reused:[/bold] {reused_line}")
 
@@ -2424,7 +2421,8 @@ def run_library_cmd(
             if resolved_out:
                 console.print(f"[bold]State written:[/bold] {escape(str(resolved_out))}")
             totals_line = _format_run_totals_line(
-                result.state.get("runtime", {}).get("last_run", {}).get("totals")
+                result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+                result.effects_ran,
             )
             if totals_line:
                 console.print(f"[bold]Totals:[/bold] {totals_line}")
@@ -2493,7 +2491,8 @@ def run_library_cmd(
         if not print_state:
             print_run_result(console, result)
         totals_line = _format_run_totals_line(
-            result.state.get("runtime", {}).get("last_run", {}).get("totals")
+            result.state.get("runtime", {}).get("last_run", {}).get("totals"),
+            result.effects_ran,
         )
         if totals_line:
             console.print(f"[bold]Totals:[/bold] {totals_line}")

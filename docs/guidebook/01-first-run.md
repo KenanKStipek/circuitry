@@ -40,7 +40,7 @@ I'm here to greet you with a sprinkle of creativity—imagine a
 world where every sunrise is a new adventure, every conversation
 is a bridge, and every smile is a ripple of joy. ...
 
-Totals: 5.1s  ·  2 effects  ·  ↑17 ↓79 tok
+Totals: 5.1s  ·  1 effect  ·  ↑17 ↓79 tok
 ```
 
 A small model on a laptop wrote this one. Yours will say something else. The last line says how long the run took and what it used: 17 tokens went to the model, 79 came back. A *token* is the unit that models read, write and charge for, a little less than a word.
@@ -89,7 +89,7 @@ prime.reply.value
 Thank you for reporting this bug. We'll investigate and fix the
 issue so that parse_duration works correctly for 1h30m.
 
-Totals: 0.9s  ·  3 effects  ·  ↑113 ↓29 tok
+Totals: 0.9s  ·  2 effects  ·  ↑113 ↓29 tok
 ```
 
 Read that answer again. *We'll fix the issue?* Nobody told the model to promise that. It is a polite sentence that sounds right, and it commits you to something. We come back to it in a minute.

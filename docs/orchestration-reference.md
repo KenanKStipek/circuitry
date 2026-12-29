@@ -2766,6 +2766,8 @@ An explicit `outputs:` on the `use` effect takes precedence over the child's `in
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
 
+The line `Totals:` below it has the time, the number of effects that ran, the tokens, and the cost if an adapter reports one. An effect in a loop counts once for each pass, one that failed counts, and so does everything that the document of a `use` ran. The effects around others count as well: a `dynamic`, a `use`, a `reflector`, and an `if` or a `loop` that has a name. An effect that is disabled, or that `--resume` kept, didn't run. `runtime.last_run.totals.effects_run` in the state is a higher number: it also counts the documents (the run's own, and the planning and each plan of a `reflector`) and the disabled effects. `osi` and Circuitry Studio show that one.
+
 For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
 
 ---
@@ -3865,7 +3867,8 @@ nothing runs or is saved.
 What is reused isn't counted in `totals`, which are what this run has spent. A loop
 only has the sum of what its `while` questions took, not each one. So if the run starts
 in one of its passes, the questions before that pass are in neither. The
-line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
+line `Reused:` at the end of `cof run` has it too, with the effects counted as in
+[`Totals:`](#interface), and so does the `reused` line of
 [`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
 exit code 0. `runtime.last_run.stopped_after` names the step. If the run never got to the
 step, it went to its end, and a warning says so.

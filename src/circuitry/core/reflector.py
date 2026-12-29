@@ -110,6 +110,12 @@ class ReflectorDefinition:
     label: str | None = None
 
 
+#: Where ``runtime_config`` has the set of paths of the documents that the run's
+#: reflectors ran: the planning, and each plan. They complete as a step does,
+#: and aren't steps.
+INNER_DOCUMENTS_KEY = "_inner_documents"
+
+
 class ReflectorRuntime:
     def __init__(
         self,
@@ -189,7 +195,11 @@ class ReflectorRuntime:
                     f"max_iterations is {iterations} now."
                 )
             until = stop_after(self.runtime_config)
+            own = call_path(store, self.defn.name)
             for i in range(first, iterations):
+                self.runtime_config.get(INNER_DOCUMENTS_KEY, set()).update(
+                    (f"{own}.{self.defn.inner.name}", f"{own}.{self.defn.generated_key}.iter_{i}")
+                )
                 rec = self._run_iteration(
                     i=i, store=store, reflector_store=reflector_store
                 )
