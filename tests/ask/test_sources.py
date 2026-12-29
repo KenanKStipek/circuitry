@@ -242,7 +242,7 @@ def test_a_profile_switches_a_step_to_ask_and_off(tmp_path: Path) -> None:
 
 
 def test_a_resumed_run_needs_no_default_for_what_is_answered(tmp_path: Path) -> None:
-    broken = {"type": "tool", "name": "then", "provider": "json", "params": {"mode": "nothing"}}
+    broken = {"type": "tool", "name": "then", "provider": "json", "params": {"input": "{"}}
     path = write(tmp_path / "main.yml", ask(), broken)
     first = answered(path, {"prime.approve": "stop"})
     assert not first.ok
