@@ -8,10 +8,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
+use electricity_ask::check_answer;
 use electricity_ask::folder::{OpenQuestion, QuestionsOfRun, timestamp};
-use electricity_ask::{Problem, check_answer};
 use electricity_value::{Dict, Value};
-use studio_core::answer_form::FieldDraft;
+use studio_core::answer_form::{FieldDraft, refused};
 use studio_core::places::Places;
 use studio_core::questions::{AnswerSent, Became, QuestionLine, Questions};
 use studio_core::run_list::{RunGroup, RunLine, RunList};
@@ -336,20 +336,18 @@ fn who_was_faster_is_said_and_a_refused_answer_of_somebody_else_is_no_answer() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_that_others_can_open_is_said_and_nothing_in_it_is_shown() {
+    use std::os::unix::fs::PermissionsExt;
     let desk = Desk::new();
     let _asks = desk.asks(FORM);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let open = PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&desk.places.questions, open).unwrap();
-        let mut page = desk.open();
-        page.wait("the trouble", |page| page.questions.trouble.is_some());
-        assert!(page.questions.questions.is_empty());
-        assert!(page.questions.trouble.unwrap().contains("chmod 700"));
-    }
+    let open = PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&desk.places.questions, open).unwrap();
+    let mut page = desk.open();
+    page.wait("the trouble", |page| page.questions.trouble.is_some());
+    assert!(page.questions.questions.is_empty());
+    assert!(page.questions.trouble.unwrap().contains("chmod 700"));
 }
 
 /// A form with many fields and options, and a long text, as often as somebody types.
@@ -456,6 +454,30 @@ fn a_run_of_the_studio_waits_and_goes_on_with_the_answer() {
     assert_eq!(sent, AnswerSent::TooLate(over));
 }
 
+#[test]
+fn a_question_whose_time_was_over_was_answered_by_nobody() {
+    if program("STUDIO_TEST_ELECTRICITY").is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.places.home.join("notes.yml");
+    let countdown =
+        "    params: {countdown: 1s, question: Go on?, options: [go, stop], default: go}\n";
+    let text = DOCUMENT.split("    params:").next().unwrap();
+    std::fs::write(&document, format!("{text}{countdown}")).unwrap();
+    let mut page = desk.open();
+    let options = RunOptions {
+        allow: page.runs.before_run(&document, None).unwrap().asks,
+        ..RunOptions::default()
+    };
+    let run = page.runs.start(&document, None, &[], &options).unwrap();
+    page.runs.open(&run).unwrap();
+    let line = page.wait_for_a_question();
+    page.wait("its end", |page| page.status() == Some(RunStatus::Ended));
+    page.wait_for_no_question();
+    assert_eq!(page.runs.what_became_of(&line.id), Became::TimeOver);
+}
+
 /// It is ended with the test.
 struct Started(Child);
 
@@ -521,12 +543,12 @@ fn a_run_that_somebody_started_in_a_terminal_is_answered_here() {
 
 #[test]
 fn a_problem_of_a_form_is_said_with_its_field() {
-    // What the messages for the page are cut from.
-    let problems = check_answer(&value(FORM), &value(r#"{"what": "change"}"#), None);
-    let said: Vec<String> = problems
-        .unwrap_err()
-        .iter()
-        .map(|problem: &Problem| problem.sentence(""))
-        .collect();
-    assert_eq!(said, ["why: needs an answer"]);
+    // As a run says it of an answer that it refuses.
+    let form = value(FORM);
+    let problems = check_answer(&form, &value(r#"{"what": "change"}"#), None).unwrap_err();
+    let said = problems.iter().map(|problem| problem.sentence(""));
+    let said = refused(&form, said.collect());
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].field, Some(1));
+    assert_eq!(said[0].message, "needs an answer");
 }

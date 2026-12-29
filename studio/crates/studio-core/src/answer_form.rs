@@ -59,10 +59,11 @@ pub struct FormOption {
 pub struct FieldDraft {
     /// What is typed. Of a list without options, each line is an entry.
     pub text: String,
-    /// The places of the chosen options, in the order in which they are to be.
+    /// The places of what is chosen, in the order in which it is to be. The entries of `own` have
+    /// the places after the last option.
     pub chosen: Vec<u32>,
-    /// The answer of one's own, if that is chosen.
-    pub own: Option<String>,
+    /// The answers of one's own beside the options. Only the chosen ones count.
+    pub own: Vec<String>,
     pub yes: Option<bool>,
 }
 
@@ -193,10 +194,12 @@ pub fn first_draft(form: &Value) -> Vec<FieldDraft> {
         };
         if let Some(options) = values_of_options(field) {
             for entry in entries {
-                match options.iter().position(|option| is_same(option, entry)) {
-                    Some(at) => draft.chosen.push(at as u32),
-                    None => draft.own = Some(as_typed(entry)),
-                }
+                let option = options.iter().position(|option| is_same(option, entry));
+                let place = option.unwrap_or_else(|| {
+                    draft.own.push(as_typed(entry));
+                    options.len() + draft.own.len() - 1
+                });
+                draft.chosen.push(place as u32);
             }
         } else if is_switch(field) {
             draft.yes = default.as_bool();
@@ -214,12 +217,20 @@ pub fn first_draft(form: &Value) -> Vec<FieldDraft> {
 fn answer_to(field: &Dict, draft: &FieldDraft) -> Value {
     let is_list = get(field, "type").and_then(Value::as_str) == Some("array");
     if let Some(options) = values_of_options(field) {
-        let chosen = draft.chosen.iter();
-        let chosen = chosen.filter_map(|at| options.get(*at as usize).copied());
-        let own = draft.own.iter().map(|own| Value::from(own.as_str()));
+        let value_at = |place: &u32| {
+            let place = *place as usize;
+            match options.get(place) {
+                Some(option) => Some((*option).clone()),
+                None => {
+                    let own = draft.own.get(place - options.len())?;
+                    Some(Value::from(own.as_str()))
+                }
+            }
+        };
+        let mut chosen = draft.chosen.iter().filter_map(value_at);
         return match is_list {
-            true => Value::List(chosen.cloned().chain(own).collect()),
-            false => own.chain(chosen.cloned()).next().unwrap_or(Value::None),
+            true => Value::List(chosen.collect()),
+            false => chosen.next().unwrap_or(Value::None),
         };
     }
     if is_switch(field) {
@@ -347,6 +358,37 @@ mod tests {
         let form = every_kind();
         let expected = r#"{"one":2,"own":"mine","some":["y","x"],"free":[1,true,"t"],"yes":false,"much":"1.5","text":"a\nb"}"#;
         assert_eq!(sent(&form, &first_draft(&form)), expected);
+    }
+
+    #[test]
+    fn every_answer_of_ones_own_in_a_default_stays_and_at_its_place() {
+        let of = |more: &str| {
+            let form = form(&format!(
+                r#"{{"title": "T", "single": true, "fields": [{{"name": "value", "question": "?",
+                "type": "array", "required": true, "other": true, {more},
+                "options": [{{"value": "a", "label": "A"}}, {{"value": "b", "label": "B"}}]}}]}}"#
+            ));
+            let draft = first_draft(&form);
+            (form, draft)
+        };
+        let (several, mut draft) = of(r#""default": ["x", "y"]"#);
+        assert_eq!(draft[0].own, ["x", "y"]);
+        assert_eq!(sent(&several, &draft), r#"["x","y"]"#);
+        // What somebody changes leaves the others as they are.
+        draft[0].chosen.push(0);
+        draft[0].own[1] = "z".to_string();
+        assert_eq!(sent(&several, &draft), r#"["x","z","a"]"#);
+        draft[0].chosen.remove(0);
+        assert_eq!(sent(&several, &draft), r#"["z","a"]"#);
+
+        let (ordered, mut draft) = of(r#""order": true, "default": ["x", "a"]"#);
+        assert_eq!(draft[0].chosen, [2, 0]);
+        assert_eq!(sent(&ordered, &draft), r#"["x","a"]"#);
+        draft[0].chosen.reverse();
+        assert_eq!(sent(&ordered, &draft), r#"["a","x"]"#);
+        // A place that nothing has is no answer.
+        draft[0].chosen = vec![1, 9];
+        assert_eq!(sent(&ordered, &draft), r#"["b"]"#);
     }
 
     #[test]

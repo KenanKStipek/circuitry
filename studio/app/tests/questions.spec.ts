@@ -81,8 +81,38 @@ test("every kind of field is answered with the keys alone", async ({ page }) => 
 
   const [line, lines, count, share, sure, level, tags, order, names, day, hour, , file] = await sent(page);
   expect([line, lines, count, share].map((field) => field!.text)).toEqual(["another text", "two\nlines", "12", "0.51"]);
-  expect([sure!.yes, level!.own, tags!.chosen, order!.chosen]).toEqual([false, "in between", [0, 1], [1, 2, 0]]);
+  expect([sure!.yes, level!.own, tags!.chosen, order!.chosen]).toEqual([false, ["in between"], [0, 1], [1, 2, 0]]);
   expect([names, day, hour, file].map((field) => field!.text)).toEqual(["one\ntwo", "2026-12-30", "", "notes/plan.md"]);
+});
+
+test("a list takes several answers of one’s own, also in an order", async ({ page }) => {
+  await openForm(page, "own_answers");
+  const own = (question: string) => page.getByRole("textbox", { name: `${question}, in your own words` });
+  const topics = own("Which topics?");
+  await expect(topics).toHaveCount(3);
+  await expect(topics.nth(0)).toHaveValue("errors");
+  await expect(topics.nth(1)).toHaveValue("limits");
+  await topics.nth(2).focus();
+  await page.keyboard.type("speed");
+  // There is room for one more, and the keys stay where they were.
+  await expect(topics).toHaveCount(4);
+  await expect(topics.nth(2)).toBeFocused();
+  await expect(topics.nth(2)).toHaveValue("speed");
+
+  const rows = page.getByRole("list", { name: "In this order" }).getByRole("listitem");
+  await expect(rows).toContainText(["lint", "build", "test"]);
+  await own("In which order?").first().fill("format");
+  await expect(rows).toContainText(["format", "build", "test"]);
+  await page.getByRole("button", { name: "Move format Down" }).press("Enter");
+  await expect(rows).toContainText(["build", "format", "test"]);
+  await topics.first().focus();
+  await answer(page);
+  const [list, order] = await sent(page);
+  expect([list!.chosen, list!.own]).toEqual([
+    [2, 3, 4],
+    ["errors", "limits", "speed"],
+  ]);
+  expect([order!.chosen, order!.own]).toEqual([[0, 2], ["format"]]);
 });
 
 test("a mistake is said at its field, which gets the keys", async ({ page }) => {

@@ -20,23 +20,36 @@ export function pagesOf(fields: FormField[]): FormPage[] {
   return pages;
 }
 
+const byPlace = (one: number, other: number) => one - other;
+
+/** What stands at a place: an option's label, or after the options an answer of one's own. */
+export const labelAt = ({ options }: FormField, { own }: FieldDraft, place: number): string =>
+  options![place]?.label ?? own[place - options!.length]?.trim() ?? "";
+
 /** What the answer to a field is, for a person: the labels of what is chosen, or what is typed. */
-export function answerText({ options, is_ordered }: FormField, { text, chosen, own, yes }: FieldDraft): string {
+export function answerText(field: FormField, draft: FieldDraft): string {
+  const { text, chosen, yes } = draft;
   if (yes !== null) return yes ? "yes" : "no";
-  if (options) {
-    const places = is_ordered ? chosen : chosen.toSorted((one, other) => one - other);
-    return [...places.map((place) => options[place]?.label ?? ""), ...(own?.trim() ? [own.trim()] : [])].join(", ");
-  }
-  return text.trim();
+  if (!field.options) return text.trim();
+  const places = field.is_ordered ? chosen : chosen.toSorted(byPlace);
+  const labels = places.map((place) => labelAt(field, draft, place));
+  return labels.filter(Boolean).join(", ");
 }
 
-/** The draft after somebody chose an option, or let go of it. */
+/** The draft after somebody chose what is at a place, or let go of it. */
 export function choose(field: FormField, draft: FieldDraft, place: number): FieldDraft {
-  if (field.kind !== "list") return { ...draft, chosen: [place], own: null };
+  if (field.kind !== "list") return { ...draft, chosen: [place] };
   const without = draft.chosen.filter((other) => other !== place);
   if (without.length < draft.chosen.length) return { ...draft, chosen: without };
   const chosen = [...draft.chosen, place];
-  return { ...draft, chosen: field.is_ordered ? chosen : chosen.toSorted((one, other) => one - other) };
+  return { ...draft, chosen: field.is_ordered ? chosen : chosen.toSorted(byPlace) };
+}
+
+/** The draft after somebody wrote the answer of their own that is at `nth`, which chooses it. */
+export function writeOwn(field: FormField, draft: FieldDraft, nth: number, text: string): FieldDraft {
+  const place = field.options!.length + nth;
+  const written = { ...draft, own: draft.own.toSpliced(nth, 1, text) };
+  return draft.chosen.includes(place) ? written : choose(field, written, place);
 }
 
 /** The same places with one of them moved by so many. */

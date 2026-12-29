@@ -105,3 +105,20 @@ pages:
 single:
   question: Which tone should the answer have?
   options: [friendly, plain, formal]
+
+own_answers:
+  title: Answers of one's own
+  fields:
+    topics:
+      question: Which topics?
+      type: array
+      options: [install, usage]
+      other: true
+      default: [errors, limits]
+    steps:
+      question: In which order?
+      type: array
+      order: true
+      other: true
+      options: [build, test]
+      default: [lint, build]

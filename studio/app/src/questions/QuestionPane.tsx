@@ -4,7 +4,7 @@ import { Pane } from "../frame/Pane";
 import { Quoted } from "../kit/quoted";
 import { clockText } from "../runs/clock";
 import { useStudio } from "../studio";
-import { goneText, type Answering } from "./answering";
+import { goneText, unsentText, type Answering } from "./answering";
 import { FormButton } from "./FormButton";
 import { FormView } from "./FormView";
 import { waitText } from "./wait-text";
@@ -139,7 +139,7 @@ function Opened(props: { one: Answering }) {
         {(gone) => (
           <footer class="question-foot">
             <p role="alert">
-              <b>{goneText(gone())}.</b> What you wrote isn’t sent. It stays here until you close it.
+              <b>{goneText(gone())}.</b> {unsentText(gone(), one.sent())} It stays here until you close it.
             </p>
             <div class="question-buttons">
               <FormButton class="btn btn-primary" onClick={() => answering.close(one.id)}>

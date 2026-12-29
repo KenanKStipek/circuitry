@@ -3,7 +3,7 @@ import { lookLikeTheCore, recordedForms } from "./stand-in-questions";
 
 test("the stand-in looks at the recorded forms as the core does", async () => {
   const forms = await recordedForms();
-  expect(forms.map(({ name }) => name)).toEqual(["release", "pull_request", "every_kind", "pages", "single"]);
+  expect(forms.map(({ name }) => name)).toEqual(["release", "pull_request", "every_kind", "pages", "single", "own_answers"]);
   for (const form of forms) expect(lookLikeTheCore(form, form.draft), form.name).toEqual(form.looked);
 });
 

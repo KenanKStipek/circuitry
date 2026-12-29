@@ -2,7 +2,7 @@ import { flush } from "solid-js";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Became, Core, Questions } from "../core/core";
 import { askedElsewhere, standInQuestions, type StandInQuestion } from "../core/stand-in-questions";
-import { createAnswering, goneText } from "./answering";
+import { createAnswering, goneText, unsentText } from "./answering";
 
 const TRIP = "elsewhere-1/1";
 const ISSUE = "elsewhere-2/1";
@@ -130,16 +130,54 @@ test("a second press while an answer is on its way sends nothing", async () => {
   expect(answer).toHaveBeenCalledTimes(1);
 });
 
-test("an answer that the run hasn’t looked at yet stays, and goes with its question without a word", async () => {
-  const { answering, goes, show, say } = await begin({ answer: async () => "waits" });
-  await show(ISSUE);
-  answering.opened()!.state.choose(0, 0);
-  await answering.send();
+/** The question of the pull request, answered, and its run hasn't looked at the answer yet. */
+async function waits(core: Partial<Core>) {
+  const page = await begin({ answer: async () => "waits", ...core });
+  await page.show(ISSUE);
+  page.answering.opened()!.state.choose(0, 0);
+  await page.answering.send();
   await settled();
-  expect(answering.opened()?.sent()).toBe("waits");
+  expect(page.answering.opened()?.sent()).toBe("waits");
+  return page;
+}
+
+test("an answer that the run hasn’t looked at yet stays, and goes without a word when it is taken", async () => {
+  const { answering, goes, say } = await waits({ whatBecameOf: async () => ({ answered: "in the Studio" }) });
   await goes(ISSUE);
   expect(answering.opened()).toBeNull();
   expect(say).not.toHaveBeenCalled();
+});
+
+test("an answer that its run never took stays in the form, which says why", async () => {
+  const ends: [Became, string, string][] = [
+    [{ over: "stopped" }, "The run was stopped", "The run didn’t take your answer."],
+    [{ answered: "in osi" }, "Somebody has answered in osi", "The run didn’t take your answer."],
+    ["closed", "This question isn’t open any more", "It isn’t known whether the run has taken your answer."],
+  ];
+  for (const [became, why, what] of ends) {
+    open = await askedElsewhere();
+    const whatBecameOf = vi.fn(async () => became);
+    const { answering, goes, hear } = await waits({ whatBecameOf });
+    await goes(ISSUE);
+    await hear();
+    const one = answering.opened()!;
+    expect([goneText(one.gone()!), unsentText(one.gone()!, one.sent())]).toEqual([why, what]);
+    expect(one.state.draft()[0]!.chosen).toEqual([0]);
+    expect(whatBecameOf).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("an answer that is sent again after the run has taken the first is no answer of somebody else", async () => {
+  const answer = vi.fn<Core["answer"]>(async () => "waits");
+  const { answering } = await waits({ answer });
+  answer.mockResolvedValue({ too_late: { answered: "in the Studio" } });
+  await answering.send();
+  await settled();
+  expect([answering.opened(), answer.mock.calls.length]).toEqual([null, 2]);
+});
+
+test("nobody has answered when the time was over", () => {
+  expect(goneText("time_over")).toBe("The time was over, and the defaults count");
 });
 
 test("an answer that the run refuses is back in the form with the reasons, and can be changed", async () => {

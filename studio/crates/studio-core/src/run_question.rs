@@ -71,11 +71,11 @@ impl Moment<'_> {
         })
     }
 
-    /// Where the answer to the question *id* came from, once it has one.
+    /// What `meta.question.from` has for the question *id*, once it has an answer.
     pub(crate) fn answered(&self, id: &str) -> Option<String> {
         let mut nodes = self.flat.values();
         let node = nodes.find(|node| node.meta["question"]["id"] == id)?;
-        node.meta["question"]["from"].as_str().map(answered_from)
+        node.meta["question"]["from"].as_str().map(str::to_string)
     }
 
     /// The title of its form, or else its question.

@@ -2,18 +2,20 @@ import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import type { FormOption } from "../core/core";
 import { visible } from "../kit/quoted";
 import type { Control, FieldProps } from "./Fields";
+import { labelAt } from "./form-state";
 import { FormButton } from "./FormButton";
 
 type OrderedProps = Control & FieldProps & { options: FormOption[]; isMany: boolean };
 
-/** The chosen options in their order, and below them the others, unless there are many. */
+/** What is chosen in its order, and below it the other options, unless there are many. */
 export function OrderedOptions(props: OrderedProps) {
-  const { state, at, id, options, isMany } = untrack(() => ({ ...props }));
+  const { state, at, id, field, options, isMany } = untrack(() => ({ ...props }));
   const chosen = () => props.draft().chosen;
   const rows = createMemo(() => {
     const others = isMany ? [] : [...options.keys()].filter((place) => !chosen().includes(place));
     return [...chosen(), ...others];
   });
+  const labelOf = (place: number) => visible(labelAt(field, props.draft(), place) || "Something Else");
   const [dragged, setDragged] = createSignal<number | null>(null);
   const [told, setTold] = createSignal("");
   let list!: HTMLOListElement;
@@ -28,7 +30,7 @@ export function OrderedOptions(props: OrderedProps) {
   const move = (place: number, by: number) => {
     keepFocus(() => state.move(at, place, by));
     const now = state.newest()[at]!.chosen;
-    setTold(`${visible(options[place]!.label)}: ${now.indexOf(place) + 1} of ${now.length}`);
+    setTold(`${labelOf(place)}: ${now.indexOf(place) + 1} of ${now.length}`);
   };
   const toggle = (place: number) => keepFocus(() => state.choose(at, place));
   /** Where the pointer is among the chosen ones: before the first row whose middle is below it. */
@@ -49,7 +51,7 @@ export function OrderedOptions(props: OrderedProps) {
         <For each={rows()}>
           {(place) => {
             const number = () => chosen().indexOf(place) + 1;
-            const { label, description } = options[place]!;
+            const description = options[place]?.description;
             return (
               <li
                 class={{ chosen: number() > 0, dragged: dragged() === place }}
@@ -74,7 +76,7 @@ export function OrderedOptions(props: OrderedProps) {
                     {number() || "·"}
                   </span>
                   <span class="choice-words">
-                    <span class="choice-label">{visible(label)}</span>
+                    <span class="choice-label">{labelOf(place)}</span>
                     <Show when={description}>{(about) => <span class="choice-about">{visible(about())}</span>}</Show>
                   </span>
                 </label>
@@ -82,7 +84,7 @@ export function OrderedOptions(props: OrderedProps) {
                   <span class="order-buttons">
                     <FormButton
                       class="btn btn-ghost btn-sm"
-                      aria-label={`Move ${visible(label)} Up`}
+                      aria-label={`Move ${labelOf(place)} Up`}
                       disabled={number() === 1}
                       onClick={() => move(place, -1)}
                     >
@@ -90,7 +92,7 @@ export function OrderedOptions(props: OrderedProps) {
                     </FormButton>
                     <FormButton
                       class="btn btn-ghost btn-sm"
-                      aria-label={`Move ${visible(label)} Down`}
+                      aria-label={`Move ${labelOf(place)} Down`}
                       disabled={number() === chosen().length}
                       onClick={() => move(place, 1)}
                     >

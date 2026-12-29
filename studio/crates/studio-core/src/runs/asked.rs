@@ -20,6 +20,14 @@ const LOOKS_WITHIN: Duration = Duration::from_secs(10);
 const SAID_WITHIN: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(50);
 
+/// *from* is what `meta.question.from` has.
+fn became(from: &str) -> Became {
+    match from {
+        "countdown" => Became::TimeOver,
+        from => Became::Answered(answered_from(from)),
+    }
+}
+
 impl State {
     pub(super) fn find_question(&mut self, id: &str) -> Option<Found> {
         let places = &self.computer.places;
@@ -96,7 +104,7 @@ impl Runs {
             }
             Outcome::Another if found.is_open() => AnswerSent::Waits,
             Outcome::Another => AnswerSent::TooLate(match another {
-                Some(from) => Became::Answered(answered_from(&from)),
+                Some(from) => became(&from),
                 None => self.what_became_of(id),
             }),
             Outcome::Gone => AnswerSent::TooLate(self.what_became_of(id)),
@@ -129,7 +137,7 @@ impl Runs {
             let now = now_rfc3339();
             let answered = run.moment(&known, &LocalZone, &now).answered(id);
             if let Some(answered) = answered {
-                return Became::Answered(answered);
+                return became(&answered);
             }
             if !status.is_going() {
                 return Became::Over(status);

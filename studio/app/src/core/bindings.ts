@@ -372,6 +372,8 @@ export type Bar_Serialize = {
 export type Became = 
 /**  `in the terminal` */
 ({ answered: string }) & { over?: never } | 
+/**  Nobody answered within the countdown, and the defaults count. */
+"time_over" | 
 /**  Its run has ended, was stopped, or isn't there any more. */
 ({ over: RunStatus }) & { answered?: never } | 
 /**  Nothing more is known. */
@@ -842,10 +844,13 @@ export type FieldDraft = FieldDraft_Serialize | FieldDraft_Deserialize;
 export type FieldDraft_Deserialize = {
 	/**  What is typed. Of a list without options, each line is an entry. */
 	text?: string,
-	/**  The places of the chosen options, in the order in which they are to be. */
+	/**
+	 *  The places of what is chosen, in the order in which it is to be. The entries of `own` have
+	 *  the places after the last option.
+	 */
 	chosen?: number[],
-	/**  The answer of one's own, if that is chosen. */
-	own?: string | null,
+	/**  The answers of one's own beside the options. Only the chosen ones count. */
+	own?: string[],
 	yes?: boolean | null,
 };
 
@@ -853,10 +858,13 @@ export type FieldDraft_Deserialize = {
 export type FieldDraft_Serialize = {
 	/**  What is typed. Of a list without options, each line is an entry. */
 	text: string,
-	/**  The places of the chosen options, in the order in which they are to be. */
+	/**
+	 *  The places of what is chosen, in the order in which it is to be. The entries of `own` have
+	 *  the places after the last option.
+	 */
 	chosen: number[],
-	/**  The answer of one's own, if that is chosen. */
-	own: string | null,
+	/**  The answers of one's own beside the options. Only the chosen ones count. */
+	own: string[],
 	yes: boolean | null,
 };
 

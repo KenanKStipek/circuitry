@@ -94,6 +94,8 @@ pub enum AnswerSent {
 pub enum Became {
     /// `in the terminal`
     Answered(String),
+    /// Nobody answered within the countdown, and the defaults count.
+    TimeOver,
     /// Its run has ended, was stopped, or isn't there any more.
     Over(RunStatus),
     /// Nothing more is known.

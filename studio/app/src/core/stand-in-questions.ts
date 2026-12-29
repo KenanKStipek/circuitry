@@ -1,4 +1,5 @@
 import type { Core, FieldDraft, FormField, LookedAt, OpenedQuestion, Questions, RecordedForm } from "./core";
+import { labelAt } from "../questions/form-state";
 
 /** What the core makes of the forms in `studio-core/tests/forms`. */
 export async function recordedForms(): Promise<RecordedForm[]> {
@@ -29,14 +30,14 @@ export function bigForm(fields: number, options: number): RecordedForm {
   return {
     name: "big",
     form: { title: "A big form", details: "a line\n".repeat(28_000), is_single: false, fields: all },
-    draft: all.map(() => ({ text: "", chosen: [], own: null, yes: null })),
+    draft: all.map(() => ({ text: "", chosen: [], own: [], yes: null })),
     looked: { asked: all.map(() => true), problems: [] },
     when: all.map(() => null),
   };
 }
 
-const isEmpty = (draft: FieldDraft) =>
-  !draft.text.trim() && draft.chosen.length === 0 && !draft.own?.trim() && draft.yes === null;
+const isEmpty = (field: FormField, draft: FieldDraft) =>
+  !draft.text.trim() && draft.yes === null && draft.chosen.every((place) => !labelAt(field, draft, place));
 
 /** The values that the `when` of the recorded forms compare with, by the places of the options. */
 const VALUES: Record<string, string[]> = { release: ["publish", "change", "stop"], pull_request: ["open", "change", "stop"] };
@@ -51,9 +52,10 @@ export function lookLikeTheCore({ name, form, when }: RecordedForm, draft: Field
     return VALUES[name]?.[other.chosen[0] ?? -1] === value;
   };
   const asked = form.fields.map((_, at) => isAsked(at));
-  const problemOf = ({ is_required, kind, min, max }: FormField, at: number) => {
+  const problemOf = (field: FormField, at: number) => {
+    const { is_required, kind, min, max } = field;
     const it = draft[at]!;
-    if (isEmpty(it)) return is_required ? "needs an answer" : null;
+    if (isEmpty(field, it)) return is_required ? "needs an answer" : null;
     const isNumber = kind === "integer" || kind === "number";
     const number = Number(it.text);
     if (isNumber && Number.isNaN(number)) return `must be a number, not '${it.text}'`;

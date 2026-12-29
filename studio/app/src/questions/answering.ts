@@ -31,12 +31,24 @@ const ENDINGS: Partial<Record<RunStatus, string>> = {
   lost: "The run isn’t there any more",
 };
 
+/** From here, as the core says it. */
+const HERE = "in the Studio";
+
 /** Why a question can't be answered any more, as a sentence without its period. */
 export function goneText(gone: Became | "asking"): string {
   if (gone === "asking" || gone === "closed") return "This question isn’t open any more";
+  if (gone === "time_over") return "The time was over, and the defaults count";
   if (gone.answered !== undefined) return `Somebody has answered ${gone.answered}`;
   return ENDINGS[gone.over] ?? "The run doesn’t ask this any more";
 }
+
+/** What is so of the answer that stays in the form. */
+export function unsentText(gone: Became | "asking", sent: "no" | "sending" | "waits"): string {
+  if (sent === "no") return "What you wrote isn’t sent.";
+  return gone === "closed" ? "It isn’t known whether the run has taken your answer." : "The run didn’t take your answer.";
+}
+
+const isFromHere = (gone: Became) => typeof gone === "object" && gone.answered === HERE;
 
 export type AnsweringStart = {
   core: Core;
@@ -104,10 +116,18 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
 
   /** Its question isn't open any more. What somebody has written stays until they close it. */
   const goes = (one: Kept) => {
-    // The answer from here was taken a moment ago, or is on its way.
-    if (one.sentNow === "waits") forget(one.id);
-    if (one.sentNow !== "no") return;
+    // What became of an answer that is on its way is said when it is there.
+    if (one.sentNow === "sending") return;
     one.state.stop();
+    if (one.sentNow === "waits") {
+      // Its run has taken it, or was over before that.
+      one.isGone = true;
+      const end = (gone: Became) => {
+        if (isFromHere(gone)) return forget(one.id);
+        one.setGone(gone);
+      };
+      return void core.whatBecameOf(one.id).then(end, () => end("closed"));
+    }
     const wasShown = wanted === one.id;
     if (!one.state.isWritten()) {
       forget(one.id);
@@ -173,10 +193,13 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
     // Somebody can press twice before the core has looked at it.
     if (!one || !canSend() || !(await one.state.next()) || !canSend()) return;
     one.state.stop();
+    const waited = one.sentNow === "waits";
     one.setSent("sending");
     try {
       const answer = await core.answer(one.id, one.state.newest());
-      if (answer === "taken") {
+      // The run can have taken the one that waited.
+      const isFirst = waited && typeof answer === "object" && !!answer.too_late && isFromHere(answer.too_late);
+      if (answer === "taken" || isFirst) {
         done.add(one.id);
         lines = lines.filter(({ id }) => id !== one.id);
         setQuestions(lines);
@@ -184,7 +207,7 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
         forget(one.id);
       } else if (answer === "waits") {
         one.setSent("waits");
-        if (!isThere(one.id)) forget(one.id);
+        if (!isThere(one.id)) goes(one);
       } else {
         one.setSent("no");
         if (answer.too_late !== undefined) one.setGone(answer.too_late);

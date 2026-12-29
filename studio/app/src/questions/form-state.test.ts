@@ -2,7 +2,7 @@ import { flush } from "solid-js";
 import { expect, test, vi } from "vitest";
 import type { FieldDraft, LookedAt } from "../core/core";
 import { lookLikeTheCore, recordedForms } from "../core/stand-in-questions";
-import { answerText, choose, createFormState, moved, pagesOf } from "./form-state";
+import { answerText, choose, createFormState, moved, pagesOf, writeOwn } from "./form-state";
 import { beginningOf, isPlain } from "./long-text";
 
 const formNamed = async (name: string) => (await recordedForms()).find((form) => form.name === name)!;
@@ -99,16 +99,30 @@ test("what is chosen: one, several in the order of the options, or in an order o
   const { form, draft } = await formNamed("every_kind");
   const at = (name: string) => form.fields.findIndex((field) => field.name === name);
   const pick = (name: string, chosen: number[], place: number) =>
-    choose(form.fields[at(name)]!, { ...draft[at(name)]!, chosen, own: "mine" }, place);
-  expect(pick("level", [0], 1)).toMatchObject({ chosen: [1], own: null });
-  expect(pick("tags", [2], 0)).toMatchObject({ chosen: [0, 2], own: "mine" });
+    choose(form.fields[at(name)]!, { ...draft[at(name)]!, chosen, own: ["mine"] }, place);
+  expect(pick("level", [0], 1)).toMatchObject({ chosen: [1], own: ["mine"] });
+  expect(pick("tags", [2], 0)).toMatchObject({ chosen: [0, 2], own: ["mine"] });
   expect(pick("tags", [0, 2], 0)).toMatchObject({ chosen: [2] });
   expect(pick("order", [2], 0)).toMatchObject({ chosen: [2, 0] });
-  expect(answerText(form.fields[at("order")]!, { text: "", chosen: [2, 0], own: null, yes: null })).toBe("third, first");
+  expect(answerText(form.fields[at("order")]!, { text: "", chosen: [2, 0], own: [], yes: null })).toBe("third, first");
   expect(answerText(form.fields[at("sure")]!, draft[at("sure")]!)).toBe("yes");
   expect(moved([1, 2, 3], 1, 1)).toEqual([2, 1, 3]);
   expect(moved([1, 2, 3], 3, 1)).toEqual([1, 2, 3]);
   expect(moved([1, 2, 3], 3, -2)).toEqual([3, 1, 2]);
+});
+
+test("the answers of one’s own have the places after the options", async () => {
+  const { form, draft } = await formNamed("own_answers");
+  const [topics, steps] = form.fields;
+  expect(answerText(topics!, draft[0]!)).toBe("errors, limits");
+  expect(answerText(steps!, draft[1]!)).toBe("lint, build");
+  // One of them is written anew, another is added, and one is let go of.
+  let now = writeOwn(topics!, draft[0]!, 1, "speed");
+  now = choose(topics!, writeOwn(topics!, now, 2, "size"), 0);
+  expect(answerText(topics!, now)).toBe("install, errors, speed, size");
+  expect(answerText(topics!, choose(topics!, now, 2))).toBe("install, speed, size");
+  expect(answerText(steps!, writeOwn(steps!, draft[1]!, 0, "format"))).toBe("format, build");
+  expect(answerText(steps!, { ...draft[1]!, chosen: moved(draft[1]!.chosen, 2, 1) })).toBe("build, lint");
 });
 
 test("a long text begins with a few lines, and one long line with a part of it", () => {

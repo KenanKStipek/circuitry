@@ -281,7 +281,7 @@
     gap: 8px;
   }
   .field-cards + .own-answer,
-  .option-list + .own-answer,
+  .option-list ~ .own-answer,
   .field-keys ~ .own-answer {
     margin-top: 9px;
   }

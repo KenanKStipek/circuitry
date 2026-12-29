@@ -1,10 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, For, Show, untrack } from "solid-js";
 import type { FieldDraft, FormField, FormOption } from "../core/core";
 import { visible } from "../kit/quoted";
 import { Switch } from "../kit/switch";
 import { dayWords } from "./day-words";
-import { FEW, type FormState } from "./form-state";
+import { FEW, writeOwn, type FormState } from "./form-state";
 import { FormButton } from "./FormButton";
 import { LongText } from "./LongText";
 import { OptionList } from "./OptionList";
@@ -267,7 +267,7 @@ function Options(props: Control & FieldProps & { options: FormOption[] }) {
   const isList = field.kind === "list";
   const isChosen = (place: number) => props.draft().chosen.includes(place);
   const isShort = options.every(({ label, description, preview }) => !description && !preview && label.length < 24);
-  const chosen = () => props.draft().chosen;
+  const chosen = createMemo(() => props.draft().chosen.filter((place) => place < options.length));
   /** What there is to see of what was chosen last. */
   const preview = createMemo(() => options[chosen().at(-1) ?? -1]?.preview ?? null);
   const isMany = options.length > FEW;
@@ -302,15 +302,15 @@ function Options(props: Control & FieldProps & { options: FormOption[] }) {
             )}
           </For>
           <Show when={field.takes_own}>
-            <OwnAnswer {...props} />
+            <OwnAnswers {...props} />
           </Show>
         </div>
       </Show>
       <Show when={(isMany || field.is_ordered) && field.takes_own}>
-        <OwnAnswer {...props} />
+        <OwnAnswers {...props} />
       </Show>
-      <Show when={!isList && !field.is_required && (chosen().length > 0 || props.draft().own !== null)}>
-        <FormButton class="field-clear" onClick={() => state.change(at, { chosen: [], own: null })}>
+      <Show when={!isList && !field.is_required && props.draft().chosen.length > 0}>
+        <FormButton class="field-clear" onClick={() => state.change(at, { chosen: [] })}>
           Choose Nothing
         </FormButton>
       </Show>
@@ -325,39 +325,48 @@ function Options(props: Control & FieldProps & { options: FormOption[] }) {
   );
 }
 
-/** An answer of one's own, beside the options: chosen by typing it. */
-function OwnAnswer(props: Control & FieldProps) {
-  const { state, at, id, field } = untrack(() => ({ ...props }));
+/** The answers of one's own, beside the options. In a list, there is always room for one more. */
+function OwnAnswers(props: Control & FieldProps) {
+  const isList = untrack(() => props.field.kind === "list");
+  const places = createMemo(() => {
+    const { own } = props.draft();
+    const isFull = isList && own.every((text) => text.trim() !== "");
+    return [...Array(isFull ? own.length + 1 : Math.max(own.length, 1)).keys()];
+  });
+  return <For each={places()}>{(nth) => <OwnAnswer {...props} nth={nth} />}</For>;
+}
+
+/** An answer of one's own: chosen by typing it. */
+function OwnAnswer(props: Control & FieldProps & { nth: number }) {
+  const { state, at, id, field, nth } = untrack(() => ({ ...props }));
   const isList = field.kind === "list";
-  const [kept, setKept] = createSignal(untrack(() => props.draft().own ?? ""));
-  let place!: HTMLInputElement;
-  const own = () => props.draft().own;
-  const take = (text: string, isTyped: boolean) => state.change(at, { own: text, ...(isList ? {} : { chosen: [] }) }, isTyped);
+  const place = field.options!.length + nth;
+  let input!: HTMLInputElement;
+  const own = () => props.draft().own[nth] ?? "";
+  const isChosen = () => props.draft().chosen.includes(place);
+  const write = (text: string, isTyped: boolean) => state.change(at, writeOwn(field, state.newest()[at]!, nth, text), isTyped);
   return (
     <div class="own-answer">
       <Choice
         kind={isList ? "checkbox" : "radio"}
-        name={isList ? `${id}-own` : id}
-        isChosen={own() !== null}
+        name={isList ? `${id}-own-${nth}` : id}
+        isChosen={isChosen()}
         onChange={() => {
-          if (isList && own() !== null) return state.change(at, { own: null });
-          take(kept(), false);
-          place.focus();
+          if (isList && isChosen()) return state.choose(at, place);
+          write(own(), false);
+          input.focus();
         }}
       >
         Something Else
       </Choice>
       <input
-        ref={(element) => (place = element)}
+        ref={(element) => (input = element)}
         class="palette-input"
         type="text"
         autocomplete="off"
-        aria-label={`${visible(field.question)}, in your own words`}
-        value={own() ?? kept()}
-        onInput={(event) => {
-          setKept(event.currentTarget.value);
-          take(event.currentTarget.value, true);
-        }}
+        aria-label={`${visible(field.question)}, in your own words${nth > 0 ? `, ${nth + 1}` : ""}`}
+        value={own()}
+        onInput={(event) => write(event.currentTarget.value, true)}
       />
     </div>
   );
