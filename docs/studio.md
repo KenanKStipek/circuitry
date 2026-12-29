@@ -143,7 +143,7 @@ A document can ask you something in the middle of a run, with an [`ask`](plugins
 - **On the Flow,** the form takes the place of the step's details, and the step says **waits for you**. A question that comes up while you look at the run is selected at once, unless you are typing somewhere else.
 - **On the Runs screen,** **Waiting for You** is on top, with every question on this computer, the oldest first. A run that you started in a terminal is there too.
 - **On every other screen,** the first line of the window says what waits and for how long. `a` leads there from anywhere, and from one question to the next.
-- **While the window is in the background,** the app's icon has the number of questions, and asks for your attention once for each. On Windows it has a dot.
+- **While the window is in the background,** the app's icon asks for your attention once for each question. On macOS it has the number of questions, on Windows a dot, and on Linux the number where the desktop can show it.
 
 In the form, `1` to `9` choose, and Tab goes to the next field. A field with more than eight options has a line to search in. `⌘↵` (on Windows and Linux `Ctrl+Enter`) sends the answer, or goes to the next page of a form that has several. If something is missing or doesn't fit, the form says so at the field, and nothing is sent.
 
