@@ -4,7 +4,7 @@ import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
 import { Button } from "../kit/button";
-import { visible } from "../kit/quoted";
+import { Quoted, visible } from "../kit/quoted";
 import { takeFocus } from "../kit/take-focus";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
@@ -186,6 +186,9 @@ function Line(props: { line: RunLine }) {
         </span>
         <span class="run-name">{line().name}</span>
         <span class="run-document">{line().document}</span>
+        <span class="run-model">
+          <Quoted text={line().model ?? ""} />
+        </span>
         <span class="run-number">{line().time ?? timeText(watching.since(line().started))}</span>
         <span class="run-number">{line().tokens}</span>
         <span class="run-number">{line().cost ?? "—"}</span>

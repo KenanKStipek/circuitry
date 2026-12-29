@@ -14,7 +14,8 @@ import type {
   Values,
 } from "./core";
 import { applyRunChange } from "./run-changes";
-import { recordedTries, standInTries, WENT_ON } from "./stand-in-tries";
+import { standInModels, type ModelsAround } from "./stand-in-models";
+import { modelsOfRun, recordedTries, standInTries, WENT_ON } from "./stand-in-tries";
 
 export interface RecordedRun {
   outline: Outline;
@@ -72,7 +73,8 @@ type Runs = Pick<
   | "runImage"
   | "onRunNews"
 > &
-  ReturnType<typeof standInTries>;
+  ReturnType<typeof standInTries> &
+  ReturnType<typeof standInModels>;
 
 const LONG = `${"hub:part/".repeat(222)}end`;
 
@@ -103,6 +105,7 @@ export function standInRuns(
   address: URLSearchParams,
   inputsOf: (document: string) => Promise<BeforeRun["inputs"]>,
   readFile: (path: string) => Promise<string>,
+  own: ModelsAround["own"] = async () => null,
 ): Runs {
   const speed = Number(address.get("speed") ?? 1);
   const listeners: ((news: RunNews) => void)[] = [];
@@ -180,8 +183,10 @@ export function standInRuns(
     return recorded;
   };
 
+  const models = standInModels({ address, own, ofRun: modelsOfRun, hasRun: () => started.size > 0 });
   return {
-    ...standInTries({ address, speed, tell, begin, readFile }),
+    ...models,
+    ...standInTries({ address, speed, tell, begin, readFile, runModel: models.runModel }),
     engines: async () => ({
       electricity: { version: "0.3.0", new_enough: true, place: "~/.local/bin/electricity" },
       cof: { version: "0.3.0", new_enough: true, place: "/usr/local/bin/cof" },
@@ -207,6 +212,7 @@ export function standInRuns(
         unsupported: address.has("unsupported") ? ["The tool `git` isn't in electricity yet"] : [],
         inputs: await inputsOf(document),
         last: lastInputs.get(document) ?? {},
+        model: await models.runModel(document),
       };
     },
     async startRun(document, inputs, options) {

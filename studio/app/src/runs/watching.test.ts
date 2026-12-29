@@ -5,6 +5,7 @@ import { recordedRuns } from "../core/stand-in-runs";
 import { standInCore } from "../core/stand-in-core";
 import { recordedTries, WENT_ON } from "../core/stand-in-tries";
 import { createWatching } from "./watching";
+import { QWEN } from "../test/run-model";
 
 const BEGUN = Date.parse("2026-12-24T21:09:43.508Z");
 beforeEach(() => void vi.useFakeTimers({ now: BEGUN }));
@@ -89,21 +90,24 @@ it("tells a decision, and not every token", async () => {
   expect(watching.told()).toBe("triage → then · “yes”");
 });
 
+/** A document with nothing to ask. */
+const none = {
+  needs: [],
+  settings: [],
+  library: [],
+  allowed: [],
+  not_found: [],
+  not_read: [],
+  not_fetched: [],
+  must_fetch: false,
+  asks: [],
+  unsupported: [],
+  inputs: [],
+  last: {},
+  model: QWEN,
+};
+
 it("asks before a run that needs something or takes an input, and else starts it", async () => {
-  const none = {
-    needs: [],
-    settings: [],
-    library: [],
-    allowed: [],
-    not_found: [],
-    not_read: [],
-    not_fetched: [],
-    must_fetch: false,
-    asks: [],
-    unsupported: [],
-    inputs: [],
-    last: {},
-  };
   const { watching, pass } = await watch("", { beforeRun: async () => none });
   expect(await watching.beginRun("issue.yml")).toBe(true);
 
@@ -112,6 +116,19 @@ it("asks before a run that needs something or takes an input, and else starts it
   await pass(0);
   expect(other.watching.asked()?.before.needs.map(({ word }) => word)).toEqual(["shell", "network"]);
   expect(other.watching.run()).toBeNull();
+});
+
+it("shows a run before it starts when somebody wants to see it, and once when its prompts go somewhere else", async () => {
+  const { watching, pass } = await watch("", { beforeRun: async () => ({ ...none, model: QWEN }) });
+  expect(await watching.beginRun("issue.yml", true)).toBe(false);
+  await pass(0);
+  expect(watching.asked()?.isWanted).toBe(true);
+
+  const model = { ...QWEN, leaves: "Its prompts go to Anthropic, through pi" };
+  const far = await watch("", { beforeRun: async () => ({ ...none, model }) });
+  expect(await far.watching.beginRun("issue.yml")).toBe(false);
+  await pass(0);
+  expect(far.watching.asked()?.isWanted).toBe(false);
 });
 
 it("can only stop a run that the Studio started", async () => {

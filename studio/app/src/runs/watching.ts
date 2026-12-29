@@ -34,6 +34,8 @@ export type Asked = {
   before: BeforeRun;
   /** Why it is asked once more. */
   problem: string | null;
+  /** Somebody wanted to see this before the run, to choose its model. */
+  isWanted: boolean;
 };
 
 export type WatchingStart = {
@@ -365,13 +367,17 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
       searchFor("");
       if (storeShown) askForStore();
     },
-    /** Runs a document, or asks first what there is to ask. Answers whether a run was started. */
-    async beginRun(path: string): Promise<boolean> {
+    /**
+     * Runs a document, or asks first what there is to ask or to say, which there is `always` if somebody wants to see
+     * it. Answers whether a run was started.
+     */
+    async beginRun(path: string, always = false): Promise<boolean> {
       try {
         const before = await core.beforeRun(path);
         const asks = before.asks.length > 0 || before.inputs.length > 0;
-        if (asks || before.unsupported.length > 0 || before.not_fetched.length > 0) {
-          setAsked({ document: path, before, problem: null });
+        const says = before.unsupported.length > 0 || before.not_fetched.length > 0 || before.model.leaves !== null;
+        if (always || asks || says) {
+          setAsked({ document: path, before, problem: null, isWanted: always });
           return false;
         }
         return await start(path, [], { label: null, engine: null, allow: [] });
@@ -388,7 +394,7 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
     async startAsked(inputs: RunInput[], engine: "cof" | null): Promise<boolean> {
       const about = asked();
       if (!about) return false;
-      const { document, before } = about;
+      const { document, before, isWanted } = about;
       try {
         return await start(document, inputs, { label: null, engine, allow: before.asks });
       } catch (error) {
@@ -396,7 +402,7 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
         if (!now?.asks.some((need) => !before.asks.includes(need))) throw error;
         const given = [...before.inputs.map(({ name }) => ({ name, value: "" })), ...inputs];
         const last = { ...now.last, ...Object.fromEntries(given.map(({ name, value }) => [name, value])) };
-        setAsked({ document, before: { ...now, last }, problem: wordsOf(error) });
+        setAsked({ document, before: { ...now, last }, problem: wordsOf(error), isWanted });
         return false;
       }
     },
