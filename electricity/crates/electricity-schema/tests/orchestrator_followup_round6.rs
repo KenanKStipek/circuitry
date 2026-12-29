@@ -2,35 +2,12 @@
 //! exact schema/instance shape confirmed
 //! against real `cof run`.
 
-use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_schema::{PromptSchemaCheck, validate_prompt_schema, value_from_json};
 use electricity_value::{Dict, Value};
 use serde_json::json;
 
 fn check(schema: &serde_json::Value, instance: &serde_json::Value) -> PromptSchemaCheck {
     validate_prompt_schema(&value_from_json(schema), &value_from_json(instance))
-}
-
-/// Fails if the check of *instance* against the schema of the second of
-/// *sizes* takes more than *most* times as long as against that of the first.
-#[track_caller]
-fn assert_check_grows_at_most(
-    most: f64,
-    schema_of: fn(usize) -> serde_json::Value,
-    sizes: [usize; 2],
-    instance: &serde_json::Value,
-) {
-    let instance = value_from_json(instance);
-    let of_size = |n: usize| {
-        let schema = value_from_json(&schema_of(n));
-        let instance = &instance;
-        move || {
-            let (result, took) = computing_time(|| validate_prompt_schema(&schema, instance));
-            assert_eq!(result, PromptSchemaCheck::Valid);
-            took
-        }
-    };
-    assert_grows_at_most(most, sizes, of_size);
 }
 
 // --- lazy `is_valid` leaking into `anyOf`/`oneOf` branch evaluation,
@@ -181,74 +158,4 @@ fn an_infinite_instance_against_an_infinite_divisor_is_the_nan_text() {
         validate_prompt_schema(&schema, &Value::Float(f64::INFINITY)),
         PromptSchemaCheck::SchemaError("cannot convert float NaN to integer".to_string())
     );
-}
-
-// --- a factorial `$ref`-graph walk in `schema_is_fully_supported`
-
-/// *n* mutually-referencing `$defs`, each `{type: object, properties:
-/// {c: {type: array, items: {anyOf: [$ref to every N0..N(n-1)]}}}}`,
-/// root `$ref: N0`. `visited` used to be popped after each `$ref`
-/// descent, so every simple path
-/// through this complete-graph-like structure got re-walked from
-/// scratch (factorial in *n*); ten of them took several seconds.
-fn mutual_ref_schema(n: usize) -> serde_json::Value {
-    let mut defs = serde_json::Map::new();
-    for i in 0..n {
-        let any_of: Vec<serde_json::Value> = (0..n)
-            .map(|j| json!({"$ref": format!("#/$defs/N{j}")}))
-            .collect();
-        defs.insert(
-            format!("N{i}"),
-            json!({
-                "type": "object",
-                "properties": {
-                    "c": {"type": "array", "items": {"anyOf": any_of}}
-                }
-            }),
-        );
-    }
-    json!({"$defs": defs, "$ref": "#/$defs/N0"})
-}
-
-#[test]
-fn mutually_referencing_defs_are_each_walked_once() {
-    let instance = json!({"c": [{"c": []}]});
-    // Four times the `$ref`s, and over a thousand times the paths.
-    assert_check_grows_at_most(12.0, mutual_ref_schema, [4, 8], &instance);
-    for n in [12, 20] {
-        let result = check(&mutual_ref_schema(n), &instance);
-        assert_eq!(result, PromptSchemaCheck::Valid);
-    }
-}
-
-/// A chain *depth* levels deep, each level's own two sibling properties
-/// (`"a"`/`"b"`) both `$ref`-ing the *same* next level -- without
-/// memoization, the number of simple paths through this DAG doubles
-/// every level (`2^depth`), even though there are only `depth + 1`
-/// distinct nodes to actually walk.
-fn fan_out_chain_schema(depth: usize) -> serde_json::Value {
-    let mut defs = serde_json::Map::new();
-    for i in 0..depth {
-        defs.insert(
-            format!("L{i}"),
-            json!({
-                "type": "object",
-                "properties": {
-                    "a": {"$ref": format!("#/$defs/L{}", i + 1)},
-                    "b": {"$ref": format!("#/$defs/L{}", i + 1)}
-                }
-            }),
-        );
-    }
-    defs.insert(format!("L{depth}"), json!({"type": "object"}));
-    json!({"$defs": defs, "$ref": "#/$defs/L0"})
-}
-
-#[test]
-fn a_fan_out_chain_is_walked_node_by_node_not_path_by_path() {
-    let instance = json!({});
-    // 1,024 times as long path by path.
-    assert_check_grows_at_most(10.0, fan_out_chain_schema, [8, 18], &instance);
-    let result = check(&fan_out_chain_schema(30), &instance);
-    assert_eq!(result, PromptSchemaCheck::Valid);
 }

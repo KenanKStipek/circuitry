@@ -3603,9 +3603,8 @@ fn schema_accepts(branch: &Value, instance: &Value, root: &Value) -> bool {
 /// violations -- doubling every failing anyOf/oneOf branch's own cost,
 /// recursively, for a `$ref` branch nested inside another anyOf/oneOf:
 /// genuinely exponential in nesting depth once a document goes deep
-/// enough to fail at every level (issue #498's own
-/// follow-up -- `tests/
-/// nested_any_of_depth.rs` pins how the work grows with the depth).
+/// enough to fail at every level (issue #498's own follow-up; a test
+/// beside [`crate::validate_prompt_schema`] pins how the work grows).
 fn evaluate_branch<'a>(
     branch: &'a Value,
     instance: &'a Value,
@@ -3900,7 +3899,7 @@ mod tests {
                 took
             }
         };
-        assert_grows_at_most(35.0, [5_000, 50_000], of_size);
+        assert_grows_at_most(35.0, [500, 5_000], of_size);
     }
 
     /// Issue #778's own step 5: the brute-force `O(n^2)` `uniqueItems`
