@@ -38,6 +38,7 @@ _POLL_S = 0.05
 _PATIENCE_S = 2.0
 _MAX_FROM = 40
 
+NEWER_VERSION = "This question is of a newer version of Circuitry. Answer it with that one."
 _WAS_CLOSED = "the run doesn't wait for this answer any more"
 
 
@@ -517,7 +518,7 @@ class Outcome:
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer."""
     if question.is_of_a_newer_version:
-        raise FolderError("This question is of a newer version of Circuitry. Answer it with that one.")
+        raise FolderError(NEWER_VERSION)
     sent = Sent(answer, source, timestamp())
     try:
         if not _put_first(question.folder, "answer.json", sent.as_file()):

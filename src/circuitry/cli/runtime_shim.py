@@ -30,7 +30,7 @@ from ..ask.folder import QuestionsOfRun
 from ..ask.lines import stdin_lines
 from ..ask.questions import questions_of, unknown_answer, without_answer
 from ..ask.sources import Answers
-from ..ask.terminal import terminal_of_run
+from ..ask.terminal import own_terminal
 from ..ask.waiting import PausedTime, People
 from ..capability_gate import (
     APPROVED_FILES_KEY,
@@ -71,7 +71,7 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
-from ..core.program_stdin import empty_program_stdin, program_stdin_of_a_run
+from ..core.programs_of_run import empty_program_stdin, programs_of_a_run, tell_programs
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
@@ -645,7 +645,7 @@ def _library_around(
     return library_root(req.orchestration_path, runtime=runtime)
 
 
-@program_stdin_of_a_run()
+@programs_of_a_run()
 def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
@@ -1058,6 +1058,7 @@ def run(req: RunRequest) -> RunResult:
 
         state.setdefault("runtime", {})
         run_id = str(uuid4())
+        tell_programs(run_id)
         # Assigned here, immediately, rather than right before execution:
         # `on_run_start` plugins and preflight both run before that point, and
         # a run that fails before then (preflight, adapter resolution) still
@@ -1501,7 +1502,7 @@ def run(req: RunRequest) -> RunResult:
                 questions_folder,
                 document=req.orchestration_path.name,
                 paused=totals_accumulator.paused,
-                terminal=terminal_of_run(),
+                terminal=own_terminal(),
                 on_ask=lambda path, countdown_ms: (
                     None if event_log is None else event_log.on_ask(path, countdown_ms)
                 ),

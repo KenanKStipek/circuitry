@@ -1,0 +1,193 @@
+"""``cof answer``: what waits for a person, and an answer to it (``cli/answer.py``)."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner, Result
+
+from circuitry.ask.folder import OpenQuestion, QuestionsOfRun, timestamp
+from circuitry.ask.form import check_answer, read_form
+from circuitry.cli.app import app
+
+FORM = {"what": {"options": ["publish", "stop"], "default": "stop"}, "file": {"format": "file", "required": False}}
+
+
+@pytest.fixture(autouse=True)
+def questions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("CIRCUITRY_QUESTIONS_DIR", str(tmp_path / "questions"))
+    monkeypatch.delenv("CIRCUITRY_RUN_ID", raising=False)
+    return tmp_path / "questions"
+
+
+class Asking:
+    """A run that asks, and takes the first answer that is valid."""
+
+    def __init__(self, run_id: str, folder: Path, **about: Any) -> None:
+        folder.mkdir(exist_ok=True)
+        data = {"document": f"{folder}/{run_id[:4]}.yml", "name": "prime", "cwd": str(folder), **about}
+        self._run = QuestionsOfRun(run_id, lambda: data)
+        self.taken: list[Any] = []
+        self._ends = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    def ask(self, path: str = "prime.go", *, looks: bool = True, **params: Any) -> OpenQuestion:
+        params = params or {"question": "Publish?", "options": ["publish", "stop"]}
+        form = read_form(params, step="go").form
+        assert form is not None
+        question = self._run.ask(
+            {"path": path, "asked_at": timestamp(), "document": "doc.yml", "by_model": False, "form": form.data}
+        )
+        if looks:
+            self._threads.append(threading.Thread(target=self._take, args=(question, form.data)))
+            self._threads[-1].start()
+        return question
+
+    def _take(self, question: OpenQuestion, form: dict[str, Any]) -> None:
+        while not self._ends.wait(0.01):
+            sent = question.answer()
+            if sent is not None:
+                value, problems = check_answer(form, sent.given)
+                if not problems:
+                    question.take()
+                    self.taken.append((value, sent.source))
+                    return
+                question.refuse(sent, [problem.sentence() for problem in problems])
+
+    def close(self) -> None:
+        self._ends.set()
+        for thread in self._threads:
+            thread.join(10)
+        self._run.close()
+
+
+@pytest.fixture
+def asks(tmp_path: Path) -> Iterator[Any]:
+    runs: list[Asking] = []
+
+    def start(run_id: str, **about: Any) -> Asking:
+        runs.append(Asking(run_id, tmp_path / "work", **about))
+        return runs[-1]
+
+    yield start
+    for each in runs:
+        each.close()
+
+
+def answer(*arguments: str) -> Result:
+    return CliRunner().invoke(app, ["answer", *arguments], env={"COLUMNS": "200"})
+
+
+def said(result: Result) -> str:
+    """Without colors, on whichever stream."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+
+
+def test_nothing_waits() -> None:
+    result = answer()
+    assert (result.exit_code, said(result)) == (0, "No run waits for an answer.\n")
+    assert json.loads(answer("--json").output) == []
+    assert answer("notes").exit_code == 1
+
+
+def test_the_list_has_every_question_the_oldest_first(asks: Any) -> None:
+    second = asks("bbbb-2", label="nightly")
+    asks("aaaa-1").ask("prime.a", title="Notes [1]", question="Well?")
+    clock = second.ask("prime.b")
+    clock.write_clock(5_400_000, stands=False)
+    clock = second.ask("prime.c")
+    clock.write_clock(5_400_000, stands=True)
+    lines = said(answer()).splitlines()
+    assert lines[0] == "1. doc.yml asks at prime.a: Notes [1]"
+    assert lines[2] == "2. doc.yml asks at prime.b: Publish?"
+    assert re.fullmatch(r"   Run aaaa-1, asked at \d{4}-\d\d-\d\d \d\d:\d\d", lines[1])
+    assert re.fullmatch(r"   Run bbbb-2 \(nightly\), asked at .*, 1h(30m|29m5\ds) left", lines[3])
+    assert lines[5].endswith(", the countdown stands")
+    [one] = json.loads(answer("nightly", "--step", "prime.c", "--json").output)
+    assert (one["run_id"], one["path"], one["stands"], one["form"]["title"]) == ("bbbb-2", "prime.c", True, "Publish?")
+
+
+@pytest.mark.parametrize("name", ["aaaa-1", "aaa", "a label", "aaaa", "aaaa.yml", "its name"])
+def test_a_run_has_many_names(asks: Any, name: str) -> None:
+    asks("bbbb-2").ask()
+    run = asks("aaaa-1", label="a label", name="its name")
+    run.ask()
+    result = answer(name, "Publish")
+    assert (result.exit_code, said(result)) == (0, "prime.go has its answer: publish\n")
+    assert run.taken == [("publish", "cof answer")]
+
+
+def test_an_answer_that_does_not_fit_is_not_sent(asks: Any) -> None:
+    run = asks("aaaa-1")
+    question = run.ask(looks=False)
+    for given, why in (("maybe", "'maybe' isn't one of the options"), ("", "needs an answer")):
+        result = answer("aaaa-1", given)
+        assert result.exit_code == 1
+        assert f"the answer can't be taken: {why}" in said(result)
+    assert "has no fields" in said(answer("aaaa-1", "--set", "value=stop"))
+    assert not (question.folder / "answer.json").exists()
+
+
+def test_the_fields_of_a_form(asks: Any, tmp_path: Path) -> None:
+    run = asks("aaaa-1")
+    run.ask(fields=FORM)
+    assert "must be a JSON object with a value for each field (what, file)" in said(answer("aaaa-1", "publish"))
+    assert "Did you mean 'what'?" in said(answer("aaaa-1", "--set", "wat=publish"))
+    assert "--set takes NAME=VALUE" in said(answer("aaaa-1", "--set", "what"))
+    assert "not both" in said(answer("aaaa-1", "{}", "--set", "what=stop"))
+    # From the folder of the run, not from this one.
+    assert "there is no file 'notes.md'" in said(answer("aaaa-1", "--set", "file=notes.md"))
+    (tmp_path / "work" / "notes.md").touch()
+    result = answer("aaaa-1", "--set", "what=publish", "--set", "file=notes.md")
+    assert said(result) == "prime.go has its answer: what: publish; file: notes.md\n"
+    assert run.taken == [({"what": "publish", "file": "notes.md"}, "cof answer")]
+    run.ask(fields=FORM)
+    assert json.loads(answer("aaaa-1", '{"what": "stop"}', "--json").output) == {
+        "ok": True, "outcome": "taken", "run_id": "aaaa-1", "path": "prime.go",
+    }  # fmt: skip
+
+
+def test_several_questions_need_the_step(asks: Any) -> None:
+    run = asks("aaaa-1")
+    run.ask("prime.all.iter_0.a")
+    run.ask("prime.all.iter_0.b")
+    assert "aaaa-1 prime.all.iter_0.a; aaaa-1 prime.all.iter_0.b" in said(answer("aaaa-1", "stop"))
+    assert "no step 'prime.c'" in said(answer("aaaa-1", "stop", "--step", "prime.c"))
+    assert answer("aaaa-1", "stop", "--step", "prime.all.b").exit_code == 0
+    assert run.taken == [("stop", "cof answer")]
+    assert answer("aaaa-1", "publish").exit_code == 0
+
+
+def test_somebody_else_was_faster(asks: Any) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+    assert question.send("stop", source="osi")
+    result = answer("aaaa-1", "publish", "--json")
+    assert result.exit_code == 1
+    assert json.loads(result.output)["outcome"] == "another"
+    assert "from somebody else" in said(answer("aaaa-1", "publish"))
+
+
+def test_a_question_of_a_newer_version_is_left_alone(asks: Any) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+    file = question.folder / "question.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "v": 2}))
+    assert "newer version of Circuitry" in said(answer("aaaa-1", "publish"))
+    assert not (question.folder / "answer.json").exists()
+
+
+def test_a_step_of_a_run_answers_nothing(asks: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = asks("aaaa-1")
+    run.ask()
+    monkeypatch.setenv("CIRCUITRY_RUN_ID", "another-run")
+    result = answer("aaaa-1", "publish")
+    assert result.exit_code == 1
+    assert "that is for a person" in said(result)
+    time.sleep(0.05)
+    assert run.taken == []

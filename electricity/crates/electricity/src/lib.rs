@@ -2804,7 +2804,11 @@ pub async fn run_orchestration_with_config(
         begin.stop_after.clone(),
         Some(Rc::new(answers)),
     );
-    let mut exec_fut = std::pin::pin!(electricity_tools::program_stdin::of_a_run(may_ask, running));
+    let mut exec_fut = std::pin::pin!(electricity_tools::programs_of_run::of_a_run(
+        run_id.as_str(),
+        may_ask,
+        running
+    ));
     let exec_result = match &live_mirror {
         Some(mirror) => {
             const LIVE_STATE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(50);

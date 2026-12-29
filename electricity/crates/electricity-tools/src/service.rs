@@ -1742,6 +1742,7 @@ mod imp {
             command.current_dir(&cwd);
             command.env_clear();
             command.envs(&env);
+            crate::programs_of_run::tell(&mut command);
             command.stdin(Stdio::null());
             command.stdout(log_file);
             command.stderr(log_file_err);

@@ -11,11 +11,12 @@ is asked. electricity has a port in ``electricity-ask/src/sources.rs``.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
@@ -106,6 +107,23 @@ class Answers:
         return given[index]
 
 
+class PlacesOfRun:
+    """The files of this computer, from the *folder* that the run works in."""
+
+    def __init__(self, folder: str = "") -> None:
+        self._folder = folder
+
+    def kind(self, path: str) -> Literal["file", "folder"] | None:
+        path = os.path.join(self._folder, path)
+        if "\0" in path or not os.path.exists(path):
+            return None
+        return "folder" if os.path.isdir(path) else "file"
+
+    def home(self) -> str | None:
+        home = os.path.expanduser("~")
+        return None if home == "~" else home
+
+
 def _cleans_up_after_a_stop() -> bool:
     """If this is in the ``finally:`` of a run that was stopped: it asks nobody."""
     return get_token().in_cleanup() and get_token().is_set()
@@ -133,12 +151,18 @@ def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any
 
 def _object_in(line: str, form: Form) -> Any:
     try:
-        return json.loads(line)
+        return object_in(line, form.data)
+    except ValueError as exc:
+        raise ValueError(f"{_LINE_REFUSED}: {exc}") from None
+
+
+def object_in(text: str, form: Mapping[str, Any]) -> Any:
+    """The answer to a *form* with fields, as text."""
+    try:
+        return json.loads(text)
     except (ValueError, RecursionError):
-        names = ", ".join(field["name"] for field in form.data["fields"])
-        raise ValueError(
-            f"{_LINE_REFUSED}: it must be a JSON object with a value for each field ({names})"
-        ) from None
+        names = ", ".join(field["name"] for field in form["fields"])
+        raise ValueError(f"it must be a JSON object with a value for each field ({names})") from None
 
 
 def read_answers(file: Path) -> dict[str, Any]:
@@ -162,6 +186,11 @@ def read_answers(file: Path) -> dict[str, Any]:
             "as in 'prime.approve: publish'."
         )
     return answers
+
+
+def is_path_of(key: str, path: str) -> bool:
+    """Whether *key*, with or without its pass numbers, is the step at *path*."""
+    return _parts_after(key, path.split(".")) == []
 
 
 def _parts_after(key: str, path: Sequence[str]) -> list[str] | None:

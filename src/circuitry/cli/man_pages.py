@@ -50,6 +50,7 @@ MAN_DATE = "2026-11-13"
 #: "one page covering the group's subcommands").
 COMMAND_ORDER: tuple[str, ...] = (
     "run",
+    "answer",
     "validate",
     "check",
     "inspect",
@@ -498,6 +499,36 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             ("~/.config/circuitry/.env", "Written with a detected API key, when setup finds one."),
         ),
         see_also=(*SEE_ALSO_CORE, "cof-doctor(1)", "cof-init(1)"),
+    ),
+    "answer": PageExtra(
+        description=(
+            "Shows the questions of your runs that wait for an answer, whichever engine "
+            "runs them, and answers one. RUN is the id of a run or the beginning of it, "
+            "its label, or the name of its document.\n\n"
+            "Without ANSWER and --set, this lists the questions. In a terminal it then "
+            "shows the form of one, line by line. With an answer it says whether the run "
+            "has taken it: the first valid answer counts, wherever it comes from.\n\n"
+            "For a form with several fields, ANSWER is a JSON object with a value for "
+            "each, or --set gives one after the other. A field that is missing takes its "
+            "default."
+        ),
+        examples=(
+            ("cof answer", "Lists what waits, and shows the form of one of them."),
+            ("cof answer release.yml publish", "Answers the question of the run of that document."),
+            ("cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'", "Answers a form."),
+            ("cof answer --json", "Lists what waits, with every form, for a program."),
+        ),
+        environment=(
+            ("CIRCUITRY_QUESTIONS_DIR", "The folder in which the questions wait."),
+            ("CIRCUITRY_RUN_ID", "Set for every program that a run starts. This command refuses to answer then."),
+        ),
+        files=(("~/.local/state/circuitry/questions", "Where the questions wait, for you alone. In $XDG_STATE_HOME if that is set."),),
+        exit_status=(
+            ("0", "The run has taken the answer, or there was none to send."),
+            ("1", "It hasn't, or no question fits."),
+            ("2", "A usage error -- an unrecognized option or missing argument."),
+        ),
+        see_also=(*SEE_ALSO_CORE, "cof-run(1)"),
     ),
     "trust": PageExtra(
         description=(

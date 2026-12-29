@@ -7,31 +7,17 @@ its answers, instead of :meth:`AskPlugin.execute`.
 
 from __future__ import annotations
 
-import os.path
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 from ..ask.form import joined
-from ..ask.sources import Answer, value_of
+from ..ask.sources import Answer, PlacesOfRun, value_of
 from ..ask.step import form_of_run
 from ..ask.waiting import Question
 from ..preflight import CheckResult
 from .base import ToolResult
-
-
-class _RunPlaces:
-    """The files of this computer, from the folder that the run works in."""
-
-    def kind(self, path: str) -> Literal["file", "folder"] | None:
-        if "\0" in path or not os.path.exists(path):
-            return None
-        return "folder" if os.path.isdir(path) else "file"
-
-    def home(self) -> str | None:
-        home = os.path.expanduser("~")
-        return None if home == "~" else home
 
 
 @dataclass(frozen=True)
@@ -50,7 +36,7 @@ class AskPlugin:
         """The step's result, and what goes on record of the question. *take* gives
         the answer that the run has for it; it isn't called for a wrong form.
         *on_open* gets the record as it is while a person is waited for."""
-        places = _RunPlaces()
+        places = PlacesOfRun()
         reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
             raise ValueError(joined(p.sentence("params") for p in reading.problems))

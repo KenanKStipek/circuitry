@@ -47,6 +47,18 @@ Execute an orchestration.
 | `--decompose`, `--no-decompose` | Force `runtime.complexity.decomposition` on/off for this run. Beats `--profile` and the orchestration/config. Requires scoring (from this flag or config) when turned on. |
 | `--split`, `--no-split` | Force `runtime.complexity.splitting` on/off for this run. Beats `--profile` and the orchestration/config. Needs no scoring: an effect's `split.budget_tokens` still splits even with this off, and `--no-split` does not stop it either — only an effect's `split.enabled: false` opts it out. |
 
+## `cof answer`
+
+Show the questions that wait for a person, and answer one.
+
+| Option | What it does |
+| --- | --- |
+| `RUN` | The run: its id or the beginning of it, its label, or the name of its document. |
+| `ANSWER` | The answer to a question, or a JSON object with a value for each field of a form. |
+| `--set` NAME=VALUE | The answer to one field of a form. Repeat it for others. |
+| `--step` PATH | The step that asks, if several do. Without pass numbers, it is any pass. |
+| `--json` | Output machine-readable JSON only. |
+
 ## `cof validate`
 
 Validate an orchestration file against the schema. (alias: check)
