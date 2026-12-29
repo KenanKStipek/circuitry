@@ -1129,10 +1129,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_stream_goes_on_for_as_long_as_something_comes() {
-        let addr = spawn_slow_server(&[": a\n", ": b\n", "c", "d", "\n"], true);
-        let outcome = stream_with_silence(addr, 0.6, 0.6).await;
+        // A part every 0.2 s, 1.6 s in all: longer than the silence that would end it, with room for a busy computer.
+        let addr = spawn_slow_server(&[": a\n", ": b\n", "c", "d", "e", "f", "g", "\n"], true);
+        let outcome = stream_with_silence(addr, 1.4, 1.4).await;
         assert_eq!(outcome.returncode, 0, "{}", outcome.stderr);
-        assert_eq!(outcome.stdout, ": a\n: b\ncd\n");
+        assert_eq!(outcome.stdout, ": a\n: b\ncdefg\n");
     }
 
     #[tokio::test]
