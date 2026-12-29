@@ -19,11 +19,12 @@
   film.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab or a download, as usual
     event.preventDefault();
-    const video = document.createElement("video"), captions = document.createElement("track"), frame = document.createElement("div");
-    Object.assign(captions, { kind: "captions", src: "captions.vtt", srclang: "en", label: "English" });
-    Object.assign(video, { controls: true, playsInline: true, src: film.href, poster: "art/poster.webp" });
-    video.append(captions);
-    frame.className = "film";
+    const video = document.createElement("video"), frame = document.createElement("div");
+    // On a phone that is held upright, the video that was made for one. Its captions are part of the picture.
+    const tall = matchMedia("(max-width: 40rem) and (orientation: portrait)").matches;
+    Object.assign(video, { controls: true, playsInline: true, src: tall ? film.dataset.tall : film.href, poster: film.querySelector("img").currentSrc });
+    if (!tall) video.append(Object.assign(document.createElement("track"), { kind: "captions", src: "captions.vtt", srclang: "en", label: "English" }));
+    frame.className = tall ? "film tall" : "film";
     frame.append(video);
     film.replaceWith(frame);
     video.focus();
