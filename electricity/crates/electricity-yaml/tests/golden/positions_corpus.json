@@ -384,12 +384,12 @@
    "sha256": "734cd146750b75761f66ac70686331d7995d20bc5f182df094b05efacddae022"
   },
   "agents/decompose.yml": {
-   "nodes": 276,
-   "sha256": "4bc43cc49db7af3e4db6f08f953b367db75abbddfb8ea0ec29ac68af54b63c42"
+   "nodes": 284,
+   "sha256": "381af47811a3ecc9399296ffa7851c59303f77820d17795bc712622fd501ff9f"
   },
   "agents/wizard.yml": {
-   "nodes": 343,
-   "sha256": "015ba3c639756e603f45234d22c5539dae3c45df61aa55f0a90e1417d31f9d76"
+   "nodes": 351,
+   "sha256": "2e1cd3acd55d44d37be4279598cfdd95c27b2ee8d3b61f54b7c7035938f36c0e"
   },
   "learn/cel_showcase.yml": {
    "nodes": 427,
