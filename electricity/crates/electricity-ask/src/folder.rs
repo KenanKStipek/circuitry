@@ -759,6 +759,19 @@ pub fn waiting_runs() -> Result<Vec<WaitingRun>, FolderError> {
 ///
 /// Why the folder can't be used.
 pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
+    runs_in(parent, remove_run)
+}
+
+/// As [`waiting_runs_in`], for whoever only shows them: nothing is removed.
+///
+/// # Errors
+///
+/// Why the folder can't be used.
+pub fn look_at_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
+    runs_in(parent, |_| {})
+}
+
+fn runs_in(parent: &Path, has_gone: impl Fn(&Path)) -> Result<Vec<WaitingRun>, FolderError> {
     if !parent.try_exists().map_err(unusable_at(parent))? {
         return Ok(Vec::new());
     }
@@ -779,7 +792,7 @@ pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
         };
         if !run.is_there() {
             if is_known(&run.data) {
-                remove_run(&run.folder);
+                has_gone(&run.folder);
             }
             continue;
         }

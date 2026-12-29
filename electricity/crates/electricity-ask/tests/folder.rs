@@ -1,8 +1,8 @@
 //! The folder in which the questions of a run wait (`tests/ask/test_folder.py`).
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, hold, let_go, questions_dir_of, send,
-    waiting_runs_in,
+    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, hold, let_go, look_at_runs_in,
+    questions_dir_of, send, waiting_runs_in,
 };
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
@@ -433,6 +433,15 @@ fn a_folder_that_is_no_run_is_left_alone() {
         drop(run);
         assert_eq!(tree(&theirs), before, "{about}");
     }
+}
+
+#[test]
+fn whoever_only_looks_removes_nothing() {
+    let (_place, questions) = made();
+    dead(&questions, "dead");
+    let before = tree(&questions);
+    assert!(look_at_runs_in(&questions).unwrap().is_empty());
+    assert_eq!(tree(&questions), before);
 }
 
 #[test]

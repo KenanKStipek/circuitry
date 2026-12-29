@@ -1925,9 +1925,11 @@ version = "0.4.1"
 dependencies = [
  "chrono",
  "electricity",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",
+ "electricity-json",
  "electricity-platform",
  "electricity-template",
  "electricity-value",
