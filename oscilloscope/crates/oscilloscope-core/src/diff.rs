@@ -1180,16 +1180,6 @@ impl Differ {
             let seen_node = &seen[path];
             let is_container = seen_node.container;
             let event_sourced = self.event_sourced.contains(path);
-            if !event_sourced {
-                let waits = |node: &SeenNode| node.question.as_ref()?.waits_since.clone();
-                let before = self.last.get(path).and_then(waits);
-                if let Some(since) = waits(seen_node).filter(|since| before.as_ref() != Some(since))
-                {
-                    let form = seen_node.question.as_ref().and_then(|q| q.form.as_ref());
-                    let run_id = crate::model::run_id(state);
-                    lines.push(question_line(since, path, form, run_id));
-                }
-            }
             match self.last.get(path) {
                 None => {
                     if is_container {
@@ -1394,6 +1384,16 @@ impl Differ {
                             path: Some(path.clone()),
                         });
                     }
+                }
+            }
+            if !event_sourced {
+                let waits = |node: &SeenNode| node.question.as_ref()?.waits_since.clone();
+                let before = self.last.get(path).and_then(waits);
+                if let Some(since) = waits(seen_node).filter(|since| before.as_ref() != Some(since))
+                {
+                    let form = seen_node.question.as_ref().and_then(|q| q.form.as_ref());
+                    let run_id = crate::model::run_id(state);
+                    lines.push(question_line(since, path, form, run_id));
                 }
             }
         }
@@ -3862,5 +3862,101 @@ mod tests {
             !lines.iter().any(|l| l.text.contains("prime.fan.a")),
             "event-sourced path should not get a second line from diff: {lines:?}"
         );
+    }
+
+    const ASKED: &str = "2026-01-01T00:00:01.000Z";
+
+    /// `prime.go` that asks, and with `from` its answer.
+    fn asking_state(from: Option<&str>) -> Value {
+        let answered_at = from.map(|_| "2026-01-01T00:03:13.000Z");
+        let mut question = json!({"id": "1a2b3c4d-5e6f/1", "asked_at": ASKED});
+        if let Some(from) = from {
+            question["from"] = from.into();
+            question["answered_at"] = answered_at.into();
+            question["waited_ms"] = 192_000.into();
+        }
+        json!({
+            "runtime": {"last_run": {"run_id": "1a2b3c4d-5e6f"}},
+            "prime": {"value": null, "meta": {"completed_at": null, "flow": "chain"},
+                "go": {"value": from.map(|_| "the answer"), "meta": {
+                    "created_at": ASKED, "completed_at": answered_at, "provider": "ask",
+                    "params_rendered": {"question": "Publish\nthis?"}, "question": question
+                }}
+            }
+        })
+    }
+
+    #[test]
+    fn a_question_has_a_line_with_what_to_type_and_its_answer_is_not_told() {
+        let mut differ = Differ::new();
+        let plan = PlanTree::empty();
+        let texts = |lines: Vec<LogLine>| -> Vec<String> {
+            lines.into_iter().map(|line| line.text).collect()
+        };
+        let lines = texts(differ.diff(&asking_state(None), &plan));
+        let asks = "? prime.go asks: Publish this?  ·  cof answer 1a2b3c4d";
+        assert_eq!(lines, ["▶ prime.go  ask tool", asks]);
+        assert!(differ.diff(&asking_state(None), &plan).is_empty());
+        let lines = texts(differ.diff(&asking_state(Some("cof answer")), &plan));
+        assert_eq!(lines, ["✓ prime.go  answered with cof answer after 3m12s"]);
+        // Both at once, for whoever comes late: only what counts now.
+        let lines = texts(Differ::new().diff(&asking_state(Some("countdown")), &plan));
+        let over = "✓ prime.go  answered by its defaults, when the time was over after 3m12s";
+        assert_eq!(lines, ["▶ prime.go  ask tool", over]);
+    }
+
+    #[test]
+    fn the_event_of_a_question_waits_for_its_words() {
+        let mut differ = Differ::new();
+        let (plan, model) = (PlanTree::empty(), RunModel::new());
+        let event = |differ: &mut Differ, event: Value| {
+            let event = crate::observe::parse_event(&event).unwrap();
+            let lines = differ.diff_event(&event, &plan, &model);
+            Vec::from_iter(lines.into_iter().map(|line| line.text))
+        };
+        let of = |ev: &str| json!({"v": 1, "ts": ASKED, "ev": ev, "id": 3, "path": "prime.go"});
+        let mut start = of("run_start");
+        start["run_id"] = "1a2b3c4d-5e6f".into();
+        event(&mut differ, start);
+        event(&mut differ, of("start"));
+        assert!(event(&mut differ, of("ask")).is_empty());
+        assert!(differ.settle_pending_ends(Instant::now()).is_empty());
+
+        // The state has them. A moment later, without a state, it is said without.
+        let mut late = differ.clone();
+        differ.note_preview(&asking_state(None));
+        let lines = differ.settle_pending_ends(Instant::now());
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LogKind::Question);
+        let asks = "? prime.go asks: Publish this?  ·  cof answer 1a2b3c4d";
+        assert_eq!(lines[0].text, asks);
+        let after = Instant::now() + END_SUMMARY_MAX_WAIT;
+        let lines = late.settle_pending_ends(after);
+        assert_eq!(lines[0].text, "? prime.go asks  ·  cof answer 1a2b3c4d");
+        assert!(late.settle_pending_ends(after).is_empty());
+
+        // The events say how it was answered, whatever the state has.
+        let mut answer = of("answer");
+        answer["from"] = "terminal".into();
+        answer["waited_ms"] = 192_000.into();
+        assert!(event(&mut differ, answer).is_empty());
+        let mut end = of("end");
+        end["ok"] = true.into();
+        let answered = "✓ prime.go  answered in the terminal after 3m12s";
+        assert_eq!(event(&mut differ, end), [answered]);
+    }
+
+    #[test]
+    fn the_last_line_has_the_time_of_work_and_what_was_waited() {
+        let line = |totals: Value| {
+            let state = json!({
+                "runtime": {"last_run": {"completed_at": "t", "totals": totals}},
+                "prime": {"value": null, "meta": {"completed_at": "t", "error": null}}
+            });
+            Differ::new().finish(&state, None).unwrap().text
+        };
+        let waited = line(json!({"wall_time_s": 660.0, "paused_s": 600.0}));
+        assert_eq!(waited, "■ run ok  1m00s · waited 10m00s for you");
+        assert_eq!(line(json!({"wall_time_s": 60.0})), "■ run ok  1m00s");
     }
 }

@@ -4773,7 +4773,7 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.status_notice(),
+            app.status_notice(!header.waits.open.is_empty()),
             ctx,
             now,
         );
@@ -4832,7 +4832,7 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -4870,7 +4870,7 @@ fn draw_signal(
         sections[2],
         screen,
         header,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -6121,6 +6121,18 @@ fn help_key_header(ctx: &DrawCtx) -> Line<'static> {
     Line::from(Span::styled("Key", Style::default().fg(ctx.theme.fg_muted)))
 }
 
+/// What a question looks like, for the Key of a screen that draws time.
+fn waits_help_row(theme: &Theme, width: u16) -> Vec<Line<'static>> {
+    let text = Style::default().fg(theme.text);
+    help_row(
+        help_cell("?", asks_style(theme)),
+        help_cell("waits for your answer", text),
+        help_cell("─?─", asks_style(theme)),
+        help_cell("the run waited here", text),
+        width,
+    )
+}
+
 /// Lays a screen's own Keys rows and Key rows across as many pages
 /// as the popup's own interior (`capacity`) needs (issue #738): both
 /// groups merge onto a single page, sized to their combined content,
@@ -6315,9 +6327,11 @@ fn tape_help_key_rows(
             vec![
                 ("●".into(), running),
                 (" ".into(), default),
+                ("?".into(), asks_style(theme)),
+                (" ".into(), default),
                 ("·".into(), ahead),
             ],
-            help_cell("running · ahead, queued", default),
+            help_cell("running · asks · ahead", default),
             width,
         ),
         help_row(
@@ -6495,6 +6509,7 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
             help_cell("running · ahead", default),
             width,
         ),
+        waits_help_row(theme, width),
         help_row(
             help_cell("~", default),
             help_cell("the usual of earlier runs", default),
@@ -6605,6 +6620,7 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
             help_cell("running · ahead", default),
             width,
         ),
+        waits_help_row(theme, width),
         help_row(
             vec![
                 ("◆".into(), decision),
@@ -6703,11 +6719,16 @@ fn store_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
         )
     };
     vec![
-        row(
-            ("●", running),
-            "still running",
-            ("✗", warning),
-            "failed, and why",
+        help_row(
+            vec![
+                ("●".into(), running),
+                (" ".into(), default),
+                ("?".into(), asks_style(theme)),
+            ],
+            help_cell("still running · asks you", default),
+            help_cell("✗", warning),
+            help_cell("failed, and why", default),
+            width,
         ),
         row(
             ("◆", bold(theme.accent_secondary)),
@@ -6784,7 +6805,7 @@ fn draw_store_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    if let Some(notice) = app.status_notice() {
+    if let Some(notice) = app.status_notice(!header.waits.open.is_empty()) {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
@@ -8445,7 +8466,7 @@ fn draw_flow(
         sections[2],
         screen,
         header,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -15087,6 +15108,56 @@ mod tape_frame_goldens {
         RunsScreen::new(blocks, lanes_earlier_runs(&[]))
     }
 
+    /// The line loses the time first, and then the end of the place.
+    #[test]
+    fn the_line_of_a_question_keeps_what_to_type_at_every_width() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let LanesMoment { mut rendered, .. } = lanes_moment("asks");
+        let line = |header: &oscilloscope_core::render::Header, width| {
+            let spans = question_spans(header, Some("Delivery windows"), width, &ctx).unwrap();
+            Line::from(spans).to_string()
+        };
+        let whole = " ? Delivery windows · ship › open_pr asks · 3m12s ago · cof answer 363ec50a";
+        assert_eq!(line(&rendered.header, 80), whole);
+        let short = " ? Delivery windows · ship › open_pr asks · cof answer 363ec50a";
+        assert_eq!(line(&rendered.header, 70), short);
+        let cut = line(&rendered.header, 50);
+        assert!(Line::from(cut.as_str()).width() <= 50, "{cut}");
+        assert!(cut.contains("Delivery") && cut.ends_with(" asks · cof answer 363ec50a"));
+        let open = &mut rendered.header.waits.open;
+        open.push(open[0].clone());
+        let two = line(&rendered.header, 90);
+        assert!(two.contains(" · 3m12s ago · 1 more · "), "{two}");
+    }
+
+    /// The one that says why there is no plan is there for the whole run.
+    #[test]
+    fn a_question_is_on_the_status_line_whatever_else_would_be() {
+        let mut app = App::new(false);
+        app.plan_notice = Some("no plan".to_string());
+        assert_eq!(app.status_notice(true), None);
+        app.warn("careful");
+        assert_eq!(app.status_notice(true), Some("careful"));
+    }
+
+    #[test]
+    fn runs_says_why_it_cannot_see_who_asks() {
+        let screen = RunsScreen {
+            trouble: Some("Others can read questions. chmod 700 questions".to_string()),
+            ..runs_that_ask()
+        };
+        let text = draw_runs_text(&screen, &RunsState::default(), true, 80, 24);
+        assert!(text.contains("chmod 700 questions"), "{text}");
+        assert!(text.contains("Delivery windows"), "{text}");
+    }
+
     #[test]
     fn runs_asks_matches_the_frames() {
         for size in ["187x61", "120x30", "80x24"] {
@@ -18086,7 +18157,7 @@ effects:
                 "expected the global f/m keys:\n{merged}"
             );
             assert!(
-                merged.contains("done · failed") && merged.contains("running · ahead"),
+                merged.contains("done · failed") && merged.contains("running · asks · ahead"),
                 "expected §3.7's shared glyph legend:\n{merged}"
             );
             assert!(
@@ -18167,7 +18238,7 @@ effects:
             "expected the Key page's own title:\n{key_page}"
         );
         assert!(
-            key_page.contains("done · failed") && key_page.contains("running · ahead"),
+            key_page.contains("done · failed") && key_page.contains("running · asks · ahead"),
             "expected §3.7's shared glyph legend:\n{key_page}"
         );
         assert!(
@@ -18777,7 +18848,7 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "done · failed",
-            "running · ahead, queued",
+            "running · asks · ahead",
             "decision · loop",
             "report · starting",
             "a handled failure",
@@ -19010,7 +19081,7 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "still running",
+            "still running · asks you",
             "failed, and why",
             "a decision and its answer",
             "a group, folded and open",

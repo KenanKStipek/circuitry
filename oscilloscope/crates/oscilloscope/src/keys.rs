@@ -617,12 +617,13 @@ impl App {
     }
 
     /// What the status line of every screen says in place of its own
-    /// text: a warning, else why this run has no plan.
-    pub fn status_notice(&self) -> Option<&str> {
+    /// text: a warning, else why this run has no plan, as long as it
+    /// doesn't ask anything.
+    pub fn status_notice(&self, asks: bool) -> Option<&str> {
         self.warnings
             .front()
             .map(String::as_str)
-            .or(self.plan_notice.as_deref())
+            .or(self.plan_notice.as_deref().filter(|_| !asks))
     }
 
     /// A new run started in the directory this watch is on (issue
@@ -2023,17 +2024,17 @@ mod tests {
         app.warn("osi: history directory /h is group-accessible");
         assert!(app.advance_warnings(start));
         assert_eq!(
-            app.status_notice(),
+            app.status_notice(false),
             Some("run registry directory /r is group-accessible")
         );
         assert!(!app.advance_warnings(start + WARNING_SHOWN / 2));
         assert!(app.advance_warnings(start + WARNING_SHOWN));
         assert_eq!(
-            app.status_notice(),
+            app.status_notice(false),
             Some("history directory /h is group-accessible")
         );
         assert!(app.advance_warnings(start + WARNING_SHOWN * 2));
-        assert_eq!(app.status_notice(), Some("no plan"));
+        assert_eq!(app.status_notice(false), Some("no plan"));
     }
 
     /// Issue #870: a new run starting in the directory a watch is on

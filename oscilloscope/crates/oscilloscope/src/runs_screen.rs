@@ -1123,7 +1123,14 @@ fn blocks_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
             muted,
             "path separator",
         ),
-        ("⋯", muted, "a name cut short", "", muted, ""),
+        (
+            "⋯",
+            muted,
+            "a name cut short",
+            "?",
+            status_style(StatusKind::Asks, theme),
+            "waits for your answer",
+        ),
     ]
     .into_iter()
     .map(|(symbol, style, means, symbol2, style2, means2)| {
@@ -1169,14 +1176,20 @@ fn clock_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
         (
             cell("┃", accent),
             "now",
-            cell("┬", dim),
-            "a tick of the time axis",
+            cell("? ····", styles.secondary),
+            "waits for you · waited",
         ),
         (
             cell("▁▂▃▄▅▆▇█", accent),
             "new input per minute",
+            Vec::new(),
+            "",
+        ),
+        (
             cell("░", muted),
-            "input read again from cache",
+            "read again from cache",
+            cell("┬", dim),
+            "a tick of the time axis",
         ),
         (
             cell("↑ ↓", text),
