@@ -142,7 +142,7 @@ test.describe("pictures", () => {
   for (const theme of ["catppuccin-mocha", "gruvbox-light"]) {
     test(`Flow looks as designed in ${theme}`, async ({ page }) => {
       await run(page, 37_500, `&theme=${theme}`, true);
-      await expect(page).toHaveScreenshot(`flow-review-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`flow-review-${theme}.png`);
       await page.clock.runFor(32_500);
       await pane(page, "Story")
         .getByRole("button", { name: /3 new steps/ })
@@ -150,11 +150,11 @@ test.describe("pictures", () => {
       // A button acts on a timer of its own, and the clock stands still.
       await page.clock.runFor(1);
       await expect(pane(page, "Plan 1")).toBeVisible();
-      await expect(page).toHaveScreenshot(`flow-plan-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`flow-plan-${theme}.png`);
       await page.clock.runFor(20_000);
       await box(page, "effects[1].then[0].while").click();
       await expect(pane(page, "Decision")).toBeVisible();
-      await expect(page).toHaveScreenshot(`flow-why-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`flow-why-${theme}.png`);
     });
   }
 });

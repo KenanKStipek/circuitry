@@ -103,12 +103,12 @@ test.describe("pictures", () => {
       await page.keyboard.press("Control+Shift+Enter");
       await expect(model(page)).toContainText("Its prompts go");
       await expect(page.getByRole("dialog")).toContainText("with electricity");
-      await expect(page).toHaveScreenshot(`run-model-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`run-model-${theme}.png`);
       await page.keyboard.press("Enter");
       await expect(page.getByRole("option").first()).toBeVisible();
       await page.keyboard.type("opus");
       await expect(page.getByRole("radio", { name: "high", exact: true })).toBeAttached();
-      await expect(page).toHaveScreenshot(`models-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`models-${theme}.png`);
     });
   }
 });

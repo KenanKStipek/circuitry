@@ -272,7 +272,7 @@ test.describe("pictures", () => {
       await change(page);
       await page.keyboard.press("Escape");
       await page.clock.runFor(100);
-      await expect(page).toHaveScreenshot(`try-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`try-${theme}.png`);
     });
 
     test(`Going on looks as designed in ${theme}`, async ({ page }) => {
@@ -283,22 +283,22 @@ test.describe("pictures", () => {
       await page.getByRole("button", { name: "Give It a Value" }).click();
       await page.clock.runFor(100);
       await page.getByRole("textbox", { name: "Its value" }).fill("**Approve.** The docstring and the test are both there.");
-      await expect(page).toHaveScreenshot(`go-on-dialog-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`go-on-dialog-${theme}.png`);
       await page.keyboard.press("Control+Enter");
       await expect(page.getByRole("banner")).toContainText("quiet-otter");
       await page.clock.runFor(17_100);
       await expect(pane(page, "Value")).toBeVisible();
-      await expect(page).toHaveScreenshot(`go-on-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`go-on-${theme}.png`);
     });
   }
 
   test("Try in a narrow window, and a try that failed", async ({ page }) => {
     await tryReview(page, "&tries=yes&failed=yes&theme=catppuccin-mocha", true);
     await expect(page.locator(".try-card.on")).toContainText("requires more system memory");
-    await expect(page).toHaveScreenshot("try-failed-catppuccin-mocha.png");
+    await expect.soft(page).toHaveScreenshot("try-failed-catppuccin-mocha.png");
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.keyboard.press("Escape");
     await page.clock.runFor(100);
-    await expect(page).toHaveScreenshot("try-narrow-catppuccin-mocha.png");
+    await expect.soft(page).toHaveScreenshot("try-narrow-catppuccin-mocha.png");
   });
 });

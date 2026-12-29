@@ -676,6 +676,7 @@ mod tests {
         assert_eq!(without_thinking(":low"), (":low", None));
     }
 
+    #[cfg(unix)]
     const PI_SAYS: &str = "\
 provider    model             context  max-out  thinking  images
 anthropic   claude-opus-5-5   1M       128K     yes       yes

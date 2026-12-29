@@ -437,9 +437,16 @@ impl Runs {
         let mut before = self.before_start(&earlier, Some(&text), begins, &started_in)?;
         let place = earlier.place_in_the_document(step);
         let own = place.map(|place| keep_prompt::own_model(&text, &earlier.document, &place));
-        // The step has a model of its own, so its prompt doesn't go where the others would.
-        if own.is_some_and(|(_, model)| model.is_some()) {
-            before.run.model.leaves = None;
+        // The step has a model of its own, so its prompt goes where that one is.
+        if let Some((provider, Some(model))) = own {
+            let shown = &mut before.run.model;
+            let provider = provider.or_else(|| shown.provider.clone());
+            let provider = provider.unwrap_or_default();
+            let started_in = starts_in(&earlier.document, Some(&started_in));
+            let adapters = Adapters::of(&started_in, &self.computer)?;
+            let leaves = !adapters.is_here(&provider, &model)
+                && self.stayed_here(&earlier.document, &started_in);
+            shown.leaves = leaves.then(|| adapters.goes_to(&provider, &model));
         }
         Ok(before)
     }

@@ -35,12 +35,17 @@ impl Runs {
         }
         run.shown.own_steps = needed.own_steps;
         if needed.asks_the_model && run.goes_to.is_some() {
-            let was_here = before_run::was_always_here(places, document);
-            let was_here = was_here.or_else(|| self.latest_was_here(document, started_in));
-            let leaves = run.goes_to.clone().filter(|_| was_here == Some(true));
-            run.shown.leaves = leaves;
+            let stayed = self.stayed_here(document, started_in);
+            run.shown.leaves = run.goes_to.clone().filter(|_| stayed);
         }
         Ok(run)
+    }
+
+    /// Whether the prompts of *document* were never sent anywhere else, as far as anybody knows.
+    pub(super) fn stayed_here(&self, document: &Path, started_in: &Path) -> bool {
+        let was_here = before_run::was_always_here(&self.computer.places, document);
+        let was_here = was_here.or_else(|| self.latest_was_here(document, started_in));
+        was_here == Some(true)
     }
 
     /// Of a document that ran before the Studio remembered it: whether every model of its latest run

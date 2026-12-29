@@ -82,8 +82,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const [clock, setClock] = createSignal(Date.now());
   /** The text for each step, for when one comes back to it. */
   const texts = new Map<string, string>();
-  /** Where the prompts of a run's tries go, once it was said. The core remembers it only for whole runs. */
-  const saidOf = new Map<string, string>();
+  /** The run, and where the prompts of its tries go, once it was said. The core remembers it only for whole runs. */
+  const said = new Set<string>();
   const ask = (now: StartAsked | null) => {
     asking++;
     about = now;
@@ -144,7 +144,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const startTry = async (run: string, row: string, wanted: TryWith, before: BeforeStart) => {
     const id = await core.tryStep(run, row, wanted, yesTo(before));
     const { leaves } = before.run.model;
-    if (leaves !== null) saidOf.set(run, leaves);
+    if (leaves !== null) said.add(`${run} ${leaves}`);
     ask(null);
     if (its && keyOf(its) === keyOf({ run, step: row })) {
       // The news of it can come sooner than its id, or later.
@@ -226,7 +226,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       try {
         const before = await core.beforeTry(run, step, wanted);
         const { leaves } = before.run.model;
-        if (hasToAsk(before, leaves === saidOf.get(run) ? null : leaves))
+        if (hasToAsk(before, said.has(`${run} ${leaves}`) ? null : leaves))
           ask({ what: "try", run, step, before, changed: wanted, problem: null });
         else await startTry(run, step, wanted, before);
       } catch (error) {

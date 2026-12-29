@@ -36,11 +36,11 @@ test.describe("pictures", () => {
       for (const [key, name] of SCREENS.entries()) {
         await page.keyboard.press(String(key));
         await expect(heading(page)).toHaveText(name);
-        await expect(page).toHaveScreenshot(`${name.toLowerCase()}-${theme}.png`);
+        await expect.soft(page).toHaveScreenshot(`${name.toLowerCase()}-${theme}.png`);
       }
       await page.keyboard.press("Control+,");
       await expect(heading(page)).toHaveText("Settings");
-      await expect(page).toHaveScreenshot(`settings-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`settings-${theme}.png`);
     });
   }
 });

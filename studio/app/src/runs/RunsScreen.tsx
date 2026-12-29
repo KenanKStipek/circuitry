@@ -6,6 +6,7 @@ import { Split } from "../frame/Split";
 import { Button } from "../kit/button";
 import { Quoted, visible } from "../kit/quoted";
 import { takeFocus } from "../kit/take-focus";
+import { shortName } from "../models/short-name";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
@@ -186,8 +187,8 @@ function Line(props: { line: RunLine }) {
         </span>
         <span class="run-name">{line().name}</span>
         <span class="run-document">{line().document}</span>
-        <span class="run-model">
-          <Quoted text={line().model ?? ""} />
+        <span class="run-model" title={visible(line().model ?? "")}>
+          <Quoted text={shortName(line().model ?? "")} />
         </span>
         <span class="run-number">{line().time ?? timeText(watching.since(line().started))}</span>
         <span class="run-number">{line().tokens}</span>

@@ -203,6 +203,14 @@ it("says once before a try that its prompt goes somewhere else", async () => {
   await settle();
   expect(screen.getByRole("dialog").textContent).toContain("▲ Its prompts go to OpenAI, through pi.");
   expect(tryStep).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Try" }));
+  await settle();
+  // And the first place isn't said again when one comes back to it.
+  model.leaves = "Its prompts go to Anthropic, through pi";
+  await studio.trying.try();
+  await settle();
+  expect(tryStep).toHaveBeenCalledTimes(4);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("says which model a run has that goes on", async () => {

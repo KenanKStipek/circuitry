@@ -3308,7 +3308,22 @@ fn the_first_time_that_the_prompts_leave_this_computer_it_is_said() {
         before.unwrap().run.model.leaves
     };
     assert_eq!(of_try(&page), None);
-    // Unless its adapter is somewhere else by now.
+    // Unless another one is picked for it, which is somewhere else.
+    let picked = |name: &str| {
+        let (provider, model) = name.split_once(' ').unwrap();
+        let with = TryWith {
+            prompt: None,
+            model: Some(NamedModel {
+                provider: provider.to_string(),
+                model: model.to_string(),
+            }),
+        };
+        let before = page.runs.before_try(&first, "prime.say", &with);
+        before.unwrap().run.model.leaves
+    };
+    assert_eq!(picked("two far").as_deref(), far);
+    assert_eq!(picked("one another"), None);
+    // Or its adapter is somewhere else by now.
     let near = settings["runtime"]["adapters"]["one"].clone();
     settings["runtime"]["adapters"]["one"] = settings["runtime"]["adapters"]["two"].clone();
     std::fs::write(&config, settings.to_string()).unwrap();

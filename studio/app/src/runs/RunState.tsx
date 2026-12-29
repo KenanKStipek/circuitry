@@ -1,8 +1,9 @@
 import { For, Show } from "solid-js";
 import type { RunStatus, RunView } from "../core/core";
 import { Button } from "../kit/button";
-import { Quoted } from "../kit/quoted";
+import { Quoted, visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
+import { shortName } from "../models/short-name";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
@@ -46,8 +47,8 @@ export function RunState(props: { run: RunView["run"] }) {
       </Show>
       <Show when={props.run.model}>
         {(model) => (
-          <span class="run-model">
-            <span class="faint">·</span> <Quoted text={model()} most={32} />
+          <span class="run-model" title={visible(model())}>
+            <span class="faint">·</span> <Quoted text={shortName(model())} most={32} />
           </span>
         )}
       </Show>
