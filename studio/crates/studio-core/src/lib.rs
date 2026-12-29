@@ -3,11 +3,15 @@
 
 mod before_run;
 pub mod changes;
+mod cleaned_up;
 pub mod document;
+mod earlier;
 pub mod engine;
 pub mod examples;
 pub mod files;
+pub mod keep_prompt;
 mod library_consent;
+pub mod models;
 pub mod own_electricity;
 pub mod places;
 pub mod project;

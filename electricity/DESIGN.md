@@ -550,10 +550,13 @@ two. Both forms always end with a trailing `\n` (matching `cli/app.py`'s `_write
    - exactly one of a bare CEL string or `{mode: cel|model, ...}` on an `expect:`;
    - a tree-flow `each` body never references `prime.<loop>.prev`;
    - exactly one of `ref`/`path`/`inline` on a `use` effect (`orchestration:` is accepted as a
-     deprecated alias for either: a file, or else a name in a library). What a `ref:` leads to is
-     looked up when its step runs. That it names a repository which was never fetched is said
-     before anything runs (preflight) where the repository is a source in the config, and at the
-     step where only the document's own `runtime.library` names it, as in `cof`.
+     deprecated alias for either: a file, or else a name in a library). Preflight looks up
+     every `ref:` before anything runs, also in the documents that this one uses, in the sources
+     that the run would ask, those of the document's own `runtime.library` included. One that no
+     source has is refused there (a warning where an `on_error` absorbs it), and so is one into a
+     repository that was never fetched, as in `cof`. Left to the step are a name with a template in
+     it, the text of an `inline:` child, and a library document's link to a file of the user's. A
+     `use` that a profile switches off, or that a run with `--from` reuses, isn't looked up.
 5. **Compile.** `electricity-compiler` turns the checked document into the bytecode IR (§5),
    rooted at `"prime"` for both a top-level run and a `use` child (each isolated in its own
    state, runtime-semantics §2.4).

@@ -31,6 +31,9 @@ impl EngineName {
 /// The oldest version whose `run` has the flags that the Studio gives.
 const NEEDED: [u64; 3] = [0, 2, 2];
 
+/// The oldest one whose `run` can start from a step, and with a text in a document's place.
+const NEEDED_FROM_A_STEP: [u64; 3] = [0, 4, 0];
+
 /// `--version` starts Python for `cof`, which takes its time the first time.
 const VERSION_TIME_LIMIT: Duration = Duration::from_secs(20);
 
@@ -43,6 +46,12 @@ pub struct Engine {
     pub version: Option<String>,
     /// The Studio can use it. One that is too old is still named, so that the page can say so.
     pub new_enough: bool,
+}
+
+impl Engine {
+    pub fn starts_from_a_step(&self) -> bool {
+        self.version.as_deref().and_then(numbers) >= Some(NEEDED_FROM_A_STEP)
+    }
 }
 
 /// Finds *name*: the *chosen* file of the settings first, then `PATH`, then where people and
@@ -275,12 +284,14 @@ mod tests {
         fn the_chosen_file_comes_before_the_path_and_the_path_before_the_usual_folders() {
             let computer = Computer::new();
             let own = computer.program("home/.local/bin/electricity", "electricity 0.4.0");
-            assert_eq!(computer.find(None).unwrap().path, own);
+            let found = computer.find(None).unwrap();
+            assert_eq!(found.path, own);
+            assert!(found.starts_from_a_step());
             let on_path = computer.program("on-path/electricity", "electricity 0.3.0 (preview)");
             let found = computer.find(None).unwrap();
             assert_eq!(found.path, on_path);
             assert_eq!(found.version.as_deref(), Some("0.3.0"));
-            assert!(found.new_enough);
+            assert!(found.new_enough && !found.starts_from_a_step());
             let chosen = computer.program("elsewhere/electricity", "electricity 0.1.9");
             let found = computer.find(Some(&chosen)).unwrap();
             assert_eq!(found.path, chosen);

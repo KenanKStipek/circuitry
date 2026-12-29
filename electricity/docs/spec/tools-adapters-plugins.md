@@ -787,7 +787,7 @@ further here since it's an implementation detail, not a wire-format one.
 `src/circuitry/adapters/anthropic.py`. `ANTHROPIC_API_KEY` env var (`:121-127`), overridable via
 `api_key_env` (issue #669; `""` is a config error — this adapter always sends one). Config
 (`runtime.adapters.anthropic`): `base_url` (default `https://api.anthropic.com`),
-`default_model` (default: its entry in `default_models.py`), `max_tokens` (default 4096), `api_key_env`.
+`default_model` (default: its entry in `default_models.py`), `max_tokens` (default 64000), `api_key_env`.
 `accepts_images = True`. `KNOWN_MODELS` (`:96-100`, for `list_models()` — no network call, no API key needed):
 the four current models, then the built-in default.
 
@@ -1185,7 +1185,7 @@ alias_config_errors` — a litellm-target alias is skipped there (below), unless
 collides with a built-in adapter (reported regardless of its target), so a defined but unused one
 is fine. Any error fails the run with `Invalid adapter aliases:` plus one `  - ` line per broken
 alias, in name order, identical text to `cof`'s. Preflight builds adapters from *config*'s
-`runtime` plus the aliases the run's own merged runtime defines (`with_document_aliases` in
+`runtime` plus the aliases the run's own merged runtime defines and its libraries (`preflight_runtime` in
 `cof`), and a failing alias is soft or hard like any known adapter only when it builds
 (`is_known_adapter`).
 

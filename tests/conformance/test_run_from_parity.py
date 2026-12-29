@@ -657,7 +657,7 @@ def test_a_loop_that_goes_on_without_a_question_has_spent_nothing(
     again = engines.both(first["state"], "--resume", "x", resume=True)
     assert again["error"] == first["error"]
     assert _spent(again) == (0, 0)
-    assert again["prime"]["asks"]["meta"]["tokens_sent_total"] is None
+    assert not {"tokens_sent_total", "answer"} & again["prime"]["asks"]["meta"].keys()
 
 
 def test_a_step_that_runs_says_nothing_about_an_earlier_run(

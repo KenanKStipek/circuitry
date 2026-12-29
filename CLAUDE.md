@@ -55,8 +55,8 @@ job compare `cof`'s behaviour against (jsonschema, PyYAML, chevron,
 cel-python, and the libraries underneath them), which are
 `electricity/scripts/generator-constraints.txt`'s own job: every workflow job
 that installs Circuitry itself (`quality.yml`, `release.yml`,
-`electricity-generated.yml`, `oscilloscope.yml` and the Postgres and SurrealDB
-integration workflows) installs with `-c electricity/scripts/generator-constraints.txt`, and
+`electricity-generated.yml`, `oscilloscope.yml`, `studio.yml` and the Postgres
+and SurrealDB integration workflows) installs with `-c electricity/scripts/generator-constraints.txt`, and
 `pyproject.toml`'s own dependency ranges are narrowed to the same pins'
 minor versions (`tests/test_reference_library_pins.py`), so a plain `pip
 install circuitry-cof` can't resolve a library version CI's suite never ran
