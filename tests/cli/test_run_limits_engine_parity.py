@@ -782,9 +782,9 @@ def test_the_last_run_goes_on_with_a_higher_limit(engines: _Engines) -> None:
         _document(_ask("a"), _ask("b"), _LATER), replies={"prime.a": _REPLIES, "prime.b": _REPLIES}
     )
     assert engines.run_alike("--max-tokens", "1", "--max-time", "1h").code == 124
-    ended = engines.run_alike("--resume", "last", "--max-tokens", "15")
+    ended = engines.run_alike("--resume", "last", "--max-tokens", "1_000")
     assert ended.code == 0, ended.output
-    assert ended.state["runtime"]["effective_settings"]["runtime"]["limits"]["tokens"] == 15
+    assert ended.state["runtime"]["effective_settings"]["runtime"]["limits"]["tokens"] == 1000
 
 
 @pytest.mark.parametrize(

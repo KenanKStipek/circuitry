@@ -2038,7 +2038,7 @@ fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
 /// the config's.
 fn limit_number(flag: &str, text: &str) -> Result<electricity_value::Value, String> {
     use electricity_value::Value;
-    let digits = text.trim();
+    let digits = without_digit_separators(text.trim());
     let (number, kind) = match flag {
         "--max-tokens" => (digits.parse::<i64>().ok().map(Value::from), "integer"),
         _ => (digits.parse::<f64>().ok().map(Value::from), "number"),
@@ -2050,6 +2050,17 @@ fn limit_number(flag: &str, text: &str) -> Result<electricity_value::Value, Stri
              string as {article} {kind}"
         )
     })
+}
+
+/// *text* without each `_` between two digits, as in `200_000`.
+fn without_digit_separators(text: &str) -> String {
+    let characters: Vec<char> = text.chars().collect();
+    let is_digit = |index: usize| characters.get(index).is_some_and(char::is_ascii_digit);
+    let is_separator = |index: usize| {
+        characters[index] == '_' && index > 0 && is_digit(index - 1) && is_digit(index + 1)
+    };
+    let kept = (0..characters.len()).filter(|index| !is_separator(*index));
+    kept.map(|index| characters[index]).collect()
 }
 
 /// *limits* in the order of `runtime.limits`, which their errors have, too.
