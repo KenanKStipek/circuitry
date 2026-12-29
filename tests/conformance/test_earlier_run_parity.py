@@ -336,6 +336,8 @@ def test_a_condition_of_another_kind_leaves_nothing_of_the_one_before(
     for now, step in kinds.items():
         engines.now(f"effects:\n  - {{name: s, {step}}}\n")
         fields = new[now]["prime"]["s"]["meta"].keys()
+        same = engines.both(new[now]["state"])["prime"]["s"]["meta"]
+        assert list(same) == list(fields)  # In the same order, too.
         if group == "if":
             # The decision that a step in it goes on after is the recorded one.
             goes_on = engines.both(new[now]["state"], from_path=inside)["prime"]["s"]["meta"]

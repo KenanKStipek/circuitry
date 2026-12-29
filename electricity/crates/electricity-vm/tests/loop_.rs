@@ -1738,13 +1738,10 @@ async fn value_on_a_reused_node_survives_a_cancellation_that_skips_the_final_wri
     );
 }
 
-/// #466: `core/loop.py`'s success path pops
-/// `meta.failed_passes` when empty, but its own `except` path never
-/// pops -- it only ever sets the key, when non-empty. A reused node's
-/// stale `failed_passes` from an earlier run must survive a
-/// `LoopBoundsError` under `on_error: fail` on a later call.
+/// #1154: a loop that ends with an error before one of its passes has failed has no
+/// `failed_passes` of an earlier run.
 #[tokio::test]
-async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail() {
+async fn a_bounds_error_leaves_no_failed_passes_of_an_earlier_run() {
     let store = Store::new();
     seed_items(
         &store,
@@ -1778,9 +1775,7 @@ async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail
     assert_eq!(failed, &vec![Value::from(0_i64), Value::from(2_i64)]);
 
     // Second call on the same node: a `LoopBoundsError` under `fail`
-    // raises before any pass runs, so this call's own `failed_passes`
-    // stays empty -- cof leaves the stale key from the first call
-    // untouched rather than popping it.
+    // raises before any pass runs.
     let body2 = vec![stringify_from(
         own_path.push_pass(loop_id).push_name("step"),
         "step",
@@ -1804,12 +1799,7 @@ async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail
     let pr = prime(&store);
     let shots = as_dict(get(&pr, "shots").unwrap());
     let meta = as_dict(get(shots, "meta").unwrap());
-    let failed = as_list(get(meta, "failed_passes").unwrap());
-    assert_eq!(
-        failed,
-        &vec![Value::from(0_i64), Value::from(2_i64)],
-        "a LoopBoundsError under fail must not pop a reused node's stale failed_passes"
-    );
+    assert_eq!(get(meta, "failed_passes"), None);
 }
 
 /// #466: Python's own `effective_concurrency`

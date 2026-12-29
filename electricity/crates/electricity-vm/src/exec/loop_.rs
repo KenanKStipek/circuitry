@@ -93,15 +93,6 @@ pub(crate) fn small_int(value: Option<Value>) -> Option<u32> {
     }
 }
 
-/// Puts the numbers of *passes* into *meta*'s *field*, in their order.
-fn write_passes(store: &Store, meta: &NodeRef, field: &str, passes: &[u32]) {
-    let mut sorted = passes.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let numbers = sorted.into_iter().map(|i| Value::from(i64::from(i)));
-    store.set_leaf(meta, key(field), Value::List(numbers.collect()));
-}
-
 /// The numbers of passes in *meta*'s *field*.
 fn pass_numbers(store: &Store, meta: &NodeRef, field: &str) -> Vec<u32> {
     match store.peek(meta, &key(field)) {
@@ -158,6 +149,24 @@ impl RunState {
         if let Some(record) = &self.record {
             let passes = i64::from(self.passes_before) + self.completed_indices.len() as i64;
             store.set_leaf(record, key("passes"), Value::from(passes));
+        }
+    }
+
+    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, when the
+    /// loop ends. They come after the other fields, also if an earlier run left some.
+    fn write_passes(&self, store: &Store, meta: &NodeRef) {
+        for (field, passes) in [
+            ("completed_passes", &self.completed_indices),
+            ("failed_passes", &self.failed_passes),
+        ] {
+            super::pop_leaf(meta, field);
+            let mut sorted = passes.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            if field == "completed_passes" || !sorted.is_empty() {
+                let numbers = sorted.into_iter().map(|i| Value::from(i64::from(i)));
+                store.set_leaf(meta, key(field), Value::List(numbers.collect()));
+            }
         }
     }
 
@@ -268,7 +277,6 @@ pub(crate) async fn execute_loop(
             store,
             &meta,
             spec,
-            resume.placed().is_some(),
             max_iterations,
             min_iterations,
             op.labels.as_ref(),
@@ -509,12 +517,7 @@ pub(crate) async fn execute_loop(
         // are on the record, so `--resume` goes on in the one that isn't.
         if let (Some(node), Some(meta)) = (&node, &meta) {
             store.set_leaf(node, key("value"), Value::None);
-            write_passes(store, meta, "completed_passes", &state.completed_indices);
-            if state.failed_passes.is_empty() {
-                super::pop_leaf(meta, "failed_passes");
-            } else {
-                write_passes(store, meta, "failed_passes", &state.failed_passes);
-            }
+            state.write_passes(store, meta);
             state.forget_later_passes(store, node);
             super::pop_leaf(node, "last");
             super::pop_leaf(node, "collected");
@@ -552,12 +555,7 @@ pub(crate) async fn execute_loop(
         }
         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
 
-        write_passes(store, meta, "completed_passes", &state.completed_indices);
-        if state.failed_passes.is_empty() {
-            super::pop_leaf(meta, "failed_passes");
-        } else {
-            write_passes(store, meta, "failed_passes", &state.failed_passes);
-        }
+        state.write_passes(store, meta);
 
         if let Some(collect_key) = collect {
             let values = collect_values(store, node, collect_key, &state.completed_indices);
@@ -643,7 +641,6 @@ fn write_loop_meta_start(
     store: &Store,
     meta: &NodeRef,
     spec: &LoopSpec,
-    is_placed: bool,
     max_iterations: Option<u32>,
     min_iterations: u32,
     labels: Option<&Value>,
@@ -668,10 +665,6 @@ fn write_loop_meta_start(
     if matches!(spec, LoopSpec::While(_)) {
         super::pop_leaf(meta, "each_in_path");
         super::pop_leaf(meta, "each_as");
-    }
-    if !is_placed {
-        // A pass that `--resume` keeps has not failed.
-        super::pop_leaf(meta, "failed_passes");
     }
 }
 

@@ -253,6 +253,16 @@ class LoopDefinition:
     label: str | None = None
 
 
+def _write_passes(meta: dict[str, Any], completed: list[int], failed: list[int]) -> None:
+    """Which passes ended well, and which didn't, when the loop ends. They come after the
+    other fields, also if an earlier run left some."""
+    for name in ("completed_passes", "failed_passes"):
+        meta.pop(name, None)
+    meta["completed_passes"] = sorted(set(completed))
+    if failed:
+        meta["failed_passes"] = list(failed)
+
+
 class LoopRuntime:
     """
     Executes a LoopDefinition:
@@ -459,9 +469,6 @@ class LoopRuntime:
             if self.defn.while_def is not None:
                 meta.pop("each_in_path", None)
                 meta.pop("each_as", None)
-            if not placed:
-                # A pass that `--resume` keeps has not failed.
-                meta.pop("failed_passes", None)
             iterations_effects: list[dict[str, Any]] = []
 
             if placed:
@@ -1422,11 +1429,7 @@ class LoopRuntime:
                 }
                 if meta:
                     meta["completed_at"] = _now_iso()
-                    meta["completed_passes"] = sorted(set(completed_indices))
-                    if failed_passes:
-                        meta["failed_passes"] = list(failed_passes)
-                    else:
-                        meta.pop("failed_passes", None)
+                    _write_passes(meta, completed_indices, failed_passes)
 
                 # collect: aggregate the named body effect's .value across all iterations
                 if self.defn.collect:
@@ -1448,11 +1451,7 @@ class LoopRuntime:
             # are on the record, so `--resume` goes on in the one that isn't.
             if meta is not None and node is not None:
                 node["value"] = None
-                meta["completed_passes"] = sorted(set(completed_indices))
-                if failed_passes:
-                    meta["failed_passes"] = list(failed_passes)
-                else:
-                    meta.pop("failed_passes", None)
+                _write_passes(meta, completed_indices, failed_passes)
                 if last_begun is not None:
                     _forget_passes_after(node, last_begun)
                 node.pop("last", None)
@@ -1480,7 +1479,7 @@ class LoopRuntime:
                 # Whatever passes this call did complete before the
                 # failure stay resumable, even though the loop as a whole
                 # didn't finish (#270 F5).
-                meta["completed_passes"] = sorted(set(completed_indices))
+                _write_passes(meta, completed_indices, failed_passes)
             if node:
                 node["value"] = {
                     "iterations": iteration_count,
@@ -1490,8 +1489,6 @@ class LoopRuntime:
                     },
                     "effects_by_iteration": iterations_effects,
                 }
-                if meta and failed_passes:
-                    meta["failed_passes"] = list(failed_passes)
                 if self.defn.collect:
                     node["collected"] = {
                         "value": self._collect_values(node, completed_indices)

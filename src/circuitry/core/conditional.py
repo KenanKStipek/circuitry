@@ -401,6 +401,7 @@ class ConditionalRuntime:
         branch_names = region_effect_names(effects_to_run)
 
         if meta:
+            meta.pop("branch", None)  # In a resumed run, it is there already.
             meta["condition_result"] = result
             meta["branch"] = branch
             if not placed:

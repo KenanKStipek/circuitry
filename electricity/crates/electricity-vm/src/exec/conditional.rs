@@ -662,6 +662,7 @@ async fn decide_and_run<'a>(
     let mut region = RegionResume::new(branch_resume);
 
     if let Some((_, meta)) = named {
+        super::pop_leaf(meta, "branch"); // In a resumed run, it is there already.
         store.set_leaf(meta, key("condition_result"), Value::Bool(result));
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
