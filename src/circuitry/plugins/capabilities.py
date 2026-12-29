@@ -8,7 +8,7 @@ before any of it runs. The tag lives here, next to
 :data:`circuitry.plugins.factory.PLUGIN_REGISTRY`, keyed by the same plugin
 name — one registry, so the two can never drift apart.
 
-Six capabilities, the ones a consent prompt can meaningfully explain to a
+Seven capabilities, the ones a consent prompt can meaningfully explain to a
 user:
 
 * ``shell`` — runs an external binary with effect-supplied arguments
@@ -29,6 +29,7 @@ user:
   of the provider's own.
 * ``env`` — reads this process's environment variables, where API keys live,
   or has one of those keys sent to an address that the document names.
+* ``ask`` — asks you questions while it runs.
 
 Many plugins carry more than one tag (``git`` writes to the working tree
 *and* can push over the network; ``ffmpeg`` shells out *and* writes its
@@ -50,10 +51,11 @@ FS_WRITE = "fs-write"
 FS_READ = "fs-read"
 NETWORK = "network"
 ENV = "env"
+ASK = "ask"
 
 #: Every capability the consent gate understands, in the order a prompt
 #: lists them.
-CAPABILITIES: tuple[str, ...] = (SHELL, PYTHON_EVAL, FS_WRITE, FS_READ, NETWORK, ENV)
+CAPABILITIES: tuple[str, ...] = (SHELL, PYTHON_EVAL, FS_WRITE, FS_READ, NETWORK, ENV, ASK)
 
 #: Tool-plugin registry name -> the capabilities using it requires. Keyed
 #: the same as :data:`circuitry.plugins.factory.PLUGIN_REGISTRY`; a name
@@ -133,6 +135,7 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     # Readers of this machine.
     "pdf_extract": frozenset({FS_READ}),
     "env_vars": frozenset({ENV}),
+    "ask": frozenset({ASK}),
 }
 
 #: Every :data:`circuitry.plugins.factory.PLUGIN_REGISTRY` name *not* in

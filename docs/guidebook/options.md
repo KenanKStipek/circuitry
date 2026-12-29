@@ -33,7 +33,9 @@ Execute an orchestration.
 | `--until` PATH | End the run after this step, and after the question that comes right after it. That is a success. `--resume` goes on from there by its own rules, and can run some finished steps again: see 'From a step, and up to a step' in the orchestration reference. |
 | `--force` | With `--resume`, `--from` or `--set`, continue even though the orchestration's content changed since the saved run. |
 | `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
-| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env) to approve for this run without prompting — a scripted/CI escape hatch for a use: ref: child that needs fresh consent. Not persisted; see `cof trust` to approve a document permanently. |
+| `--answers` FILE | Answers to the questions of 'ask' steps, as YAML or JSON: the path of a step and its answer (`prime.approve`: publish). A list has one answer for each time that the question is asked. |
+| `--no-ask` | Ask nobody: the questions of 'ask' steps take their defaults. The run doesn't start if one has neither a default nor an answer in `--answers`. |
+| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env,ask) to approve for this run without prompting — a scripted/CI escape hatch for a use: ref: child that needs fresh consent. Not persisted; see `cof trust` to approve a document permanently. |
 | `--profile` PROFILE | Named profile to apply (profiles/\<name\>.yml, orchestration-scoped wins over project-level). Precedence: CLI \> profile \> orchestration \> config. |
 | `--profile-from-state` PROFILE_FROM_STATE | Reconstruct and apply the profile recorded at `runtime.effective_settings.profile` in this state JSON (e.g. a prior `--out`), instead of discovering profiles/\<name\>.yml by name. Fails if that record was redacted. Mutually exclusive with `--profile`. |
 | `--adapter` ADAPTER | Adapter to use for this run. Beats `CIRCUITRY_ADAPTER`, `--profile`, and the orchestration. |
@@ -155,7 +157,9 @@ Fetch and run a shared library orchestration.
 | `-e` ENV_VARS | Inline state variable (KEY=VALUE). Repeatable. |
 | `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
 | `--skip-preflight` | Bypass dependency preflight; run even if check()s reported missing deps. |
-| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env) to approve for this run without prompting — a scripted/CI escape hatch. Not persisted; see `cof trust` to approve a document permanently. |
+| `--answers` FILE | Answers to the questions of 'ask' steps, as YAML or JSON: the path of a step and its answer (`prime.approve`: publish). A list has one answer for each time that the question is asked. |
+| `--no-ask` | Ask nobody: the questions of 'ask' steps take their defaults. The run doesn't start if one has neither a default nor an answer in `--answers`. |
+| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities (shell,python_eval,fs-write,fs-read,network,env,ask) to approve for this run without prompting — a scripted/CI escape hatch. Not persisted; see `cof trust` to approve a document permanently. |
 | `--profile` PROFILE | Named profile to apply (profiles/\<name\>.yml, orchestration-scoped wins over project-level). Precedence: CLI \> profile \> orchestration \> config. |
 | `--adapter` ADAPTER | Adapter to use for this run. Beats `CIRCUITRY_ADAPTER` and the orchestration. |
 | `--model` MODEL | Model to use for this run. Beats `CIRCUITRY_MODEL` and the orchestration. |

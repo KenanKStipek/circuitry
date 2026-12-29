@@ -229,8 +229,12 @@ pub fn match_scanned_process(
             "-e"
             | "--adapter"
             | "--allow-capabilities"
+            | "--answers"
             | "--decompose-out"
             | "--from"
+            | "--max-cost"
+            | "--max-time"
+            | "--max-tokens"
             | "--model"
             | "--profile"
             | "--profile-from-state"
@@ -796,6 +800,11 @@ mod tests {
     #[test]
     fn match_scanned_process_never_takes_the_value_of_an_option_for_the_document() {
         for option in [
+            "--answers answers.yml",
+            "--max-cost 2",
+            "--max-time 30m",
+            "--max-tokens 200000",
+            "--no-ask",
             "--decompose-out parts.json",
             "--from prime.b",
             "--model qwen4",

@@ -52,7 +52,7 @@ Nothing has run. `shell` means that the document starts a program, and `ripgrep`
 
 This is what the list is good for. It doesn't tell you whether a document is harmless. It tells you which question to ask when you read it.
 
-## Six words
+## Seven words
 
 The list is made of these words. Circuitry's messages call them *capabilities*:
 
@@ -64,6 +64,7 @@ The list is made of these words. Circuitry's messages call them *capabilities*:
 | `fs-read` | read files |
 | `network` | send and fetch |
 | `env` | read environment variables, where your keys are |
+| `ask` | ask you a question, and go on with your answer |
 
 They name kinds, not actions. With `shell`, a document can ask `git` for its history, and it can also push. And a program can do whatever you can: read, write, delete, send. So `shell` includes all the others, whether they are on the list or not.
 
@@ -88,7 +89,7 @@ What a document may do depends on how it got to you:
 
 **The first line is the one to remember.** `cof run todos.yml` asks nothing, whoever wrote the file. You have named it, and that is taken as "I know this one", as with any script. So read a file that you have downloaded, or look at it with `cof trust`, before you run it. The same goes for a copy that you made with `cof eject`. It is your file from then on.
 
-You are only asked about a document that needs at least one of the six words. The question looks like this:
+You are only asked about a document that needs at least one of the seven words. The question looks like this:
 
 ```
 .../orchestrations/dev/tests.yml needs: shell

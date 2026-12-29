@@ -29,6 +29,10 @@ use std::collections::BTreeSet;
 #[allow(dead_code)]
 pub const GENERATED_DOCUMENT_PROVIDERS_KEY: &str = "_document_tool_providers";
 
+/// Using it doesn't let the documents that a document generates use it: they
+/// ask a person only where a literal `allow_tools` says so.
+pub const ASK_PROVIDER: &str = "ask";
+
 /// A decomposition plan has no generating `use`/`reflector` effect of its
 /// own to carry a literal `allow_tools:` (#772 rule 3) -- its own merge
 /// step commonly needs a tool the document it serves doesn't otherwise
@@ -195,6 +199,7 @@ pub fn static_tool_providers(orch: &Value) -> BTreeSet<String> {
         walk_tool_providers(effects_of(dict), &mut providers);
         walk_tool_providers(get(dict, "finally"), &mut providers);
     }
+    providers.remove(ASK_PROVIDER);
     providers
 }
 
@@ -217,6 +222,7 @@ pub fn static_tool_providers(orch: &Value) -> BTreeSet<String> {
 pub fn static_tool_providers_from_op(op: &electricity_bytecode::Op) -> BTreeSet<String> {
     let mut providers = BTreeSet::new();
     walk_op_tool_providers(op, &mut providers);
+    providers.remove(ASK_PROVIDER);
     providers
 }
 
@@ -836,7 +842,19 @@ fn tool_effect_errors(
         let is_known = known_providers.is_none_or(|known| known.contains(provider_name));
         if let Some(allowed) = allowed_providers {
             if is_known && !allowed.contains(provider_name) {
-                if allow_tools_available {
+                if provider_name == ASK_PROVIDER {
+                    let how = if allow_tools_available {
+                        format!(
+                            "a document generated at run time may do only with a literal \
+                             'allow_tools: [ask]' on {generating_effect_path}."
+                        )
+                    } else {
+                        format!("the plan of a split prompt can't do ({generating_effect_path}).")
+                    };
+                    errors.push(format!(
+                        "generated effect '{effect_label}' asks a question, which {how}"
+                    ));
+                } else if allow_tools_available {
                     errors.push(format!(
                         "generated effect '{effect_label}' uses tool provider \
                          '{provider_name}', which the document that generated it \

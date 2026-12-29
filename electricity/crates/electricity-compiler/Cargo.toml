@@ -13,6 +13,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 num-traits = "0.2"
 sha2 = "0.10"
+electricity-ask = { path = "../electricity-ask" }
 electricity-value = { path = "../electricity-value" }
 electricity-yaml = { path = "../electricity-yaml" }
 electricity-json = { path = "../electricity-json" }

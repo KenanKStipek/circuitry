@@ -52,6 +52,8 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     }
 }
 
@@ -576,6 +578,8 @@ async fn a_document_that_passes_every_check_still_writes_full_observability_toda
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
 
     let result = run(&req).await;
@@ -627,6 +631,8 @@ async fn run_start_names_only_the_config_files_own_file_name() {
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
 
     let result = run(&req).await;
@@ -672,6 +678,8 @@ async fn a_token_cancelled_before_the_run_is_an_interrupted_run_without_events()
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
 
     let token = CancellationToken::new();
@@ -791,6 +799,8 @@ fn a_run_with_no_live_state_never_touches_tokios_timer_driver() {
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -1326,6 +1336,8 @@ async fn a_secret_echoed_by_the_server_is_masked_everywhere_a_run_writes() {
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
 
     let result = run(&req).await;
@@ -1433,6 +1445,8 @@ async fn a_secret_straddling_the_error_excerpts_cut_leaves_no_fragment_in_any_ru
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
 
     let result = run(&req).await;

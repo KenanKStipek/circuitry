@@ -550,7 +550,8 @@ deletes an arbitrary local path without shelling out), `fs-read` (reads one),
 `network` (reaches a remote host: the HTTP family, a cloud/SaaS SDK, a
 DNS/ping-style probe, a download), and `env` (reads the process's
 environment variables, where API keys live, or has one of those keys sent to an
-address of the document's choice). A few tools read a file only
+address of the document's choice), and `ask` (asks the user a question, whose
+answer the document then has). A few tools read a file only
 when their params ask for it (`from_path`), and need `fs-read` only then.
 A prompt that shows a model an image needs `fs-read` for a local one and
 `network` for a URL: whoever runs the model fetches it, so whoever answers at
@@ -943,6 +944,18 @@ serves doesn't otherwise use: `json`, `regex`, `math`, `cel`, `clock`,
 `base64`, `hex`, `uuid`, `validate_yaml`. `csv` and `hash` are deliberately
 not in that set: both support reading an arbitrary local file by path
 (`from_path`), which is not a side-effect-free data transform.
+
+**Questions to a person.** What a person reads in an `ask` step is trusted more
+than other text of a run, and what they answer can decide what is published or
+deleted. So a generated document may ask only where the author wrote a literal
+`allow_tools: [ask]`: that the author's document asks something itself isn't
+enough, which is where `ask` differs from every other tool. The plan of a
+decomposition never may, also inside a document that may. A text to show loses
+its control characters and those that turn its direction
+(`ask/form.py::one_line`, `several_lines`), so that it can't pass for something
+else on a terminal. The answers are part of the saved state, and so is the file
+of `--answers` as far as it was used: there is no kind of field for a password,
+and a form that asks for one by its `type` or `format` is refused.
 
 **Plainly: a tool provider that runs code by design passes that same power
 to a generated plan, once the document uses it.** The ceiling above is a

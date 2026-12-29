@@ -200,7 +200,7 @@ One thing to know: the runs live in the server. When the chat ends, so does a ru
 | the terminal UI | runs, with its settings | refused |
 | a chat with Claude | runs, without its settings | refused |
 
-"Refused" holds until you have said yes with `cof trust`. A program can also give the yes itself, for one run: `allow_capabilities=["shell"]`. If the document needs none of the six words, it runs in any case.
+"Refused" holds until you have said yes with `cof trust`. A program can also give the yes itself, for one run: `allow_capabilities=["shell"]`. If the document needs none of the seven words, it runs in any case.
 
 The column in the middle is the dangerous one. **A document that is named by its file may use all its tools, and nobody asks.** For your program that is fine, if the program chooses the file. Never let a user or a model choose it. There is an option that sounds like a protection, `trust_document=False`. It only means that the settings in the document don't count. Its tools run all the same.
 

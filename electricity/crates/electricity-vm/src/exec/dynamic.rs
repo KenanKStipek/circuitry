@@ -372,7 +372,7 @@ pub(crate) fn execute_dynamic<'a>(
         // `--until` is handed on around it: nothing in it takes the step's end for
         // its own, and it always runs whole.
         let ended = frame.stop_after().and_then(StopAfter::take);
-        let finally_frame = frame.until(None);
+        let finally_frame = frame.until(None).cleaning_up(token);
         let was_set_before_finally = token.is_signalled();
         // A signal that came when the last step was about to end: nothing in the
         // body has noticed it, and the run doesn't end as a success (#1147).

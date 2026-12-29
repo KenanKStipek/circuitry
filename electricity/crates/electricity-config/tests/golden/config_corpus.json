@@ -6388,6 +6388,24 @@
     ]
   },
   {
+    "name": "tool_ask",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "ask"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "ask"
+    ]
+  },
+  {
     "name": "tool_awk",
     "kind": "capabilities",
     "input": {

@@ -119,9 +119,18 @@ content changed since the saved run.
 .B --skip-preflight
 Bypass dependency preflight; run even if check()s reported missing deps.
 .TP
+.B --answers
+\fIFILE\fR Answers to the questions of 'ask' steps, as YAML or JSON: the path
+of a step and its answer (prime.approve: publish). A list has one answer for
+each time that the question is asked.
+.TP
+.B --no-ask
+Ask nobody: the questions of 'ask' steps take their defaults. The run doesn't
+start if one has neither a default nor an answer in --answers.
+.TP
 .B --allow-capabilities
 \fIALLOW_CAPABILITIES\fR Comma-separated capabilities
-(shell,python_eval,fs-write,fs-read,network,env) to approve for this run
+(shell,python_eval,fs-write,fs-read,network,env,ask) to approve for this run
 without prompting \(em a scripted/CI escape hatch for a use: ref: child that
 needs fresh consent. Not persisted; see \fBcof trust\fR to approve a document
 permanently.

@@ -2,9 +2,9 @@
 //! each with its place, and those names that nothing has (#1086, #1110).
 
 use crate::finding::{Code, Correction, Finding};
-use crate::structural::only_close_name;
 use electricity_bytecode::adapter_names::ADAPTER_NAMES;
 use electricity_bytecode::plugin_names::PLUGIN_NAMES;
+use electricity_value::difflib::only_close_name;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;

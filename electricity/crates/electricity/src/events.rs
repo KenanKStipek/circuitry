@@ -424,6 +424,13 @@ impl EventLog {
             }
             None => (Value::None, None),
         };
+        let question = meta
+            .and_then(Value::as_dict)
+            .and_then(|meta| meta.get(&Value::from("question")))
+            .and_then(Value::as_dict);
+        if let Some(question) = question {
+            self.on_answer(path, &id_value, question);
+        }
         let mut payload = Dict::new();
         payload.insert(Value::Str("v".to_string()), Value::from(1i64));
         payload.insert(
@@ -450,6 +457,24 @@ impl EventLog {
             }
         }
         self.write_line("end", Value::Dict(payload));
+    }
+
+    /// The `answer` line of a step that asked (#1052), which says nothing of the
+    /// answer itself: *question* is its `meta.question`.
+    fn on_answer(&self, path: &str, id: &Value, question: &Dict) {
+        let recorded = |key: &str| question.get(&Value::from(key)).cloned();
+        let payload = [
+            ("v", Value::from(1i64)),
+            ("seq", Value::from(self.take_seq() as i64)),
+            ("ts", Value::Str(now_iso_ms())),
+            ("ev", Value::from("answer")),
+            ("id", id.clone()),
+            ("path", Value::from(path)),
+            ("from", recorded("from").unwrap_or(Value::None)),
+            ("waited_ms", recorded("waited_ms").unwrap_or(Value::None)),
+        ];
+        let payload = payload.map(|(key, value)| (Value::from(key), value));
+        self.write_line("answer", Value::Dict(Dict::from_iter(payload)));
     }
 
     /// One `report` line (#605): `v`, `seq`, `ts`, `ev`, `path`,

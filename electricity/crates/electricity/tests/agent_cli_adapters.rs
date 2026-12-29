@@ -53,6 +53,8 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     }
 }
 

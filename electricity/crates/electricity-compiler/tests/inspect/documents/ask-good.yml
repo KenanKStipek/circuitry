@@ -1,0 +1,16 @@
+interface:
+  inputs:
+    choices: {type: array, required: true}
+effects:
+  - name: go
+    type: tool
+    provider: ask
+    params:
+      question: "Which of {{input.choices}}?"
+      options: {from: input.choices}
+      default: c
+  - name: more
+    type: tool
+    provider: ask
+    params: {title: More}
+    params_json: '{"question": "Fine?"}'

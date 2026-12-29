@@ -6,11 +6,12 @@ import re
 import signal
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,6 +26,8 @@ from ..adapters.factory import (
 )
 from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
+from ..ask.questions import questions_of, unknown_answer, without_answer
+from ..ask.sources import Answers
 from ..capability_gate import (
     APPROVED_FILES_KEY,
     CAPABILITY_ALLOW_KEY,
@@ -255,6 +258,12 @@ class RunRequest:
     # (``cli.app``'s console line for ``cof run`` rides this).
     report_observer: Callable[[str, str, str, Any], None] | None = None
     skip_preflight: bool = False
+    # `--answers`: what the questions of `ask` steps are answered with, by the
+    # paths of the steps (`ask.sources.Answers`).
+    answers: Mapping[str, Any] | None = None
+    # `--no-ask`: the other questions take their defaults, and a run with one that
+    # has none doesn't start. So it is for whoever can't ask a person.
+    no_ask: bool = True
     # Caller-level overrides, ranked above the orchestration's own
     # ``adapter``/``model`` (the ``cli`` tier of resolve_effective_settings).
     # ``adapter_override`` is ignored when ``adapter`` supplies an instance —
@@ -1467,6 +1476,35 @@ def run(req: RunRequest) -> RunResult:
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
 
+        answers = Answers(req.answers, no_ask=req.no_ask)
+        if not req.dry_run:
+            overrides = profile.effects if profile is not None else {}
+            questions_in = partial(
+                questions_of,
+                root_name=root_def.name,
+                root_path=document,
+                came_in=came_in,
+                runtime=effective.runtime,
+                providers={
+                    path: own["provider"] for path, own in overrides.items() if own.get("provider")
+                },
+            )
+            problem = unknown_answer(questions_in(orch), answers) if answers.given else None
+            if problem is None and answers.no_ask:
+                switched_off = {
+                    path for path, own in overrides.items() if own.get("enabled") is False
+                }
+                rest = orch if rewound is None else still_runs(orch, rewound.cursor)
+                problem, warning = without_answer(
+                    questions_in(without_disabled(rest, switched_off)),
+                    answers,
+                    finished=state if req.resume else {},
+                )
+                if warning is not None:
+                    warnings.append(warning)
+            if problem is not None:
+                raise ValueError(problem)
+
         if needs_real_adapter:
             if req.adapter is not None:
                 adapter = req.adapter
@@ -1631,6 +1669,7 @@ def run(req: RunRequest) -> RunResult:
             decision=None if event_log is None else event_log.on_decision,
             open_instance_id=None if event_log is None else event_log.current_instance,
             pass_started=None if event_log is None else event_log.on_pass,
+            take_answer=answers.take,
             _lock=store_lock,
         )
 
@@ -2583,7 +2622,7 @@ def _validate(
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
-        return {"ok": False, "errors": [finding_of(e)], "warnings": lint_warnings}
+        return {"ok": False, "errors": finding_of(e).by_place(), "warnings": lint_warnings}
 
 
 def runtime_of_a_run(

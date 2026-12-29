@@ -2,8 +2,8 @@
 //! and what it may cost (`core/run_limits.py`, #1170). The config, the document
 //! and the options of a run each may set all three, and the smallest counts.
 
-use crate::difflib::get_close_match;
 use crate::util::get;
+use electricity_value::difflib::get_close_match;
 use electricity_value::{Dict, Value};
 use std::fmt;
 use std::sync::LazyLock;

@@ -217,6 +217,8 @@ class LastRun:
             return "This run took its text from another file. `cof run --last` repeats it."
         if any(self.args.get(key) for key in ("from", "set", "until")):
             return "This run began or ended at a step. `cof run --last` repeats it."
+        if self.args.get("answers"):
+            return "This run took answers from a file. `cof run --last` repeats it."
         return ""
 
     def initial_state(self) -> dict[str, Any]:

@@ -42,7 +42,6 @@ mod config;
 pub mod config_trust;
 mod default_model_names;
 pub mod default_models;
-pub mod difflib;
 pub mod dotenv;
 mod effective_settings;
 mod last_run;
@@ -63,7 +62,7 @@ pub use allowlist::{
     tool_denial, walk_orchestration_refs,
 };
 pub use capabilities::{
-    ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root,
+    ASK, ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root,
     cached_tree_root, capabilities_of, consented_capabilities, expand_user, fetched_tree,
     image_capabilities, is_cache_path, prompt_capabilities, refusal_message, required_capabilities,
     safe_dir_name, tool_capabilities,

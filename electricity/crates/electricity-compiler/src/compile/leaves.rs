@@ -729,6 +729,10 @@ pub(crate) fn compile_tool(
     } else {
         build_tool_params(params, name, effect_path, loop_names)?
     };
+    if normalized_provider == "ask" {
+        let has_params_json = params_json.is_some();
+        crate::compile::ask::check_ask_step(effect, params, has_params_json, name, effect_path)?;
+    }
 
     let params_json_text = match &params_json {
         Some(raw) => {

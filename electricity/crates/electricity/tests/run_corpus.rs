@@ -246,6 +246,8 @@ async fn run_case(name: &str, orchestration: &str, inputs: &[(&str, &str)]) -> R
         force: false,
         steps: Default::default(),
         limits: Default::default(),
+        answers: None,
+        no_ask: true,
     };
     let token = CancellationToken::new();
     let result = electricity::run_orchestration(&req, &token).await;
