@@ -758,7 +758,7 @@ class Replies:
         elif plan := next((PLANS[what][0] for what in PLANS if f"PLAN {what}" in prompt), None):
             text = plan
         elif "PLAN at last" in prompt and "p3" not in prompt:
-            text = PLANS["of three" if "effects: [" in prompt else "in prose"][0]
+            text = PLANS["of three" if "uuid" in prompt else "with a tool"][0]
         elif "PLAN" in prompt:
             text = (
                 "effects:\n"
