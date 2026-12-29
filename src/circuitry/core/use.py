@@ -2143,6 +2143,7 @@ class UseRuntime:
                     if meta["inline"]:
                         wrong_params = tool_param_errors(child_orch)
                         if wrong_params:
+                            self.refused = wrong_params
                             raise ValueError("; ".join(wrong_params))
                     elif found := tool_param_findings(child_orch).errors:
                         raise ValueError(

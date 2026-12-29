@@ -1868,7 +1868,7 @@ async fn attempt_once<R: ParamsCtx>(
     ) {
         let wrong = electricity_compiler::tool_param_check::tool_param_errors(&loaded.document);
         if !wrong.is_empty() {
-            return Err(not_retried(wrong.join("; ")));
+            return Err(refused(refusal, wrong, |errors| errors.join("; ")));
         }
     } else {
         let wrong =
