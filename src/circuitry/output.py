@@ -107,6 +107,8 @@ class ResilientConsole(Console):
         if self.quiet:
             del self._buffer[:]
             return
+        if self.is_terminal and self._buffer_index == 0 and any(each.text for each in self._buffer):
+            others_write()
         try:
             self._write_buffer()
         except OSError as exc:
@@ -145,6 +147,16 @@ class ResilientConsole(Console):
 
 
 console = ResilientConsole(theme=THEME)
+
+#: Set while a question can be on the terminal (``ask.terminal``): it stands at the
+#: end of a line then, and is shown again below what somebody else writes.
+before_others_write: Callable[[], None] | None = None
+
+
+def others_write() -> None:
+    """To call before anything but a question is written on the terminal."""
+    if before_others_write is not None:
+        before_others_write()
 
 
 @contextmanager
@@ -195,9 +207,47 @@ def live_region(make_live: Callable[[], T]) -> Generator[T | None, None, None]:
         yield None
         return
     try:
-        live_cm: Any = make_live()
-        with live_cm as entered:
+        with hidden_by_questions(make_live()) as entered:
             yield entered
     finally:
         with _live_region_lock:
             _live_region_active = False
+
+
+_lives_lock = threading.Lock()
+_lives: list[Any] = []
+_lives_are_hidden = False
+
+
+@contextmanager
+def hidden_by_questions(live: Any) -> Generator[Any, None, None]:
+    """Show *live*, a ``Live`` or a ``Status`` of Rich, but not while a question is
+    on the terminal: it would draw over it."""
+    with _lives_lock:
+        _lives.append(live)
+        if not _lives_are_hidden:
+            live.__enter__()
+    try:
+        yield live
+    finally:
+        with _lives_lock:
+            _lives.remove(live)
+        live.__exit__(*sys.exc_info())
+
+
+def hide_live_regions() -> None:
+    global _lives_are_hidden
+    with _lives_lock:
+        if not _lives_are_hidden:
+            _lives_are_hidden = True
+            for live in reversed(_lives):
+                live.stop()
+
+
+def show_live_regions() -> None:
+    global _lives_are_hidden
+    with _lives_lock:
+        if _lives_are_hidden:
+            _lives_are_hidden = False
+            for live in _lives:
+                live.start()

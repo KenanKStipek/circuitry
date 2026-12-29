@@ -34,6 +34,9 @@ def ask(name: str = "go", *, then: Mapping[str, Any] | None = None, **params: An
 
 GO = ask()
 WITH_DEFAULT = ask(question="Publish?", options=["publish", "stop"], default="stop")
+#: Those that wait for a person, but not for long.
+SOON = ask(question="Publish?", options=["publish", "stop"], default="stop", countdown="1s")
+SOON_NOTHING = ask(question="Publish?", options=["publish", "stop"], countdown="1s")
 
 
 def shell(name: str, command: str, argument: str) -> dict[str, Any]:
@@ -142,9 +145,14 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
         {"prime.again": "publish"},
         ["--no-ask"],
     ),
-    "nobody can answer": ({"doc.yml": document(WITH_DEFAULT)}, None, ()),
-    "nobody can answer, and the run goes on": (
-        {"doc.yml": document({**GO, "on_error": "continue"})}, None, (),
+    "the countdown ends": ({"doc.yml": document(SOON)}, None, ()),
+    "the countdown ends without a default": (
+        {"doc.yml": document({**SOON_NOTHING, "on_error": "continue"}, X)}, None, (),
+    ),
+    "the countdown ends at the same time": (
+        {"doc.yml": document({"type": "dynamic", "name": "both", "flow": "tree", "effects": [SOON, {**SOON, "name": "too"}]})},
+        None,
+        (),
     ),
     "no default": ({"doc.yml": document(GO)}, None, ["--no-ask"]),
     "fields without a default": (
@@ -256,7 +264,7 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
         (),
     ),
     "in the finally of a run that failed, without an answer": (
-        {"doc.yml": document(FAILS, **{"finally": [{**WITH_DEFAULT, "name": "clean"}]})}, None, (),
+        {"doc.yml": document(FAILS, **{"finally": [{**SOON, "name": "clean"}]})}, None, (),
     ),
     "an answer that passes its expect": (
         {"doc.yml": document({**GO, "expect": EXPECTS})}, {"prime.go": "publish"}, (),
@@ -319,7 +327,7 @@ class Engines:
     def __init__(self, folder: Path, binary: Path, files: Files) -> None:
         self.folder = folder
         self.binary = binary
-        (folder / "home").mkdir()
+        (folder / "home").mkdir(exist_ok=True)
         for name, content in {"config.json": {}, **files}.items():
             text = content if isinstance(content, str) else yaml.safe_dump(content, sort_keys=False)
             if name.endswith(".json"):
@@ -335,10 +343,9 @@ class Engines:
         (self.folder / "answers.yml").write_text(text, encoding="utf-8")
         return ["--answers", "answers.yml"]
 
-    def start(
-        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
-    ) -> subprocess.Popen[str]:
-        """*engine* with ``run`` and *options*; ``--profile p`` is the file for electricity."""
+    def program(self, engine: str, *options: str) -> tuple[list[str], dict[str, str]]:
+        """*engine* with ``run`` and *options*, and its environment; ``--profile p`` is
+        the file for electricity."""
         program = [sys.executable, "-m", "circuitry.cli.app"]
         if engine == "electricity":
             program = [str(self.binary)]
@@ -351,10 +358,16 @@ class Engines:
             for name, value in os.environ.items()
             if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
         }
+        return [*program, "run", *options], {**kept, "HOME": str(self.folder / "home")}
+
+    def start(
+        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
+    ) -> subprocess.Popen[str]:
+        program, env = self.program(engine, *options)
         return subprocess.Popen(
-            [*program, "run", *options],
+            program,
             cwd=self.folder,
-            env={**kept, "HOME": str(self.folder / "home")},
+            env=env,
             stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -365,10 +378,14 @@ class Engines:
         self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
     ) -> subprocess.Popen[str]:
         """A run of the document, just started."""
+        return self.start(engine, *self.of_document(*options), stdin=stdin)
+
+    def of_document(self, *options: str) -> list[str]:
+        """What a run of the document is started with; nothing is there of the last one."""
         for name in ("out.json", "events.jsonl"):
             (self.folder / name).unlink(missing_ok=True)
-        saved = ("--config", "config.json", "--out", "out.json", "--events", "events.jsonl")
-        return self.start(engine, "doc.yml", *saved, *options, stdin=stdin)
+        saved = ["--config", "config.json", "--out", "out.json", "--events", "events.jsonl"]
+        return ["doc.yml", *saved, *options]
 
     def told(self, engine: str, *options: str, stdin: bytes = b"") -> dict[str, Any]:
         """What a run of the document comes to."""
@@ -382,9 +399,13 @@ class Engines:
             said, _ = process.communicate(timeout=60)
         finally:
             process.kill()
+        return self.saved(process.returncode, said)
+
+    def saved(self, code: int, said: str) -> dict[str, Any]:
+        """What a run has come to that has ended with *code*, and *said* this on stdout."""
         out, events = self.folder / "out.json", self.folder / "events.jsonl"
         return {
-            "code": process.returncode,
+            "code": code,
             "said": json.loads(said),
             "state": json.loads(out.read_text(encoding="utf-8")),
             "events": events.read_text(encoding="utf-8") if events.exists() else "",

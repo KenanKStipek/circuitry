@@ -1756,6 +1756,7 @@ mod imp {
             command.current_dir(&cwd);
             command.env_clear();
             command.envs(&env);
+            crate::programs_of_run::tell(&mut command);
             command.stdin(Stdio::null());
             command.stdout(log_file);
             command.stderr(log_file_err);
@@ -3163,10 +3164,10 @@ mod imp {
                 params(vec![
                     ("action", Value::from("start")),
                     ("name", Value::from(waiting_name.as_str())),
-                    ("command", Value::from("sleep 30")),
+                    ("command", Value::from("sleep 90")),
                     ("shell", Value::from(true)),
                     ("ready", Value::from(1)),
-                    ("ready_timeout_ms", Value::from(30_000)),
+                    ("ready_timeout_ms", Value::from(120_000)),
                     ("grace_ms", Value::from(2_000)),
                 ]),
                 &the_call,
@@ -3196,7 +3197,7 @@ mod imp {
             drop(start_fut);
             drop(stop_fut);
 
-            tokio::time::timeout(Duration::from_secs(10), join_pending_teardowns())
+            tokio::time::timeout(Duration::from_secs(30), join_pending_teardowns())
                 .await
                 .expect("join_pending_teardowns must not hang");
 

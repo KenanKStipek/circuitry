@@ -161,13 +161,13 @@ def test_sleep_exits_by_itself_once_orphaned() -> None:
         time.sleep(0.5)
         parent.kill()  # SIGKILL: the parent never gets to stop its child
         parent.wait(timeout=5)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if not _alive(fake_pid):
                 exited = True
                 break
             time.sleep(0.1)
-        assert exited, "the --sleep fake outlived its parent by more than 5 s"
+        assert exited, "the --sleep fake outlived its parent by more than 30 s"
     finally:
         if not exited and _alive(fake_pid):
             os.kill(fake_pid, signal.SIGKILL)

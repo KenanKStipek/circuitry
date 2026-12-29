@@ -302,6 +302,7 @@ async fn run_case(name: &str, orchestration: &str, config: &str) -> Json {
         limits: Default::default(),
         answers: None,
         no_ask: true,
+        arguments: None,
     };
     let token = CancellationToken::new();
     let result = electricity::run_orchestration(&req, &token).await;

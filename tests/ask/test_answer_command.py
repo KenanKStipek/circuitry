@@ -1,0 +1,296 @@
+"""``cof answer``: what waits for a person, and an answer to it (``cli/answer.py``)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+from typer.testing import CliRunner, Result
+
+from circuitry.ask.folder import (
+    OpenQuestion,
+    QuestionsOfRun,
+    hold,
+    timestamp,
+    waiting_runs,
+)
+from circuitry.ask.form import check_answer, read_form
+from circuitry.ask.terminal import Terminal, Typed
+from circuitry.cli.answer import _ask
+from circuitry.cli.app import app
+
+FORM = {"what": {"options": ["publish", "stop"], "default": "stop"}, "file": {"format": "file", "required": False}}
+
+
+@pytest.fixture(autouse=True)
+def questions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("CIRCUITRY_QUESTIONS_DIR", str(tmp_path / "questions"))
+    monkeypatch.delenv("CIRCUITRY_RUN_ID", raising=False)
+    return tmp_path / "questions"
+
+
+class Asking:
+    """A run that asks, and takes the first answer that is valid."""
+
+    def __init__(self, run_id: str, folder: Path, **about: Any) -> None:
+        folder.mkdir(exist_ok=True)
+        data = {"document": f"{folder}/{run_id[:4]}.yml", "name": "prime", "cwd": str(folder), **about}
+        self._run = QuestionsOfRun(run_id, lambda: data)
+        self.taken: list[Any] = []
+        self._ends = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    def ask(self, path: str = "prime.go", *, looks: bool = True, **params: Any) -> OpenQuestion:
+        params = params or {"question": "Publish?", "options": ["publish", "stop"]}
+        form = read_form(params, step="go").form
+        assert form is not None
+        question = self._run.ask(
+            {"path": path, "asked_at": timestamp(), "document": "doc.yml", "by_model": False, "form": form.data}
+        )
+        if looks:
+            self._threads.append(threading.Thread(target=self._take, args=(question, form.data)))
+            self._threads[-1].start()
+        return question
+
+    def _take(self, question: OpenQuestion, form: dict[str, Any]) -> None:
+        while not self._ends.wait(0.01):
+            sent = question.answer()
+            if sent is not None:
+                value, problems = check_answer(form, sent.given)
+                if not problems:
+                    self.taken.append((value, sent.source))  # First: `cof answer` ends once it is taken.
+                    question.take()
+                    return
+                question.refuse(sent, [problem.sentence() for problem in problems])
+
+    def close(self) -> None:
+        self._ends.set()
+        for thread in self._threads:
+            thread.join(10)
+        self._run.close()
+
+
+@pytest.fixture
+def asks(tmp_path: Path) -> Iterator[Any]:
+    runs: list[Asking] = []
+
+    def start(run_id: str, **about: Any) -> Asking:
+        runs.append(Asking(run_id, tmp_path / "work", **about))
+        return runs[-1]
+
+    yield start
+    for each in runs:
+        each.close()
+
+
+def answer(*arguments: str) -> Result:
+    return CliRunner().invoke(app, ["answer", *arguments], env={"COLUMNS": "200"})
+
+
+def said(result: Result) -> str:
+    """Without colors, on whichever stream."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+
+
+def test_nothing_waits() -> None:
+    result = answer()
+    assert (result.exit_code, said(result)) == (0, "No run waits for an answer.\n")
+    assert json.loads(answer("--json").output) == []
+    assert answer("notes").exit_code == 1
+
+
+def test_the_list_has_every_question_the_oldest_first(asks: Any) -> None:
+    second = asks("bbbb-2", label="nightly")
+    asks("aaaa-1").ask("prime.a", title="Notes [1]", question="Well?")
+    clock = second.ask("prime.b")
+    clock.write_clock(5_400_000, stands=False)
+    clock = second.ask("prime.c")
+    clock.write_clock(5_400_000, stands=True)
+    lines = said(answer()).splitlines()
+    assert lines[0] == "1. doc.yml asks at prime.a: Notes [1]"
+    assert lines[2] == "2. doc.yml asks at prime.b: Publish?"
+    assert re.fullmatch(r"   Run aaaa-1, asked at \d{4}-\d\d-\d\d \d\d:\d\d", lines[1])
+    assert re.fullmatch(r"   Run bbbb-2 \(nightly\), asked at .*, 1h(30m|29m5\ds) left", lines[3])
+    assert lines[5].endswith(", the countdown stands")
+    [one] = json.loads(answer("nightly", "--step", "prime.c", "--json").output)
+    assert (one["run_id"], one["path"], one["stands"], one["form"]["title"]) == ("bbbb-2", "prime.c", True, "Publish?")
+
+
+@pytest.mark.parametrize("name", ["aaaa-1", "aaa", "a label", "aaaa", "aaaa.yml", "its name"])
+def test_a_run_has_many_names(asks: Any, name: str) -> None:
+    asks("bbbb-2").ask()
+    run = asks("aaaa-1", label="a label", name="its name")
+    run.ask()
+    result = answer(name, "Publish")
+    assert (result.exit_code, said(result)) == (0, "prime.go has its answer: publish\n")
+    assert run.taken == [("publish", "cof answer")]
+
+
+def test_a_whole_id_counts_before_the_beginning_of_one(asks: Any) -> None:
+    asks("aaaa-12").ask()
+    run = asks("aaaa-1")
+    run.ask()
+    assert answer("aaaa-1", "stop").exit_code == 0
+    assert run.taken == [("stop", "cof answer")]
+
+
+def test_an_answer_that_does_not_fit_is_not_sent(asks: Any) -> None:
+    run = asks("aaaa-1")
+    question = run.ask(looks=False)
+    for given, why in (("maybe", "'maybe' isn't one of the options"), ("", "needs an answer")):
+        result = answer("aaaa-1", given)
+        assert result.exit_code == 1
+        assert f"the answer can't be taken: {why}" in said(result)
+    assert "has no fields" in said(answer("aaaa-1", "--set", "value=stop"))
+    assert not (question.folder / "answer.json").exists()
+
+
+def test_the_fields_of_a_form(asks: Any, tmp_path: Path) -> None:
+    run = asks("aaaa-1")
+    run.ask(fields=FORM)
+    assert "must be a JSON object with a value for each field (what, file)" in said(answer("aaaa-1", "publish"))
+    assert "Did you mean 'what'?" in said(answer("aaaa-1", "--set", "wat=publish"))
+    assert "--set takes NAME=VALUE" in said(answer("aaaa-1", "--set", "what"))
+    assert "not both" in said(answer("aaaa-1", "{}", "--set", "what=stop"))
+    # From the folder of the run, not from this one.
+    assert "there is no file 'notes.md'" in said(answer("aaaa-1", "--set", "file=notes.md"))
+    (tmp_path / "work" / "notes.md").touch()
+    result = answer("aaaa-1", "--set", "what=publish", "--set", "file=notes.md")
+    assert said(result) == "prime.go has its answer: what: publish; file: notes.md\n"
+    assert run.taken == [({"what": "publish", "file": "notes.md"}, "cof answer")]
+    run.ask(fields=FORM)
+    assert json.loads(answer("aaaa-1", '{"what": "stop"}', "--json").output) == {
+        "ok": True, "outcome": "taken", "run_id": "aaaa-1", "path": "prime.go",
+    }  # fmt: skip
+
+
+def test_several_questions_need_the_step(asks: Any) -> None:
+    run = asks("aaaa-1")
+    run.ask("prime.all.iter_0.a")
+    run.ask("prime.all.iter_0.b")
+    assert "aaaa-1 prime.all.iter_0.a; aaaa-1 prime.all.iter_0.b" in said(answer("aaaa-1", "stop"))
+    assert "no step 'prime.c'" in said(answer("aaaa-1", "stop", "--step", "prime.c"))
+    assert answer("aaaa-1", "stop", "--step", "prime.all.b").exit_code == 0
+    assert run.taken == [("stop", "cof answer")]
+    assert answer("aaaa-1", "publish").exit_code == 0
+
+
+def test_somebody_else_was_faster(asks: Any) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+    assert question.send("stop", source="osi")
+    result = answer("aaaa-1", "publish", "--json")
+    assert result.exit_code == 1
+    assert json.loads(result.output)["outcome"] == "another"
+    assert "from somebody else" in said(answer("aaaa-1", "publish"))
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs the modes of files")
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_folder_that_cannot_be_used_is_an_error_in_one_sentence(asks: Any, questions: Path, as_json: bool) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+
+    def error_of(*arguments: str) -> str:
+        result = answer(*arguments, *(["--json"] if as_json else []))
+        assert (result.exit_code, type(result.exception)) == (1, SystemExit)
+        return str(json.loads(result.output)["error"]) if as_json else said(result).removeprefix("Error: ").strip()
+
+    for folder, mode, arguments in ((question.folder, 0o500, ("aaaa-1", "stop")), (questions.parent, 0o000, ())):
+        before = folder.stat().st_mode
+        folder.chmod(mode)
+        try:
+            used = questions if folder == questions.parent else folder
+            assert error_of(*arguments) == f"The folder for questions can't be used: Permission denied: {used}"
+        finally:
+            folder.chmod(before)
+
+
+def test_an_answer_that_begins_with_a_dash(asks: Any) -> None:
+    run = asks("aaaa-1")
+    run.ask(question="How many?", type="integer")
+    assert answer("aaaa-1", "-5").exit_code == 2
+    assert answer("aaaa-1", "--", "-5").exit_code == 0
+    assert run.taken == [(-5, "cof answer")]
+    assert "goes behind --" in said(answer("--help"))
+
+
+def test_ctrl_c_right_after_a_line_lets_the_countdown_go_on(asks: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+    question.write_clock(5_400_000, stands=False)
+
+    class TypesALine(Terminal):
+        def turn(self, asked: Any) -> Typed:
+            return Typed()
+
+    def interrupted(*args: Any, **kwargs: Any) -> None:
+        hold(*args, **kwargs)
+        assert (question.folder / "hold.json").exists()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: TypesALine(None, lambda text: None))  # type: ignore[arg-type]
+    monkeypatch.setattr("circuitry.ask.folder.hold", interrupted)
+    [run] = waiting_runs()
+    with pytest.raises(KeyboardInterrupt):
+        _ask([(run, run.questions[0])])
+    assert not (question.folder / "hold.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("happens", "told"),
+    [
+        ("answered", "prime.go has an answer from somebody else already."),
+        ("ended", "The run has ended, and hasn't taken the answer."),
+    ],
+    ids=["answered", "ended"],
+)
+def test_a_form_that_is_shown_when_its_question_goes(
+    asks: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], happens: str, told: str
+) -> None:
+    run = asks("aaaa-1")
+    question = run.ask(fields=FORM)
+
+    class NobodyTypes(Terminal):
+        turns = 0
+
+        def turn(self, asked: Any) -> None:
+            self.turns += 1
+            if self.turns > 1:
+                assert self.turns < 200, "cof answer still shows a question that has gone"
+            elif happens == "answered":
+                assert question.send({"what": "publish"}, source="osi")
+            else:
+                run.close()
+
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: NobodyTypes(None, lambda text: None))  # type: ignore[arg-type]
+    [found] = waiting_runs()
+    with pytest.raises(typer.Exit) as ended:
+        _ask([(found, found.questions[0])])
+    assert ended.value.exit_code == 1
+    assert re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err) == f"{told}\n"
+
+
+@pytest.mark.parametrize("name", ["question.json", "../run.json"])
+def test_a_question_of_a_newer_version_is_left_alone(asks: Any, name: str) -> None:
+    question = asks("aaaa-1").ask(looks=False)
+    file = question.folder / name
+    file.write_text(json.dumps({**json.loads(file.read_text()), "v": 2}))
+    assert "newer version of Circuitry" in said(answer("aaaa-1", "publish"))
+    assert not (question.folder / "answer.json").exists()
+
+
+def test_a_step_of_a_run_answers_nothing(asks: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = asks("aaaa-1")
+    run.ask()
+    monkeypatch.setenv("CIRCUITRY_RUN_ID", "another-run")
+    result = answer("aaaa-1", "publish")
+    assert result.exit_code == 1
+    assert "that is for a person" in said(result)
+    time.sleep(0.05)
+    assert run.taken == []

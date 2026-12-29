@@ -92,6 +92,8 @@ pub struct RunLine {
     pub can_open: bool,
     /// The Studio started it, and it goes.
     pub can_stop: bool,
+    /// How many questions to a person are open.
+    pub questions: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -204,6 +206,7 @@ impl Moment<'_> {
             failed_in: failed_in.filter(|_| head.status == RunStatus::Failed),
             can_open: true,
             can_stop: false,
+            questions: head.questions,
         }
     }
 }
@@ -248,11 +251,13 @@ impl Listing {
     }
 
     /// Looks for the runs and reads them when it is time, and gives the whole list if it did.
-    /// *own* are the runs that the Studio started and that osi's registry doesn't have.
+    /// *own* are the runs that the Studio started and that osi's registry doesn't have, *asking* the
+    /// ones that wait for a person.
     pub fn tick(
         &mut self,
         computer: &Arc<Computer>,
         own: &[&RunFolder],
+        asking: &[Source],
         zone: &dyn ClockZone,
     ) -> Option<RunList> {
         if !self.rests().is_zero() {
@@ -260,7 +265,7 @@ impl Listing {
         }
         if self.looked.is_none_or(|last| last.elapsed() >= LOOK_AGAIN) {
             self.looked = Some(Instant::now());
-            self.look(computer, own);
+            self.look(computer, own, asking);
         }
         self.read = Some(Instant::now());
         let now = observe::now_rfc3339();
@@ -292,7 +297,7 @@ impl Listing {
         Some(self.assemble(entries, places, zone, &now))
     }
 
-    pub fn look(&mut self, computer: &Arc<Computer>, own: &[&RunFolder]) {
+    pub fn look(&mut self, computer: &Arc<Computer>, own: &[&RunFolder], asking: &[Source]) {
         let places = &computer.places;
         let registry = places.registry.as_path();
         let scans = computer.environment.get("OSI_PROCESS_SCAN") != Some("0".into());
@@ -326,7 +331,7 @@ impl Listing {
                     pid: run.pid,
                     started_at: run.started_at,
                     end,
-                    note: None,
+                    ..Source::default()
                 },
             }
         };
@@ -339,6 +344,12 @@ impl Listing {
         for run in own {
             if !found.iter().any(|source| source.id == run.name()) {
                 found.push(Source::of_folder(run));
+            }
+        }
+        for run in asking {
+            let is_it = |source: &Source| source.pid == run.pid || source.run_id == run.run_id;
+            if !found.iter().any(is_it) {
+                found.push(run.clone());
             }
         }
         let ids: HashSet<&str> = found.iter().map(|source| source.id.as_str()).collect();
@@ -510,6 +521,10 @@ fn entry_of(run: &mut Watched, zone: &dyn ClockZone, now: &str) -> Entry {
     let (label, run_id) = (run.label(), run.run_id().map(str::to_string));
     let can_stop = run.source.note.is_some() && run.status.is_going();
     let can_open = run.source.note.is_some() || has_files(&run.reader.files);
+    let asks = run
+        .source
+        .is_known_by_its_questions()
+        .then_some(run.source.asks);
     let moment = run.moment(&known, zone, now);
     let spent = moment.spent();
     let ended_at = moment.head().ended;
@@ -528,6 +543,11 @@ fn entry_of(run: &mut Watched, zone: &dyn ClockZone, now: &str) -> Entry {
         document: None,
         ended_at,
     };
+    let mut entry = entry;
+    if let Some(asks) = asks {
+        entry.line.status = RunStatus::Waits;
+        entry.line.questions = asks;
+    }
     let document = run.reader.files.document.as_ref();
     Entry {
         document: document.map(|path| path.to_string_lossy().into_owned()),
@@ -583,6 +603,7 @@ fn without_files(
             phases: Vec::new(),
             can_open: note.is_some(),
             can_stop: false,
+            questions: 0,
         },
         label: source.files.label,
         run_id: source.run_id,
@@ -621,6 +642,7 @@ fn of_record(record: &HistoryRecord, places: &Places, zone: &dyn ClockZone, now:
             phases: Vec::new(),
             can_open: folder.is_some_and(Path::is_dir),
             can_stop: false,
+            questions: 0,
         },
         label: record.label.clone(),
         run_id: Some(record.run_id.clone()),

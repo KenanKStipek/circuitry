@@ -42,6 +42,11 @@
   .run-outline .tree-aside {
     flex-shrink: 0;
   }
+  .run-outline .asks,
+  .run-outline .asks .tree-sign {
+    color: var(--c-accent-secondary);
+    font-weight: 600;
+  }
   .run-outline .running,
   .run-outline .running .tree-sign {
     color: var(--c-accent-primary);
@@ -133,6 +138,16 @@
   .bar.running {
     background: var(--c-accent-primary);
     color: var(--c-on-accent-primary);
+  }
+  /* Nobody worked: it waited for a person. */
+  .bar.question {
+    border: 1.5px solid var(--c-accent-secondary);
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--c-background) 0 7px,
+      color-mix(in oklab, var(--c-accent-secondary) 40%, var(--c-background)) 7px 9px
+    );
+    line-height: 19px;
   }
   .bar.failed {
     background: var(--c-error);
@@ -358,6 +373,9 @@
   }
   .step-status.running {
     color: var(--c-accent-primary);
+  }
+  .step-status.asks {
+    color: var(--c-accent-secondary);
   }
   .step-status.done {
     color: var(--c-status-done);

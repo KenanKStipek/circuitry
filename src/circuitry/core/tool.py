@@ -30,6 +30,7 @@ from ..capability_gate import (
 )
 from ..cli.redaction import redact
 from ..default_models import model_argument
+from ..generated_doc import GENERATED_DOCUMENT_IS_GENERATED_KEY as _IS_GENERATED_KEY
 from ..generated_doc import dispatch_errors
 from ..output import console as _console
 from ..output import live_region as _live_region
@@ -111,6 +112,11 @@ def _attempt_entry(
     if "status_code" in meta:
         entry["status_code"] = meta["status_code"]
     return entry
+
+
+def _waits_for_a_person(store: Store, meta: dict[str, Any], question: dict[str, Any]) -> None:
+    meta["question"] = question
+    store.publish()
 
 
 def _write_attempts(meta: dict[str, Any], attempts: list[dict[str, Any]]) -> None:
@@ -1338,7 +1344,9 @@ class ToolRuntime:
                             result, meta["question"] = plugin.answer(
                                 params=plugin_params,
                                 step=self.defn.name,
+                                by_model=self.runtime_config.get(_IS_GENERATED_KEY) is True,
                                 take=partial(store.answer_for, self.defn.name),
+                                on_open=partial(_waits_for_a_person, store, meta),
                             )
                         elif isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
@@ -1391,7 +1399,12 @@ class ToolRuntime:
                 if users_server:
                     result = _without_its_address(self.defn, result, self.runtime_config)
 
-            except Exception as e:
+            except BaseException as e:
+                if asks:
+                    # Nobody is asked any more, and there is no answer.
+                    meta.pop("question", None)
+                if not isinstance(e, Exception):
+                    raise
                 failure = e
                 if isinstance(e, ParseFailure):
                     parse_raw_output = (e.stdout, e.stderr, e.exit_code)

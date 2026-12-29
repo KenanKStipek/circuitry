@@ -25,7 +25,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, on_term)
 
     def watchdog() -> None:
-        time.sleep(30)
+        time.sleep(120)
         os._exit(0)
 
     threading.Thread(target=watchdog, daemon=True).start()

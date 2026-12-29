@@ -85,7 +85,7 @@ def _live_meta(live: Path, path: tuple[str, ...]) -> dict[str, Any] | None:
     return node.get("meta", {}).get("live")
 
 
-def _wait_for(predicate: Any, *, timeout: float = 10.0) -> Any:
+def _wait_for(predicate: Any, *, timeout: float = 30.0) -> Any:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = predicate()

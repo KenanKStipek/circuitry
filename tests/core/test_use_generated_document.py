@@ -11,12 +11,12 @@ unaffected.
 
 from __future__ import annotations
 
-import time
 from unittest.mock import MagicMock
 
 import pytest
 import yaml
 
+from circuitry.core.cancellation import CancellationToken
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.store import Store
@@ -86,7 +86,9 @@ def test_use_inline_rendered_whole_service_shell_true_is_refused() -> None:
         runtime.execute(store=store, ctx=ctx)
 
 
-def test_use_inline_rendered_whole_dispatch_time_refusal_is_not_retried() -> None:
+def test_use_inline_rendered_whole_dispatch_time_refusal_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A '{from: ...}' param only resolves to its real value at dispatch
     time -- the compile-time check of a generated document's text sees
     only the raw '{from: ...}' leaf, never the list it resolves to, so it
@@ -128,13 +130,16 @@ def test_use_inline_rendered_whole_dispatch_time_refusal_is_not_retried() -> Non
     store = Store(state={"prime": {}})
     ctx = {"prime": {"gen": {"value": generated_yaml}}}
 
-    # retries: {max_attempts: 3}'s default backoff is 1s -- if this
-    # refusal were retried like an ordinary tool failure, three attempts
-    # would take over 2s. Finishing well under that proves it ran once.
-    start = time.monotonic()
+    # retries: {max_attempts: 3} pauses before every further attempt -- if
+    # this refusal were retried like an ordinary tool failure, there would
+    # be two pauses.
+    pauses: list[float] = []
+    monkeypatch.setattr(
+        CancellationToken, "sleep_or_raise", lambda self, seconds: pauses.append(seconds)
+    )
     with pytest.raises(RuntimeError, match="'rm'"):
         runtime.execute(store=store, ctx=ctx)
-    assert time.monotonic() - start < 0.5
+    assert pauses == []
 
 
 def test_use_inline_rendered_whole_tool_outside_ceiling_is_refused() -> None:

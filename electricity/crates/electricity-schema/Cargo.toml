@@ -48,6 +48,7 @@ electricity-value = { path = "../electricity-value" }
 num-bigint = "0.5"
 
 [dev-dependencies]
+electricity-platform = { path = "../electricity-platform" }
 serde = { version = "1", features = ["derive"] }
 # `tests/prompt_schema_corpus.rs`'s own corpus parse: `serde_json::Value`'s
 # `Map` is a `BTreeMap` (alphabetical, see this crate's own `serde_json`

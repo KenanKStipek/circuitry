@@ -573,7 +573,7 @@ fn sigint_during_a_running_tool_clears_its_meta_live() {
     // this exercises the cancelled-while-live path specifically, not
     // a run that happened to finish (or hadn't started the tool yet)
     // before the signal landed.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((_, contents)) = read_versioned(&live) {
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&contents) {
@@ -584,7 +584,7 @@ fn sigint_during_a_running_tool_clears_its_meta_live() {
         }
         assert!(
             Instant::now() < deadline,
-            "`prime.slow_awk.meta.live` never appeared within 10s"
+            "`prime.slow_awk.meta.live` never appeared within 30s"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

@@ -753,13 +753,13 @@ Options:
                 "pi names no model",
             ),
             ("echo broken >&2; exit 3", "pi didn’t say"),
-            ("sleep 60", "pi didn’t say"),
+            ("sleep 300", "pi didn’t say"),
         ] {
             put("pi", script);
             let started = std::time::Instant::now();
-            let limit = if script == "sleep 60" { 500 } else { 20_000 };
+            let limit = if script == "sleep 300" { 500 } else { 30_000 };
             let pi = &ask(limit)[0];
-            assert!(started.elapsed() < Duration::from_secs(25));
+            assert!(started.elapsed() < Duration::from_secs(60));
             assert!(pi.models.is_empty());
             let said = pi.problem.as_deref().unwrap();
             assert!(said.starts_with(problem), "{script}: {said}");

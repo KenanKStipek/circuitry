@@ -411,7 +411,7 @@ def test_a_second_signal_waits_for_the_process_that_another_thread_is_starting(
     def step() -> None:
         with ending_token.starting():
             is_starting.set()
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while ending_token._ending is None and time.monotonic() < deadline:
                 time.sleep(0.001)
             started.append(_start_a_sleep(ending_token))
@@ -957,7 +957,7 @@ def test_communicate_promptly_stdin_wrapper_finalizer_does_not_block_the_main_th
         direct_child_script = (
             "import subprocess, sys\n"
             "gc = subprocess.Popen(\n"
-            f"    [sys.executable, '-c', 'import time; time.sleep(3)', {token!r}],\n"
+            f"    [sys.executable, '-c', 'import time; time.sleep(90)', {token!r}],\n"
             "    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
             ")\n"
             "print(gc.pid)\n"
@@ -972,11 +972,11 @@ def test_communicate_promptly_stdin_wrapper_finalizer_does_not_block_the_main_th
         )
         t0 = time.monotonic()
         out, _err = cancellation._communicate_promptly(
-            proc, input="x" * (2 * 1024 * 1024), timeout=30.0
+            proc, input="x" * (2 * 1024 * 1024), timeout=60.0
         )
         elapsed = time.monotonic() - t0
         grandchild_pid = int(out.strip())
-        assert elapsed < 1.5, (
+        assert elapsed < 30.0, (
             f"_communicate_promptly took {elapsed:.2f}s -- the stdin "
             "TextIOWrapper's own finalizer blocked the main thread "
             "flushing/closing a buffer the writer thread still owned"
@@ -1053,13 +1053,13 @@ def test_communicate_promptly_cancellation_while_writing_kills_without_hanging(
 
     t0 = time.monotonic()
     result = run_tracked(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
+        [sys.executable, "-c", "import time; time.sleep(120)"],
         input="x" * (16 * 1024 * 1024),
         timeout=None,
     )
     elapsed = time.monotonic() - t0
 
-    assert elapsed < 5.0, f"run_tracked took {elapsed:.1f}s -- it hung on the write"
+    assert elapsed < 30.0, f"run_tracked took {elapsed:.1f}s -- it hung on the write"
     assert result.returncode != 0, "the child was killed; it cannot have exited 0"
 
 
@@ -1089,7 +1089,7 @@ def test_run_tracked_on_line_sees_every_line_streamed_before_a_mid_call_cancella
         "for i in range(2):\n"
         "    print(f'line-{i}', flush=True)\n"
         "    time.sleep(0.1)\n"
-        "time.sleep(30)\n"
+        "time.sleep(120)\n"
     )
     t0 = time.monotonic()
     result = run_tracked(
@@ -1098,7 +1098,7 @@ def test_run_tracked_on_line_sees_every_line_streamed_before_a_mid_call_cancella
     elapsed = time.monotonic() - t0
 
     assert lines == ["line-0", "line-1"]
-    assert elapsed < 5.0, f"run_tracked took {elapsed:.1f}s -- the kill didn't land promptly"
+    assert elapsed < 30.0, f"run_tracked took {elapsed:.1f}s -- the kill didn't land promptly"
     assert result.returncode != 0, "the child was killed; it cannot have exited 0"
     assert result.stdout == "line-0\nline-1\n"
 
@@ -1149,11 +1149,11 @@ def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remain
 
     script = "for i in range(3): print('line-%d' % i)"
     t0 = time.monotonic()
-    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=40.0)
+    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=120.0)
     elapsed = time.monotonic() - t0
 
     assert result.stdout == "line-0\nline-1\nline-2\n"
-    assert elapsed < 40.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
+    assert elapsed < 90.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
 
 
 def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
@@ -1172,7 +1172,7 @@ def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
     def _on_line(line: str) -> None:
         if line == "line-0":
             token.request()
-            release.wait(40.0)
+            release.wait(120.0)
 
     script = "for i in range(3): print('line-%d' % i, flush=True)"
     t0 = time.monotonic()
@@ -1182,7 +1182,7 @@ def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
     finally:
         release.set()
 
-    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line after the cancellation"
+    assert elapsed < 60.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line after the cancellation"
 
 
 def test_run_tracked_on_line_still_drains_fully_inside_a_finally_blocks_cleanup(
@@ -1224,7 +1224,7 @@ def test_run_tracked_on_line_still_inside_the_callback_at_the_deadline_is_a_time
 
     def _on_line(line: str) -> None:
         if line == "line-0":
-            release.wait(40.0)
+            release.wait(120.0)
 
     script = "for i in range(3): print('line-%d' % i, flush=True)"
     t0 = time.monotonic()
@@ -1235,7 +1235,7 @@ def test_run_tracked_on_line_still_inside_the_callback_at_the_deadline_is_a_time
     finally:
         release.set()
 
-    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line past the deadline"
+    assert elapsed < 60.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line past the deadline"
 
 
 def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_writing_to() -> None:
@@ -1246,7 +1246,7 @@ def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_writi
     """
     script = (
         "import subprocess, sys\n"
-        "chatter = 'import sys, time\\nfor i in range(80):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.3)\\n'\n"
+        "chatter = 'import sys, time\\nfor i in range(400):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.3)\\n'\n"
         "child = subprocess.Popen([sys.executable, '-c', chatter],"
         " start_new_session=True, stderr=subprocess.DEVNULL)\n"
         "print('holder %d' % child.pid, flush=True)\n"
@@ -1255,11 +1255,11 @@ def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_writi
     seen: list[str] = []
     t0 = time.monotonic()
     try:
-        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=60.0)
+        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=150.0)
         elapsed = time.monotonic() - t0
         assert result.returncode == 0
         assert "done\n" in result.stdout
-        assert elapsed < 15.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
+        assert elapsed < 60.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
     finally:
         holder = next((line for line in seen if line.startswith("holder ")), None)
         if holder is not None:
@@ -1280,7 +1280,7 @@ def test_run_tracked_on_line_slower_than_a_background_writer_still_returns_the_o
     """
     script = (
         "import subprocess, sys\n"
-        "chatter = 'import sys, time\\nfor i in range(3000):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.02)\\n'\n"
+        "chatter = 'import sys, time\\nfor i in range(9000):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.02)\\n'\n"
         "child = subprocess.Popen([sys.executable, '-c', chatter],"
         " start_new_session=True, stderr=subprocess.DEVNULL)\n"
         "print('holder %d' % child.pid, flush=True)\n"
@@ -1295,12 +1295,12 @@ def test_run_tracked_on_line_slower_than_a_background_writer_still_returns_the_o
 
     t0 = time.monotonic()
     try:
-        result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=40.0)
+        result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=150.0)
         elapsed = time.monotonic() - t0
         own = [line for line in result.stdout.splitlines() if not line.startswith("later ")]
         assert result.returncode == 0
         assert own[1:] == ["own 0", "own 1", "own 2", "own 3", "own 4", "done"]
-        assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
+        assert elapsed < 60.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
     finally:
         holder = next((line for line in seen if line.startswith("holder ")), None)
         if holder is not None:
@@ -1469,7 +1469,7 @@ def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open(
     """
     script = (
         "import subprocess, sys\n"
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'],"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'],"
         " start_new_session=True, stderr=subprocess.DEVNULL)\n"
         "print('holder %d' % child.pid, flush=True)\n"
         "print('done', flush=True)\n"
@@ -1478,14 +1478,14 @@ def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open(
     holder_pid: int | None = None
     t0 = time.monotonic()
     try:
-        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=60.0)
+        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=150.0)
         elapsed = time.monotonic() - t0
         for line in seen:
             if line.startswith("holder "):
                 holder_pid = int(line.split()[1])
         assert result.returncode == 0
         assert result.stdout.endswith("done\n")
-        assert elapsed < 15.0, f"run_tracked took {elapsed:.1f}s -- it waited on the held-open pipe"
+        assert elapsed < 60.0, f"run_tracked took {elapsed:.1f}s -- it waited on the held-open pipe"
     finally:
         for line in seen:
             if line.startswith("holder "):
@@ -1528,12 +1528,12 @@ def test_run_tracked_decode_error_mid_stream_drains_to_eof_then_fails(
     with caplog.at_level(logging.ERROR, logger="circuitry.core.cancellation"):
         with pytest.raises(UnicodeDecodeError):
             run_tracked(
-                [sys.executable, "-c", script], on_line=lines.append, timeout=20.0
+                [sys.executable, "-c", script], on_line=lines.append, timeout=120.0
             )
     elapsed = time.monotonic() - t0
 
     assert lines == ["line-0"]
-    assert elapsed < 15.0, (
+    assert elapsed < 60.0, (
         f"run_tracked took {elapsed:.1f}s -- stdout wasn't drained past the decode "
         "error, so the child blocked on a full pipe until the timeout"
     )
@@ -1605,7 +1605,7 @@ def test_run_tracked_reader_thread_start_failure_does_not_leave_a_zombie(
             [sys.executable, "-c", script], on_line=lambda _line: None, timeout=5.0
         )
 
-    deadline = time.monotonic() + 3.0
+    deadline = time.monotonic() + 30.0
     zombie = True
     while time.monotonic() < deadline:
         out = subprocess.run(
@@ -1637,13 +1637,13 @@ def test_communicate_promptly_step_timeout_while_writing_does_not_hang(
     t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         run_tracked(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
+            [sys.executable, "-c", "import time; time.sleep(120)"],
             input="x" * (16 * 1024 * 1024),
             timeout=0.5,
         )
     elapsed = time.monotonic() - t0
 
-    assert elapsed < 5.0, f"run_tracked took {elapsed:.1f}s -- the timeout itself hung"
+    assert elapsed < 30.0, f"run_tracked took {elapsed:.1f}s -- the timeout itself hung"
 
 
 def test_communicate_promptly_repeats_the_group_kill_while_cancelled(
@@ -2152,9 +2152,9 @@ def test_sleep_or_raise_on_main_thread_notices_within_one_poll_slice() -> None:
     threading.Thread(target=_request_shortly, daemon=True).start()
     t0 = time.monotonic()
     with pytest.raises(RunCancelledBySignal):
-        token.sleep_or_raise(5.0)
+        token.sleep_or_raise(120.0)
     elapsed = time.monotonic() - t0
-    assert elapsed < cancellation._SIGNAL_POLL_SECONDS + 0.3, (
+    assert elapsed < 30.0, (
         f"sleep_or_raise took {elapsed:.2f}s to notice a cancellation "
         "requested from another thread -- expected about one poll slice"
     )

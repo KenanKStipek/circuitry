@@ -240,7 +240,7 @@ fn a_text_that_grows_without_end_is_given_up_on() {
     for text in [steps, merges] {
         let (answer, answered) = std::sync::mpsc::channel();
         std::thread::spawn(move || answer.send(inspect(&text).problems.len()));
-        let problems = answered.recv_timeout(std::time::Duration::from_secs(20));
+        let problems = answered.recv_timeout(std::time::Duration::from_secs(30));
         assert_eq!(problems, Ok(1));
     }
 }

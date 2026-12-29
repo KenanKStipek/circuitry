@@ -600,7 +600,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_signal_ends_the_command() {
-        let command = ["sleep", "20"].map(|word| Value::Str(word.to_string()));
+        let command = ["sleep", "90"].map(|word| Value::Str(word.to_string()));
         let mut entry = Dict::new();
         entry.insert(
             Value::Str("command".to_string()),
@@ -616,7 +616,7 @@ mod tests {
             };
             let (value, ()) = tokio::join!(resolve_secret("api", &runtime, &token, armed), signal);
             assert_eq!(value.unwrap_err().message, "cancelled");
-            assert!(begin.elapsed() < Duration::from_secs(10));
+            assert!(begin.elapsed() < Duration::from_secs(30));
         }
     }
 

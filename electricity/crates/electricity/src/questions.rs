@@ -2,7 +2,9 @@
 //! of `cli/runtime_shim.py::run` that looks at the questions of a document, and
 //! the file with the answers.
 
+use crate::run::RunRequest;
 use electricity_ask::{Answers, Lines};
+use electricity_bytecode::Program;
 use electricity_compiler::Loaded;
 use electricity_compiler::questions::{questions_of, unknown_answer, without_answer};
 use electricity_platform::errors::strerror;
@@ -53,6 +55,38 @@ pub(crate) fn stdin_lines() -> Option<Lines> {
             };
         }
     }))
+}
+
+/// What `run.json` in the folder of the run's questions says of it, besides what
+/// [`electricity_ask::folder`] knows itself.
+pub(crate) fn about_the_run(
+    req: &RunRequest,
+    program: &Program,
+    label: Option<&str>,
+    started_at: &str,
+) -> Dict {
+    let document = crate::out::python_path_str(&req.orchestration_path);
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut about = vec![
+        ("document", Value::Str(document)),
+        (
+            "name",
+            Value::from(program.root.name.as_deref().unwrap_or("prime")),
+        ),
+    ];
+    about.extend(label.map(|label| ("label", Value::from(label))));
+    about.extend([
+        ("engine", Value::from("electricity")),
+        ("version", Value::from(crate::VERSION)),
+        ("cwd", Value::Str(cwd.to_string_lossy().into_owned())),
+        ("started_at", Value::from(started_at)),
+        (
+            "arguments",
+            Value::Dict(req.arguments.clone().unwrap_or_default()),
+        ),
+    ]);
+    let about = about.into_iter().map(|(key, it)| (Value::from(key), it));
+    about.collect()
 }
 
 /// What is known of the questions before the first step.

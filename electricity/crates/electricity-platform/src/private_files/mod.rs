@@ -11,12 +11,21 @@ mod system;
 mod system;
 
 pub use system::{
-    create_dir, is_link_loop, modified, not_through_links, private, replace_within, st_mode,
-    temp_dir, try_lock, unlock, write_whole,
+    access, create_dir, is_link_loop, modified, not_through_links, private, replace_within,
+    st_mode, temp_dir, try_lock, try_share_lock, unlock, without_waiting, write_whole,
 };
 
 use std::path::Path;
 use std::time::Duration;
+
+/// Who gets into a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    OnlyTheUser,
+    /// It, or the link to it, is another user's.
+    OfAnotherUser,
+    OpenToOthers,
+}
 
 /// How long [`replace`] waits for a program that has the file open.
 pub const REPLACE_WAIT: Duration = Duration::from_secs(2);

@@ -4,7 +4,7 @@ import { clockText } from "../runs/clock";
 import { isGoing } from "../runs/on-document";
 import { TabsList, TabsTab } from "../kit/tabs";
 import { MainButton } from "../runs/MainButton";
-import { RunCounts, RunState } from "../runs/RunState";
+import { QuestionsButton, RunCounts, RunState } from "../runs/RunState";
 import { SCREEN_NAMES, TABS, useStudio } from "../studio";
 
 /**
@@ -85,6 +85,7 @@ export function TopBar() {
       <Show when={studio.screen() === "runs"}>
         <RunCounts />
       </Show>
+      <QuestionsButton />
       <Show when={studio.drawerTitle()}>
         {(title) => (
           <Button class="btn btn-outline btn-sm" onClick={() => studio.setDrawerOpen(true)}>

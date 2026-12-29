@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
-from .program_stdin import program_stdin
+from .programs_of_run import program_env, program_stdin
 
 logger = logging.getLogger(__name__)
 
@@ -396,6 +396,10 @@ class CancellationToken:
         self._main_starting = 0
         #: The exit code of a second signal that found the main thread there.
         self._exit_code_after_start: int | None = None
+        #: One for each time that a thread is inside :meth:`waiting_for_a_person`.
+        self._questions: set[object] = set()
+        #: See :meth:`outlives_hangup`. Has at most one entry.
+        self._hangup: dict[str, bool] = {}
 
     def reset(self) -> None:
         """Clear cancellation state for a fresh run.
@@ -432,6 +436,7 @@ class CancellationToken:
         self._folders.clear()
         self._signum = None
         self._exit_code_after_start = None
+        self._hangup = {}
         ending, self._ending = self._ending, None
         if ending is not None:
             ending.set()
@@ -477,7 +482,11 @@ class CancellationToken:
         for a genuinely first signal, it would already read ``False`` --
         ``cli.interrupts._SignalCount`` tracks that instead, independent
         of this call's own return value.
+
+        A SIGHUP that the run outlives requests nothing (:meth:`outlives_hangup`).
         """
+        if signum == getattr(signal, "SIGHUP", None) and self.outlives_hangup():
+            return False
         first = not self._event.is_set()
         if first:
             if signum is not None:
@@ -614,6 +623,29 @@ class CancellationToken:
             yield
         finally:
             self._others_starting.discard(this_start)
+
+    @contextmanager
+    def waiting_for_a_person(self) -> Iterator[None]:
+        """While a question is open: whoever closes the terminal meanwhile can still
+        answer it from another one, so a hangup doesn't stop the run."""
+        this_question = object()
+        self._questions.add(this_question)
+        try:
+            yield
+        finally:
+            self._questions.discard(this_question)
+
+    def outlives_hangup(self) -> bool:
+        """Whether a SIGHUP leaves the run alone, which the first one decides. A
+        terminal closes once, but can tell so twice, and two threads act on each
+        time: the question can have its answer in between."""
+        # A single operation, as everything here.
+        return self._hangup.setdefault("is_outlived", bool(self._questions))
+
+    @property
+    def has_outlived_hangup(self) -> bool:
+        """Whether the terminal has closed and the run went on."""
+        return self._hangup.get("is_outlived", False)
 
     @property
     def signum(self) -> int | None:
@@ -2375,7 +2407,7 @@ def run_tracked(
     # finally block below then has no deadline of its own.
     call_deadline = None if timeout is None else time.monotonic() + timeout
     cmd = list(cmd)
-    popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": env}
+    popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": program_env(env)}
     if capture_output:
         popen_kwargs["stdout"] = subprocess.PIPE
         popen_kwargs["stderr"] = subprocess.PIPE

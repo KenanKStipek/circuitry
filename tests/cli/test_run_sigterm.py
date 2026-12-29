@@ -86,7 +86,7 @@ def _find_node(state: object, name: str) -> dict[str, object] | None:
     return None
 
 
-def _wait_for_step1(live_state_path: Path, *, timeout: float = 10.0) -> None:
+def _wait_for_step1(live_state_path: Path, *, timeout: float = 30.0) -> None:
     """Poll *live_state_path* until step1 has finished, instead of a fixed
     sleep that can land too early (handler not installed yet) or too late
     (under load from other concurrent test runs) (#338)."""

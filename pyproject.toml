@@ -82,7 +82,7 @@ tui = ["textual>=1.0"]
 # library:<dep> when the corresponding dep is missing.
 dns = ["dnspython>=2.4"]
 whois = ["python-whois>=0.9"]
-pdf_extract = ["pdfplumber>=0.10"]
+pdf_extract = ["pdfplumber>=0.10.4"]
 xml = ["lxml>=4.9"]
 html_extract = ["beautifulsoup4>=4.12", "lxml>=4.9"]
 psutil = ["psutil>=5.9"]
@@ -175,7 +175,7 @@ cloudwatch = ["boto3>=1.28"]
 tools = [
     "dnspython>=2.4",
     "python-whois>=0.9",
-    "pdfplumber>=0.10",
+    "pdfplumber>=0.10.4",
     "lxml>=4.9",
     "beautifulsoup4>=4.12",
     "psutil>=5.9",
@@ -215,7 +215,6 @@ Changelog = "https://github.com/kenankstipek/circuitry/blob/main/CHANGELOG.md"
 testpaths = ["tests"]
 markers = [
     "integration: marks tests that require local runtime dependencies (opt-in)",
-    "alone: marks tests that measure how long something takes; left out beside other tests (`-n`), run them with `pytest -m alone`",
     "live_network: marks tests that make a real request to a live, metered network service (opt-in via CIRCUITRY_LIVE_TESTS=1, beyond -m integration)",
 ]
 addopts = ["--strict-markers"]
@@ -355,6 +354,7 @@ circuitry = [
 [tool.setuptools.data-files]
 "share/man/man1" = [
     "man/man1/cof.1",
+    "man/man1/cof-answer.1",
     "man/man1/cof-check.1",
     "man/man1/cof-doctor.1",
     "man/man1/cof-eject.1",

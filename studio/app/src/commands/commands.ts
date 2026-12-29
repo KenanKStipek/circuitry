@@ -35,6 +35,14 @@ const isRunOpen = ({ watching }: Pick<Studio, "watching">) => watching.run() !==
 const hasRuns = ({ watching }: Studio) => (watching.list()?.lines.length ?? 0) > 0;
 const isChangingTheme = (studio: Studio) => studio.screen() === "settings" && studio.own.edited() !== null;
 
+/** Whether the form of a question that is still open is on the page. */
+const isAsked = (studio: Studio) => {
+  const id = studio.questionHere();
+  return id !== null && studio.answering.questions().some((line) => line.id === id);
+};
+const canChoose = ({ answering }: Studio) =>
+  answering.opened()?.state.form.fields.some(({ options }) => options !== null) ?? false;
+
 export const COMMANDS: Command[] = [
   { id: "themes.move", name: "Theme", keys: "arrows", screen: "settings", keyLine: "always" },
   { id: "themes.use", name: "Use", keys: "enter", screen: "settings", keyLine: "always" },
@@ -98,6 +106,45 @@ export const COMMANDS: Command[] = [
     when: (studio) => studio.watching.canStop(),
     run: (studio) => void studio.watching.stop(),
   },
+  {
+    id: "question.next",
+    name: "Go to the Question",
+    keys: "a",
+    menu: "view",
+    keyLine: "always",
+    when: (studio) => studio.answering.questions().length > 0,
+    run: (studio) => studio.nextQuestion(),
+  },
+  ...(["flow", "runs"] as const).flatMap((screen): Command[] => [
+    {
+      id: `${screen}.choose`,
+      name: "Choose",
+      keys: "1-9",
+      screen,
+      keyLine: "always",
+      when: (studio) => isAsked(studio) && canChoose(studio),
+    },
+    {
+      id: `${screen}.answer`,
+      insteadOf: "run.start",
+      name: "Answer",
+      keys: "mod+enter",
+      screen,
+      keyLine: "always",
+      waitsForRelease: true,
+      when: isAsked,
+      run: ({ answering }) => void answering.send(),
+    },
+    {
+      id: `${screen}.later`,
+      insteadOf: `${screen}.out`,
+      name: "Later",
+      keys: "escape",
+      screen,
+      keyLine: "always",
+      when: isAsked,
+    },
+  ]),
   { id: "runs.move", name: "Select", keys: "arrows", screen: "runs", keyLine: "always", when: hasRuns },
   { id: "runs.open", name: "Open", keys: "enter", screen: "runs", keyLine: "always", when: hasRuns },
   {
@@ -111,8 +158,22 @@ export const COMMANDS: Command[] = [
     run: ({ watching }) => void watching.dismiss(watching.line()!),
   },
   { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
-  { id: "flow.in", name: "In", keys: "enter", screen: "flow", keyLine: "always", when: isRunOpen },
-  { id: "flow.out", name: "Out", keys: "escape", screen: "flow", keyLine: "always", when: isRunOpen },
+  {
+    id: "flow.in",
+    name: "In",
+    keys: "enter",
+    screen: "flow",
+    keyLine: "always",
+    when: (studio) => isRunOpen(studio) && !isAsked(studio),
+  },
+  {
+    id: "flow.out",
+    name: "Out",
+    keys: "escape",
+    screen: "flow",
+    keyLine: "always",
+    when: (studio) => isRunOpen(studio) && !isAsked(studio),
+  },
   { id: "store.move", name: "Select", keys: "arrows", screen: "store", keyLine: "always", when: isRunOpen },
   { id: "store.open", name: "Open", keys: "enter", screen: "store", keyLine: "always", when: isRunOpen },
   {
@@ -404,7 +465,7 @@ export function runCommand(id: string, studio: Studio) {
 
 /** The command that is meant when the native menu tells of `id`: it hears a key before the page does. */
 export const hereFor = (id: string, studio: Studio): string =>
-  COMMANDS.find((command) => command.insteadOf === id && command.screen === studio.screen())?.id ?? id;
+  COMMANDS.find((command) => command.insteadOf === id && command.screen !== undefined && isAvailable(command, studio))?.id ?? id;
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {

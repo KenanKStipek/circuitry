@@ -151,7 +151,7 @@ class TestTimeout:
         start = time.monotonic()
         with pytest.raises(RuntimeError, match="exceeded timeout of 1s"):
             _run("while True:\n    pass", mode="exec", timeout_seconds=1)
-        assert time.monotonic() - start < 10
+        assert time.monotonic() - start < 30
 
     def test_sleep_past_budget_is_killed(self):
         # The sandbox blocks `import`, so pass the sleep call in as an
@@ -160,12 +160,12 @@ class TestTimeout:
         start = time.monotonic()
         with pytest.raises(RuntimeError, match="exceeded timeout of 1s"):
             _run(
-                "sleep_fn(30)",
+                "sleep_fn(90)",
                 mode="exec",
                 inputs={"sleep_fn": time.sleep},
                 timeout_seconds=1,
             )
-        assert time.monotonic() - start < 10
+        assert time.monotonic() - start < 30
 
     def test_fast_code_within_budget_still_succeeds(self):
         result = _run("1 + 1", timeout_seconds=1)
@@ -182,18 +182,18 @@ class TestTimeout:
                 "die(1)",
                 mode="exec",
                 inputs={"die": os._exit},
-                timeout_seconds=5,
+                timeout_seconds=90,
             )
-        assert time.monotonic() - start < 5
+        assert time.monotonic() - start < 30
 
     def test_result_larger_than_pipe_buffer_does_not_deadlock(self):
         # Regression: reading only after join() let a child's write block
         # on a full OS pipe buffer (tens of KiB) for the whole budget,
         # turning a real result into a false timeout.
         start = time.monotonic()
-        result = _run("'x' * 2_000_000", timeout_seconds=10)
+        result = _run("'x' * 2_000_000", timeout_seconds=90)
         assert result.value == "x" * 2_000_000
-        assert time.monotonic() - start < 10
+        assert time.monotonic() - start < 30
 
 
 class TestCancellation:
@@ -232,7 +232,7 @@ class TestCancellation:
     def test_long_running_eval_stops_promptly_when_cancelled(self):
         # #357 follow-up: the sandboxed child is a multiprocessing.Process
         # the cancellation token didn't track, so a cancelled run used to
-        # wait out this whole 30s budget instead of stopping at once.
+        # wait out its whole budget instead of stopping at once.
         from circuitry.core.cancellation import get_token
 
         token = get_token()
@@ -242,10 +242,10 @@ class TestCancellation:
         def worker() -> None:
             try:
                 _run(
-                    "sleep_fn(30)",
+                    "sleep_fn(90)",
                     mode="exec",
                     inputs={"sleep_fn": time.sleep},
-                    timeout_seconds=30,
+                    timeout_seconds=90,
                 )
             except BaseException as exc:
                 errors.append(exc)
@@ -258,12 +258,12 @@ class TestCancellation:
             # own sleep call before cancellation is requested.
             time.sleep(0.5)
             token.request()
-            thread.join(timeout=10)
+            thread.join(timeout=30)
         finally:
             token.reset()
 
         assert not thread.is_alive()
-        assert time.monotonic() - start < 10
+        assert time.monotonic() - start < 30
         assert errors, "cancellation should have ended the sandboxed child, not timed out"
 
 

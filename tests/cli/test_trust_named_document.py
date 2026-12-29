@@ -486,7 +486,7 @@ def test_mcp_run_stays_limited(tmp_path: Path) -> None:
 
     started = mcp_server._run_orchestration_impl(orchestration=str(orch))
     run_id = started["run_id"]
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 30.0
     final = started
     while final["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.02)

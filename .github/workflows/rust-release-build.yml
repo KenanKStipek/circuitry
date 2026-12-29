@@ -85,7 +85,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: ${{ inputs.workspace-dir }}
           key: ${{ inputs.workspace-dir }}-${{ matrix.target }}
@@ -165,7 +165,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: ${{ inputs.workspace-dir }}
           key: ${{ inputs.workspace-dir }}-${{ matrix.target }}

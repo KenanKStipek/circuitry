@@ -53,6 +53,9 @@ from typing import Any
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
 )
+#: `meta.question.id`. Questions of branches that run at once get their numbers in
+#: the order in which they happen to ask.
+_QUESTION_ID_RE = re.compile(_UUID_RE.pattern.replace("$", r"/[1-9]\d*$"), re.IGNORECASE)
 _COMPACT_TIMESTAMP_RE = re.compile(r"^\d{8}_\d{6}$")
 
 # Key name -> normalization kind. Checked against the *last* path segment
@@ -66,6 +69,9 @@ _FIELD_RULES: dict[str, str] = {
     "created_at": "timestamp_iso",
     "resolved_at": "timestamp_iso",
     "answered_at": "timestamp_iso",
+    "asked_at": "timestamp_iso",
+    "waited_ms": "waited",
+    "paused_s": "duration",
     # A list, one time per turn: `normalize` checks each entry on its own.
     "turn_started_at": "timestamp_iso",
     "_timestamp": "timestamp_compact",
@@ -95,6 +101,7 @@ _PATH_FIELD_RULES: dict[str, str] = {
 }
 
 UUID_PLACEHOLDER = "<UUID>"
+QUESTION_ID_PLACEHOLDER = "<UUID>/<N>"
 TIMESTAMP_PLACEHOLDER = "<TIMESTAMP>"
 DURATION_PLACEHOLDER = "<DURATION>"
 PID_PLACEHOLDER = "<PID>"
@@ -121,7 +128,12 @@ def _normalize_leaf(key: str, value: Any, *, field_path: str | None) -> Any:
     if kind is None:
         kind = _FIELD_RULES.get(key)
     if kind is None:
+        if key == "id" and isinstance(value, str) and _QUESTION_ID_RE.match(value):
+            return QUESTION_ID_PLACEHOLDER
         return value
+    if kind == "waited":
+        # 0 says that nobody was waited for.
+        return _normalize_leaf("wall_time_s", value, field_path=None) if value else value
     if kind == "uuid":
         if not isinstance(value, str) or not _UUID_RE.match(value):
             raise NormalizationError(f"{key!r}: expected a UUID string, got {value!r}")
@@ -1288,7 +1300,7 @@ EVENT_ENGINE_PLACEHOLDER = "<ENGINE>"
 #: `run_id`/`_run_id`. `first_token_ms` (#674, a `progress` line) is the
 #: same kind of wall-clock-derived value as `ms` and gets the same
 #: placeholder.
-_EVENT_FIELD_RULES = ("ts", "ms", "first_token_ms", "run_id", "pid", "engine")
+_EVENT_FIELD_RULES = ("ts", "ms", "first_token_ms", "waited_ms", "run_id", "pid", "engine")
 
 #: `run_start`'s own `config` field is not a `_EVENT_FIELD_RULES` entry --
 #: unlike `ts`/`ms`/`run_id`/`pid`/`engine`, it is not placeholdered the
@@ -1340,6 +1352,8 @@ def _normalize_event_field(key: str, value: Any) -> Any:
         if not isinstance(value, str) or not _EVENT_TS_RE.match(value):
             raise NormalizationError(f"event {key!r}: not a millisecond UTC timestamp: {value!r}")
         return EVENT_TS_PLACEHOLDER
+    if key == "waited_ms":
+        return _normalize_leaf(key, value, field_path=None)
     if key in ("ms", "first_token_ms"):
         # `progress`'s own `ms`/`first_token_ms` (#674) can be `null` --
         # unlike `end`'s `ms`, which is omitted rather than nulled when

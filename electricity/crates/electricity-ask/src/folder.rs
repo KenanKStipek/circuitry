@@ -1,0 +1,900 @@
+//! The questions that wait for a person, as files that other programs answer
+//! (`ask/folder.py`, which says what the files are and why they are written as
+//! they are). Whatever one of the two writes, the other reads. Nothing is ever removed
+//! that isn't of this format.
+//!
+//! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
+//! [`waiting_runs`] and answers it with [`send`].
+
+use crate::texts::one_line;
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use electricity_json::WriteMode;
+use electricity_platform::errors::strerror;
+use electricity_platform::private_files::{
+    Access, access, create_dir, private, replace, try_lock, try_share_lock, without_waiting,
+};
+use electricity_value::pycompat::is_py_printable;
+use electricity_value::{Dict, IntValue, Value};
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Of the files here. A reader leaves those of a newer version alone.
+pub const VERSION: i64 = 1;
+/// How far ahead whoever is typing holds the countdown.
+pub const HOLD: Duration = Duration::from_secs(5 * 60);
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// After that, a file that isn't whole stays so: whoever wrote it has died.
+const WRITTEN_WITHIN: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(50);
+const MAX_FROM: usize = 40;
+
+/// All that a run's folder has besides those of its questions. `run.json` goes last:
+/// as long as it is there, somebody else removes what one that has died has left.
+const FILES_OF_RUN: &[&str] = &["lock", "run.json"];
+/// `question.json` goes first: without it, nobody waits for an answer.
+const FILES_OF_QUESTION: &[&str] = &[
+    "question.json",
+    "answer.json",
+    "refused.json",
+    "clock.json",
+    "hold.json",
+];
+/// For so long, whoever has sent an answer may still look what has become of it.
+const IS_READ_WITHIN: Duration = Duration::from_secs(60);
+
+const WAS_CLOSED: &str = "the run doesn't wait for this answer any more";
+
+/// Why the folder for questions can't be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderError(pub String);
+
+impl std::fmt::Display for FolderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolderError {}
+
+fn unusable(why: impl std::fmt::Display) -> FolderError {
+    FolderError(format!("The folder for questions can't be used: {why}"))
+}
+
+fn unusable_at(folder: &Path) -> impl Fn(std::io::Error) -> FolderError {
+    move |err| unusable(format!("{}: {}", strerror(&err), folder.display()))
+}
+
+/// Where the folders of all runs are.
+///
+/// # Errors
+///
+/// If the user has no folder of their own.
+pub fn questions_dir() -> Result<PathBuf, FolderError> {
+    let home = electricity_platform::paths::home().map(PathBuf::from);
+    questions_dir_of(home.as_deref(), |name| std::env::var_os(name))
+}
+
+/// As [`questions_dir`], for a user with this *home* folder and these variables.
+///
+/// # Errors
+///
+/// As [`questions_dir`].
+pub fn questions_dir_of(
+    home: Option<&Path>,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, FolderError> {
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+    if let Some(given) = set("CIRCUITRY_QUESTIONS_DIR") {
+        let given = PathBuf::from(given);
+        return std::path::absolute(&given).map_err(unusable_at(&given));
+    }
+    let state = set("XDG_STATE_HOME").map(PathBuf::from);
+    let base = match state.filter(|path| path.is_absolute()) {
+        Some(state) => state,
+        None => home
+            .map(|home| home.join(".local").join("state"))
+            .ok_or_else(|| unusable("you have no home folder."))?,
+    };
+    Ok(base.join("circuitry").join("questions"))
+}
+
+pub fn timestamp(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Micros, false)
+}
+
+/// An `Err` unless *folder* is the user's own, and closed to others.
+fn check_private(folder: &Path) -> Result<(), FolderError> {
+    let found = folder.metadata().map_err(unusable_at(folder))?;
+    let shown = folder.display();
+    if !found.is_dir() {
+        return Err(unusable(format!("{shown} isn't a folder.")));
+    }
+    match access(folder).map_err(unusable_at(folder))? {
+        Access::OnlyTheUser => Ok(()),
+        Access::OfAnotherUser => Err(unusable(format!(
+            "{shown} belongs to another user. Set CIRCUITRY_QUESTIONS_DIR to a folder of your own."
+        ))),
+        Access::OpenToOthers => Err(unusable(format!(
+            "Other users can open {shown}. Run: chmod 700 '{shown}'"
+        ))),
+    }
+}
+
+fn unlink(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// Whether it is one itself, and no link to one.
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_dir())
+}
+
+fn name_of(path: &Path) -> &str {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.unwrap_or_default()
+}
+
+/// The number of a question, if *name* is that of its folder.
+fn number_of(name: &str) -> Option<u64> {
+    let is_one = !name.starts_with('0') && name.bytes().all(|byte| byte.is_ascii_digit());
+    name.parse().ok().filter(|_| is_one)
+}
+
+/// The files with these *names* go, and those that were never finished, which have
+/// the name that [`UnderAnotherName`] gives. The folder goes only if there was nothing
+/// else in it.
+fn remove(folder: &Path, names: &[&str]) {
+    if !is_folder(folder) {
+        return;
+    }
+    let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    for child in children(folder) {
+        let random = name_of(&child).strip_prefix('.').unwrap_or_default();
+        if random.len() == 16 && random.bytes().all(is_hex) {
+            unlink(&child);
+        }
+    }
+    for name in names {
+        unlink(&folder.join(name));
+    }
+    let _ = std::fs::remove_dir(folder);
+}
+
+fn remove_question(folder: &Path) {
+    remove(folder, FILES_OF_QUESTION);
+}
+
+/// For the folder of a run that has ended. It stays as long as somebody may look there
+/// what has become of their answer: they remove it then.
+fn remove_run(folder: &Path) {
+    if !is_folder(folder) {
+        return;
+    }
+    let mut asked = children(folder);
+    // One with a dot has its answer.
+    asked.retain(|child| {
+        let name = name_of(child);
+        number_of(name.strip_prefix('.').unwrap_or(name)).is_some()
+    });
+    if asked.iter().any(|question| may_be_read(question)) {
+        return;
+    }
+    for question in asked {
+        remove_question(&question);
+    }
+    remove(folder, FILES_OF_RUN);
+}
+
+fn may_be_read(question: &Path) -> bool {
+    let is_new = |name| {
+        let changed = question.join(name).symlink_metadata()?.modified()?;
+        std::io::Result::Ok(age_of(changed) < IS_READ_WITHIN)
+    };
+    let mut names = ["answer.json", "refused.json"].into_iter();
+    is_folder(question) && names.any(|name| is_new(name).unwrap_or(false))
+}
+
+/// How far *at* is from now, whichever clock is ahead.
+fn age_of(at: SystemTime) -> Duration {
+    let since = SystemTime::now().duration_since(at);
+    since.unwrap_or_else(|err| err.duration())
+}
+
+/// Fails with `AlreadyExists` if there is one, and leaves none that isn't whole.
+fn new_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = private(OpenOptions::new().write(true).create_new(true)).open(path)?;
+    file.write_all(data).inspect_err(|_| unlink(path))
+}
+
+/// A file that goes as soon as it has another name.
+struct UnderAnotherName {
+    path: PathBuf,
+    text: String,
+}
+
+impl UnderAnotherName {
+    fn write(folder: &Path, data: Dict) -> std::io::Result<Self> {
+        let text = electricity_json::dumps(&Value::Dict(data), WriteMode::COMPACT)
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        let random = std::hash::RandomState::new().build_hasher().finish();
+        let path = folder.join(format!(".{random:016x}"));
+        new_file(&path, text.as_bytes())?;
+        Ok(UnderAnotherName { path, text })
+    }
+}
+
+impl Drop for UnderAnotherName {
+    fn drop(&mut self) {
+        unlink(&self.path);
+    }
+}
+
+fn put(folder: &Path, name: &str, data: Dict) -> std::io::Result<()> {
+    let written = UnderAnotherName::write(folder, data)?;
+    replace(&written.path, &folder.join(name))
+}
+
+/// Whether it is there now: false if another one was there before.
+fn put_first(folder: &Path, name: &str, data: Dict) -> std::io::Result<bool> {
+    let written = UnderAnotherName::write(folder, data)?;
+    let to = folder.join(name);
+    let is_there = |err: &std::io::Error| err.kind() == ErrorKind::AlreadyExists;
+    match std::fs::hard_link(&written.path, &to) {
+        Ok(()) => Ok(true),
+        Err(err) if is_there(&err) => Ok(false),
+        Err(err) if err.kind() == ErrorKind::NotFound => Err(err),
+        // A disk without hard links. Others may see half of this one.
+        Err(_) => match new_file(&to, written.text.as_bytes()) {
+            Ok(()) => Ok(true),
+            Err(err) if is_there(&err) => Ok(false),
+            Err(err) => Err(err),
+        },
+    }
+}
+
+enum Found {
+    Nothing,
+    /// It is there, and has nothing that can be read. *changed* is when it was
+    /// last written, if that may still go on.
+    Unread {
+        why: String,
+        changed: Option<SystemTime>,
+    },
+    File(Dict),
+}
+
+impl Found {
+    fn unread(why: impl Into<String>) -> Self {
+        Found::Unread {
+            why: why.into(),
+            changed: None,
+        }
+    }
+
+    fn file(self) -> Option<Dict> {
+        match self {
+            Found::File(file) => Some(file),
+            _ => None,
+        }
+    }
+}
+
+fn read(path: &Path) -> Found {
+    let mut file = match without_waiting(OpenOptions::new().read(true)).open(path) {
+        Ok(file) => file,
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Found::Nothing;
+        }
+        Err(_) if path.is_symlink() => return Found::unread("it is a link"),
+        Err(err) => return Found::unread(format!("it can't be read: {}", strerror(&err))),
+    };
+    let found = match file.metadata() {
+        Ok(found) if found.is_file() => found,
+        // Windows opens the link itself.
+        Ok(found) if found.is_symlink() => return Found::unread("it is a link"),
+        _ => return Found::unread("it isn't a file"),
+    };
+    if found.len() > MAX_FILE_BYTES {
+        return Found::unread("it is longer than 64 MiB");
+    }
+    let mut text = String::new();
+    let data = match file.read_to_string(&mut text) {
+        Ok(_) => electricity_json::loads(&text).ok(),
+        Err(_) => None,
+    };
+    match &data {
+        Some(Value::Dict(file)) => Found::File(file.clone()),
+        Some(_) => Found::unread("it isn't a JSON object"),
+        None => Found::Unread {
+            why: "it isn't JSON".to_string(),
+            changed: found.modified().ok(),
+        },
+    }
+}
+
+fn get<'a>(file: &'a Dict, key: &str) -> Option<&'a Value> {
+    file.get(&Value::from(key))
+}
+
+pub(crate) fn int_of(file: &Dict, key: &str) -> Option<i64> {
+    match get(file, key)?.as_int()? {
+        IntValue::Small(number) => Some(*number),
+        IntValue::Big(_) => None,
+    }
+}
+
+fn text_of(file: &Dict, key: &str) -> String {
+    let text = get(file, key).and_then(Value::as_str);
+    text.unwrap_or_default().to_string()
+}
+
+fn dict<const N: usize>(entries: [(&str, Value); N]) -> Dict {
+    let entries = entries.map(|(key, value)| (Value::from(key), value));
+    Dict::from_iter(entries)
+}
+
+/// The run's own hold on its folder, as long as this process lives.
+fn lock(path: &Path) -> Result<File, FolderError> {
+    let mut options = OpenOptions::new();
+    let options = options.read(true).write(true).create(true).truncate(false);
+    let file = private(options).open(path).map_err(unusable_at(path))?;
+    match try_lock(&file).map_err(unusable_at(path))? {
+        true => Ok(file),
+        false => Err(unusable(format!(
+            "another program holds {}.",
+            path.display()
+        ))),
+    }
+}
+
+fn is_held(path: &Path) -> bool {
+    let mut options = OpenOptions::new();
+    match without_waiting(options.read(true).write(true)).open(path) {
+        Err(_) => false,
+        // A disk without locks: it isn't known to be gone.
+        Ok(file) => !try_share_lock(&file).unwrap_or(false),
+    }
+}
+
+fn children(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten();
+    entries.flatten().map(|entry| entry.path()).collect()
+}
+
+// --- The run -----------------------------------------------------------
+
+/// The folder of one run, which is made for its first question.
+#[derive(Debug)]
+pub struct QuestionsOfRun {
+    pub run_id: String,
+    /// Where it is made, if not in [`questions_dir`].
+    parent: Option<PathBuf>,
+    /// What `run.json` has, besides what is known here.
+    about: Dict,
+    made: Option<(PathBuf, File)>,
+    count: usize,
+}
+
+impl QuestionsOfRun {
+    pub fn new(run_id: impl Into<String>, about: Dict) -> Self {
+        QuestionsOfRun {
+            run_id: run_id.into(),
+            parent: None,
+            about,
+            made: None,
+            count: 0,
+        }
+    }
+
+    /// In the folder *parent* instead of [`questions_dir`].
+    pub fn within(mut self, parent: PathBuf) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
+    /// *question* is what `question.json` has, besides its version and id.
+    ///
+    /// # Errors
+    ///
+    /// Why the folder can't be used.
+    pub fn ask(&mut self, question: Dict) -> Result<OpenQuestion, FolderError> {
+        let run = match &self.made {
+            Some((run, _)) => run.clone(),
+            None => self.make()?,
+        };
+        self.count += 1;
+        let folder = run.join(self.count.to_string());
+        let id = format!("{}/{}", self.run_id, self.count);
+        let mut identified = dict([
+            ("v", Value::from(VERSION)),
+            ("id", Value::from(id.as_str())),
+        ]);
+        identified.extend(question);
+        create_dir(&folder)
+            .and_then(|()| put(&folder, "question.json", identified))
+            .map_err(unusable_at(&run))?;
+        Ok(OpenQuestion {
+            folder,
+            id,
+            is_open: true,
+        })
+    }
+
+    fn make(&mut self) -> Result<PathBuf, FolderError> {
+        let parent = self.parent.clone().map_or_else(questions_dir, Ok)?;
+        let around = parent.parent().unwrap_or(&parent);
+        std::fs::create_dir_all(around).map_err(unusable_at(&parent))?;
+        match create_dir(&parent) {
+            Err(err) if err.kind() != ErrorKind::AlreadyExists => {
+                return Err(unusable_at(&parent)(err));
+            }
+            _ => check_private(&parent)?,
+        }
+        waiting_runs_in(&parent)?; // Which removes what others have left.
+        let folder = parent.join(&self.run_id);
+        create_dir(&folder).map_err(unusable_at(&parent))?;
+        let mut about = dict([
+            ("v", Value::from(VERSION)),
+            ("run_id", Value::from(self.run_id.as_str())),
+        ]);
+        about.extend(self.about.clone());
+        about.insert(
+            Value::from("pid"),
+            Value::from(i64::from(std::process::id())),
+        );
+        let made = lock(&folder.join("lock")).and_then(|lock| {
+            // After the lock: a run that has this file, and doesn't hold its lock, is gone.
+            put(&folder, "run.json", about).map_err(unusable_at(&parent))?;
+            Ok(lock)
+        });
+        match made {
+            Ok(lock) => {
+                self.made = Some((folder.clone(), lock));
+                Ok(folder)
+            }
+            Err(err) => {
+                remove_run(&folder);
+                Err(err)
+            }
+        }
+    }
+}
+
+/// The folder goes, unless somebody has yet to read why their answer wasn't
+/// taken: they remove it.
+impl Drop for QuestionsOfRun {
+    fn drop(&mut self) {
+        if let Some((folder, lock)) = self.made.take() {
+            // In this order: whoever has read it removes it, and then looks for the lock.
+            drop(lock);
+            remove_run(&folder);
+        }
+    }
+}
+
+/// An answer that somebody has sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub given: Value,
+    pub source: String,
+    pub at: String,
+    /// Why it can't be read.
+    pub unread: Option<String>,
+}
+
+impl Sent {
+    fn new(given: Value, source: &str) -> Self {
+        Sent {
+            given,
+            source: source.to_string(),
+            at: timestamp(Utc::now()),
+            unread: None,
+        }
+    }
+
+    fn unread(why: String) -> Self {
+        Sent {
+            given: Value::None,
+            source: String::new(),
+            at: String::new(),
+            unread: Some(why),
+        }
+    }
+
+    fn as_file(&self) -> Dict {
+        dict([
+            ("v", Value::from(VERSION)),
+            ("answer", self.given.clone()),
+            ("from", Value::from(self.source.as_str())),
+            ("at", Value::from(self.at.as_str())),
+        ])
+    }
+
+    fn is_in(&self, file: &Dict) -> bool {
+        let has = |key: &str, text: &str| get(file, key).and_then(Value::as_str) == Some(text);
+        has("from", &self.source) && has("at", &self.at)
+    }
+}
+
+/// A question of this run. If it is dropped, nobody waits for it any more:
+/// whoever has sent an answer in this moment reads that it wasn't taken.
+#[derive(Debug)]
+pub struct OpenQuestion {
+    pub folder: PathBuf,
+    pub id: String,
+    is_open: bool,
+}
+
+impl OpenQuestion {
+    /// False if somebody has removed its folder.
+    pub fn is_there(&self) -> bool {
+        self.folder.join("question.json").exists()
+    }
+
+    /// The answer that is there. It has to be taken or refused.
+    pub fn answer(&self) -> Option<Sent> {
+        let file = match read(&self.folder.join("answer.json")) {
+            Found::Nothing => return None,
+            Found::File(file) => file,
+            Found::Unread { why, changed } => {
+                let is_being_written = changed.is_some_and(|at| age_of(at) < WRITTEN_WITHIN);
+                return (!is_being_written).then(|| Sent::unread(why));
+            }
+        };
+        let source = text_of(&file, "from");
+        let version = get(&file, "v").cloned().unwrap_or(Value::None);
+        let unread = if version != Value::from(VERSION) {
+            let version = electricity_json::dumps(&version, WriteMode::COMPACT);
+            let version = version.unwrap_or_default();
+            Some(format!(
+                "it is of version {version}, and this run reads version {VERSION}"
+            ))
+        } else if get(&file, "answer").is_none() {
+            Some("it has no 'answer'".to_string())
+        } else if source.is_empty()
+            || source.chars().count() > MAX_FROM
+            || !source.chars().all(is_py_printable)
+        {
+            Some("its 'from' has to say where it comes from".to_string())
+        } else {
+            None
+        };
+        Some(Sent {
+            given: get(&file, "answer").cloned().unwrap_or(Value::None),
+            source,
+            at: text_of(&file, "at"),
+            unread,
+        })
+    }
+
+    /// An answer of the run's own, from its terminal or its countdown. False if
+    /// there is one already.
+    ///
+    /// # Errors
+    ///
+    /// If the file can't be written.
+    pub fn send(&self, answer: Value, source: &str) -> std::io::Result<bool> {
+        put_first(
+            &self.folder,
+            "answer.json",
+            Sent::new(answer, source).as_file(),
+        )
+    }
+
+    /// The question stays open.
+    ///
+    /// # Errors
+    ///
+    /// If the file can't be written.
+    pub fn refuse(&self, sent: &Sent, errors: Vec<String>) -> std::io::Result<()> {
+        let mut file = sent.as_file();
+        let errors = errors.into_iter().map(Value::Str).collect();
+        file.insert(Value::from("errors"), Value::List(errors));
+        put(&self.folder, "refused.json", file)?;
+        unlink(&self.folder.join("answer.json"));
+        Ok(())
+    }
+
+    /// The question goes, and with it the answer, which counts.
+    pub fn take(&mut self) {
+        self.is_open = false;
+        let name = self.folder.file_name().unwrap_or_default();
+        let gone = self
+            .folder
+            .with_file_name(format!(".{}", name.to_string_lossy()));
+        // In one step: nobody puts an answer into a folder that is going.
+        match replace(&self.folder, &gone) {
+            Ok(()) => remove_question(&gone),
+            Err(_) => remove_question(&self.folder),
+        }
+    }
+
+    fn close(&mut self) -> std::io::Result<()> {
+        if self.send(Value::None, "run")? {
+            self.take();
+            return Ok(());
+        }
+        let nobody = || Sent {
+            unread: None,
+            ..Sent::unread(String::new())
+        };
+        let sent = self.answer().unwrap_or_else(nobody);
+        self.refuse(&sent, vec![WAS_CLOSED.to_string()])?;
+        self.is_open = false;
+        unlink(&self.folder.join("question.json"));
+        Ok(())
+    }
+
+    /// What a file here that can't be written means.
+    pub(crate) fn unusable(&self, err: std::io::Error) -> FolderError {
+        unusable_at(&self.folder)(err)
+    }
+
+    /// # Errors
+    ///
+    /// If the file can't be written.
+    pub fn write_clock(&self, remaining_ms: i64, stands: bool) -> std::io::Result<()> {
+        let clock = dict([
+            ("remaining_ms", Value::from(remaining_ms)),
+            ("at", Value::Str(timestamp(Utc::now()))),
+            ("stands", Value::Bool(stands)),
+        ]);
+        put(&self.folder, "clock.json", clock)
+    }
+
+    /// If somebody is typing an answer.
+    pub fn is_held(&self) -> bool {
+        let found = read(&self.folder.join("hold.json")).file();
+        let Some(until) = found.and_then(|file| moment(&file, "until")) else {
+            return false;
+        };
+        let ahead = until - Utc::now();
+        // One further ahead is of a clock that was set back.
+        let most = TimeDelta::from_std(HOLD).unwrap_or_default() + TimeDelta::minutes(1);
+        TimeDelta::zero() < ahead && ahead <= most
+    }
+}
+
+impl Drop for OpenQuestion {
+    fn drop(&mut self) {
+        if self.is_open && self.close().is_err() {
+            self.take();
+        }
+    }
+}
+
+fn moment(file: &Dict, key: &str) -> Option<DateTime<Utc>> {
+    let at = DateTime::parse_from_rfc3339(get(file, key)?.as_str()?).ok()?;
+    Some(at.to_utc())
+}
+
+// --- Whoever answers ---------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct WaitingQuestion {
+    pub folder: PathBuf,
+    /// What `question.json` has.
+    pub data: Dict,
+}
+
+impl WaitingQuestion {
+    pub fn is_of_a_newer_version(&self) -> bool {
+        !is_known(&self.data)
+    }
+
+    /// How long the countdown still takes, and if it stands. None without one.
+    pub fn remaining(&self) -> Option<(Duration, bool)> {
+        let clock = self.clock()?;
+        let passed = match clock.stands {
+            true => 0,
+            false => (Utc::now() - clock.at).num_milliseconds().max(0),
+        };
+        let left = clock.remaining_ms.saturating_sub(passed);
+        let left = u64::try_from(left).unwrap_or(0);
+        Some((Duration::from_millis(left), clock.stands))
+    }
+
+    /// What its run wrote last of the countdown.
+    pub fn clock(&self) -> Option<Clock> {
+        let clock = read(&self.folder.join("clock.json")).file()?;
+        Some(Clock {
+            remaining_ms: int_of(&clock, "remaining_ms")?,
+            at: moment(&clock, "at")?,
+            stands: get(&clock, "stands").and_then(Value::as_bool) == Some(true),
+        })
+    }
+
+    /// Where the answer comes from that its run looks at just now, if there is one.
+    pub fn answered_from(&self) -> Option<String> {
+        let answer = read(&self.folder.join("answer.json")).file()?;
+        Some(one_line(get(&answer, "from")?.as_str()?))
+    }
+}
+
+/// The countdown as it was at a moment. It stays the same until something about it is
+/// different: [`WaitingQuestion::remaining`] works out what is left now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub remaining_ms: i64,
+    pub at: DateTime<Utc>,
+    pub stands: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WaitingRun {
+    pub folder: PathBuf,
+    /// What `run.json` has.
+    pub data: Dict,
+    pub questions: Vec<WaitingQuestion>,
+}
+
+impl WaitingRun {
+    pub fn is_there(&self) -> bool {
+        is_held(&self.folder.join("lock"))
+    }
+}
+
+fn is_known(data: &Dict) -> bool {
+    int_of(data, "v") == Some(VERSION)
+}
+
+/// The runs that are there and have a question open, the oldest first. The folder of
+/// one that isn't there any more is removed, unless it is of another version. What
+/// isn't the folder of a run is left alone.
+///
+/// # Errors
+///
+/// Why the folder can't be used.
+pub fn waiting_runs() -> Result<Vec<WaitingRun>, FolderError> {
+    waiting_runs_in(&questions_dir()?)
+}
+
+/// As [`waiting_runs`], in the folder *parent*.
+///
+/// # Errors
+///
+/// Why the folder can't be used.
+pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
+    if !parent.try_exists().map_err(unusable_at(parent))? {
+        return Ok(Vec::new());
+    }
+    check_private(parent)?;
+    let mut runs = Vec::new();
+    for folder in children(parent) {
+        let about = is_folder(&folder).then(|| read(&folder.join("run.json")).file());
+        let Some(data) = about.flatten() else {
+            continue;
+        };
+        if get(&data, "run_id").and_then(Value::as_str) != Some(name_of(&folder)) {
+            continue;
+        }
+        let mut run = WaitingRun {
+            folder,
+            data,
+            questions: Vec::new(),
+        };
+        if !run.is_there() {
+            if is_known(&run.data) {
+                remove_run(&run.folder);
+            }
+            continue;
+        }
+        let mut numbered: Vec<(u64, PathBuf)> = children(&run.folder)
+            .into_iter()
+            .filter(|child| is_folder(child))
+            .filter_map(|child| Some((number_of(name_of(&child))?, child)))
+            .collect();
+        numbered.sort();
+        for (_, folder) in numbered {
+            if let Found::File(data) = read(&folder.join("question.json")) {
+                run.questions.push(WaitingQuestion { folder, data });
+            }
+        }
+        if !run.questions.is_empty() {
+            runs.push(run);
+        }
+    }
+    runs.sort_by_key(|run| (text_of(&run.data, "started_at"), run.folder.clone()));
+    Ok(runs)
+}
+
+/// What became of an answer that was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Taken,
+    Refused(Vec<String>),
+    /// Somebody else was faster.
+    Another,
+    /// The run has ended without taking it.
+    Gone,
+    /// The run hasn't looked at it yet.
+    Waits,
+}
+
+/// Answers *question*, and waits, at most as long as *wait*, until its run has
+/// looked at the answer. It blocks the thread.
+///
+/// # Errors
+///
+/// If the answer can't be written.
+pub fn send(
+    run: &WaitingRun,
+    question: &WaitingQuestion,
+    answer: Value,
+    source: &str,
+    wait: Duration,
+) -> Result<Outcome, FolderError> {
+    if question.is_of_a_newer_version() || !is_known(&run.data) {
+        return Err(FolderError(
+            "This question is of a newer version of Circuitry. Answer it with that one."
+                .to_string(),
+        ));
+    }
+    let sent = Sent::new(answer, source);
+    match put_first(&question.folder, "answer.json", sent.as_file()) {
+        Ok(true) => {}
+        Ok(false) => return Ok(Outcome::Another),
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(match run.is_there() {
+                true => Outcome::Another,
+                false => Outcome::Gone,
+            });
+        }
+        Err(err) => return Err(unusable_at(&question.folder)(err)),
+    }
+    let deadline = Instant::now() + wait;
+    let is_in =
+        |name: &str| Some(read(&question.folder.join(name)).file()?).filter(|it| sent.is_in(it));
+    loop {
+        let was_there = run.is_there();
+        // In this order: a refused answer is in `refused.json` before it isn't in
+        // `answer.json` any more, and a question that has gone has taken it.
+        let is_waiting = is_in("answer.json").is_some();
+        let is_open = question.folder.join("question.json").exists();
+        if let Some(refused) = is_in("refused.json") {
+            if !is_open {
+                remove_question(&question.folder);
+                if !run.is_there() {
+                    remove_run(&run.folder);
+                }
+            }
+            let errors = get(&refused, "errors").and_then(Value::as_list);
+            let errors = errors.unwrap_or_default().iter();
+            let errors = errors.filter_map(|error| Some(error.as_str()?.to_string()));
+            return Ok(Outcome::Refused(errors.collect()));
+        }
+        if !is_waiting {
+            // Still open: another one was refused since, and its reasons are there.
+            return Ok(match is_open {
+                true => Outcome::Refused(Vec::new()),
+                false => Outcome::Taken,
+            });
+        }
+        if !was_there {
+            return Ok(Outcome::Gone);
+        }
+        if Instant::now() >= deadline {
+            return Ok(Outcome::Waits);
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// The countdown of the question in *folder* stands from now on: with each key that
+/// somebody types.
+pub fn hold(folder: &Path, by: &str) {
+    let until = Utc::now() + HOLD;
+    let file = dict([
+        ("by", Value::from(by)),
+        ("until", Value::Str(timestamp(until))),
+    ]);
+    let _ = put(folder, "hold.json", file);
+}
+
+pub fn let_go(folder: &Path) {
+    unlink(&folder.join("hold.json"));
+}

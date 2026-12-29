@@ -1,0 +1,53 @@
+# Release notes that a person looks at before they are published.
+name: Release Notes
+adapter: scripted
+model: scripted-model
+effects:
+  - type: loop
+    name: notes
+    min_iterations: 1
+    max_iterations: 3
+    while:
+      mode: cel
+      expr: state.prime.approve.value.what == 'change'
+    body:
+      - type: prompt
+        name: draft
+        template: "Write release notes for {{input.version}}."
+      - type: tool
+        name: approve
+        provider: ask
+        params:
+          title: Release Notes for {{input.version}}
+          details: "{{{prime.draft.value}}}"
+          countdown: 2h
+          fields:
+            what:
+              question: What should happen with these notes?
+              options:
+                - {value: publish, label: Publish, description: Tags the version and uploads the files.}
+                - {value: change, label: Change Something, description: The model writes them again.}
+                - {value: stop, label: Stop Here, description: Nothing is published.}
+              default: publish
+            change:
+              question: What should the model change?
+              lines: 4
+              when: "what == 'change'"
+  - type: dynamic
+    name: publish
+    flow: tree
+    effects:
+      - type: tool
+        name: announce
+        provider: ask
+        params:
+          question: Which day should it be announced?
+          format: date
+          default: "2026-12-30"
+      - type: tool
+        name: upload
+        provider: shell
+        params: {command: sleep, args: ["1.5"], allowed_commands: ["sleep"]}
+interface:
+  inputs:
+    version: {type: string, default: "0.5"}

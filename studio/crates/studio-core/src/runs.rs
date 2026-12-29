@@ -25,6 +25,7 @@ pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
 use crate::models::{ModelGroup, NamedModel};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
+use crate::questions::{Asking, Questions};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
 use crate::run_list::{self, Listing, RunList, RunListChange};
@@ -42,6 +43,7 @@ const EACH_UNSEEN: Duration = Duration::from_secs(1);
 /// How long a run may take to end once it was told to a second time.
 const LAST_WAIT: Duration = Duration::from_secs(3);
 
+mod asked;
 mod keep;
 mod model;
 mod tries;
@@ -61,6 +63,8 @@ pub enum News {
     RunsChange(RunListChange),
     /// A try as it is now, whenever something about it is new.
     Try(Box<TryView>),
+    /// Every question that is open, whenever one is new or gone, or its countdown changes.
+    Questions(Questions),
 }
 
 /// What the page says of a run it wants.
@@ -184,6 +188,7 @@ struct State {
     tries: Vec<Trying>,
     open: Option<Open>,
     listing: Option<Listing>,
+    asking: Asking,
     /// Files that somebody chose.
     chosen: Vec<Source>,
     is_closing: bool,
@@ -247,6 +252,7 @@ impl Runs {
                 records: Vec::new(),
                 open: None,
                 listing: None,
+                asking: Asking::default(),
                 chosen: Vec::new(),
                 is_closing: false,
             }),
@@ -263,17 +269,11 @@ impl Runs {
                     state = theirs.state();
                 }
                 // Asked with the lock held, so nothing that was wanted since is missed.
-                state = match state.rests() {
-                    Some(time) if time.is_zero() => state,
-                    Some(time) => {
-                        let waited = theirs.wake.wait_timeout(state, time);
-                        waited.unwrap_or_else(PoisonError::into_inner).0
-                    }
-                    None => {
-                        let woken = theirs.wake.wait(state);
-                        woken.unwrap_or_else(PoisonError::into_inner)
-                    }
-                };
+                let time = state.rests();
+                if !time.is_zero() {
+                    let waited = theirs.wake.wait_timeout(state, time);
+                    state = waited.unwrap_or_else(PoisonError::into_inner).0;
+                }
             }
         });
         Runs {
@@ -784,7 +784,7 @@ impl Runs {
             state.own.iter().map(|own| own.folder.clone()).collect()
         };
         let mut listing = Listing::default();
-        listing.look(&self.computer, &own.iter().collect::<Vec<_>>());
+        listing.look(&self.computer, &own.iter().collect::<Vec<_>>(), &[]);
         let runs = listing.of_document(&document, places).into_iter();
         let mut runs = runs.filter(|source| run_list::has_files(&source.files));
         runs.find_map(|source| {
@@ -893,8 +893,11 @@ impl State {
         if let Some(found) = listing.and_then(|listing| listing.find(id, places)) {
             return Some(found);
         }
+        if let Some(asks) = self.asking.source(id) {
+            return Some(asks.clone());
+        }
         let mut listing = Listing::default();
-        listing.look(&self.computer, &[]);
+        listing.look(&self.computer, &[], &[]);
         listing.find(id, places)
     }
 
@@ -925,8 +928,8 @@ impl State {
         Ok(look(&moment, &now))
     }
 
-    /// How long there is nothing to do; `None` until somebody wants something.
-    fn rests(&self) -> Option<Duration> {
+    /// How long there is nothing to do.
+    fn rests(&self) -> Duration {
         let open = self.open.as_ref();
         let open = open.filter(|open| open.sent.is_none() || !open.run.is_over());
         let own = self.own.iter().filter(|own| !own.is_over);
@@ -947,7 +950,8 @@ impl State {
             None => Duration::ZERO,
             Some(_) => EACH,
         });
-        own.chain(records).chain(listing).chain(open).min()
+        let rests = own.chain(records).chain(listing).chain(open);
+        rests.fold(self.asking.rests(), Duration::min)
     }
 
     fn tick(&mut self) -> Vec<News> {
@@ -955,6 +959,7 @@ impl State {
         let mut news = Vec::new();
         news.extend(self.look_after_tries());
         news.extend(self.read_open());
+        news.extend(self.read_questions());
         news.extend(self.read_list());
         news
     }
@@ -974,6 +979,10 @@ impl State {
         let now = now_rfc3339();
         let known = open.run.known(None);
         let view = open.run.moment(&known, &*self.zone, &now).view();
+        let asked = open.sent.as_ref().map_or(0, |sent| sent.run.questions);
+        if view.run.questions != asked {
+            self.asking.look_now();
+        }
         let news = match &open.sent {
             None => Some(News::Run(view.clone())),
             Some(sent) => sent.change_to(&view).map(News::RunChange),
@@ -982,10 +991,17 @@ impl State {
         news
     }
 
+    fn read_questions(&mut self) -> Option<News> {
+        let questions = self.asking.tick(&self.computer.places)?;
+        self.look_now();
+        Some(News::Questions(questions))
+    }
+
     fn read_list(&mut self) -> Option<News> {
         let listing = self.listing.as_mut()?;
         let own: Vec<&RunFolder> = self.own.iter().map(|own| &own.folder).collect();
-        let list = listing.tick(&self.computer, &own, &*self.zone)?;
+        let asking = self.asking.sources();
+        let list = listing.tick(&self.computer, &own, &asking, &*self.zone)?;
         let news = match &listing.sent {
             None => Some(News::Runs(list.clone())),
             Some(sent) => sent.change_to(&list).map(News::RunsChange),
@@ -1273,7 +1289,7 @@ mod tests {
         /// The first news that *which* takes.
         fn news<T>(&self, mut which: impl FnMut(News) -> Option<T>) -> T {
             loop {
-                let news = self.news.recv_timeout(Duration::from_secs(20));
+                let news = self.news.recv_timeout(Duration::from_secs(30));
                 if let Some(it) = which(news.expect("nothing more is told")) {
                     return it;
                 }
@@ -1507,7 +1523,7 @@ mod tests {
                     return it;
                 }
                 assert!(
-                    started.elapsed() < Duration::from_secs(20),
+                    started.elapsed() < Duration::from_secs(30),
                     "it never comes"
                 );
                 std::thread::sleep(Duration::from_millis(10));

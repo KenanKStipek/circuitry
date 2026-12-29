@@ -26,7 +26,13 @@ from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
 from ..core.yaml_load import load_yaml
-from ..output import ResilientConsole, console_on_stderr, print_text, without_controls
+from ..output import (
+    ResilientConsole,
+    console_on_stderr,
+    hidden_by_questions,
+    print_text,
+    without_controls,
+)
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
 # drives the exact same functions `circuitry.tui.chat.ChatScreen` does, so the
@@ -45,6 +51,7 @@ from ..tui.wizard_host import (
     save_to_library,
     wizard_path,
 )
+from .answer import answer_cmd
 from .complexity_config import ComplexitySettings
 from .config import (
     CircuitryConfig,
@@ -1990,17 +1997,70 @@ def run_cmd(
     # status spinner for the duration of the y/N ask (_status_pausing_prompt)
     # rather than this run losing the spinner outright on the mere chance one
     # might — most interactive runs never need to ask at all.
-    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else None
+    # A run that starts from a step is repeated from the same state.
+    starts_at = source_path if starts_from_step else state
+    arguments: dict[str, Any] = {
+        **stashed,
+        # What was typed: with `--as`, the file that the text comes from.
+        "orchestration": str(orch_path if text is None else text.read_from),
+        "as": str(as_path) if as_path else None,
+        "cwd": _current_cwd_or_none(),
+        "config": str(config) if config else None,
+        "state": str(starts_at) if starts_at else None,
+        "from": from_path,
+        "set": redact_set_pairs(remembered_set(set_pairs)),
+        "until": until_path,
+        "from_run": resume if starts_from_step and source_path is None else None,
+        # The raw --out flag, not the resolved path — a profile's own
+        # `out:` is deliberately NOT frozen here, so a later edit to the
+        # profile is still honoured on replay (see
+        # test_run_out_profile_precedence.py). `resume_default_out` is
+        # the one exception: the file this *resumed* run saved its own
+        # progress back to by default (no --out, no profile `out:`) has
+        # no profile to re-resolve on replay, and must round-trip
+        # through a later `--resume last` the same way an explicit
+        # --out would (#270 F10) — otherwise that resume sees "did not
+        # use --out" for a run that plainly did write one.
+        "out": str(out) if out else (str(resume_default_out) if resume_default_out else None),
+        "pretty": pretty,
+        "print_state": print_state,
+        "dry_run": dry_run,
+        "json_out": json_out,
+        "quiet": quiet,
+        "verbose": verbose,
+        "live_state": str(live_state) if live_state else None,
+        "events": str(events) if events else None,
+        "env_vars": redact_env_pairs(env_vars),
+        "label": label,
+        "tail": tail,
+        "skip_preflight": skip_preflight,
+        "answers": str(answers.absolute()) if answers else None,
+        "no_ask": no_ask,
+        "profile": profile,
+        "profile_from_state": str(profile_from_state) if profile_from_state else None,
+        "adapter": adapter,
+        "model": model,
+        "explain_routing": explain_routing,
+        "decompose_out": str(decompose_out) if decompose_out else None,
+        "scoring": scoring,
+        "routing": routing,
+        "decompose": decompose,
+        "split": split,
+        "trust_document": trust_document,
+        "remote_library_source": remote_library_source,
+        **({"limits": req.limits} if req.limits else {}),
+    }
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
         console_on_stderr() if tail or json_out else nullcontext(),
-        status_cm,
+        nullcontext() if status_cm is None else hidden_by_questions(status_cm),
         sigterm_as_interrupt(),
     ):
         if show_status:
             status_holder["status"] = status_cm
-        result = run(req)
+        result = run(replace(req, arguments=arguments))
     _print_run_warnings(result.warnings)
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
@@ -2022,59 +2082,7 @@ def run_cmd(
     if not (only_looks and starts_from_step) and (
         not last or (changed_beside_last and "dry_run" not in changed_beside_last)
     ):
-        # A run that starts from a step is repeated from the same state.
-        starts_at = source_path if starts_from_step else state
-        _save_last_run({
-            **stashed,
-            # What was typed: with `--as`, the file that the text comes from.
-            "orchestration": str(orch_path if text is None else text.read_from),
-            "as": str(as_path) if as_path else None,
-            "cwd": _current_cwd_or_none(),
-            "config": str(config) if config else None,
-            "state": str(starts_at) if starts_at else None,
-            "from": from_path,
-            "set": redact_set_pairs(remembered_set(set_pairs)),
-            "until": until_path,
-            "from_run": resume if starts_from_step and source_path is None else None,
-            # The raw --out flag, not the resolved path — a profile's own
-            # `out:` is deliberately NOT frozen here, so a later edit to the
-            # profile is still honoured on replay (see
-            # test_run_out_profile_precedence.py). `resume_default_out` is
-            # the one exception: the file this *resumed* run saved its own
-            # progress back to by default (no --out, no profile `out:`) has
-            # no profile to re-resolve on replay, and must round-trip
-            # through a later `--resume last` the same way an explicit
-            # --out would (#270 F10) — otherwise that resume sees "did not
-            # use --out" for a run that plainly did write one.
-            "out": str(out) if out else (str(resume_default_out) if resume_default_out else None),
-            "pretty": pretty,
-            "print_state": print_state,
-            "dry_run": dry_run,
-            "json_out": json_out,
-            "quiet": quiet,
-            "verbose": verbose,
-            "live_state": str(live_state) if live_state else None,
-            "events": str(events) if events else None,
-            "env_vars": redact_env_pairs(env_vars),
-            "label": label,
-            "tail": tail,
-            "skip_preflight": skip_preflight,
-            "answers": str(answers.absolute()) if answers else None,
-            "no_ask": no_ask,
-            "profile": profile,
-            "profile_from_state": str(profile_from_state) if profile_from_state else None,
-            "adapter": adapter,
-            "model": model,
-            "explain_routing": explain_routing,
-            "decompose_out": str(decompose_out) if decompose_out else None,
-            "scoring": scoring,
-            "routing": routing,
-            "decompose": decompose,
-            "split": split,
-            "trust_document": trust_document,
-            "remote_library_source": remote_library_source,
-            **({"limits": req.limits} if req.limits else {}),
-        })
+        _save_last_run(arguments)
 
     if not result.ok:
         if json_out:
@@ -2495,17 +2503,53 @@ def run_library_cmd(
         ),
     )
 
-    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else nullcontext()
+    status_cm = progress_console.status("[cyan]Running…[/cyan]") if show_status else None
+    arguments: dict[str, Any] = {
+        "orchestration": str(asset.file_path),
+        "cwd": _current_cwd_or_none(),
+        "remote_library_source": True,
+        "config": str(config) if config else None,
+        "state": str(state) if state else None,
+        "out": str(out) if out else None,
+        "pretty": pretty,
+        "print_state": print_state,
+        "dry_run": dry_run,
+        "json_out": json_out,
+        "quiet": quiet,
+        "verbose": verbose,
+        "live_state": str(live_state) if live_state else None,
+        "env_vars": redact_env_pairs(env_vars),
+        "tail": tail,
+        "skip_preflight": skip_preflight,
+        "answers": str(answers.absolute()) if answers else None,
+        "no_ask": no_ask,
+        "profile": profile,
+        "profile_from_state": None,
+        "adapter": adapter,
+        "model": model,
+        "explain_routing": explain_routing,
+        "decompose_out": None,
+        "scoring": scoring,
+        "routing": routing,
+        "decompose": decompose,
+        "split": split,
+        "trust_document": False,
+        # So `cof run --last` can reapply the same adapter/model/runtime/
+        # plugin overrides this run used — otherwise a replayed run-library
+        # run silently loses them (#265 part 2 follow-up).
+        "service_profile": svc_profile.name if svc_profile is not None else None,
+        **({"limits": req.limits} if req.limits else {}),
+    }
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (
         console_on_stderr() if tail or json_out else nullcontext(),
-        status_cm,
+        nullcontext() if status_cm is None else hidden_by_questions(status_cm),
         sigterm_as_interrupt(),
     ):
         if show_status:
             status_holder["status"] = status_cm
-        result = run(req)
+        result = run(replace(req, arguments=arguments))
     _print_run_warnings(result.warnings)
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
@@ -2550,42 +2594,7 @@ def run_library_cmd(
     # `shared_library_metadata`) into the replay, which otherwise has no
     # metadata of its own to signal it — a run-library replay skipping the
     # gate was on `main` before #335 (#337).
-    _save_last_run({
-        "orchestration": str(asset.file_path),
-        "cwd": _current_cwd_or_none(),
-        "remote_library_source": True,
-        "config": str(config) if config else None,
-        "state": str(state) if state else None,
-        "out": str(out) if out else None,
-        "pretty": pretty,
-        "print_state": print_state,
-        "dry_run": dry_run,
-        "json_out": json_out,
-        "quiet": quiet,
-        "verbose": verbose,
-        "live_state": str(live_state) if live_state else None,
-        "env_vars": redact_env_pairs(env_vars),
-        "tail": tail,
-        "skip_preflight": skip_preflight,
-        "answers": str(answers.absolute()) if answers else None,
-        "no_ask": no_ask,
-        "profile": profile,
-        "profile_from_state": None,
-        "adapter": adapter,
-        "model": model,
-        "explain_routing": explain_routing,
-        "decompose_out": None,
-        "scoring": scoring,
-        "routing": routing,
-        "decompose": decompose,
-        "split": split,
-        "trust_document": False,
-        # So `cof run --last` can reapply the same adapter/model/runtime/
-        # plugin overrides this run used — otherwise a replayed run-library
-        # run silently loses them (#265 part 2 follow-up).
-        "service_profile": svc_profile.name if svc_profile is not None else None,
-        **({"limits": req.limits} if req.limits else {}),
-    })
+    _save_last_run(arguments)
 
     if tail:
         val = _find_last_effect_value(result.state)
@@ -3840,6 +3849,9 @@ def tui_cmd():
         console.print(MISSING_EXTRA_MESSAGE, markup=False, highlight=False)
         raise typer.Exit(1)
     run_tui()
+
+
+app.command("answer", help="Show the questions that wait for a person, and answer one.")(answer_cmd)
 
 
 @app.command("version", help="Print version. (also: `cof --version`)")

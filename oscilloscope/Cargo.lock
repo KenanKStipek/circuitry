@@ -719,6 +719,7 @@ dependencies = [
  "chrono",
  "electricity-cel",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "tokio",
 ]
@@ -1927,6 +1928,7 @@ dependencies = [
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",
+ "electricity-platform",
  "electricity-template",
  "electricity-value",
  "indexmap",

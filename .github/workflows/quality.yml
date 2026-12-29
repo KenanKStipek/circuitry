@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       # v2.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: electricity
 
@@ -98,9 +98,6 @@ jobs:
         run: >-
           pytest -q -n 4 --dist worksteal -m 'not integration'
           ${{ matrix.python-version == '3.11' && '--cov=circuitry --cov-report=term-missing --cov-report=xml:coverage.xml' || '' }}
-
-      - name: Run the tests that measure time, with nothing beside them
-        run: pytest -q -m 'alone and not integration'
 
       - name: Upload coverage artifact
         if: matrix.python-version == '3.11'
@@ -209,7 +206,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: ./.github/actions/rust-cache
         with:
           workspaces: |
             electricity

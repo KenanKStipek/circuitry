@@ -657,7 +657,7 @@ fn a_run_is_recorded_while_osi_stays_open(engine: &str, config: &str, watch: boo
     };
     assert_eq!(recorded(), 0, "nothing is written past the lock");
     drop(lock);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while recorded() == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }

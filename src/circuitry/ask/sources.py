@@ -4,12 +4,14 @@
 one in ``--events``. A pass number can be left out (``prime.fix.approve`` for
 ``prime.fix.iter_0.approve``): the answer is then for each pass. A list has one
 answer for each time that the question is asked, in order. ``--no-ask`` takes
-the defaults. Else each line of stdin is one answer. electricity has a port in ``electricity-ask/src/sources.rs``.
+the defaults. Else each line of stdin is one answer, and after the last one a person
+is asked. electricity has a port in ``electricity-ask/src/sources.rs``.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from ..core.loop import PASS_KEY
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
 from .lines import Lines
+from .waiting import People, Question, Waited, say
 
 NOBODY_ANSWERS = (
     "nobody can answer this question: give the answer with --answers "
@@ -34,14 +37,18 @@ ANY_PASS = "iter_*"
 
 @dataclass(frozen=True)
 class Answer:
-    source: Literal["answers", "stdin", "default"]
+    #: ``answers``, ``stdin``, ``default``, or where a person answered.
+    source: str
     #: The text of the line for ``stdin``, and None for ``default``.
     given: Any = None
+    #: If somebody was waited for.
+    waited: Waited | None = None
 
 
 class Answers:
     """The answers that a run has, by the paths of its steps. A question that has
-    none, and isn't to take its default, takes the next of *lines*."""
+    none, and isn't to take its default, takes the next of *lines*, and *people*
+    are asked after the last one."""
 
     def __init__(
         self,
@@ -49,10 +56,12 @@ class Answers:
         *,
         no_ask: bool,
         lines: Lines | None = None,
+        people: People | None = None,
     ) -> None:
         self.given = dict(given or {})
         self.no_ask = no_ask
         self._lines = lines
+        self._people = people
         self._asked: dict[str, int] = {}
         self._lock = threading.Lock()
 
@@ -62,22 +71,29 @@ class Answers:
         fitting = [key for key in self.given if _parts_after(key, path) == []]
         return max(fitting, key=lambda key: key.count("."), default=None)
 
-    def take(self, path: str) -> Answer | None:
-        """The next answer for the step at *path*, or None if there is none. It
-        may wait for a line."""
+    def take(self, path: str, question: Question) -> Answer | None:
+        """The next answer for the step at *path*, which asks *question*, or None if
+        there is none. It may wait for a line, or for a person."""
         key = self.key_of(path.split("."))
         if key is not None:
             return Answer("answers", self._next(key))
         if self.no_ask or _cleans_up_after_a_stop():
             return Answer("default")
         try:
-            line = None if self._lines is None else self._lines.next()
+            line = None if self._lines is None else self._lines.next(lambda: say(_waits_for_a_line(path, question.form.data)))
         except ValueError as exc:
             raise ValueError(f"{_LINE_REFUSED}: {exc}") from exc
         if line is not None:
             return Answer("stdin", line)
         # The stop can have come while this waited.
-        return Answer("default") if _cleans_up_after_a_stop() else None
+        if _cleans_up_after_a_stop():
+            return Answer("default")
+        if self._people is None:
+            return None
+        waited = self._people.wait(path, question)
+        if waited is None:
+            return Answer("default")
+        return Answer(waited.source, waited.given, waited)
 
     def _next(self, key: str) -> Any:
         given = self.given[key]
@@ -89,6 +105,31 @@ class Answers:
         if index >= len(given):
             raise ValueError(f"--answers has no answer left for {key}: {len(given)} in the list")
         return given[index]
+
+
+class PlacesOfRun:
+    """The files of this computer, from the *folder* that the run works in."""
+
+    def __init__(self, folder: str = "") -> None:
+        self._folder = folder
+
+    def kind(self, path: str) -> Literal["file", "folder"] | None:
+        path = os.path.join(self._folder, path)
+        if "\0" in path or not os.path.exists(path):
+            return None
+        return "folder" if os.path.isdir(path) else "file"
+
+    def home(self) -> str | None:
+        home = os.path.expanduser("~")
+        return None if home == "~" else home
+
+
+def _waits_for_a_line(path: str, form: Mapping[str, Any]) -> str:
+    line = "one line" if form["single"] else "one line of JSON"
+    return (
+        f"{path} waits for an answer on stdin: {form['title']}\n"
+        f"Give it there as {line}, or start the run with --answers.\n"
+    )
 
 
 def _cleans_up_after_a_stop() -> bool:
@@ -109,7 +150,8 @@ def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any
         what = _LINE_REFUSED
     else:
         value, problems = check_answer(form.data, answer.given, places=places)
-        what = "the answer in --answers can't be taken"
+        where = "" if answer.waited is not None else " in --answers"
+        what = f"the answer{where} can't be taken"
     if problems:
         raise ValueError(f"{what}: {joined(problem.sentence() for problem in problems)}")
     return value
@@ -117,12 +159,18 @@ def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any
 
 def _object_in(line: str, form: Form) -> Any:
     try:
-        return json.loads(line)
+        return object_in(line, form.data)
+    except ValueError as exc:
+        raise ValueError(f"{_LINE_REFUSED}: {exc}") from None
+
+
+def object_in(text: str, form: Mapping[str, Any]) -> Any:
+    """The answer to a *form* with fields, as text."""
+    try:
+        return json.loads(text)
     except (ValueError, RecursionError):
-        names = ", ".join(field["name"] for field in form.data["fields"])
-        raise ValueError(
-            f"{_LINE_REFUSED}: it must be a JSON object with a value for each field ({names})"
-        ) from None
+        names = ", ".join(field["name"] for field in form["fields"])
+        raise ValueError(f"it must be a JSON object with a value for each field ({names})") from None
 
 
 def read_answers(file: Path) -> dict[str, Any]:
@@ -146,6 +194,11 @@ def read_answers(file: Path) -> dict[str, Any]:
             "as in 'prime.approve: publish'."
         )
     return answers
+
+
+def is_path_of(key: str, path: str) -> bool:
+    """Whether *key*, with or without its pass numbers, is the step at *path*."""
+    return _parts_after(key, path.split(".")) == []
 
 
 def _parts_after(key: str, path: Sequence[str]) -> list[str] | None:

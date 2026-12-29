@@ -50,6 +50,18 @@ Execute an orchestration.
 | `--max-tokens` MAX_TOKENS | Stop the run once its models have used this many tokens, sent and received. |
 | `--max-cost` MAX_COST | Stop the run once it has cost this many US dollars, as far as its steps report a cost. |
 
+## `cof answer`
+
+Show the questions that wait for a person, and answer one.
+
+| Option | What it does |
+| --- | --- |
+| `RUN` | The run: its id or the beginning of it, its label, or the name of its document. |
+| `ANSWER` | The answer to a question, or a JSON object with a value for each field of a form. One that begins with - goes behind --. |
+| `--set` NAME=VALUE | The answer to one field of a form. Repeat it for others. |
+| `--step` PATH | The step that asks, if several do. Without pass numbers, it is any pass. |
+| `--json` | Output machine-readable JSON only. |
+
 ## `cof validate`
 
 Validate an orchestration file against the schema. (alias: check)

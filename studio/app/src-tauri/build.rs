@@ -64,6 +64,14 @@ const COMMANDS: &[&str] = &[
     "stop_try",
     "close_try",
     "keep",
+    "questions",
+    "question",
+    "write_answer",
+    "put_off",
+    "answer",
+    "what_became_of",
+    "choose_path",
+    "preview_form",
 ];
 
 fn main() {

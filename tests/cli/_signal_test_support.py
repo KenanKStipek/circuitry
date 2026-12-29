@@ -82,7 +82,7 @@ def _sandboxed_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-def _wait_for_paths(paths: list[Path], *, timeout: float = 20.0) -> None:
+def _wait_for_paths(paths: list[Path], *, timeout: float = 30.0) -> None:
     """Poll until every path in *paths* exists — no fixed sleep (#356's own
     test plan): a branch's marker lands the instant it actually starts, and
     nothing else tells us that reliably under load."""

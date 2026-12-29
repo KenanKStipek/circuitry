@@ -56,6 +56,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         limits: Default::default(),
         answers: None,
         no_ask: true,
+        arguments: None,
     }
 }
 

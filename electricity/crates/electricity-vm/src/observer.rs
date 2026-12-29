@@ -236,6 +236,10 @@ pub trait RunObserver {
     ) {
     }
 
+    /// The `ask` step at *path* waits for a person now, or for its countdown
+    /// (`cli/events.py::EventLog.on_ask`).
+    fn ask(&self, _path: &EffectPath, _instance: InstanceId, _countdown_ms: Option<u64>) {}
+
     /// An `if`/`while` condition just evaluated (#628) -- `--events`'s
     /// own `decision` line. *path* is the same fallback [`RunObserver::
     /// report`] uses: the condition's own state path when named,

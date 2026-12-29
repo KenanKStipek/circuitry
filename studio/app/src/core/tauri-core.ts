@@ -98,6 +98,16 @@ export const tauriCore: Core = {
     await commands.closeTry(id);
   },
   keep: (run, step, changed, open) => commands.keep(run, step, changed, open),
+  questions: () => commands.questions(),
+  question: (id) => commands.question(id),
+  writeAnswer: (id, draft) => commands.writeAnswer(id, draft),
+  async putOff(id) {
+    await commands.putOff(id);
+  },
+  answer: (id, draft) => commands.answer(id, draft),
+  whatBecameOf: (id) => commands.whatBecameOf(id),
+  choosePath: (question, folder) => commands.choosePath(question, folder),
+  previewForm: (path, text, step, draft) => commands.previewForm(path, text, step, draft),
   async onRunNews(hear) {
     await events.runNews.listen((event) => hear(event.payload));
   },

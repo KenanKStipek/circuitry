@@ -1,16 +1,20 @@
 //! Where the answer to an `ask` step comes from (`ask/sources.py`): the file of
-//! `--answers`, the defaults with `--no-ask`, or a line of stdin. Reading the file
-//! is for whoever starts the run.
+//! `--answers`, the defaults with `--no-ask`, a line of stdin, or a person. Reading
+//! the file is for whoever starts the run.
 
+use crate::waiting::{People, Question, Waited, say};
 use crate::{Form, Lines, Places, Problem, check_answer, default_answer, joined};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub const NOBODY_ANSWERS: &str = "nobody can answer this question: give the answer with \
                                   --answers or as a line on stdin, or take its default with --no-ask";
 
 const LINE_REFUSED: &str = "the line on stdin can't be taken";
+/// How long a question waits for its line before it says so.
+const SILENCE: Duration = Duration::from_secs(1);
 
 /// In the path of a step that isn't known before the run: any pass of a loop.
 pub const ANY_PASS: &str = "iter_*";
@@ -21,27 +25,32 @@ pub enum Answer {
     /// The text of a line on stdin.
     Line(String),
     Default,
+    /// Of a person, or of the countdown.
+    Waited(Waited),
 }
 
 impl Answer {
     /// `meta.question.from`.
-    pub fn source(&self) -> &'static str {
+    pub fn source(&self) -> &str {
         match self {
             Answer::Given(_) => "answers",
             Answer::Line(_) => "stdin",
             Answer::Default => "default",
+            Answer::Waited(waited) => &waited.source,
         }
     }
 }
 
 /// The answers that a run has, by the paths of its steps. A question that has
-/// none, and isn't to take its default, takes the next of its lines.
+/// none, and isn't to take its default, takes the next of its lines, and after the
+/// last one people are asked.
 #[derive(Debug, Default)]
 pub struct Answers {
     given: Vec<(String, Value)>,
     pub no_ask: bool,
     asked: RefCell<HashMap<String, usize>>,
     lines: Option<Lines>,
+    people: Option<People>,
 }
 
 impl Answers {
@@ -55,11 +64,16 @@ impl Answers {
             no_ask,
             asked: RefCell::default(),
             lines: None,
+            people: None,
         }
     }
 
     pub fn or_from(self, lines: Option<Lines>) -> Self {
         Answers { lines, ..self }
+    }
+
+    pub fn or_of(self, people: Option<People>) -> Self {
+        Answers { people, ..self }
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
@@ -84,8 +98,9 @@ impl Answers {
         self.entry(path).is_some()
     }
 
-    /// The next answer for the step at *path*, or None if there is none: of
-    /// several, that with the most pass numbers. It may wait for a line.
+    /// The next answer for the step at *path*, which asks *question*, or None if
+    /// there is none: of several, that with the most pass numbers. It may wait for
+    /// a line, or for a person.
     ///
     /// *stop* is there for a step in a `finally:`. What cleans up after a stop
     /// asks nobody.
@@ -96,6 +111,7 @@ impl Answers {
     pub async fn take(
         &self,
         path: &str,
+        question: &Question<'_>,
         stop: Option<&CancellationToken>,
     ) -> Result<Option<Answer>, String> {
         let parts: Vec<&str> = path.split('.').collect();
@@ -105,23 +121,38 @@ impl Answers {
         if self.no_ask || stop.is_some_and(CancellationToken::is_set) {
             return Ok(Some(Answer::Default));
         }
-        let Some(lines) = &self.lines else {
+        if let Some(lines) = &self.lines {
+            let stopped = async {
+                match stop {
+                    Some(stop) => stop.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let mut stopped = std::pin::pin!(stopped);
+            let mut line = std::pin::pin!(lines.next());
+            let mut silence = std::pin::pin!(tokio::time::sleep(SILENCE));
+            let mut is_silent = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    line = &mut line => match line {
+                        Ok(Some(line)) => return Ok(Some(Answer::Line(line))),
+                        Ok(None) => break,
+                        Err(why) => return Err(format!("{LINE_REFUSED}: {why}")),
+                    },
+                    () = &mut stopped => return Ok(Some(Answer::Default)),
+                    () = &mut silence, if !is_silent => {
+                        is_silent = true;
+                        say(&waits_for_a_line(path, &question.form.data));
+                    }
+                }
+            }
+        }
+        let Some(people) = &self.people else {
             return Ok(None);
         };
-        let stopped = async {
-            match stop {
-                Some(stop) => stop.cancelled().await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            biased;
-            line = lines.next() => match line {
-                Ok(line) => Ok(line.map(Answer::Line)),
-                Err(why) => Err(format!("{LINE_REFUSED}: {why}")),
-            },
-            () = stopped => Ok(Some(Answer::Default)),
-        }
+        let waited = people.wait(path, question, stop).await?;
+        Ok(Some(waited.map_or(Answer::Default, Answer::Waited)))
     }
 
     /// The answer that *key* has *given*, which is the next one of a list.
@@ -160,6 +191,10 @@ pub fn value_of(
             check_answer(&form.data, given, places),
             "the answer in --answers can't be taken",
         ),
+        Some(Answer::Waited(waited)) => (
+            check_answer(&form.data, &waited.given, places),
+            "the answer can't be taken",
+        ),
     };
     value.map_err(|problems: Vec<Problem>| {
         let sentences = problems.iter().map(|it| it.sentence(""));
@@ -168,6 +203,20 @@ pub fn value_of(
 }
 
 /// What a line says: itself for one question, and JSON for the fields of a form.
+fn waits_for_a_line(path: &str, form: &Value) -> String {
+    let form = form.as_dict();
+    let of_form = |key: &str| form.and_then(|form| form.get(&Value::from(key)));
+    let title = of_form("title").and_then(Value::as_str).unwrap_or_default();
+    let line = match of_form("single").and_then(Value::as_bool) {
+        Some(true) => "one line",
+        _ => "one line of JSON",
+    };
+    format!(
+        "{path} waits for an answer on stdin: {title}\n\
+         Give it there as {line}, or start the run with --answers.\n"
+    )
+}
+
 fn value_in(line: &str, form: &Form) -> Result<Value, String> {
     let of_form = |key: &str| form.data.as_dict()?.get(&Value::from(key));
     if of_form("single").and_then(Value::as_bool) == Some(true) {

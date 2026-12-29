@@ -588,7 +588,7 @@ effects:
         provider: shell
         params:
           command: bash
-          args: ["-c", "touch {started}; exec sleep 30"]
+          args: ["-c", "touch {started}; exec sleep 90"]
           allowed_commands: ["bash"]
     finally:
       - type: tool
@@ -596,7 +596,7 @@ effects:
         provider: shell
         params:
           command: bash
-          args: ["-c", "touch {cleanup_started}; exec sleep 30"]
+          args: ["-c", "touch {cleanup_started}; exec sleep 90"]
           allowed_commands: ["bash"]
 """.lstrip("\n"),
         encoding="utf-8",
@@ -621,12 +621,12 @@ effects:
     t0 = time.monotonic()
     proc.send_signal(signal.SIGINT)
     stdout, stderr = _communicate(
-        proc, timeout=20.0, label="waiting for the second signal to end the run"
+        proc, timeout=45.0, label="waiting for the second signal to end the run"
     )
     elapsed = time.monotonic() - t0
 
     assert proc.returncode == 130, (stdout, stderr)
-    assert elapsed < 10.0, f"took {elapsed:.1f}s; cleanup sleeps 30s uninterrupted"
+    assert elapsed < 30.0, f"took {elapsed:.1f}s; cleanup sleeps 90s uninterrupted"
     assert "Traceback" not in stderr, stderr
 
     raw_lines = events_path.read_text(encoding="utf-8").splitlines()

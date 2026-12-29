@@ -1,7 +1,9 @@
 import { Show } from "solid-js";
 import type { RunView } from "../core/core";
 import { passOf } from "../flow/goes-on";
+import { waitText } from "../questions/wait-text";
 import { useStudio } from "../studio";
+import { timeText } from "./clock";
 
 /** What the run has used so far, or on the Runs screen all of the latest ones together. */
 export function RunTotals() {
@@ -46,16 +48,42 @@ export function RunTotals() {
                 <span class="muted">Cost</span> {totals().cost} <span class="muted">{totals().unpriced}</span>
               </span>
             </Show>
-            <Show when={totals().eta}>
-              <span class="muted">ETA</span> {totals().eta}
+            <Show when={totals().eta && !head()?.questions}>
+              <span class="totals-part">
+                <span class="muted">ETA</span> {totals().eta}
+              </span>
             </Show>
           </>
         )}
       </Show>
+      <Show when={head()?.paused && head()}>{(head) => <WorkedAndWaited run={head()} />}</Show>
       <Show when={head()?.from && head()}>{(head) => <SinceThen run={head()} />}</Show>
       <Show when={!all() && !head()}>
         <span class="muted">no run yet</span>
       </Show>
+    </>
+  );
+}
+
+/** How long a run worked, and how long it only waited for a person. */
+function WorkedAndWaited(props: { run: RunView["run"] }) {
+  const { watching } = useStudio();
+  const all = () => {
+    const { started, ended } = props.run;
+    return ended && started ? Date.parse(ended) - Date.parse(started) : watching.since(started);
+  };
+  const waited = () => {
+    const { before, since } = props.run.paused!;
+    return before + (since === null ? 0 : Math.max(all() - since, 0));
+  };
+  return (
+    <>
+      <span class="totals-part">
+        <span class="muted">Worked</span> {timeText(all() - waited())}
+      </span>
+      <span class="totals-part">
+        <span class="muted">Waited</span> {waitText(waited())}
+      </span>
     </>
   );
 }

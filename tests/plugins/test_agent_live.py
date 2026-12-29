@@ -123,7 +123,7 @@ def _settle() -> None:
     time.sleep(0.05)
 
 
-def _wait_until(predicate: Any, *, timeout: float = 5.0) -> None:
+def _wait_until(predicate: Any, *, timeout: float = 30.0) -> None:
     import time
 
     deadline = time.monotonic() + timeout

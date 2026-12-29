@@ -302,6 +302,63 @@ For Circuitry, half an hour of work is one step. `timeout_ms` is the longest it 
 
 When should you use an agent, and when several steps? You can watch steps, repeat them one by one, and send them to different models. An agent finds its own way, and you see the end of it. This book builds its agent from steps. In chapter 8, a loop will patch the code until the tests pass.
 
+## Asking you
+
+Some things you want to decide yourself: whether a reply is good enough, or whether something may go out. The **`ask`** tool puts the question to you, and the run waits for your answer:
+
+```yaml
+- type: tool
+  name: go
+  provider: ask
+  params:
+    question: What should happen with this reply?
+    details: {from: prime.reply.value}
+    options: [send, change, stop]
+```
+
+```
+reply.yml asks at prime.go:
+
+Thank you for the report! A duration with two units,
+such as 1h30m, isn't understood yet. We'll look at it.
+
+Ctrl-D puts it off, and Ctrl-C stops the run.
+Answer it from another terminal with: cof answer c4fde49b
+
+What should happen with this reply?
+  1. send
+  2. change
+  3. stop
+Number or name: 1
+prime.go has its answer: send
+```
+
+The value of the step is your answer, here `send`, and a later step can go one way or another by it. That is what chapter 7 is about. You needn't stay at this terminal. `cof answer` shows in any other one what waits, and you can answer there. You can even close the first one: the question stays open.
+
+If you want to know several things, make it a form. Every entry in `fields` is a question of its own, and `when` leaves one out if an earlier answer makes it needless:
+
+```yaml
+- type: tool
+  name: review
+  provider: ask
+  params:
+    title: The reply to the issue
+    details: {from: prime.reply.value}
+    countdown: 20m
+    fields:
+      what:
+        question: What should happen with it?
+        options: [send, change, stop]
+        default: stop
+      note:
+        question: What should be different?
+        when: "what == 'change'"
+```
+
+The value then has the entries `what` and `note`. With a `countdown`, the run doesn't wait for ever. After 20 minutes without you, the `default` is the answer.
+
+And if nobody is there from the beginning? `cof run --no-ask` takes the defaults at once, and doesn't start if a question has none. `--answers` takes the answers from a file. The [page about this tool](../plugins/ask.md) has the rest: numbers, dates and files, lists to choose from, and who else could answer.
+
 ## Other people's tools
 
 *MCP* is a common way for services to offer tools to programs that work with models. If there is an MCP server for something, the **`mcp`** tool can use it. Name the server in your configuration:
@@ -477,4 +534,5 @@ What the tool would refuse is an error, and the run doesn't begin. What it would
 - `{from: <path>}` hands over a value, `{{{...}}}` a piece of a text.
 - A program that ends with something other than 0 fails the step, unless you say `allow_nonzero: true`.
 - `parse: json` gives you fields instead of text.
+- `ask` waits for your answer. Give a question a `default` if the document should also run without you.
 - Whatever a model or a stranger wrote is a value for a program, never an option and never a command.

@@ -404,9 +404,9 @@
     },
     "ask": {
       "group": "Programs, agents and other tools",
-      "about": "Asks a question, answered from a file, over stdin or with its default.",
+      "about": "Asks a person a question, and waits for the answer.",
       "electricity": true,
-      "setup": "A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
+      "setup": "You answer in the terminal that the run was started in, or with `cof answer` from another one. `--answers` takes the answers from a file, and `--no-ask` the defaults. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
       "params": [
         {
           "name": "question",
@@ -624,7 +624,7 @@
             "text",
             "bool"
           ],
-          "about": "How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It does nothing yet, because a run can't wait for a person yet.",
+          "about": "How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. Without it, the run waits as long as it takes.",
           "needed": false,
           "default": false
         },

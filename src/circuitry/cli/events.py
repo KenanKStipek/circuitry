@@ -463,6 +463,29 @@ class EventLog:
         except Exception as exc:
             self._disable("start", exc)
 
+    def on_ask(self, path: str, countdown_ms: int | None) -> None:
+        """Write one ``ask`` line (#1052): the effect at *path* waits for a person."""
+        if self._disabled:
+            return
+        try:
+            with self._lock:
+                if self._disabled:
+                    return
+                open_instance = self._open_by_path.get(path)
+                payload: dict[str, Any] = {
+                    "v": 1,
+                    "seq": self._take_seq(),
+                    "ts": _now_iso_ms(),
+                    "ev": "ask",
+                    "id": None if open_instance is None else open_instance[0],
+                    "path": path,
+                }
+                if countdown_ms is not None:
+                    payload["countdown_ms"] = countdown_ms
+                self._write_line(payload)
+        except Exception as exc:
+            self._disable("ask", exc)
+
     def on_complete(self, path: str, node: dict[str, Any]) -> None:
         """Write one ``end`` line, after an ``answer`` line if the effect asked
         a question and has its answer (#1052), plus whatever *node*'s own ``meta``
@@ -521,6 +544,8 @@ class EventLog:
                 }
                 if ms is not None:
                     payload["ms"] = ms
+                if question and question["waited_ms"]:
+                    payload["waited_ms"] = question["waited_ms"]
                 if error is not None:
                     payload["error"] = _truncate_error(str(error))
                 payload.update(_effect_totals_fields(meta))

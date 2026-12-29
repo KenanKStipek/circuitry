@@ -609,7 +609,7 @@ mod tests {
         // Drop the future only once the fake has started and written its
         // capture file: a fixed delay raced the fake's own startup on a
         // loaded machine.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             tokio::select! {
                 result = &mut fut => panic!(

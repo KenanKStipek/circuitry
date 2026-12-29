@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """``tests/ask/forms.json``: forms of the ``ask`` tool and answers to them, with
-what ``cof`` makes of each. electricity's tests read the same file.
+what ``cof`` makes of each. ``tests/ask/plain.json``: the plain form of some of
+them, line by line. electricity's tests read the same files.
 
 Usage: python scripts/generate-ask-forms.py [--check]
 """
@@ -14,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from circuitry.ask.form import Problem, check_answer, read_form
+from circuitry.ask.plain import PlainForm, has_its_answer, introduction
 from circuitry.ask.step import known_when_it_runs
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests" / "ask" / "forms.json"
+PLAIN = ROOT / "tests" / "ask" / "plain.json"
 
 FILES = ["notes.md", "/h/me/plan.md"]
 FOLDERS = ["out", "/h/me/work"]
@@ -116,6 +119,9 @@ FORMS: list[tuple[dict[str, Any], list[Any]]] = [
     ),
     (one(type="array", options=["a", "b", "c"], order=True, other=True), ["c, a", "c, x, a", ["b", "zz"]]),
     (one(type="array", options=["a", "b", "c"], other=True), ["x, c, a"]),
+    (one(type="array", options=["a", "b"], other=True, default=["x", "y"]), ["y, a", []]),
+    (one(type="array", options=["a", "b"], order=True, other=True, default=["x", "a"]), ["a, x"]),
+    (one(type="array", options=[1, 2], order=True, other=True, default=[7, 1, 2.0]), [["1", 7]]),
     (one(type="array", options=[1, 2, 3], min=2, max=2), ["1, 2", [3, 1], [1], [1, 2, 3], ["x", 1]]),
     (one(type="array", options=["a"], min=2), []),
     (one(type="array", min=0), []),
@@ -189,6 +195,61 @@ FORMS: list[tuple[dict[str, Any], list[Any]]] = [
 ]
 
 
+#: Params, and the lines that somebody types into the plain form of them.
+TYPED: list[tuple[dict[str, Any], list[str]]] = [
+    (one(), ["", "  ", "fine"]),
+    (one(title="A title", details="\nOne line.\n\n\tAnother one.\n", required=False), [""]),
+    (one(options=["publish", "stop"]), ["", "3", "0", "publsh", "2"]),
+    (one(options=["publish", "stop"], default="stop"), ["PUBLISH"]),
+    (one(options=["publish", "stop"], default="stop", required=False), ["-"]),
+    (one(options=["publish", "stop"], default="stop", required=False), ["  "]),
+    (one(options=["publish", "stop"], other=True), ["7", '"7"']),
+    (one(options=["a", "b", "c"], other=True), ["0", "7 of them"]),
+    (
+        one(options=[{"value": "a", "label": "Both, always", "description": "The first."}, "b", "c"], type="array", max=2),
+        ["1, 2, 3", "both, always"],
+    ),
+    (one(options=["a", "b", "c"], type="array", order=True, default=["c", "a"]), ["3 1"]),
+    (one(options=["a", "b", "c"], type="array", other=True, min=2, max=2), ["1", "1, 1", "1,7", "7 1,", '1, "7"']),
+    (one(options=["a", "b", "c"], type="array", other=True), ["c,, own , 1"]),
+    (one(options=["a", "b", "c"], type="array"), [" , ", "4", "2 3"]),
+    (one(options=["a", "b"], type="array", required=False), [""]),
+    (one(options=["a", "b"], type="array", required=False, default="a"), ['["b"]']),
+    (one(type="array", default=["A battery lasts two years.", "It is light."]), [""]),
+    (one(type="array", default=["one entry", "another"]), [""]),
+    (one(type="array", default=["1,5", "2"]), [""]),
+    (one(type="array", default=["1.5", "2"]), [""]),
+    (one(options=[3, 2, 1]), ["1"]),
+    (one(options=[{"value": 10, "label": "ten"}, {"value": 20, "label": "twenty"}], type="array"), ["ten, 20"]),
+    (one(options=[{"value": "x", "label": "1"}, {"value": "y", "preview": "a\n\n  b\n"}], default="x"), [""]),
+    (one(options=[True, False]), ["2"]),
+    (one(type="boolean", default=False), ["maybe", ""]),
+    (one(type="integer", min=1, max=5, default=3), ["9", "x", "2.5", "4"]),
+    (one(type="number", min=0.5), ["0.1", "1e3"]),
+    (one(type="integer", max=5), ["6", "5"]),
+    (one(type="array"), ["", "a, 2"]),
+    (one(type="array", min=2), ["a", "[1, true]"]),
+    (one(lines=4), ["first \\", "\\", "x"]),
+    (one(lines=4, default="one\ntwo"), ["\\", "more"]),
+    (one(default="x" * 90), [""]),
+    (one(format="date"), ["tomorrow", " 2026-12-30 "]),
+    (one(format="time"), ["9:30", "09:30"]),
+    (one(format="date-time"), ["2026-12-30 14:30"]),
+    (one(format="file"), ["nothing.md", "out", "~/plan.md"]),
+    (one(format="folder", default="out"), [""]),
+    (one(countdown="1h30m"), ["x"]),
+    (one(countdown="90s", default="x"), [""]),
+    (PUBLISH, [""]),
+    (PUBLISH, ["2", "Shorter,\\", "please.", "4", "nobody", "2", "", "2", "extra", "why not", ""]),
+    (PUBLISH, ["2", "Shorter", "1", "publish"]),
+    (one(options=["x" * 90, "y"]), ["1"]),
+    ({"fields": {name: {"lines": 2} for name in ("what", "tone", "note")}}, ["Kürzer, bitte. " * 3, "x" * 30, "y" * 31, ""]),
+    ({"title": "Two", "fields": {"a": {"question": "Name:"}, "b": {"type": "boolean"}}}, ["x", "y", "2", "", ""]),
+    ({"fields": {"a": {"when": "false"}}}, ["x"]),
+    ({"fields": {"n": {"type": "integer"}, "b": {"when": "n > 1 ? true : n"}}}, ["1", "", "1", "2", "b", ""]),
+]
+
+
 class Disk:
     def kind(self, path: str) -> Any:
         return "file" if path in FILES else "folder" if path in FOLDERS else None
@@ -222,8 +283,37 @@ def looked_at(params: dict[str, Any], answers: list[Any]) -> dict[str, Any]:
     return entry
 
 
+def typed(params: dict[str, Any], lines: list[str], *, by_model: bool) -> dict[str, Any]:
+    """The plain form of *params*, and what it says to each of *lines*."""
+    made = read_form(params, step="go", places=Disk())
+    assert made.form is not None, made.problems
+    question = {"path": "prime.go", "document": "doc.yml", "by_model": by_model, "form": made.form.data}
+    if made.form.countdown_ms is not None:
+        question["countdown_ms"] = made.form.countdown_ms
+    plain = PlainForm(made.form.data, places=Disk())
+    shown = introduction(question, how="Ctrl-D puts it off.", places=Disk()) + plain.asked()
+    entry: dict[str, Any] = {"params": params, "question": question, "shown": shown, "lines": []}
+    for line in lines:
+        assert "answer" not in entry, (params, line)
+        reply = plain.take(line)
+        entry["lines"].append([line, reply.text])
+        if reply.is_answered:
+            value, problems = check_answer(made.form.data, reply.answer, places=Disk())
+            assert problems == []
+            entry |= {"answer": reply.answer, "said": has_its_answer("prime.go", made.form.data, value)}
+    entry["again"] = plain.asked()
+    return entry
+
+
 def corpus() -> str:
-    forms = [looked_at(params, answers) for params, answers in FORMS]
+    return _written([looked_at(params, answers) for params, answers in FORMS])
+
+
+def plain_corpus() -> str:
+    return _written([typed(params, lines, by_model=at == 1) for at, (params, lines) in enumerate(TYPED)])
+
+
+def _written(forms: list[dict[str, Any]]) -> str:
     whole = {"files": FILES, "folders": FOLDERS, "home": HOME}
     head = json.dumps(whole, ensure_ascii=True)[1:-1]
     lines = ",\n".join(json.dumps(entry, ensure_ascii=True) for entry in forms)
@@ -234,15 +324,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="say if the file is stale, and write nothing")
     check = parser.parse_args().check
-    made = corpus()
-    if check:
-        if CORPUS.exists() and CORPUS.read_text(encoding="utf-8") == made:
-            return 0
-        print(f"stale: {CORPUS.relative_to(ROOT)} (run python {Path(__file__).name})", file=sys.stderr)
-        return 1
-    CORPUS.parent.mkdir(parents=True, exist_ok=True)
-    CORPUS.write_text(made, encoding="utf-8")
-    return 0
+    stale = 0
+    for file, made in ((CORPUS, corpus()), (PLAIN, plain_corpus())):
+        if not check:
+            file.write_text(made, encoding="utf-8")
+        elif not file.exists() or file.read_text(encoding="utf-8") != made:
+            print(f"stale: {file.relative_to(ROOT)} (run python {Path(__file__).name})", file=sys.stderr)
+            stale = 1
+    return stale
 
 
 if __name__ == "__main__":

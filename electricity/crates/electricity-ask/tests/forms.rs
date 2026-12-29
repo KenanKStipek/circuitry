@@ -1,7 +1,10 @@
 //! `tests/ask/forms.json`: what `cof` makes of forms and answers, and that this
 //! crate makes the same of them.
 
-use electricity_ask::{Problem, ReadOptions, check_answer, default_answer, read_form};
+use electricity_ask::{
+    Places, PlainForm, Problem, ReadOptions, Reply, check_answer, default_answer, has_its_answer,
+    introduction, read_form,
+};
 use electricity_json::{WriteMode, dumps, load_json};
 use electricity_value::{Dict, Value};
 
@@ -102,4 +105,67 @@ fn a_place_is_named_from_its_root() {
     assert_eq!(problems[0].sentence("params"), sentence);
     let form = read(r#"{"question": "?", "options": [1, 2]}"#).expect("a form");
     assert!(check_answer(&form, &Value::from(3_i64), None).is_err());
+}
+
+fn at<'a>(entry: &'a Dict, key: &str) -> Option<&'a Value> {
+    entry.get(&Value::from(key))
+}
+
+fn text<'a>(entry: &'a Dict, key: &str) -> &'a str {
+    at(entry, key).and_then(Value::as_str).expect("a text")
+}
+
+/// The plain form, line by line; more of them in the file that
+/// `ELECTRICITY_ASK_PLAIN` names.
+#[test]
+fn shows_the_plain_form_as_cof_does() {
+    let here = env!("CARGO_MANIFEST_DIR");
+    type_into(&format!("{here}/../../../tests/ask/plain.json"));
+    if let Ok(more) = std::env::var("ELECTRICITY_ASK_PLAIN") {
+        type_into(&more);
+    }
+}
+
+fn type_into(path: &str) {
+    let written = std::fs::read_to_string(path).expect("the forms");
+    let corpus = Corpus::of(&load_json(&written).expect("JSON"));
+    let places: Option<&dyn Places> = Some(&corpus);
+    assert!(corpus.forms.len() > 30);
+    for entry in &corpus.forms {
+        let entry = entry.as_dict().expect("an entry");
+        let params = at(entry, "params").and_then(Value::as_dict);
+        let params = params.expect("params");
+        let reading = read_form(
+            params,
+            &ReadOptions {
+                step: "go",
+                is_open: &|_| false,
+                more_to_come: false,
+                places,
+            },
+        );
+        let form = reading.form.expect("a form").data;
+        let question = at(entry, "question").and_then(Value::as_dict);
+        let mut plain = PlainForm::new(&form, places);
+        let above = introduction(question.expect("a question"), "Ctrl-D puts it off.", places);
+        assert_eq!(above + &plain.asked(), text(entry, "shown"));
+        let mut answer = None;
+        for typed in at(entry, "lines").and_then(Value::as_list).expect("lines") {
+            let [line, shown] = typed.as_list().expect("a line") else {
+                panic!("a line and what is shown");
+            };
+            let shown = shown.as_str().expect("a text");
+            match plain.take(line.as_str().expect("a line")) {
+                Reply::Show(reply) => assert_eq!(reply, shown, "{params:?} {line:?}"),
+                Reply::Answer(given) => answer = Some(given),
+            }
+        }
+        assert_eq!(answer.as_ref(), at(entry, "answer"), "{params:?}");
+        if let Some(answer) = answer {
+            let value = check_answer(&form, &answer, places).expect("a value");
+            let said = has_its_answer("prime.go", &form, &value, None);
+            assert_eq!(said, text(entry, "said"));
+        }
+        assert_eq!(plain.asked(), text(entry, "again"));
+    }
 }

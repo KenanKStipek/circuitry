@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     TestHome, assert_no_leftover_process, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty,
+    open_pty, patient, resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty,
     spawn_osi_on_pty_with_env, wait_for_screen, wait_for_screen_text, wait_for_screen_texts,
     wait_for_step_start, wait_with_timeout, write_doc,
 };
@@ -25,6 +25,7 @@ use support::{
 /// Polls *events_path* until it carries a `run_end` line, bounded at
 /// *timeout*.
 fn wait_for_run_end(events_path: &std::path::Path, timeout: Duration) {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(events_path) {

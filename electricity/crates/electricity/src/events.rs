@@ -445,6 +445,10 @@ impl EventLog {
         if let Some(ms) = ms_value {
             payload.insert(Value::Str("ms".to_string()), Value::from(ms));
         }
+        let waited_ms = question.and_then(|it| it.get(&Value::from("waited_ms")));
+        if let Some(waited_ms) = waited_ms.filter(|it| **it != Value::from(0i64)) {
+            payload.insert(Value::from("waited_ms"), waited_ms.clone());
+        }
         if let Some(error) = error {
             payload.insert(
                 Value::Str("error".to_string()),
@@ -465,6 +469,25 @@ impl EventLog {
             }
         }
         self.write_line("end", Value::Dict(payload));
+    }
+
+    /// The `ask` line of a step that waits for a person (#1052); *id* is that of
+    /// its `start`.
+    pub fn on_ask(&self, path: &str, id: u64, countdown_ms: Option<u64>) {
+        if self.disabled.get() {
+            return;
+        }
+        let mut payload = vec![
+            ("v", Value::from(1i64)),
+            ("seq", Value::from(self.take_seq() as i64)),
+            ("ts", Value::Str(now_iso_ms())),
+            ("ev", Value::from("ask")),
+            ("id", Value::from(id as i64)),
+            ("path", Value::from(path)),
+        ];
+        payload.extend(countdown_ms.map(|ms| ("countdown_ms", Value::from(ms as i64))));
+        let payload = payload.into_iter().map(|(key, it)| (Value::from(key), it));
+        self.write_line("ask", Value::Dict(payload.collect()));
     }
 
     /// The `answer` line of a step that asked (#1052), which says nothing of the

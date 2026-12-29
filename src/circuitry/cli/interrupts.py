@@ -72,6 +72,9 @@ duration of one run:
     a step can still start a child in here and a child inherits
     ``SIG_IGN`` across ``exec`` the same way `nohup` relies on.
     A second SIGINT/SIGTERM still ends the process at once as above.
+  - A SIGHUP while a question waits for a person doesn't stop the run
+    (#1052): it can be answered from another terminal. Nor does any SIGHUP
+    after that one (``CancellationToken.outlives_hangup``).
 
 Only `cof run`/`run-library` install this, only while they run, and only on
 the main thread: ``signal.signal`` itself raises off the main thread, and
@@ -89,7 +92,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from types import FrameType
 from typing import Any
 
@@ -170,15 +173,26 @@ def _handlers_at(frame: FrameType | None) -> list[FrameType]:
     return handlers
 
 
+def _changes_nothing(handler: FrameType) -> bool:
+    """If this is the frame of a handler for a hangup that the run outlives."""
+    is_hangup = handler.f_locals["signum"] == getattr(signal, "SIGHUP", None)
+    return is_hangup and process_token().outlives_hangup()
+
+
 def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
     def _handler(signum: int, frame: FrameType | None) -> None:
         # Two signals can come so close that the second one's handler runs
         # before the first line of the first one's. That one hasn't counted
         # itself then, and what this one raises would end it before it does:
         # the run would go on as after a single signal (#1083).
+        is_hangup = signum == getattr(signal, "SIGHUP", None)
         interrupted = _handlers_at(frame) if signal_count.is_none() else []
+        interrupted = [each for each in interrupted if not _changes_nothing(each)]
         del frame
-        if interrupted and signum == getattr(signal, "SIGHUP", None):
+        if interrupted and is_hangup:
+            return
+        if is_hangup and process_token().outlives_hangup():
+            # A question is open. This is no first signal either: the next one is.
             return
         signal_count.stand_in_for(interrupted)
         # Counted before touching the token at all: this decides
@@ -191,7 +205,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
             # wait for that, and leaves what is being started running (#1083).
             return
         if not first:
-            if signum == getattr(signal, "SIGHUP", None):
+            if is_hangup:
                 # Every further SIGHUP is a no-op once cancellation has
                 # already been requested by any signal (#357 follow-up) —
                 # never the `os._exit` a second SIGINT/SIGTERM takes, so a
@@ -529,6 +543,30 @@ if os.name == "posix" and hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_signal_state_in_fork_child)
 
 
+def _terminals() -> set[int]:
+    """Which of stdout and stderr are the terminal that a hangup would come from,
+    if it is still there."""
+    found = set()
+    for fd in (1, 2) if os.name == "posix" else ():
+        with suppress(OSError):
+            # Fails for a file, and for any other terminal.
+            os.tcgetpgrp(fd)
+            # Fails for a terminal that has closed, which macOS says of nothing else.
+            os.write(fd, b"")
+            found.add(fd)
+    return found
+
+
+def _write_to_nowhere(fds: set[int]) -> None:
+    """For *fds* whose terminal has closed. What is still to be written there would
+    fail, and Python itself would end with exit code 120 for it."""
+    if fds:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for fd in fds:
+            os.dup2(nowhere, fd)
+        os.close(nowhere)
+
+
 @contextmanager
 def main_thread_waker() -> Iterator[Callable[[], None] | None]:
     """A call with which another thread interrupts a step of the main thread
@@ -572,6 +610,7 @@ def sigterm_as_interrupt() -> Iterator[None]:
     token = process_token()
     token.reset()
     token.arm()
+    terminals = _terminals()
     signal_count = _SignalCount()
     # POSIX only: `signal.set_wakeup_fd` requires a *socket* handle on
     # Windows, not a plain `os.pipe()` fd -- an unarmed watcher there
@@ -604,7 +643,7 @@ def sigterm_as_interrupt() -> Iterator[None]:
         # Read before `token.reset()` clears it below: whether *this* run
         # was cancelled by any signal, not just SIGHUP, decides whether
         # SIGHUP is left ignored past this point (#357 follow-up).
-        cancelled = token.is_set()
+        cancelled = token.is_set() or token.has_outlived_hangup
         signal.signal(signal.SIGINT, previous_sigint)
         signal.signal(signal.SIGTERM, previous_sigterm)
         if install_sighup:
@@ -616,12 +655,14 @@ def sigterm_as_interrupt() -> Iterator[None]:
             # to whatever handler was here before (SIG_DFL would kill the
             # process outright) and undo that write. Set SIG_IGN only now,
             # once no step can start a new child to inherit it — never
-            # inside the handler itself, see the module docstring. An
-            # uncancelled run restores exactly what it found, as always.
+            # inside the handler itself, see the module docstring. The same for
+            # a run that has outlived a hangup, which may tell of itself again.
+            # Any other run restores exactly what it found, as always.
             signal.signal(
                 signal.SIGHUP, signal.SIG_IGN if cancelled else previous_sighup
             )
         if watcher is not None:
             watcher.close()
+        _write_to_nowhere(terminals - _terminals())
         token.disarm()
         token.reset()

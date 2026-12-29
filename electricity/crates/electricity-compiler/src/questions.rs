@@ -2,7 +2,7 @@
 //! (`ask/questions.py`): a run that takes the defaults of its questions doesn't
 //! start if one has none, and an answer for a step that isn't there is an error.
 
-use crate::compile::ask::known_when_it_runs;
+pub use crate::compile::ask::known_when_it_runs;
 use crate::document_text::Entry;
 use crate::library_sources::Registry;
 use crate::use_children::{

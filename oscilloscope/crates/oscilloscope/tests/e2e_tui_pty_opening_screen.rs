@@ -134,7 +134,7 @@ fn a_run_opens_on_its_tape_at_70_columns_and_shows_its_flow_at_100_on_electricit
 /// Waits until osi has written nothing for a second: a finished run
 /// whose last frame is drawn.
 fn wait_until_quiet(captured_buf: &DrainedPty) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut seen = captured_buf.lock().unwrap().len();
     let mut since = Instant::now();
     while since.elapsed() < Duration::from_secs(1) {

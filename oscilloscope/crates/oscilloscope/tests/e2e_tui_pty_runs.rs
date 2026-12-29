@@ -23,7 +23,7 @@ use support::{
 /// makes them miss their deadlines.
 static RUNS_LOCK: Mutex<()> = Mutex::new(());
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(30);
 
 fn lock() -> MutexGuard<'static, ()> {
     let lock = RUNS_LOCK.lock();

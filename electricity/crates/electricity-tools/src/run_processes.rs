@@ -261,9 +261,9 @@ mod tests {
         Ok((child, Some(pid)))
     }
 
-    /// Whether *child* has ended, or does within 10 seconds. It is ended then.
+    /// Whether *child* has ended, or does within 30 seconds. It is ended then.
     fn is_ended(mut child: Child) -> bool {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
             // (An error says that it was waited for already.)
             if !matches!(child.try_wait(), Ok(None)) {

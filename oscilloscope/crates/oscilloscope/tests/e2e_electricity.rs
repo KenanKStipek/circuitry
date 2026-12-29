@@ -344,7 +344,7 @@ fn unsupported_content_is_refused_as_a_pre_execution_failure() {
 /// final `state.live.json` write land within the same sub-millisecond
 /// window, which used to make osi's own polling loop observe both in
 /// the same tick and print `prime`'s own ✗ line twice.
-const LONG_SLEEP_DOC: &str = "effects:\n  - name: slow\n    type: tool\n    provider: sleep\n    params: {seconds: 30}\nfinally:\n  - name: cleanup\n    type: tool\n    provider: json\n    params:\n      mode: parse\n      input: \"\\\"done\\\"\"\n";
+const LONG_SLEEP_DOC: &str = "effects:\n  - name: slow\n    type: tool\n    provider: sleep\n    params: {seconds: 90}\nfinally:\n  - name: cleanup\n    type: tool\n    provider: json\n    params:\n      mode: parse\n      input: \"\\\"done\\\"\"\n";
 
 #[test]
 fn a_single_sigint_forwards_and_osi_exits_130() {
@@ -412,7 +412,7 @@ fn a_second_sigint_during_cleanup_aborts_with_no_leftover_process() {
     let doc = write_doc(
         work.path(),
         "do.yml",
-        "effects:\n  - name: slow\n    type: tool\n    provider: sleep\n    params: {seconds: 30}\nfinally:\n  - name: cleanup\n    type: tool\n    provider: sleep\n    params: {seconds: 10}\n",
+        "effects:\n  - name: slow\n    type: tool\n    provider: sleep\n    params: {seconds: 90}\nfinally:\n  - name: cleanup\n    type: tool\n    provider: sleep\n    params: {seconds: 90}\n",
     );
     let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
 
@@ -436,7 +436,11 @@ fn a_second_sigint_during_cleanup_aborts_with_no_leftover_process() {
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }
-    std::thread::sleep(Duration::from_millis(500));
+    wait_for_step_start(
+        &run_dir.join("events.jsonl"),
+        "prime.cleanup",
+        Duration::from_secs(20),
+    );
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }

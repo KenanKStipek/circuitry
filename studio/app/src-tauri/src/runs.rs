@@ -2,15 +2,18 @@
 //! document by its path in the open folder, and a run by its id.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 use specta::Type;
+use studio_core::answer_form::{FieldDraft, LookedAt};
 use studio_core::document::Outline;
 use studio_core::files;
+use studio_core::form_preview::{self, FormPreview};
 use studio_core::models::{ModelGroup, ModelList, NamedModel};
 use studio_core::own_electricity::{self, ElectricityReport, OlderElectricity};
 use studio_core::places::Places;
+use studio_core::questions::{self, AnswerSent, Became, OpenedQuestion, Questions};
 use studio_core::run_detail::{StepDetail, ValueDetail, Values};
 use studio_core::run_model::RunModel;
 use studio_core::run_reader::Computer;
@@ -24,6 +27,7 @@ use studio_core::shell;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_specta::Event;
 
+use crate::attention::Attention;
 use crate::commands::Studio;
 
 /// What a run or the list of runs has to say, in the order in which it happened.
@@ -66,7 +70,12 @@ impl StudioRuns {
             };
             let settings = SettingsFile::in_home(&self.home);
             let app = app.clone();
+            let attention = Mutex::new(Attention::default());
             Runs::new(computer, settings, LocalZone, move |news| {
+                if let News::Questions(questions) = &news {
+                    let mut attention = attention.lock().unwrap_or_else(PoisonError::into_inner);
+                    attention.show(&app, questions);
+                }
                 // It fails only when the window is going away.
                 let _ = RunNews(news).emit(&app);
             })
@@ -468,4 +477,92 @@ pub fn keep(
 ) -> Result<Keep, String> {
     let folder = studio.file.folder().ok_or("No folder is open")?;
     runs.get(&app).keep(&run, &step, &changed, &folder, &open)
+}
+
+/// Every question to a person that is open on this computer. What changes in it is told.
+#[tauri::command(async)]
+pub fn questions(app: AppHandle, runs: State<'_, StudioRuns>) -> Questions {
+    runs.get(&app).questions()
+}
+
+/// A question with its form, and what somebody has begun to write into it.
+#[tauri::command(async)]
+pub fn question(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    id: String,
+) -> Result<OpenedQuestion, String> {
+    runs.get(&app).question(&id)
+}
+
+/// Keeps what somebody writes, lets the countdown stand meanwhile, and says what is wrong with it.
+#[tauri::command(async)]
+pub fn write_answer(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    id: String,
+    draft: Vec<FieldDraft>,
+) -> Result<LookedAt, String> {
+    runs.get(&app).write_answer(&id, &draft)
+}
+
+/// The countdown of a question goes on.
+#[tauri::command(async)]
+pub fn put_off(app: AppHandle, runs: State<'_, StudioRuns>, id: String) {
+    runs.get(&app).put_off(&id);
+}
+
+/// Answers a question. It waits until the run has looked at the answer.
+#[tauri::command(async)]
+pub fn answer(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    id: String,
+    draft: Vec<FieldDraft>,
+) -> Result<AnswerSent, String> {
+    runs.get(&app).answer(&id, &draft)
+}
+
+/// Why a question isn't open any more.
+#[tauri::command(async)]
+pub fn what_became_of(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Became {
+    runs.get(&app).what_became_of(&id)
+}
+
+/// Asks for a file or a folder as an answer to a question, with the system's own dialog. Answers with
+/// its path from the folder that the run works in, and with nothing when the person changed their
+/// mind.
+#[tauri::command]
+pub async fn choose_path(
+    window: WebviewWindow,
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    question: String,
+    folder: bool,
+) -> Result<Option<String>, String> {
+    let works_in = runs.get(&app).works_in(&question)?;
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_directory(&works_in)
+        .set_parent(&window);
+    let chosen = match folder {
+        true => dialog.set_title("Choose a Folder").pick_folder().await,
+        false => dialog.set_title("Choose a File").pick_file().await,
+    };
+    Ok(chosen.map(|chosen| questions::shown_from(&works_in, chosen.path())))
+}
+
+/// The form of a step of the open folder's document `path` that asks a person, as a run would show
+/// it, with what is tried in it. Nothing is sent.
+#[tauri::command(async)]
+pub fn preview_form(
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    path: String,
+    text: String,
+    step: String,
+    draft: Option<Vec<FieldDraft>>,
+) -> Result<Option<FormPreview>, String> {
+    let (document, _) = document(&studio, &path)?;
+    let home = &runs.home;
+    Ok(form_preview::preview(&document, &text, &step, draft, home))
 }

@@ -5,6 +5,7 @@
 
 Runs the document of each folder in studio/crates/studio-core/tests/runs that has a replies.yaml,
 with the scripted adapter and a home folder of its own, and puts its events and its result there.
+What the run asks a person is answered from answers.yaml.
 
 A folder in studio/crates/studio-core/tests/from-a-step has a start.json instead: the recorded run
 and the step that this one starts from, with a value, or as a try with another prompt and model, and
@@ -21,8 +22,11 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+import yaml
 
 TESTS = Path(__file__).parents[1] / "crates/studio-core/tests"
 RUNS = TESTS / "runs"
@@ -81,8 +85,31 @@ def record(electricity: Path, folder: Path) -> None:
         if folder.name == "stopped":
             time.sleep(1)
             run.send_signal(signal.SIGINT)
+        answers = folder / "answers.yaml"
+        if answers.exists():
+            answer(here, yaml.safe_load(answers.read_text()))
         run.wait(timeout=60)
         write_down(here, folder)
+
+
+def answer(here: Path, answers: list[dict]) -> None:
+    """Answers the questions of the run, each so many seconds after it was asked."""
+    deadline = time.monotonic() + 60
+    for given in answers:
+        questions = here / "home/.local/state/circuitry/questions"
+        while not (found := list(questions.glob("*/[0-9]*/question.json"))):
+            assert time.monotonic() < deadline, f"nobody asks for {given}"
+            time.sleep(0.01)
+        time.sleep(given["after"])
+        [question] = (file.parent for file in found)
+        sent = {"v": 1, "answer": given["answer"], "from": given["from"]}
+        sent["at"] = datetime.now(timezone.utc).isoformat()
+        (question / "new").write_text(json.dumps(sent))
+        (question / "new").rename(question / "answer.json")
+        while question.exists():
+            assert time.monotonic() < deadline, f"the run doesn't take {given}"
+            assert not (question / "refused.json").exists(), f"refused: {given}"
+            time.sleep(0.01)
 
 
 def said(replies: list[dict], prompt: str, tell) -> dict:

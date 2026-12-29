@@ -252,7 +252,7 @@ while not os.path.exists(gate):
     store.set = _rec  # type: ignore[method-assign]
 
     def _release() -> None:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if any(
                 isinstance(c, dict) and c.get("stdout_tail") == "working..." for c in live_calls
@@ -411,7 +411,7 @@ def test_cancelling_a_running_subprocess_clears_meta_live(
     outcome: list[BaseException] = []
 
     def _sender() -> None:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if isinstance(store.state.get("x", {}).get("meta", {}).get("live"), dict):
                 break

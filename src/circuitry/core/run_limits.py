@@ -30,8 +30,10 @@ _KEYS = ("time", "tokens", "cost_usd")
 
 _DURATION = re.compile(r"(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?")
 
-#: The longest that a thread is asked to wait at once.
+#: The longest that a thread is asked to wait at once, and the shortest: while the
+#: run waits for a person, the time that is left doesn't change.
 _LONGEST_WAIT_SECONDS = 3600.0
+_SHORTEST_WAIT_SECONDS = 0.05
 
 _now = time.monotonic
 
@@ -172,6 +174,10 @@ class Spent(Protocol):
     tokens_received: int
     cost_usd: float | None
 
+    @property
+    def paused_seconds(self) -> float:
+        """How long the run did nothing but wait for a person's answer."""
+
 
 class LimitWatch:
     """Looks whether a run has reached one of its limits."""
@@ -188,7 +194,7 @@ class LimitWatch:
 
     def worked_seconds(self) -> float:
         """How long the run has worked. What doesn't count is taken off here."""
-        return _now() - self._started
+        return _now() - self._started - self._spent.paused_seconds
 
     def _remaining(self) -> float | None:
         limit = self._limits.time
@@ -253,7 +259,7 @@ class LimitWatch:
                 if self._wake.get(
                     timeout=None
                     if remaining is None
-                    else min(max(remaining, 0), _LONGEST_WAIT_SECONDS)
+                    else min(max(remaining, _SHORTEST_WAIT_SECONDS), _LONGEST_WAIT_SECONDS)
                 ) is None:
                     return
             except queue.Empty:

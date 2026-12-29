@@ -1058,6 +1058,7 @@ dependencies = [
  "chrono",
  "electricity-cel",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "tokio",
 ]
@@ -4118,6 +4119,7 @@ version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",

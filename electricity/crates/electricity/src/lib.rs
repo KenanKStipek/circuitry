@@ -32,6 +32,11 @@ pub mod state;
 /// its own direct dependency on `electricity-adapters` just for this
 /// one function (issue #478).
 pub use electricity_adapters::write_leftover_export;
+use electricity_ask::folder::QuestionsOfRun;
+use electricity_ask::terminal::Terminal;
+pub use electricity_ask::terminal::others_write;
+use electricity_ask::{PausedTime, People};
+pub use electricity_platform::terminal::without_controls;
 pub use electricity_vm::CancellationToken;
 pub use run::{DocumentText, RunRequest, RunResult, Signal};
 
@@ -738,6 +743,8 @@ struct Totals {
     tokens_cached_in: Cell<Option<i64>>,
     tokens_cache_write: Cell<Option<i64>>,
     cost_usd: Cell<Option<f64>>,
+    /// Of a run that asks somebody.
+    paused: Arc<PausedTime>,
 }
 
 impl Totals {
@@ -749,6 +756,7 @@ impl Totals {
             tokens_cached_in: Cell::new(None),
             tokens_cache_write: Cell::new(None),
             cost_usd: Cell::new(None),
+            paused: Arc::default(),
         }
     }
 
@@ -834,6 +842,10 @@ impl Totals {
             Value::Str("cost_usd".to_string()),
             self.cost_usd.get().map(Value::from).unwrap_or(Value::None),
         );
+        let paused_ms = (self.paused.so_far().as_secs_f64() * 1000.0).round();
+        if paused_ms > 0.0 {
+            dict.insert(Value::from("paused_s"), Value::from(paused_ms / 1000.0));
+        }
         Value::Dict(dict)
     }
 }
@@ -876,6 +888,9 @@ struct Observer<'a> {
     pending_totals_meta: std::cell::RefCell<Option<Value>>,
     /// What the run has to say at its end, for [`run::RunResult::warnings`].
     warnings: std::cell::RefCell<Vec<String>>,
+    /// If a question can come, so that the time is counted in which nothing else
+    /// runs.
+    may_ask: bool,
 }
 
 impl RunObserver for Observer<'_> {
@@ -884,6 +899,9 @@ impl RunObserver for Observer<'_> {
         path: &EffectPath,
         label: Option<&str>,
     ) -> electricity_vm::observer::InstanceId {
+        if self.may_ask {
+            self.totals.paused.on_start(&path.to_string());
+        }
         if let Some(log) = self.events {
             return log.on_start(&path.to_string(), label);
         }
@@ -908,6 +926,9 @@ impl RunObserver for Observer<'_> {
         if completed_at_is_truthy {
             self.totals.observe_complete();
         }
+        if self.may_ask {
+            self.totals.paused.on_complete(&path.to_string());
+        }
         let meta = self.pending_totals_meta.borrow_mut().take();
         if let Some((watch, token)) = self.limits {
             if watch.after_step(self.totals.spent()) {
@@ -930,6 +951,17 @@ impl RunObserver for Observer<'_> {
     fn dispatch(&self, path: &EffectPath, branches: usize, concurrency: usize) {
         if let Some(log) = self.events {
             log.on_dispatch(&path.to_string(), branches, concurrency);
+        }
+    }
+
+    fn ask(
+        &self,
+        path: &EffectPath,
+        instance: electricity_vm::observer::InstanceId,
+        countdown_ms: Option<u64>,
+    ) {
+        if let Some(log) = self.events {
+            log.on_ask(&path.to_string(), instance, countdown_ms);
         }
     }
 
@@ -1011,6 +1043,7 @@ impl RunObserver for Observer<'_> {
                 std::env::var_os("TERM").as_deref(),
             );
             let line = format_report_line(level, message, colors_enabled);
+            others_write();
             let _ = writeln!(std::io::stdout().lock(), "{line}");
         }
     }
@@ -1058,16 +1091,6 @@ fn report_line_colors_enabled(
         return false;
     }
     true
-}
-
-/// `output.py::without_controls`: *text* so that a terminal can only show it.
-/// What a document says, a model answers or a file is called could otherwise
-/// hide a line, move the cursor, fill the clipboard, or have the text after it
-/// written the other way round.
-pub fn without_controls(text: &str) -> String {
-    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let shows = |c: &char| !(c.is_control() || turns(*c)) || matches!(c, '\n' | '\t');
-    text.chars().filter(shows).collect()
 }
 
 /// The report console line's text -- `▸ {message}`, wrapped in
@@ -2159,7 +2182,7 @@ pub async fn run_orchestration_with_config(
     store.set_leaf(
         &last_run_node,
         Value::Str("started_at".to_string()),
-        Value::Str(started_at),
+        Value::Str(started_at.clone()),
     );
     store.set_leaf(
         &last_run_node,
@@ -2748,6 +2771,7 @@ pub async fn run_orchestration_with_config(
         Arc::new(run_limits::LimitWatch::new(
             effective.limits.clone(),
             run_t0,
+            Arc::clone(&totals.paused),
         ))
     });
     let limited_token = limit_watch
@@ -2764,7 +2788,24 @@ pub async fn run_orchestration_with_config(
         next_instance: std::cell::Cell::new(0),
         pending_totals_meta: std::cell::RefCell::new(None),
         warnings: std::cell::RefCell::new(Vec::new()),
+        may_ask: !req.no_ask,
     };
+    let people = (!req.no_ask).then(|| {
+        let folder = QuestionsOfRun::new(
+            run_id.as_str(),
+            questions::about_the_run(req, &program, run_label.as_deref(), &started_at),
+        );
+        let document = req.orchestration_path.file_name().unwrap_or_default();
+        let document = document.to_string_lossy().into_owned();
+        People::new(
+            folder,
+            document,
+            Arc::clone(&totals.paused),
+            Terminal::of_run(),
+            token.clone(),
+        )
+    });
+    let answers = answers.or_of(people);
 
     let model = effective.model.clone().unwrap_or_default();
     let registry = tool_registry();
@@ -2825,7 +2866,11 @@ pub async fn run_orchestration_with_config(
         begin.stop_after.clone(),
         Some(Rc::new(answers)),
     );
-    let mut exec_fut = std::pin::pin!(electricity_tools::program_stdin::of_a_run(may_ask, running));
+    let mut exec_fut = std::pin::pin!(electricity_tools::programs_of_run::of_a_run(
+        run_id.as_str(),
+        may_ask,
+        running
+    ));
     let exec_result = match &live_mirror {
         Some(mirror) => {
             const LIVE_STATE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(50);

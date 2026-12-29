@@ -1,0 +1,11 @@
+name: c1052-the-countdown-ends
+effects:
+  - type: tool
+    name: go
+    provider: ask
+    params:
+      countdown: 1s
+      fields:
+        what: {question: "What should happen?", options: [publish, stop], default: stop}
+        change: {question: "What should change?", when: "what == 'change'"}
+  - {type: yield, name: after, template: "{{prime.go.value.what}}"}

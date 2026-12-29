@@ -1,5 +1,5 @@
-import { createMemo, For, onSettled, Show } from "solid-js";
-import type { RunLine } from "../core/core";
+import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
+import type { Questions, RunLine } from "../core/core";
 import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
@@ -7,6 +7,8 @@ import { Button } from "../kit/button";
 import { Quoted, visible } from "../kit/quoted";
 import { takeFocus } from "../kit/take-focus";
 import { shortName } from "../models/short-name";
+import { QuestionPane } from "../questions/QuestionPane";
+import { waitText } from "../questions/wait-text";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
@@ -20,16 +22,34 @@ const GROUPS = [
 
 /** The runs of this computer, whoever started them, and what one can open. */
 export function RunsScreen() {
-  const { watching } = useStudio();
+  const studio = useStudio();
+  const { watching, answering } = studio;
+  const hasLines = () => watching.list()?.lines.length || answering.questions().length > 0 || answering.trouble() !== null;
+  createEffect(studio.questionHere, (id) => answering.show(id));
   return (
-    <Show when={watching.list()?.lines.length} fallback={<EmptyScreen tab="runs" />}>
-      <Split
-        id="runs"
-        parts={[
-          { name: "Documents", size: 23, min: "240px", content: () => <DocumentsPane /> },
-          { name: "Runs", size: 77, min: "560px", content: () => <RunsPane /> },
-        ]}
-      />
+    <Show when={hasLines()} fallback={<EmptyScreen tab="runs" />}>
+      <Show
+        when={studio.questionHere()}
+        fallback={
+          <Split
+            id="runs"
+            parts={[
+              { name: "Documents", size: 23, min: "240px", content: () => <DocumentsPane /> },
+              { name: "Runs", size: 77, min: "560px", content: () => <RunsPane /> },
+            ]}
+          />
+        }
+      >
+        {(id) => (
+          <Split
+            id="runs-question"
+            parts={[
+              { name: "Runs", size: 62, min: "420px", content: () => <RunsPane /> },
+              { name: "Question", size: 38, min: "340px", content: () => <QuestionPane id={id()} /> },
+            ]}
+          />
+        )}
+      </Show>
     </Show>
   );
 }
@@ -107,20 +127,27 @@ const optionId = (id: string) => `run-${id}`;
 
 function RunsPane() {
   const studio = useStudio();
-  const { watching } = studio;
+  const { watching, answering } = studio;
   let listbox!: HTMLDivElement;
   const lines = createMemo(() => watching.list()?.lines ?? []);
+  const ids = createMemo(() => [...answering.questions(), ...lines()].map(({ id }) => id));
   const move = (by: number) => {
-    const at = lines().findIndex(({ id }) => id === watching.line());
-    const next = lines()[Math.min(Math.max(at + by, 0), lines().length - 1)];
-    if (!next) return;
-    watching.selectLine(next.id);
-    document.getElementById(optionId(next.id))?.scrollIntoView({ block: "nearest" });
+    const next = ids()[Math.min(Math.max(ids().indexOf(watching.line() ?? "") + by, 0), ids().length - 1)];
+    if (next === undefined) return;
+    watching.selectLine(next);
+    document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
   };
   const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, End: Infinity, Home: -Infinity };
   onSettled(() => takeFocus(listbox));
   return (
     <Pane title="Runs" about="On This Computer, from the Studio, osi and the Terminal">
+      <Show when={answering.trouble()}>
+        {(trouble) => (
+          <p class="form-error runs-trouble" role="alert">
+            ✗ The questions of the runs can’t be read: <Quoted text={trouble()} most={400} />
+          </p>
+        )}
+      </Show>
       <div
         ref={(element) => (listbox = element)}
         class="runs"
@@ -132,11 +159,19 @@ function RunsPane() {
           if (event.metaKey || event.ctrlKey || event.altKey) return;
           const by = steps[event.key];
           if (by !== undefined) move(by);
-          else if (event.key === "Enter" && watching.line() !== null) void studio.openRun(watching.line()!);
+          else if (event.key === "Enter" && watching.line() !== null) void studio.openLine(watching.line()!);
           else return;
           event.preventDefault();
         }}
       >
+        <Show when={answering.questions().length > 0}>
+          <div role="group" aria-label="Waiting for You">
+            <h3 class="sub">Waiting for You</h3>
+            <For each={answering.questions()} keyed={(question) => question.id}>
+              {(question) => <Question question={question()} />}
+            </For>
+          </div>
+        </Show>
         <For each={GROUPS}>
           {({ group, name }) => {
             const own = createMemo(() => lines().filter((line) => line.group === group));
@@ -160,9 +195,47 @@ function RunsPane() {
 /** What is said of a run at the end of its line. */
 export function lastWords(line: RunLine): string {
   if (line.failed_in) return `failed in ${visible(line.failed_in)}`;
+  if (line.status === "waits") return "waits for you";
+  if (line.questions > 0) return `with ${line.questions} question${line.questions === 1 ? "" : "s"}`;
   if (line.group === "running") return line.eta ? `ETA ${line.eta}` : line.status === "stopping" ? "stopping" : "";
   const how = line.status === "ended" ? "ok" : RUN_STATUS[line.status].word.toLowerCase();
   return line.group === "finished" && line.ended ? `ended ${line.ended} · ${how}` : how;
+}
+
+/** What a run asks, and since when. A click goes to where it is answered. */
+function Question(props: { question: Questions["questions"][number] }) {
+  const studio = useStudio();
+  const { watching } = studio;
+  const isSelected = () => watching.line() === props.question.id;
+  /** What happens if nobody answers. */
+  const end = () => {
+    const { countdown } = props.question;
+    if (!countdown?.ends_at) return "";
+    const left = waitText(Date.parse(countdown.ends_at) - watching.clock());
+    return `${countdown.fails ? "fails" : "defaults"} in ${left}`;
+  };
+  return (
+    <div
+      id={optionId(props.question.id)}
+      class={["run", "is-waiting", { selected: isSelected() }]}
+      role="option"
+      aria-selected={isSelected() ? "true" : "false"}
+      onClick={() => studio.goToQuestion(props.question.id)}
+    >
+      <div class="run-line is-question">
+        <span class="run-sign" aria-hidden="true">
+          ?
+        </span>
+        <span class="run-name" title={visible(props.question.title)}>
+          {visible(props.question.title)}
+        </span>
+        <span>{props.question.run_name}</span>
+        <span>{props.question.document}</span>
+        <span class="run-number">{waitText(watching.clock() - Date.parse(props.question.asked_at))}</span>
+        <span class="run-end">{end()}</span>
+      </div>
+    </div>
+  );
 }
 
 function Line(props: { line: RunLine }) {
@@ -178,7 +251,7 @@ function Line(props: { line: RunLine }) {
       role="option"
       aria-selected={isSelected() ? "true" : "false"}
       onClick={() => watching.selectLine(line().id)}
-      onDblClick={() => studio.openRun(line().id)}
+      onDblClick={() => studio.openLine(line().id)}
     >
       <div class="run-line">
         <span class="run-sign" title={status().word}>
@@ -192,8 +265,8 @@ function Line(props: { line: RunLine }) {
         </span>
         <span class="run-number">{line().time ?? timeText(watching.since(line().started))}</span>
         <span class="run-number">{line().tokens}</span>
-        <span class="run-number">{line().cost ?? "—"}</span>
-        <span class="run-number">{line().effects}</span>
+        <span class="run-number run-cost">{line().cost ?? "—"}</span>
+        <span class="run-number run-effects">{line().effects}</span>
         <span class="run-end" title={line().engine}>
           {lastWords(line())}
         </span>
