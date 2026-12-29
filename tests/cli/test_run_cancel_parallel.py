@@ -53,8 +53,7 @@ _BRANCH_SLEEP_SECONDS = 90
 #: branch finished on its own, because `as_completed()` sat in one
 #: unbounded wait the whole time (now fixed: `core.cancellation.
 #: as_completed_promptly`, used by `core.dynamic`/`core.loop`). With that
-#: fixed, this goes back to a tight-ish bound — `test_run_sighup_pty.py`'s
-#: own 20.0 has never been reported flaky even under load.
+#: fixed, this goes back to a tight-ish bound.
 _STOP_BOUND_SECONDS = _BRANCH_SLEEP_SECONDS / 3
 
 #: How long `communicate()`/`wait()` are given to actually observe the
