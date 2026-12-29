@@ -833,7 +833,7 @@ class ConditionalRuntime:
         if self.defn.condition.mode == "cel":
             return self._evaluate_cel(ctx=ctx)
         if self.defn.condition.decision is not None:
-            return self._evaluate_decision(self.defn.condition.decision, ctx=ctx)
+            return self._evaluate_decision(self.defn.condition.decision, store=store, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
 
     def _record_answer(self, meta: dict[str, Any]) -> None:
@@ -927,21 +927,26 @@ Answer (yes/no):"""
         # doesn't unambiguously read as one (see core.answers).
         return parse_boolean_answer(res.text or "")
 
-    def _evaluate_decision(self, defn: DecisionDef, *, ctx: dict[str, Any]) -> bool:
+    def _evaluate_decision(
+        self, defn: DecisionDef, *, store: Store, ctx: dict[str, Any]
+    ) -> bool:
         """Cybernetic evaluation by a decision model (#1000)."""
         self._decision = None
         self._model_tokens_sent = None
         self._model_tokens_received = None
         if self.dry_run:
             return True  # Default to then branch in dry run
-        self._decision = ask_decision(
-            defn,
-            field="if",
-            effect_label=self.defn.name or "<unnamed>",
-            ctx=ctx,
-            runtime_config=self.runtime_config,
-            timeout_seconds=self.timeout_seconds,
-        )
+        # As for a question in model mode: a run that was stopped doesn't ask,
+        # and a limit on its time ends the wait for the answer.
+        with model_call(store, None):
+            self._decision = ask_decision(
+                defn,
+                field="if",
+                effect_label=self.defn.name or "<unnamed>",
+                ctx=ctx,
+                runtime_config=self.runtime_config,
+                timeout_seconds=self.timeout_seconds,
+            )
         self._model_tokens_sent = self._decision.tokens_sent
         self._model_tokens_received = self._decision.tokens_received
         return self._decision.probability >= defn.threshold

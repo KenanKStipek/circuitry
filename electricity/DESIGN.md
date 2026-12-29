@@ -153,7 +153,7 @@ flag for refuses the replay outright, rather than dropping it; the surrounding s
 | MCP **server** surface (`circuitry-mcp`, `host_claude` adapter) | electricity is a runner, not an interactive agent host; `host_claude`'s `generate()` has no transport of its own — it calls back into a live MCP session that only exists inside `cof`'s server (tools-adapters-plugins §3.9). electricity registers the adapter name only to reproduce `cof`'s own "cannot be built from config" error. |
 | REST trigger / scheduler | Deployment-time concern layered over a runner, not the runner itself; nothing here precludes a caller from wrapping the CLI or library in one later. |
 | The step cache (`cache:`, `cof cache`, `--no-cache`) | Removed from Circuitry itself (#353); electricity never had it to begin with. |
-| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every `runtime:` key of such a document is honored as-is. The one untrusted document is one inside the library cache directory (§14, issue #1003): of its `runtime:` only `complexity` and `state` apply (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS`). |
+| Document discovery / untrusted-document `runtime:` filtering | The orchestration file is always operator-chosen on the command line = trusted (Decisions, above, now narrowed to the document only — `--config` gained discovery in issue #728). Every `runtime:` key of such a document is honored as-is. The one untrusted document is one inside the library cache directory (§14, issue #1003): of its `runtime:` only `complexity`, `limits` and `state` apply (runtime-semantics §8.6's `ORCHESTRATION_RUNTIME_KEYS`). |
 | Chevron's own file-based `{{> name}}` partial loading | Removed from both Circuitry and electricity (Decisions, above); it reads an arbitrary file from the process CWD by name, which is both a parity-fragile feature (no production document uses it) and a minor file-disclosure surface for no real benefit. `{{> name}}` itself is not removed — it is built, through prompt composition (issues #396/#487, §3.6 above), splicing in a declared `prompts:` entry or an effect's own rendered text instead of a file. |
 
 **Production-only surface.** electricity's only way to trust an orchestration file is for an
@@ -2794,7 +2794,7 @@ config-keys-that-affect-a-run list), reproduced with the same names for config-f
 with existing deployments.
 
 **A document's own `runtime:` block.** The reference restricts an orchestration's own `runtime:`
-block to `ORCHESTRATION_RUNTIME_KEYS = {"complexity", "state"}` unless the whole document is
+block to `ORCHESTRATION_RUNTIME_KEYS = {"complexity", "limits", "state"}` unless the whole document is
 trusted (run by path, not a bare library name) — every other `runtime.<key>` an untrusted
 document sets is dropped with a warning. electricity does the same: a document run by path is
 trusted, and **every** `runtime.<key>` it sets applies (§4 step 4's `use`-note, runtime-semantics
@@ -3019,7 +3019,7 @@ electricity's security posture mirrors Circuitry's (Decisions, §1: "same securi
   are operator-chosen and therefore fully trusted — no `cof trust`-equivalent prompt, no
   implicit config search path. The exception is a document inside the library cache directory
   (issue #1003, the reference's own `effective_document_trust`): it is limited, however it is
-  named. Its `runtime:` sets `complexity` and `state` and nothing else, its `plugins:` only name
+  named. Its `runtime:` sets `complexity`, `limits` and `state` and nothing else, its `plugins:` only name
   what the config lists, it can name no secret, a `{file: ...}` in it stays inside its own
   directory, and what it can do needs consent (below). electricity classifies a *nested*
   document's own trust too (`DocumentOrigin`), the same distinction `cof check`/`cof run` make: a

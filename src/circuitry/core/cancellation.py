@@ -536,8 +536,9 @@ class CancellationToken:
             while self._others_starting and time.monotonic() < deadline:
                 time.sleep(0.001)
         self._kill_every_process()
-        for folder in self._folders.copy():
-            shutil.rmtree(folder, ignore_errors=True)
+        for token in (self, *self._every_run()):
+            for folder in token._folders.copy():
+                shutil.rmtree(folder, ignore_errors=True)
         os._exit(exit_code)
 
     def _kill_every_process(self) -> None:

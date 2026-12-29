@@ -20,7 +20,10 @@ from circuitry.core.cancellation import (
     limited_run,
     process_token,
 )
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.run_limits import LimitWatch, RunLimits, resolve_run_limits
+from circuitry.core.store import Store
 
 
 def _runtime(**limits: Any) -> dict[str, Any]:
@@ -250,3 +253,35 @@ def test_a_limit_stops_only_its_own_run() -> None:
         thread.start()
         thread.join(30)
         assert seen == [False]
+
+
+_QUESTION = {"mode": "decision", "model": "d", "question": "Go on?", "state": "x"}
+
+
+@pytest.mark.parametrize(
+    "effect",
+    [
+        {"type": "if", "if": _QUESTION, "then": []},
+        {"type": "loop", "while": _QUESTION, "max_iterations": 2, "body": []},
+    ],
+    ids=["if", "while"],
+)
+def test_a_question_that_fails_once_the_limit_is_reached_was_stopped(
+    monkeypatch: pytest.MonkeyPatch, effect: dict[str, Any]
+) -> None:
+    """Its failure isn't the run's own, and no `on_error` takes it."""
+    reached: list[str] = []
+
+    class Plugin:
+        def execute(self, **_: Any) -> Any:
+            reached.append("over")
+            raise RuntimeError("no answer")
+
+    monkeypatch.setattr("circuitry.plugins.factory.build_plugin", lambda **_: Plugin())
+    root = compile_orchestration(orch={"effects": [{**effect, "name": "asks", "on_error": "continue"}]})
+    with (
+        limited_run(lambda: reached[0] if reached else None),
+        pytest.raises(RunCancelledBySignal),
+    ):
+        DynamicRuntime(root, adapter=None, model="m").execute(store=Store({}))
+    assert reached == ["over"]

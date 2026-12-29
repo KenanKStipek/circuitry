@@ -1375,7 +1375,10 @@ class ToolRuntime:
                         # A new error, so no traceback or cause carries the value.
                         failure = RuntimeError(scrubbed)
 
-            if failure is not None and get_token().is_set() and not get_token().in_cleanup():
+            # A program that was ended also gives a result, not a failure, where
+            # any exit code will do: `allow_nonzero`, and `gpg`'s `verify`.
+            ended_badly = failure is not None or (result is not None and bool(result.exit_code))
+            if ended_badly and get_token().is_set() and not get_token().in_cleanup():
                 # A real signal never reaches a tree-flow branch's own
                 # worker thread directly (`core.cancellation`'s own module
                 # docstring) -- cancelling it kills its tracked subprocess

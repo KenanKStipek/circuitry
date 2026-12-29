@@ -57,9 +57,9 @@ Key parameters:
   `RunResult.warnings` carries one `Applied host settings from <file>: ...`
   line naming any host settings among them. Pass `False` for a path you did
   not choose yourself (fetched, generated, picked by a tool or network
-  caller): the document is then limited to `runtime.complexity` and
-  `runtime.state`, and its other settings are ignored with a warning. See
-  [Orchestration reference](./orchestration-reference.md).
+  caller): the document is then limited to `runtime.complexity`,
+  `runtime.limits` and `runtime.state`, and its other settings are ignored
+  with a warning. See [Orchestration reference](./orchestration-reference.md).
 - `allow_capabilities` (default `None`): pre-approve capabilities (`shell`,
   `python_eval`, `fs-write`, `fs-read`, `network`, `env`) a `use: ref:` child
   reached from this document may need — gated regardless of `trust_document` (#275). This
@@ -87,8 +87,8 @@ Key parameters:
   was already consented via `cof trust`. See
   [Capability consent](./guidebook/12-trust.md#when-you-are-asked).
 
-A fetched asset is limited: it may only set `runtime.complexity` and
-`runtime.state` (unless config sets `trust_orchestration_runtime`).
+A fetched asset is limited: it may only set `runtime.complexity`,
+`runtime.limits` and `runtime.state` (unless config sets `trust_orchestration_runtime`).
 
 ### `validate_orchestration`
 
@@ -126,7 +126,7 @@ Runtime exception that includes the failed `RunResult` as `.result`.
 
 ### `RunResult`
 
-The dataclass `run_orchestration` and `run_shared_orchestration` return: `ok`, `state`, `error`, `warnings`, `out_path`, `interrupted` (with `sigterm` or `sighup` when a signal other than Ctrl-C did it), and, for a run that ended well, `declared_outputs` (each name in the document's `interface.outputs` with its path in the state) and `cleanup_effects` (the names of the effects in a `finally:`).
+The dataclass `run_orchestration` and `run_shared_orchestration` return: `ok`, `state`, `error`, `warnings`, `out_path`, `interrupted` (with `sigterm` or `sighup` when a signal other than Ctrl-C did it), `limit` (`time`, `tokens` or `cost_usd` when one of the run's [limits](./orchestration-reference.md#limits-for-a-whole-run) stopped it), and, for a run that ended well, `declared_outputs` (each name in the document's `interface.outputs` with its path in the state) and `cleanup_effects` (the names of the effects in a `finally:`).
 
 - Module: `src/circuitry/cli/runtime_shim.py`
 

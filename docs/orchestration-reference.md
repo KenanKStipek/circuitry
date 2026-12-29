@@ -2802,14 +2802,14 @@ that is split:
 - **Tokens and cost are known when a step ends.** What is being written at that
   moment by other steps comes on top, so a run can use more than its limit. The
   attempts of a step that is tried again count together, once the step has
-  ended. The questions of a `while` in [model mode](#loop) count when its loop
-  ends.
+  ended. The questions that a [`while`](#loop) asks a model or a decision model
+  count when its loop ends.
 - **The cost is known only if the adapter reports one.** `perplexity`, `pi` and
   `claude_code` do, and so does the [`agent` tool](./plugins/agent.md). All
-  other adapters report none, and neither does a condition in model mode. Of a
-  prompt that is tried again, only the attempt that decided counts. If a run has
-  a limit on its cost and a step uses a model without a known cost, a warning
-  names the first such step. Use `tokens` for those.
+  other adapters report none, and neither does the question of an `if` or a
+  `while`. Of a prompt that is tried again, only the attempt that decided counts.
+  If a run has a limit on its cost and a step uses a model without a known cost,
+  a warning names the first such step. Use `tokens` for those.
 - **An `if` or a `while` without a `name`** has no place in the state where its
   tokens could stand. No limit sees them.
 - **Time** begins where `wall_time_s` does.
@@ -2823,9 +2823,9 @@ step waits for, with the exceptions that a signal has as well. On Windows, and i
 a run that isn't on a program's main thread (the MCP server, the REST trigger, a
 schedule, `cof tui`, a program that uses the Python package), `cof` ends the
 programs that a step has started, and the calls to a model that go through
-`curl`. A request of the tools `http`, `rss` and `mcp`, or a plugin's own Python
-code, goes on until it has its answer or its own timeout is over. The run stops
-then.
+`curl`. A request of the tools `http`, `rss`, `mcp` and `systemone`, the question
+of an [`if`](#if) or a `while` to a decision model, or a plugin's own Python code
+goes on until it has its answer or its own timeout is over. The run stops then.
 
 ---
 

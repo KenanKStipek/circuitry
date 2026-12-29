@@ -2193,6 +2193,8 @@ async fn run_while<'a>(
     }
 
     loop {
+        // Here, for every way out of this turn, a cancellation too.
+        state.iteration_count = iteration_count;
         if let Some(cap) = max_iterations {
             if iteration_count >= cap {
                 break;
@@ -2289,7 +2291,6 @@ async fn run_while<'a>(
                                     );
                                 }
                                 state.termination_reason = "error".to_string();
-                                state.iteration_count = iteration_count;
                                 return Err(e);
                             }
                             OnError::Break | OnError::Continue => {
@@ -2430,7 +2431,6 @@ async fn run_while<'a>(
                                         );
                                     }
                                     state.termination_reason = "error".to_string();
-                                    state.iteration_count = iteration_count;
                                     return Err(e);
                                 }
                                 OnError::Break | OnError::Continue => {
@@ -2571,7 +2571,6 @@ async fn run_while<'a>(
                 match on_error {
                     OnError::Fail => {
                         state.termination_reason = "error".to_string();
-                        state.iteration_count = iteration_count;
                         return Err(e);
                     }
                     OnError::Break => {
@@ -2604,7 +2603,6 @@ async fn run_while<'a>(
             max_iterations.unwrap_or(0)
         );
     }
-    state.iteration_count = iteration_count;
     Ok(())
 }
 

@@ -67,6 +67,16 @@ if model == "hang" and not os.path.exists(f"{folder}/go"):
 print(json.dumps(reply))
 """
 
+#: What stands in for `gpg`: it hangs like a step's program.
+_GPG = """\
+import subprocess
+if not os.path.exists("go"):
+    child = subprocess.Popen(["sleep", "120"])
+    with open("hangs.pid", "w") as handle:
+        handle.write(str(child.pid))
+    child.wait()
+"""
+
 
 def _sh(name: str, *args: str, **fields: Any) -> dict[str, Any]:
     params = {"command": "sh", "args": ["step.sh", *args], "allowed_commands": ["sh"]}
@@ -75,6 +85,11 @@ def _sh(name: str, *args: str, **fields: Any) -> dict[str, Any]:
 
 def _ask(name: str, **fields: Any) -> dict[str, Any]:
     return {"type": "prompt", "name": name, "template": "hi", **fields}
+
+
+def _question(state: str) -> dict[str, Any]:
+    """A question to a decision model, which says no if the state is "no"."""
+    return {"mode": "decision", "model": "d", "question": "Go on?", "state": state}
 
 
 def _document(*effects: dict[str, Any], **fields: Any) -> dict[str, Any]:
@@ -133,11 +148,13 @@ class _Engines:
         runtime["adapters"] = {
             "scripted": {"replies_file": "replies.json"}, "ollama": {"base_url": ollama}
         }
+        runtime["plugins"] = {"systemone": {"base_url": ollama}}
         for engine in ENGINES:
             self.folder(engine).mkdir()
             fakes = self.tmp_path / "bin"
             fakes.mkdir(exist_ok=True)
             write_fake_cli(fakes, "claude", body=_CLAUDE)
+            write_fake_cli(fakes, "gpg", body=_GPG)
         self.write("doc.yml", yaml.safe_dump(document, sort_keys=False))
         self.write("replies.json", json.dumps(replies))
         self.write("config.json", json.dumps({"runtime": runtime}))
@@ -381,6 +398,26 @@ _TIME_SHAPES = {
         ),
         ("prime.again",), ("prime.again.iter_0.step", "prime.later"),
     ),
+    "decision of an if": _Shape(
+        _document(
+            {
+                "type": "if", "name": "gate", "on_error": "continue",
+                "if": _question("yes"), "then": [_sh("step", "none")],
+            },
+            _LATER,
+        ),
+        ("prime.gate",), ("prime.gate.step", "prime.later"), hangs=False,
+    ),
+    "decision of a loop": _Shape(
+        _document(
+            {
+                "type": "loop", "name": "again", "max_iterations": 2, "on_error": "continue",
+                "while": _question("yes"), "body": [_sh("step", "none")],
+            },
+            _LATER,
+        ),
+        ("prime.again",), ("prime.again.iter_0.step", "prime.later"), hangs=False,
+    ),
     "split prompt": _Shape(
         _document(
             _ask("asks", provider="claude_code", model="hang", template="{{input.words}}"),
@@ -397,8 +434,9 @@ _TIME_SHAPES = {
 
 @pytest.fixture
 def busy_server() -> Iterator[tuple[str, Callable[[], None]]]:
-    """Says "in a minute" to a request for `/busy`, and stops in the middle of a
-    model's reply, until it is told to answer."""
+    """Says "in a minute" to a request for `/busy`, stops in the middle of a
+    model's reply, and doesn't answer a decision model's question, until it is
+    told to answer."""
     ready = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -414,7 +452,20 @@ def busy_server() -> Iterator[tuple[str, Callable[[], None]]]:
             self.wfile.write(b"{}")
 
         def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/v1/systemone":
+                ready.wait(_DEADLINE_SECONDS)
+                says = 0.0 if json.loads(body)["state"] == "no" else 1.0
+                answer = {
+                    "model": "d",
+                    "answers": {"condition": {"type": "noul", "noul": says}},
+                    "usage": {"input_tokens": 5, "output_tokens": 6},
+                }
+                self.send_response_only(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):  # The first run has gone.
+                    self.wfile.write(json.dumps(answer).encode())
+                return
             self.send_response_only(200)
             self.end_headers()
             self.wfile.write(b'{"response": "hel", "done": false}\n')
@@ -470,6 +521,61 @@ def test_time_stops_a_step_in_the_middle(
     resumed = engines.run_alike("--resume", "last", "--max-time", "1h")
     assert resumed.code == 0, resumed.output
     assert "prime.later" in resumed.began()
+
+
+_ANY_EXIT_CODE = {
+    "allow_nonzero": {"provider": "shell", "params": {
+        "command": "sh", "args": ["step.sh", "hang", "hangs"], "allowed_commands": ["sh"],
+        "allow_nonzero": True,
+    }},
+    "gpg verify": {"provider": "gpg", "params": {
+        "mode": "verify", "from_path": True, "input": "doc.yml", "signature": "step.sh",
+    }},
+}
+
+
+@pytest.mark.parametrize("ended_by", ["limit", "signal"])
+@pytest.mark.parametrize("step", _ANY_EXIT_CODE.values(), ids=_ANY_EXIT_CODE)
+def test_a_last_program_that_was_ended_is_not_done(
+    engines: _Engines, step: dict[str, Any], ended_by: str
+) -> None:
+    """Also where the step takes every exit code. In a tree, where nothing
+    interrupts the thread that waits for the program."""
+    other = {
+        "limit": [_sh("quick", "none")],
+        "signal": [_sh("waits", "after", "hangs.pid"), _sh("sends", "signal")],
+    }[ended_by]
+    engines.setup(
+        _document(
+            {
+                "type": "dynamic", "name": "all", "flow": "tree",
+                "effects": [
+                    {"type": "tool", "name": "hangs", **step},
+                    {"type": "dynamic", "name": "other", "effects": other},
+                ],
+            },
+        ),
+        replies={},
+    )
+
+    if ended_by == "limit":
+        ended = engines.run_alike_until(["prime.all.hangs"], "--max-time", "2s")
+        assert ended.code == 124, ended.output
+        assert ended.end["limit"] == "time"
+    else:
+        ended = engines.run_alike()
+        assert ended.code == 143, ended.output
+    assert "hangs" not in ended.state["prime"]["all"]
+    for engine in ENGINES:
+        child = engines.folder(engine) / "hangs.pid"
+        assert wait_until_dead(int(child.read_text(encoding="utf-8"))), engine
+
+    engines.write("go", "")
+    # Its own signal would end this run too.
+    engines.write("step.sh", _STEP.replace("kill -TERM $PPID", ":"))
+    resumed = engines.run_alike("--resume", "last", "--max-time", "1h")
+    assert resumed.code == 0, resumed.output
+    assert "prime.all.hangs" in resumed.began()
 
 
 @dataclass(frozen=True)
@@ -552,6 +658,15 @@ _TOKEN_SHAPES = {
         reply=_PLAN,
         steps=5,
     ),
+    "decision of an if": _TokenShape(
+        _document(
+            _ask("a"),
+            _ask("b"),
+            {"type": "if", "name": "gate", "if": _question("yes"), "then": []},
+            _LATER,
+        ),
+        ("prime.a", "prime.b"),
+    ),
     # The tokens of a step are known, and count, at its end: those of all its tries.
     "tries of one step": _TokenShape(
         _document(
@@ -581,10 +696,17 @@ _TOKEN_SHAPES = {
 
 
 @pytest.mark.parametrize("shape", _TOKEN_SHAPES.values(), ids=_TOKEN_SHAPES)
-def test_tokens_stop_what_has_not_begun(engines: _Engines, shape: _TokenShape) -> None:
+def test_tokens_stop_what_has_not_begun(
+    engines: _Engines, shape: _TokenShape, busy_server: tuple[str, Callable[[], None]]
+) -> None:
+    url, answer = busy_server
+    answer()
     reply = {"text": shape.reply, "tokens_sent": 5, "tokens_received": 6}
     engines.setup(
-        shape.document, replies=dict.fromkeys(shape.asks, [reply] * 9), runtime=shape.runtime
+        shape.document,
+        replies=dict.fromkeys(shape.asks, [reply] * 9),
+        runtime=shape.runtime,
+        ollama=url,
     )
     if shape.child is not None:
         engines.write("child.yml", yaml.safe_dump(shape.child))
@@ -605,6 +727,34 @@ def test_tokens_stop_what_has_not_begun(engines: _Engines, shape: _TokenShape) -
     resumed = engines.run_alike("--resume", "last", "--max-tokens", "1000000")
     assert resumed.code == 0, resumed.output
     assert (engines.folder("electricity") / "later_ran").exists()
+
+
+def test_a_loop_whose_pass_reached_the_limit_asks_nothing_more(
+    engines: _Engines, busy_server: tuple[str, Callable[[], None]]
+) -> None:
+    """The answer would be no, and the end of the work."""
+    url, answer = busy_server
+    answer()
+    engines.setup(
+        _document(
+            {
+                "type": "loop", "name": "again", "min_iterations": 1, "max_iterations": 3,
+                "while": _question("no"), "body": [_ask("step")],
+            },
+        ),
+        replies={"prime.again.iter_0.step": _REPLIES},
+        ollama=url,
+    )
+
+    ended = engines.run_alike("--max-tokens", "11")
+
+    assert ended.code == 124, ended.output
+    assert ended.end["limit"] == "tokens"
+    assert '"decision"' not in ended.events
+
+    resumed = engines.run_alike("--resume", "last", "--max-tokens", "1000")
+    assert resumed.code == 0, resumed.output
+    assert '"decision"' in resumed.events
 
 
 _AMOUNTS = {"time": "2s", "tokens": 11, "cost_usd": 0.5}
