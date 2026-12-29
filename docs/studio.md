@@ -7,6 +7,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 - [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
 - [The first start](#the-first-start)
 - [Running a document](#running-a-document)
+- [When a run asks you](#when-a-run-asks-you)
 - [Trying one step, and going on from it](#trying-one-step-and-going-on-from-it)
 - [`electricity` in a terminal](#electricity-in-a-terminal)
 - [Where things are](#where-things-are)
@@ -135,6 +136,26 @@ If a document has run only with models on this computer, and the next run would 
 
 The **Runs** screen and the first line of the window say which model a run had, or how many different ones.
 
+## When a run asks you
+
+A document can ask you something in the middle of a run, with an [`ask`](plugins/ask.md) step: whether to publish, what to change, which files to take. The run waits for your answer, and the Studio shows the question as a form.
+
+- **On the Flow,** the form takes the place of the step's details, and the step says **waits for you**. A question that comes up while you look at the run is selected at once, unless you are typing somewhere else.
+- **On the Runs screen,** **Waiting for You** is on top, with every question on this computer, the oldest first. A run that you started in a terminal is there too.
+- **On every other screen,** the first line of the window says what waits and for how long. `a` leads there from anywhere, and from one question to the next.
+- **While the window is in the background,** the app's icon has the number of questions, and asks for your attention once for each. On Windows it has a dot.
+
+In the form, `1` to `9` choose, and Tab goes to the next field. A field with more than eight options has a line to search in. `⌘↵` (on Windows and Linux `Ctrl+Enter`) sends the answer, or goes to the next page of a form that has several. If something is missing or doesn't fit, the form says so at the field, and nothing is sent.
+
+- **`esc` is Later.** The question stays, with what you have written so far, also when you close the window or quit the Studio.
+- **A countdown** stands still while you write, and goes on with Later. The form says how much time is left, after which the defaults count.
+- **The first answer counts.** If somebody was quicker in a terminal, or the run has ended, the form says so and keeps what you wrote until you close it.
+- **A question that a model wrote** says so, with the document that it is in.
+
+After the answer, the step shows it, with where it was given and how long the run waited. The time that a run waited isn't counted as work: the last line has **Worked** and **Waited**, and the timeline shows a wait as a hatched bar.
+
+**In Write,** the pane **Step** shows the form of the `ask` step under the cursor, as the run will show it, and its mistakes. You can try its fields; nothing is sent. Where it has a template, only the run knows what that gives.
+
 ## Trying one step, and going on from it
 
 A step that didn't do what you want can be tried again without the rest of the document. Both keys below act on the step that is selected, and `⌘` is `Ctrl` on Windows and Linux.
@@ -177,7 +198,7 @@ The Studio never edits that file itself.
 | Circuitry's config, which `cof` and `electricity` use too | `~/.config/circuitry/config.json` |
 | the Studio's settings, with its own default for the model | `~/.config/circuitry/studio.json` |
 | your own themes, which `osi` reads too | `~/.config/circuitry/themes` |
-| the latest 200 runs, the inputs and the model that you last gave each document, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
+| the latest 200 runs, the inputs and the model that you last gave each document, the answers that you have begun and not sent, and what the Studio knows about the `electricity` that it installed | `~/.local/state/circuitry/studio` |
 | the window's size and place, and what the system keeps for the window | on macOS `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit`; on Windows `%APPDATA%` and `%LOCALAPPDATA%`; on Linux `~/.config`, `~/.local/share` and `~/.cache`; each in `io.github.kenankstipek.circuitry-studio` |
 
 `XDG_STATE_HOME` moves the runs, as it does for `osi`.
