@@ -24,7 +24,7 @@ pytest.importorskip("textual")
 
 from textual.pilot import Pilot
 from textual.widget import Widget
-from textual.widgets import Button, Input, Select, Static, Switch
+from textual.widgets import Select, Static
 
 from circuitry.cli.config import CircuitryConfig
 from circuitry.tui.launch import OrchestrationChoice
@@ -58,7 +58,7 @@ DOCUMENTS: dict[str, dict[str, Any]] = {
         "model": "model-of-two",
         "interface": {"inputs": {"tone": {"type": "string"}, "topic": {"type": "string"}}},
         "effects": [
-            {"type": "prompt", "name": "only-two", "template": "x"},
+            {"type": "prompt", "name": "only_two", "template": "x"},
             {"type": "prompt", "name": "both", "template": "x"},
         ],
     },
@@ -73,11 +73,14 @@ PROFILES: dict[str, dict[str, Any]] = {
         "effects": {"gate.deep": {"model": "deep-model", "provider": "ollama"}},
         "persistence": {"backend": "sqlite", "path": "slow.db"},
     },
-    "one/stale": {"effects": {"gone": {"enabled": False}, "both": {"model": "m"}}},
+    "one/stale": {
+        "effects": {"gone": {"enabled": False}, "both": {"model": "m"}},
+        "persistence": {"backend": "sqlite", "path": "stale.db", "table": "t"},
+    },
     "two/fast": {
         "model": "fast-of-two",
         "inputs": {"tone": "calm"},
-        "effects": {"only-two": {"provider": "echo"}},
+        "effects": {"only_two": {"provider": "echo"}},
     },
     # `mongo` is a name that a run knows, and that the editor doesn't list.
     "two/alias": {"persistence": {"backend": "mongo", "uri": "mongodb://host"}},
@@ -87,48 +90,91 @@ CONFIG = CircuitryConfig(
     default_model="model-of-config", runtime={"adapters": {"echo": {}, "ollama": {}}}
 )
 
-MODELS = [NO_OVERRIDE, CUSTOM, "model-of-config", "model-of-one", "model-of-two"]
+#: How many turns of the event loop do for everything that a step sets off: building
+#: every panel anew takes about a quarter of them.
+TURNS = 300
 
-#: Every step there is, by how often it is drawn.
-STEPS: list[tuple[int, list[Step]]] = [
-    (4, [("choose", "profile-orchestration", name) for name in DOCUMENTS]),
-    (1, [("choose", "profile-orchestration", Select.NULL if hasattr(Select, "NULL") else Select.BLANK)]),
-    (6, [("choose", "profile-picker", n) for n in (NEW_PROFILE, "fast", "slow", "stale", "alias", "mine")]),
-    (3, [("type", "profile-name", name) for name in ("mine", "fast", "not a name")]),
-    (3, [("choose", "profile-adapter", v) for v in (NO_OVERRIDE, CUSTOM, "echo", "ollama")]),
-    (3, [("choose", "profile-model", value) for value in MODELS]),
-    (2, [("type", f"profile-{kind}-custom", "typed") for kind in ("adapter", "model")]),
-    (3, [("choose", "persistence-backend", v) for v in (NO_PERSISTENCE, "sqlite", "jsonl-file")]),
-    (3, [("type", f"pers-{key}", text) for key in ("path", "table") for text in ("a", "")]),
-    (3, [("type", f"pin-{n}", text) for n in ("topic", "depth", "tone") for text in ("7", "x", "")]),
-    (
-        6,
+#: The entry of the list of documents that stands for none.
+NOTHING = getattr(Select, "NULL", Select.BLANK)  # Textual 1 calls it BLANK.
+
+
+def _on_a_step_of_the_document(rng: random.Random) -> list[Step]:
+    path = rng.choice(("both", "both", "gate", "gate.if", "gate.deep", "only_two"))
+    return rng.choice(
         [
-            step
-            for path in ("both", "gate", "gate.if", "gate.deep", "only-two")
-            for step in (
-                ("switch", f"fx-enabled-{path}", False),
-                ("switch", f"fx-enabled-{path}", True),
-                ("choose", f"fx-provider-{path}", "ollama"),
-                ("choose", f"fx-provider-{path}", NO_OVERRIDE),
-                ("choose", f"fx-model-{path}", CUSTOM),
-                ("choose", f"fx-model-{path}", "model-of-config"),
-                ("type", f"fx-custom-{path}", "typed"),
-            )
-        ],
-    ),
-    (3, [("press", "profile-save", None)]),
-    (2, [("do", "action_save", None)]),
-    (2, [("press", "profile-save-as", None)]),
-    (2, [("do", "action_drop_orphans", None)]),
-]
+            [("switch", f"fx-enabled-{path}", False)],
+            [("switch", f"fx-enabled-{path}", True)],
+            [("choose", f"fx-provider-{path}", rng.choice(("ollama", NO_OVERRIDE)))],
+            [("choose", f"fx-model-{path}", rng.choice(("model-of-config", NO_OVERRIDE)))],
+            [("choose", f"fx-model-{path}", CUSTOM), ("type", f"fx-custom-{path}", "typed")],
+        ]
+    )
+
+
+def _on_the_defaults(rng: random.Random) -> list[Step]:
+    kind, values = rng.choice(
+        [
+            ("adapter", ("echo", "ollama", NO_OVERRIDE)),
+            ("model", ("model-of-config", "model-of-one", "model-of-two", NO_OVERRIDE)),
+        ]
+    )
+    if rng.random() < 0.3:
+        return [
+            ("choose", f"profile-{kind}", CUSTOM),
+            ("type", f"profile-{kind}-custom", rng.choice(("typed", "echo"))),
+        ]
+    return [("choose", f"profile-{kind}", rng.choice(values))]
+
+
+def _on_the_backend(rng: random.Random) -> list[Step]:
+    def choose() -> Step:
+        backend = rng.choice(("sqlite", "sqlite", "jsonl-file", NO_PERSISTENCE))
+        return ("choose", "persistence-backend", backend)
+
+    def type_a_value() -> Step:
+        return ("type", f"pers-{rng.choice(('path', 'table', 'uri'))}", rng.choice("ab "))
+
+    return [choose(), type_a_value(), choose(), type_a_value()][rng.randrange(4) :]
+
+
+def _on_the_rest(rng: random.Random) -> list[Step]:
+    name = ("type", "profile-name", rng.choice(("mine", "fast", "other", "not a name")))
+    save: Step = rng.choice([("press", "profile-save", None), ("do", "action_save", None)])
+    copy: Step = ("press", "profile-save-as", None)
+    text = rng.choice(("7", "x", " "))
+    profile = rng.choice((NEW_PROFILE, "fast", "fast", "slow", "stale", "alias", "mine"))
+    return rng.choice(
+        [
+            [("choose", "profile-picker", profile)],
+            [("choose", "profile-picker", profile)],
+            [("type", f"pin-{rng.choice(('topic', 'topic', 'depth', 'tone'))}", text)],
+            [name],
+            [name, save],
+            [save],
+            [save, copy],
+            [copy, save],
+            [("do", "action_drop_orphans", None)],
+        ]
+    )
+
+
+def _on_the_document(rng: random.Random) -> list[Step]:
+    value = rng.choice(("one", "one", "two", "two", "two", "broken", NOTHING))
+    return [("choose", "profile-orchestration", value)]
 
 
 def _draw(rng: random.Random) -> list[Step]:
-    groups = [steps for _, steps in STEPS]
-    weights = [weight for weight, _ in STEPS]
-    drawn = rng.choices(groups, weights, k=rng.randint(2, 9))
-    return [("choose", "profile-orchestration", "one"), *(rng.choice(steps) for steps in drawn)]
+    kinds = [
+        _on_a_step_of_the_document,
+        _on_the_defaults,
+        _on_the_backend,
+        _on_the_rest,
+        _on_the_document,
+    ]
+    steps: list[Step] = [("choose", "profile-orchestration", rng.choice(("one", "two")))]
+    for kind in rng.choices(kinds, (4, 2, 2, 7, 2), k=rng.randint(2, 7)):
+        steps += kind(rng)
+    return steps
 
 
 def _files(folder: Path) -> None:
@@ -183,12 +229,7 @@ def _end(screen: ProfileScreen, folder: Path) -> dict[str, Any]:
     shown: dict[str, Any] = {}
     for widget in screen.query("#body Input, #body Select, #body Switch"):
         value: Any = widget.value  # type: ignore[attr-defined]
-        if isinstance(widget, Select) and value == CUSTOM:
-            # An empty box says as much as no choice does.
-            value = NO_OVERRIDE
-        elif isinstance(widget, Input) and not widget.display:
-            value = ""
-        shown[_name(widget)] = value
+        shown[_name(widget)] = (value, widget.display)
     for panel in ("profile-orphans", "profile-effects"):
         texts = screen.query(f"#{panel} Static").results(Static)
         shown[panel] = [str(text.render()) for text in texts if text.id is None]
@@ -221,8 +262,9 @@ async def _do(
     screen = ProfileScreen(spec, config=CONFIG, choices=choices, cwd=folder / "neutral")
 
     async def settle() -> None:
-        for _ in range(3):
-            await pilot.pause()
+        # Turns rather than `pilot.pause()`, which waits for the clock as well.
+        for _ in range(TURNS):
+            await asyncio.sleep(0)
 
     await pilot.app.push_screen(screen)
     await settle()
@@ -240,6 +282,23 @@ async def _do(
     return end
 
 
+def _apart(slow: dict[str, Any], fast: dict[str, Any]) -> dict[str, Any]:
+    found = {key: (slow[key], fast[key]) for key in slow if slow[key] != fast[key]}
+    if "shown" in found:
+        a, b = found["shown"]
+        found["shown"] = {k: (a.get(k), b.get(k)) for k in {*a, *b} if a.get(k) != b.get(k)}
+    return found
+
+
+def _breath(seed: int) -> Callable[[], int]:
+    """Every other row of steps comes with nothing at all in between. In the others each
+    is followed by a few turns, so that the program is halfway through its work."""
+    if seed % 2 == 0:
+        return lambda: 0
+    rng = random.Random(seed)
+    return lambda: rng.choice((0, 1, 3, 8, 20, 50))
+
+
 class Orders:
     """Compares hurried rows of steps with the same ones done with pauses."""
 
@@ -247,40 +306,51 @@ class Orders:
         self._pilot = pilot
         self._folders = (folder / str(n) for n in itertools.count())
 
-    async def differs(self, steps: list[Step], seed: int | None) -> dict[str, Any]:
-        """What ends otherwise in a hurry: ``{what: (with pauses, in a hurry)}``.
+    async def differs(self, steps: list[Step], breath: Callable[[], int]) -> dict[str, Any]:
+        """What ends otherwise in a hurry: ``{what: (with pauses, in a hurry)}``."""
+        return _apart(await self.end(steps, None), await self.end(steps, breath))
 
-        With no ``seed`` the steps come with nothing at all in between, else each is
-        followed by a few turns of the program, so that it is halfway through its work.
-        """
-        rng = random.Random(seed)
-        breath = (lambda: 0) if seed is None else (lambda: rng.choice((0, 1, 3, 8, 20, 50)))
-        slow = await _do(self._pilot, next(self._folders), steps, None)
-        fast = await _do(self._pilot, next(self._folders), steps, breath)
-        found = {key: (slow[key], fast[key]) for key in slow if slow[key] != fast[key]}
-        if "shown" in found:
-            a, b = found["shown"]
-            found["shown"] = {k: (a.get(k), b.get(k)) for k in {*a, *b} if a.get(k) != b.get(k)}
-        return found
+    async def end(self, steps: list[Step], breath: Callable[[], int] | None) -> dict[str, Any]:
+        return await _do(self._pilot, next(self._folders), steps, breath)
 
-    async def smallest(self, steps: list[Step], seed: int | None) -> list[Step]:
+    async def smallest(self, steps: list[Step], seed: int) -> list[Step]:
         """The same failure with every step left out that it doesn't need."""
         for index in reversed(range(len(steps))):
             fewer = steps[:index] + steps[index + 1 :]
-            if await self.differs(fewer, seed):
+            if await self.differs(fewer, _breath(seed)):
                 return await self.smallest(fewer, seed)
         return steps
 
 
-@pytest.mark.parametrize("block", range(4))
+@pytest.mark.parametrize("block", range(8))
 def test_steps_in_a_hurry_end_as_with_pauses(run_app: Any, tmp_path: Path, block: int) -> None:
     async def scenario(pilot: Pilot[Any]) -> None:
         orders = Orders(pilot, tmp_path)
-        for number in range(block * 50, block * 50 + 50):
-            steps = _draw(random.Random(number))
-            seed = number if number % 2 else None
-            if await orders.differs(steps, seed):
+        for seed in range(block * 25, block * 25 + 25):
+            steps = _draw(random.Random(seed))
+            if await orders.differs(steps, _breath(seed)):
                 steps = await orders.smallest(steps, seed)
-                pytest.fail(f"{number}: {steps} ends otherwise: {await orders.differs(steps, seed)}")
+                found = await orders.differs(steps, _breath(seed))
+                pytest.fail(f"{seed}: {steps} ends otherwise: {found}")
 
     run_app(scenario)
+
+
+#: Two profiles with the same panels, of a document that has just been chosen.
+SWITCH: list[Step] = [
+    ("choose", "profile-orchestration", "one"),
+    ("choose", "profile-picker", "slow"),
+    ("choose", "profile-picker", "stale"),
+]
+
+
+def test_a_choice_counts_at_every_moment_of_the_building(run_app: Any, tmp_path: Path) -> None:
+    """Also when the panels for the choice before are just being put on the screen."""
+
+    async def scenario(pilot: Pilot[Any]) -> dict[int, Any]:
+        orders = Orders(pilot, tmp_path)
+        slow = await orders.end(SWITCH, None)
+        ends = {n: _apart(slow, await orders.end(SWITCH, lambda n=n: n)) for n in range(40)}
+        return {n: found for n, found in ends.items() if found}
+
+    assert run_app(scenario) == {}

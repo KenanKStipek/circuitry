@@ -281,6 +281,8 @@ class ProfileScreen(ViewScreen):
         #: What the box of each input says, also when it isn't a value of its type.
         self._input_texts: dict[str, str] = {}
         self._backend_fields: list[BackendField] = []
+        #: The steps whose model is being typed: `custom…` is chosen there.
+        self._typed_models: set[str] = set()
         #: The entry of the list of profiles that the draft was opened from.
         self._picked = NEW_PROFILE
         #: The names in that list.
@@ -511,6 +513,7 @@ class ProfileScreen(ViewScreen):
             for spec in self._input_fields
         }
         self._backend_fields = _backend_fields(self.draft.persistence)
+        self._typed_models = set()
         self._show_name()
         self._show_picked()
         self._show_defaults()
@@ -661,7 +664,9 @@ class ProfileScreen(ViewScreen):
                         Static(node.row_label(), classes="row-group", markup=False)
                     )
                     continue
-                row = _row(index, node, self.draft.override(node.path), providers, models)
+                typed = node.path in self._typed_models
+                override = self.draft.override(node.path)
+                row = _row(index, node, override, providers, models, typed=typed)
                 row_class = "row-condition" if node.kind == "condition" else ""
                 if node.is_reflector:
                     row_class = "row-reflector"
@@ -683,14 +688,19 @@ class ProfileScreen(ViewScreen):
         if times_shown != self._times_shown:
             self._show_rows()
 
+
     def _show_rows(self) -> None:
         providers = adapter_options(self._config)
         models = model_options(self._config, self._orch or None)
         for row in self._row_widgets or ():
             override = self.draft.override(row.node.path)
             _fill_picker(row.provider, providers, override.provider, custom=False)
-            _fill_picker(row.model, models, override.model)
-            _hide(row.custom)
+            if row.node.path in self._typed_models:
+                _fill_picker(row.model, models, CUSTOM)
+                _put(row.custom, override.model or "")
+            else:
+                _fill_picker(row.model, models, override.model)
+                _hide(row.custom)
             _put(row.enabled, override.enabled is not False)
 
     def _on_row_select(self, select: Select[Any], kind: str, value: Any) -> None:
@@ -702,6 +712,10 @@ class ProfileScreen(ViewScreen):
                 node.path, None if value == NO_OVERRIDE else str(value)
             )
         else:
+            if value == CUSTOM:
+                self._typed_models.add(node.path)
+            else:
+                self._typed_models.discard(node.path)
             box = select.parent.query_one(Input)
             self.draft.set_model(node.path, self._resolve_picker(box, value))
         self._refresh_dirty()
@@ -1030,10 +1044,10 @@ def _picker_options(
         (f"{NO_OVERRIDE} default", NO_OVERRIDE),
         *((value, value) for value in options),
     ]
-    if current and current not in options:
-        values.append((current, current))
     if custom:
         values.append((CUSTOM, CUSTOM))
+    if current and current not in {value for _, value in values}:
+        values.insert(len(options) + 1, (current, current))
     return values
 
 
@@ -1099,6 +1113,8 @@ def _row(
     override: EffectOverride,
     providers: list[str],
     models: list[str],
+    *,
+    typed: bool,
 ) -> _Row:
     """The provider picker, model picker, free-text box and toggle for a row."""
     # The provider picker has no free-text box beside it: adapter names come
@@ -1107,10 +1123,13 @@ def _row(
     row = _Row(
         node,
         _picker(f"fx-provider-{index}", providers, override.provider, custom=False),
-        _picker(f"fx-model-{index}", models, override.model),
+        _picker(f"fx-model-{index}", models, CUSTOM if typed else override.model),
         _custom_box(f"fx-custom-{index}", "model name"),
         _Switch(value=override.enabled is not False, id=f"fx-enabled-{index}"),
     )
+    if typed:
+        row.custom.value = override.model or ""
+        row.custom.display = True
     row.provider.disabled = row.model.disabled = node.kind == "condition"
     for widget in (row.provider, row.model, row.custom, row.enabled):
         widget.about = node

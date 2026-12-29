@@ -747,15 +747,19 @@ class LibraryScreen(ViewScreen):
         return [self.source] if self.source in names else []
 
     def _build_tree(self) -> None:
+        """Fill the tree, with the cursor on the root: its callers show everything."""
         tree = self._categories
         scoped = self._source_entries()
-        tree.clear()
-        tree.show_root = True
-        tree.root.data = ""
-        tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
-        for name, count in categories(scoped):
-            tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
-        tree.root.expand()
+        with tree.prevent(Tree.NodeHighlighted):
+            tree.clear()
+            tree.show_root = True
+            tree.root.data = ""
+            tree.root.label = f"{ALL_LABEL} ({len(scoped)})"
+            for name, count in categories(scoped):
+                tree.root.add_leaf(Text(f"{name} ({count})"), data=name)
+            tree.root.expand()
+            tree.get_node_at_line(0)  # The lines are built when one is asked for.
+            tree.move_cursor(tree.root)
 
     def _refresh_list(self) -> None:
         """Re-run the filter and repaint the list, detail pane and status."""
@@ -836,8 +840,12 @@ class LibraryScreen(ViewScreen):
     def on_tree_node_highlighted(self, event: Tree.NodeHighlighted[str]) -> None:
         """Moving the tree cursor re-filters the list."""
         event.stop()
-        self.category = event.node.data or None
-        self._refresh_list()
+        category = event.node.data or None
+        # Filling the list anew puts its cursor back on the first entry. So not for
+        # a search that went to the root itself, nor for a row the cursor has left.
+        if event.node is event.control.cursor_node and category != self.category:
+            self.category = category
+            self._refresh_list()
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         event.stop()
@@ -894,7 +902,8 @@ class LibraryScreen(ViewScreen):
     def action_clear_or_back(self) -> None:
         """Esc clears an active search, then falls back to the app's Back."""
         if self.term:
-            self._search_box.value = ""
+            with self.prevent(Input.Changed):
+                self._search_box.value = ""
             self.set_query("")
             self._entry_list.focus()
             return
