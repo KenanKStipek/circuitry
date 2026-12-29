@@ -14,7 +14,7 @@ use electricity_value::{Dict, Value};
 use studio_core::answer_form::FieldDraft;
 use studio_core::places::Places;
 use studio_core::questions::{AnswerSent, Became, QuestionLine, Questions};
-use studio_core::run_list::{RunLine, RunList};
+use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{News, RunOptions, Runs};
@@ -210,6 +210,7 @@ fn a_run_that_only_its_question_is_known_of_is_in_the_list_and_answered() {
     page.wait("its run", |page| page.line().is_some());
     let listed = page.line().unwrap();
     assert_eq!((listed.status, listed.questions), (RunStatus::Waits, 1));
+    assert_eq!(listed.group, RunGroup::Running);
     assert!(!listed.can_open && !listed.can_stop);
     assert_eq!(listed.name, line.run_name);
 
