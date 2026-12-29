@@ -2459,14 +2459,18 @@ pub async fn run_orchestration_with_config(
     // `config.runtime`, never the merged `effective.runtime` (a
     // document-level `runtime.adapters.scripted.replies_file` is
     // invisible to preflight but used by the run) -- plus the adapter
-    // aliases the run's own merge defines.
-    let preflight_runtime = preflight::with_document_aliases(
-        cfg.runtime.as_ref(),
-        effective.runtime.as_ref(),
-        &adapters,
+    // aliases the run's own merge defines, and its libraries.
+    let preflight_runtime =
+        preflight::preflight_runtime(cfg.runtime.as_ref(), effective.runtime.as_ref(), &adapters);
+    let still_runs = begin.still_runs(&loaded.document);
+    // No `use` of a step that this run doesn't take is looked up.
+    let overrides = profile.as_ref().map(|profile| &profile.effects);
+    let taken = electricity_compiler::overrides::without_disabled(
+        still_runs.as_ref().unwrap_or(&loaded.document),
+        overrides,
     );
-    let mut preflight_results = match preflight::library_refs(
-        &loaded.document,
+    let (mut preflight_results, absorbed_refs) = match preflight::library_refs(
+        &taken,
         loaded.entry(),
         loaded.came_in.as_deref(),
         preflight_runtime.as_ref(),
@@ -2482,21 +2486,19 @@ pub async fn run_orchestration_with_config(
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
     let known_tools = preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref());
     let known_tools: Vec<&str> = known_tools.iter().map(String::as_str).collect();
-    let (hard_results, mut soft_results) =
-        electricity_config::preflight::classify_preflight_results(
-            &loaded.document,
-            preflight_results,
-            &known_adapters,
-            Some(resolved_adapter_name.as_str()),
-        );
-    let still_runs = begin.still_runs(&loaded.document);
+    let (hard_results, not_ready) = electricity_config::preflight::classify_preflight_results(
+        &loaded.document,
+        preflight_results,
+        &known_adapters,
+        Some(resolved_adapter_name.as_str()),
+    );
     let (hard_results, missing_tools) = electricity_config::preflight::classify_missing_tools(
         &loaded.document,
         still_runs.as_ref(),
         hard_results,
         &known_tools,
     );
-    soft_results.extend(missing_tools);
+    let soft_results: Vec<_> = [absorbed_refs, not_ready, missing_tools].concat();
     let preflight_errors = electricity_config::preflight::format_preflight_errors(&hard_results);
     if !preflight_errors.is_empty() {
         fail!(format!(

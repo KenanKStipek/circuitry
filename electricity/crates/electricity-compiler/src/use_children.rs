@@ -587,6 +587,25 @@ fn walk_named_children(
     }
 }
 
+/// `core/use.py::ref_not_found_message`: what a run says, and its preflight, when
+/// no library of *registry* has a `ref:`. Which libraries the user has is not for
+/// a library's document (*came_in*: the folder it came in) to know.
+pub fn ref_not_found_message(
+    name: &str,
+    value: &str,
+    registry: &Registry<'_>,
+    came_in: Option<&Path>,
+) -> String {
+    let names = match came_in {
+        None => format!(" ({})", registry.source_names()),
+        Some(_) => String::new(),
+    };
+    format!(
+        "Use effect '{name}': ref '{value}' did not resolve in any configured library \
+         source{names}. Run `cof list` to see available entries."
+    )
+}
+
 /// `core/use.py::path_not_found_message` and `orchestration_not_found_message`:
 /// what a run says when nothing is there for a `path:` or an `orchestration:`.
 pub fn not_found_message(field: &str, name: &str, value: &str) -> String {
@@ -878,57 +897,99 @@ pub(crate) fn names_the_users_file(
             .any(|child| names_the_users_file(&child, folder, came_in, registry))
 }
 
-/// `core/library_ref.py::check_use_refs`: `(ref, message)` for each `ref:`
-/// statically reachable from *document* that a repository would have to be
-/// fetched for first, with the command for it. One that leads nowhere for
-/// another reason is the run's to report. *entry*, *came_in* and *runtime*
-/// as in [`iter_use_file_children`].
-pub fn unfetched_refs(
+/// `core/library_ref.py::RefProblem`: a `use: ref:` that a run couldn't follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefProblem {
+    pub reference: String,
+    pub message: String,
+    /// Whether the run goes on without it, by an `on_error` on the way there.
+    pub is_absorbed: bool,
+}
+
+/// `core/library_ref.py::check_use_refs`: each `ref:` statically reachable from
+/// *document* that a run couldn't follow -- one into a repository that would
+/// have to be fetched first, with the command for it, and one that no library
+/// has, in the words that its step would have. Left to the run are the text of an
+/// `inline:` child, a name with a template in it, and a library document's link
+/// to a file of the user's, which it may have to ask for. *entry*, *came_in* and
+/// *runtime* as in [`iter_use_file_children`].
+pub fn check_use_refs(
     document: &Value,
     entry: Option<Entry<'_>>,
     came_in: Option<&Path>,
     runtime: Option<&Value>,
-) -> Result<Vec<(String, String)>, String> {
-    let mut search = Unfetched {
+) -> Result<Vec<RefProblem>, String> {
+    let mut check = RefCheck {
         registry: Registry::from_runtime(runtime)?,
         runtime,
-        asked: HashSet::new(),
         visited: HashSet::new(),
         found: Vec::new(),
     };
     let (folder, came_in) = start(entry, came_in, runtime);
-    search.visit(document, folder.as_deref(), came_in.as_deref());
-    Ok(search.found)
+    check.visit(document, folder.as_deref(), came_in.as_deref(), false);
+    Ok(check.found)
 }
 
-struct Unfetched<'a> {
+struct RefCheck<'a> {
     registry: Registry<'a>,
     runtime: Option<&'a Value>,
-    asked: HashSet<String>,
-    visited: HashSet<PathBuf>,
-    found: Vec<(String, String)>,
+    /// The file, the folder it came in and whether the way there is absorbed.
+    visited: HashSet<(PathBuf, Option<PathBuf>, bool)>,
+    found: Vec<RefProblem>,
 }
 
-impl Unfetched<'_> {
-    fn visit(&mut self, document: &Value, folder: Option<&Path>, came_in: Option<&Path>) {
-        for named in collect_use_refs(document) {
-            let (kind, value) = &named;
-            if *kind == Kind::Ref {
-                if !self.asked.insert(value.clone()) {
-                    continue;
-                }
-                if let Err(message) = self.registry.resolve(value) {
-                    self.found.push((value.clone(), message));
-                    continue;
+impl RefCheck<'_> {
+    /// Each sentence once. It is only absorbed if it is everywhere.
+    fn report(&mut self, reference: &str, message: String, is_absorbed: bool) {
+        match self.found.iter_mut().find(|known| known.message == message) {
+            Some(known) => known.is_absorbed &= is_absorbed,
+            None => self.found.push(RefProblem {
+                reference: reference.to_string(),
+                message,
+                is_absorbed,
+            }),
+        }
+    }
+
+    fn is_there(&mut self, child: &NamedChild, came_in: Option<&Path>) -> bool {
+        let value = &child.value;
+        match self.registry.resolve(value) {
+            Ok(Some(_)) => return true,
+            Err(message) => self.report(value, message, false),
+            Ok(None) => {
+                let is_the_users =
+                    came_in.is_some_and(|root| self.registry.leads_to_the_users(value, root));
+                if !value.contains("{{") && !is_the_users {
+                    let message =
+                        ref_not_found_message(&child.name, value, &self.registry, came_in);
+                    self.report(value, message, child.tolerant);
                 }
             }
+        }
+        false
+    }
+
+    fn visit(
+        &mut self,
+        document: &Value,
+        folder: Option<&Path>,
+        came_in: Option<&Path>,
+        is_absorbed: bool,
+    ) {
+        for child in named_children(document, is_absorbed) {
+            if child.kind() == Kind::Ref && !self.is_there(&child, came_in) {
+                continue;
+            }
+            let named = (child.kind(), child.value);
             let registry = Some(&self.registry);
             let Some(next) = follow_use(&named, folder, came_in, registry, self.runtime) else {
                 continue;
             };
-            if self.visited.insert(next.file.path.clone()) {
-                let child = load_child(&next.file.named);
-                self.visit(&child, next.file.path.parent(), next.came_in.as_deref());
+            let (path, came_in) = (next.file.path, next.came_in);
+            let visit = (path.clone(), came_in.clone(), child.tolerant);
+            if self.visited.insert(visit) {
+                let document = load_child(&next.file.named);
+                self.visit(&document, path.parent(), came_in.as_deref(), child.tolerant);
             }
         }
     }
