@@ -30,9 +30,13 @@ from .form import (
 #: What takes the default away from a field that needs no answer.
 _NOTHING = "-"
 _MAX_SHOWN = 80
+#: How much of each field is in the line that says what a form came to, and how
+#: long that line can be.
+_MAX_IN_A_LINE = 30
+_LINE = 79
 _NEXT_LINE = "Next line: "
 _NUMBER = re.compile(r"[0-9]{1,9}")
-_NUMBERS = re.compile(r"[0-9]{1,9}(?:[ ,]+[0-9]{1,9})*")
+_NUMBER_IN_QUOTES = re.compile(r'"([0-9]{1,9})"')
 
 _WHAT_TO_TYPE = {
     "date": "Date, such as 2026-12-30",
@@ -88,6 +92,9 @@ class PlainForm:
             return Reply(_NEXT_LINE)
         typed = "\n".join([*self._lines, line])
         self._lines = []
+        no_option = _no_such_number(entry, typed.strip())
+        if no_option is not None:
+            return Reply(f"{no_option}\n{self._prompt(entry)}")
         value, why = answer_of_field(entry, self._meant(entry, typed), places=self._places)
         if why is not None:
             said = "This needs an answer." if why == NEEDS_AN_ANSWER else f"That can't be taken: {why}"
@@ -207,14 +214,40 @@ class PlainForm:
         if not _is_numbered(entry):
             return typed
         if entry["type"] != "array":
-            option = _option_at(entry, text)
-            return typed if option is None else option["value"]
-        parts = re.split(r"[ ,]+", text) if _NUMBERS.fullmatch(text) else text.split(",")
-        chosen = [(part.strip(), _option_at(entry, part.strip())) for part in parts]
-        if all(option is None for _, option in chosen):
-            # An option can have a comma in its label.
-            return typed
-        return [part if option is None else option["value"] for part, option in chosen if part]
+            meant = _meant_by(entry, text)
+            return typed if meant == text else meant
+        numbers = _numbers_in(text)
+        parts = [part.strip() for part in text.split(",") if part.strip()] if numbers is None else numbers
+        each = [_meant_by(entry, part) for part in parts]
+        # An option can have a comma in its label.
+        return typed if each == parts else each
+
+
+def _numbers_in(text: str) -> list[str] | None:
+    """If *text* is nothing but numbers, with commas or spaces between, those."""
+    parts = [part for part in re.split(r"[ ,]+", text) if part]
+    return parts if all(_NUMBER.fullmatch(part) for part in parts) else None
+
+
+def _no_such_number(entry: Mapping[str, Any], text: str) -> str | None:
+    """What to say if *text* has a number that no option has: a slip, also where an
+    answer of one's own is allowed."""
+    if not _is_numbered(entry) or (entry["type"] != "array" and not _NUMBER.fullmatch(text)):
+        return None
+    for number in _numbers_in(text) or []:
+        if _option_at(entry, number) is None:
+            own = " An answer of your own that is a number goes in quotes." if entry.get("other") else ""
+            return f"There is no {number}: the numbers go from 1 to {len(entry['options'])}.{own}"
+    return None
+
+
+def _meant_by(entry: Mapping[str, Any], text: str) -> Any:
+    """The value of the option with the number *text*, or a number of one's own
+    without its quotes, or *text*."""
+    option, own = _option_at(entry, text), _NUMBER_IN_QUOTES.fullmatch(text)
+    if option is not None:
+        return option["value"]
+    return text if own is None else own[1]
 
 
 def _option_at(entry: Mapping[str, Any], number: str) -> Mapping[str, Any] | None:
@@ -261,9 +294,13 @@ def _what_to_type(entry: Mapping[str, Any]) -> str:
 
 def shown_value(entry: Mapping[str, Any], value: Any) -> str:
     """The *value* of the field *entry* on one line, as its options name it."""
+    return _cut(_whole_value(entry, value), _MAX_SHOWN)
+
+
+def _whole_value(entry: Mapping[str, Any], value: Any) -> str:
     if isinstance(value, list):
-        return _cut(", ".join(_shown_one(entry, each) for each in value)) or "nothing"
-    return "nothing" if value is None else _cut(_shown_one(entry, value))
+        return ", ".join(_shown_one(entry, each) for each in value) or "nothing"
+    return "nothing" if value is None else _shown_one(entry, value)
 
 
 def _shown_one(entry: Mapping[str, Any], value: Any) -> str:
@@ -275,8 +312,8 @@ def _shown_one(entry: Mapping[str, Any], value: Any) -> str:
     return one_line(as_text(value))
 
 
-def _cut(text: str) -> str:
-    return text if len(text) <= _MAX_SHOWN else f"{text[:_MAX_SHOWN]}…"
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else f"{text[:most]}…"
 
 
 def introduction(question: Mapping[str, Any], *, how: str, places: Places | None = None) -> str:
@@ -310,14 +347,20 @@ def duration(ms: int) -> str:
     return "".join(f"{count}{unit}" for count, unit in parts if count) or "0s"
 
 
-def answered(form: Mapping[str, Any], value: Any) -> str:
-    """The *value* that a form came to, on one line."""
+def has_its_answer(path: str, form: Mapping[str, Any], value: Any, *, source: str | None = None) -> str:
+    """The line that says what the question of the step at *path* came to: its
+    *value*, and *source* if that isn't this terminal."""
     fields = form["fields"]
     if form["single"]:
-        return shown_value(fields[0], value)
-    shown = [
-        f"{entry['name']}: {shown_value(entry, value[entry['name']])}"
-        for entry in fields
-        if value.get(entry["name"]) not in (None, [])
-    ]
-    return "; ".join(shown) or "nothing"
+        shown = _whole_value(fields[0], value)
+    else:
+        each = [
+            f"{entry['name']}: {_cut(_whole_value(entry, value[entry['name']]), _MAX_IN_A_LINE)}"
+            for entry in fields
+            if value.get(entry["name"]) not in (None, [])
+        ]
+        shown = "; ".join(each) or "nothing"
+    where = "" if source is None else f" from {source}"
+    before = f"{path} has its answer{where}: "
+    # Some of it, after a path that is too long for that line.
+    return before + _cut(shown, max(_LINE - len(before), _MAX_IN_A_LINE))

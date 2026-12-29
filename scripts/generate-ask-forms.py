@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from circuitry.ask.form import Problem, check_answer, read_form
-from circuitry.ask.plain import PlainForm, answered, introduction
+from circuitry.ask.plain import PlainForm, has_its_answer, introduction
 from circuitry.ask.step import known_when_it_runs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,13 +200,16 @@ TYPED: list[tuple[dict[str, Any], list[str]]] = [
     (one(options=["publish", "stop"], default="stop"), ["PUBLISH"]),
     (one(options=["publish", "stop"], default="stop", required=False), ["-"]),
     (one(options=["publish", "stop"], default="stop", required=False), ["  "]),
-    (one(options=["publish", "stop"], other=True), ["12"]),
+    (one(options=["publish", "stop"], other=True), ["7", '"7"']),
+    (one(options=["a", "b", "c"], other=True), ["0", "7 of them"]),
     (
         one(options=[{"value": "a", "label": "Both, always", "description": "The first."}, "b", "c"], type="array", max=2),
         ["1, 2, 3", "both, always"],
     ),
     (one(options=["a", "b", "c"], type="array", order=True, default=["c", "a"]), ["3 1"]),
-    (one(options=["a", "b", "c"], type="array", other=True, min=2, max=2), ["1", "1, 1", "c,, own , 1"]),
+    (one(options=["a", "b", "c"], type="array", other=True, min=2, max=2), ["1", "1, 1", "1,7", "7 1,", '1, "7"']),
+    (one(options=["a", "b", "c"], type="array", other=True), ["c,, own , 1"]),
+    (one(options=["a", "b", "c"], type="array"), [" , ", "4", "2 3"]),
     (one(options=["a", "b"], type="array", required=False), [""]),
     (one(options=["a", "b"], type="array", required=False, default="a"), ['["b"]']),
     (one(options=[3, 2, 1]), ["1"]),
@@ -232,6 +235,8 @@ TYPED: list[tuple[dict[str, Any], list[str]]] = [
     (PUBLISH, [""]),
     (PUBLISH, ["2", "Shorter,\\", "please.", "4", "nobody", "2", "", "2", "extra", "why not", ""]),
     (PUBLISH, ["2", "Shorter", "1", "publish"]),
+    (one(options=["x" * 90, "y"]), ["1"]),
+    ({"fields": {name: {"lines": 2} for name in ("what", "tone", "note")}}, ["Kürzer, bitte. " * 3, "x" * 30, "y" * 31, ""]),
     ({"title": "Two", "fields": {"a": {"question": "Name:"}, "b": {"type": "boolean"}}}, ["x", "y", "2", "", ""]),
     ({"fields": {"a": {"when": "false"}}}, ["x"]),
     ({"fields": {"n": {"type": "integer"}, "b": {"when": "n > 1 ? true : n"}}}, ["1", "", "1", "2", "b", ""]),
@@ -288,7 +293,7 @@ def typed(params: dict[str, Any], lines: list[str], *, by_model: bool) -> dict[s
         if reply.is_answered:
             value, problems = check_answer(made.form.data, reply.answer, places=Disk())
             assert problems == []
-            entry |= {"answer": reply.answer, "said": answered(made.form.data, value)}
+            entry |= {"answer": reply.answer, "said": has_its_answer("prime.go", made.form.data, value)}
     entry["again"] = plain.asked()
     return entry
 

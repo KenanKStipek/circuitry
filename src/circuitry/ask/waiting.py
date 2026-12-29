@@ -20,7 +20,7 @@ from typing import Any
 from ..core.cancellation import get_token
 from .folder import OpenQuestion, QuestionsOfRun, hold, let_go, timestamp, unusable
 from .form import Form, Places, check_answer, default_answer, joined
-from .plain import PlainForm, answered, introduction
+from .plain import PlainForm, has_its_answer, introduction
 from .terminal import LATER_KEY, Asked, Terminal, Typed, announcement
 
 #: How often a question that waits looks for its answer, and for a stop.
@@ -200,8 +200,8 @@ class People:
             if taken is None:
                 return None
             given, source, value = taken
-            where = "" if source == "terminal" else f" from {source}"
-            said = f"{path} has its answer{where}: {answered(question.form.data, value)}"
+            elsewhere = None if source == "terminal" else source
+            said = has_its_answer(path, question.form.data, value, source=elsewhere)
             waited_ms = max(0, round((self._now() - started) * 1000))
             return Waited(given, source, record, waited_ms)
         except FileNotFoundError:

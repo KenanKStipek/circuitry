@@ -103,7 +103,7 @@ def test_the_loop_of_the_notes_shows_the_same_on_both(start: Start) -> None:
         run.answer("What should change?\nText: ", "Kürzer 📝")
         run.answer("a number changes that one: ", "")
         run.answer(what, "4", count=2)
-        run.answer("isn't one of the options ('publish', 'change', 'stop').\nNumber or name: ", "publish")
+        run.answer("There is no 4: the numbers go from 1 to 3.\nNumber or name: ", "publish")
         told.append(run.ends())
         screens.append(run.screen)
     assert_same(*told)
@@ -171,6 +171,28 @@ def test_a_countdown_stands_after_a_line_and_goes_on_when_it_is_put_off(start: S
     assert node_at(told[0], "go")["meta"]["question"]["from"] == "countdown"
     assert screens[0] == screens[1]
     assert screens[0].endswith("\nprime.go has its answer from countdown: a: x; b: y\n")
+
+
+@pytest.mark.parametrize("default", ["y", None])
+def test_a_countdown_ends_while_nobody_types(start: Start, default: str | None) -> None:
+    fields = {"a": {"question": "A?", "default": "x"}, "b": {"question": "B?", "default": default}}
+    go = ask(fields=fields, countdown="2s", then={"on_error": "continue"})
+    told, screens = [], []
+    for run in start({"doc.yml": document(go, X)}):
+        told.append(run.ends())
+        screens.append(run.screen)
+    assert_same(*told)
+    assert told[0]["code"] == 0
+    node = node_at(told[0], "go")
+    ends = "the defaults count" if default else "this step fails"
+    assert f"\nWithout an answer, {ends} in 2s. Each line" in screens[0]
+    if default:
+        assert node["value"] == {"a": "x", "b": "y"}
+        assert 1900 < node["meta"]["question"]["waited_ms"] < 20_000
+        assert screens[0].endswith("\nText (Enter: x): \nprime.go has its answer from countdown: a: x; b: y\n")
+    else:
+        assert node["meta"]["error"] == "the countdown is over, and the defaults are no answer: b: needs an answer"
+    assert screens[0] == screens[1]
 
 
 def test_no_step_takes_what_is_typed(start: Start) -> None:

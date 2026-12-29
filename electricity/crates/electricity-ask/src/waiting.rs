@@ -7,7 +7,7 @@
 use crate::folder::{OpenQuestion, QuestionsOfRun, hold, let_go, timestamp};
 use crate::terminal::{Asked, Shown, Terminal, Typed};
 use crate::{
-    Form, Places, PlainForm, answered, check_answer, default_answer, introduction, joined,
+    Form, Places, PlainForm, check_answer, default_answer, has_its_answer, introduction, joined,
 };
 use electricity_platform::terminal::END_KEY;
 use electricity_value::{CancellationToken, Dict, Value};
@@ -256,12 +256,9 @@ impl People {
             if let Some((given, source, value)) = look(&mut opened, question, &mut shown)? {
                 drop(asking);
                 if let Some(shown) = shown {
-                    let from = match source.as_str() {
-                        "terminal" => String::new(),
-                        source => format!(" from {source}"),
-                    };
-                    let value = answered(&question.form.data, &value);
-                    shown.is_answered(format!("{path} has its answer{from}: {value}"));
+                    let elsewhere = Some(source.as_str()).filter(|it| *it != "terminal");
+                    let said = has_its_answer(path, &question.form.data, &value, elsewhere);
+                    shown.is_answered(said);
                 }
                 return Ok(Some(Waited {
                     given,

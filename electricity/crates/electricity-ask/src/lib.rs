@@ -25,7 +25,7 @@ mod waiting;
 pub use answers::{check_answer, default_answer};
 pub use form::{Form, ReadOptions, Reading, read_form};
 pub use lines::{Lines, MAX_LINE_BYTES};
-pub use plain::{PlainForm, Reply, answered, introduction};
+pub use plain::{PlainForm, Reply, has_its_answer, introduction};
 pub use sources::{ANY_PASS, Answer, Answers, NOBODY_ANSWERS, parts_after, value_of};
 pub use step::{REFUSED_STEP_KEYS, refused_step_keys};
 pub use texts::did_you_mean;
