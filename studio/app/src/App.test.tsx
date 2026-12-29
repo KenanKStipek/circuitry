@@ -460,7 +460,7 @@ describe("the commands", () => {
   });
 
   it("have a name in Title Case, an id and keys of their own", () => {
-    const small = /^(a|the|to|of|and|from|here|in|is)$/;
+    const small = /^(a|the|to|of|and|from|here|in|is|with)$/;
     for (const { name } of COMMANDS)
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);

@@ -1,5 +1,5 @@
 import { createContext, createSignal, flush, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
+import type { AppInfo, Core, GoOnWith, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
@@ -10,6 +10,9 @@ import { wordsOf } from "./kit/words-of";
 import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
 import { createWatching } from "./runs/watching";
+import { createTrying } from "./trying/trying";
+import { lastOf } from "./write/last-run";
+import { allSteps } from "./write/steps";
 import { createWriting } from "./write/writing";
 import { nextTheme, themeInUse, themeNamed, withFollowSystem, withTheme, withThemeInstead } from "./themes/choose-theme";
 import { createOwnThemes } from "./themes/own-themes";
@@ -17,7 +20,8 @@ import { createOwnThemes } from "./themes/own-themes";
 /** The screens with a tab, in the order of their keys, `0` to `4`. */
 export const TABS = ["runs", "write", "flow", "store", "compare"] as const;
 export type Tab = (typeof TABS)[number];
-export type Screen = Tab | "settings";
+/** Trying a step is a view over the screen with a tab that it was opened from. */
+export type Screen = Tab | "settings" | "try";
 
 export const SCREEN_NAMES: Record<Screen, string> = {
   runs: "Runs",
@@ -26,6 +30,7 @@ export const SCREEN_NAMES: Record<Screen, string> = {
   store: "Store",
   compare: "Compare",
   settings: "Settings",
+  try: "Try One Step",
 };
 
 /** What the person is about to leave while these files, or a theme, have changes that aren't saved. */
@@ -62,8 +67,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const watching = createWatching({ core, failed });
+  const watching = createWatching({ core, failed, heardTry: (news) => trying.hear(news) });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
+  const trying = createTrying({
+    core,
+    failed,
+    openTexts: () => writing.texts(),
+    change: (files) => writing.replaceTexts(files),
+  });
   const [leavingRuns, setLeavingRuns] = createSignal<LeavingRuns | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
@@ -71,9 +82,15 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
 
   const own = createOwnThemes({ core, themes, failed });
 
+  const isTryAsking = () => trying.asked() !== null || trying.keepAsked() !== null || trying.modelsOpen();
   /** Whether something is asked that has to be answered before anything else. */
   const asks = () =>
-    leaving() !== null || leavingRuns() !== null || differenceOpen() || own.asked() !== null || watching.asked() !== null;
+    leaving() !== null ||
+    leavingRuns() !== null ||
+    differenceOpen() ||
+    own.asked() !== null ||
+    watching.asked() !== null ||
+    isTryAsking();
   const isDialogOpen = () => asks() || paletteOpen() || helpOpen() || newDocumentOpen() || drawerOpen();
   const electricity = createElectricity({ core, failed, isBehind: isDialogOpen });
 
@@ -122,6 +139,29 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
   const openRun = async (id: string) => {
     if (await watching.open(id)) showTab("flow");
+  };
+
+  /** The settings were opened from the view for trying a step, and lead back to it. */
+  let isOverTry = false;
+  /** The step that a person means here, as a row of a run: what can be tried, and gone on from. */
+  const stepHere = (): { run: string; row: string } | null => {
+    if (screen() === "write") {
+      const id = writing.selected();
+      const last = watching.lastRun();
+      const step = allSteps(writing.inspection()?.outline.steps ?? []).find(({ step }) => step.document_path === id)?.step;
+      const row = step && lastOf(last, step)?.row;
+      return last && row ? { run: last.id, row } : null;
+    }
+    const run = watching.run()?.run.id;
+    const row = screen() === "flow" ? watching.selected()?.row : screen() === "store" ? watching.selectedValue() : null;
+    const hasRun = watching.run()?.steps.some(({ id, started }) => id === row && started !== null);
+    return run !== undefined && row && hasRun ? { run, row } : null;
+  };
+  const openNew = async (id: string | null, step: string | null) => {
+    if (id === null || !(await watching.openOwn(id))) return;
+    showTab("flow");
+    // One comes to see what is different now: the value, and what follows from it.
+    if (step !== null) watching.selectRow(step);
   };
 
   const [numbers, setNumbers] = createSignal<Numbers>("time");
@@ -205,6 +245,34 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (await watching.startAsked(inputs, engine)) showTab("flow");
     },
     openRun,
+    trying,
+    stepHere,
+    /** Opens the view for trying the step that is selected here. */
+    async tryStep() {
+      const here = stepHere();
+      if (here && (await trying.open(here.run, here.row))) setScreen("try");
+    },
+    /** Leaves that view. What was tried stays. */
+    backFromTrying: () => setScreen(lastTab()),
+    /** Asks how a new run goes on from the step that is selected here. */
+    async goOnFromHere() {
+      const here = stepHere();
+      if (!here) return;
+      const value = await core.runValue(here.run, here.row).catch(() => null);
+      const name = value?.names.join(" › ") ?? watching.run()?.steps.find(({ id }) => id === here.row)?.name ?? here.row;
+      await trying.askGoOn(here.run, here.row, name, value?.value?.text ?? null);
+    },
+    /** Goes on with the reply of the try that is chosen. */
+    async goOnWithReply() {
+      const step = trying.step()?.step ?? null;
+      await openNew(await trying.goOnWithReply(), step);
+    },
+    /** Starts what was asked about. Fails with the core's words. */
+    async startAskedOver(value?: GoOnWith) {
+      const about = trying.asked();
+      const isEdited = about?.what === "go-on" || (value !== undefined && value !== "nothing");
+      await openNew(await trying.startAsked(value), isEdited && about ? about.step : null);
+    },
     /** What the numbers in the Flow's outline are. */
     numbers,
     nextNumbers: () => setNumbers(nextNumbers),
@@ -302,6 +370,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     differenceOpen,
     setDifferenceOpen,
     openSettings() {
+      isOverTry = screen() === "try";
       setScreen("settings");
       // In a narrow window the list of themes is in the drawer, and it's what one comes for.
       setDrawerOpen(narrow());
@@ -310,7 +379,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       const close = () => {
         setPreviewed(null);
         setDrawerOpen(false);
-        setScreen(lastTab());
+        setScreen(isOverTry ? "try" : lastTab());
       };
       leaveTheme(close);
     },

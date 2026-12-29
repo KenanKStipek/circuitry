@@ -41,6 +41,7 @@ import type {
   StepRow_Serialize,
   Theme_Serialize,
   Themes_Serialize,
+  TryReply_Serialize,
   TryStep_Serialize,
   TryView_Serialize,
   TryWith_Serialize,
@@ -102,6 +103,8 @@ export type BeforeStart = BeforeStart_Serialize;
 export type EarlierLine = EarlierLine_Serialize;
 /** A step of a run, with its prompt and what it read, and what came of it. */
 export type TryStep = TryStep_Serialize;
+/** What came of the step, in the run or in a try. */
+export type TryReply = TryReply_Serialize;
 /** What is different in a try. */
 export type TryWith = TryWith_Serialize;
 export type TryView = TryView_Serialize;

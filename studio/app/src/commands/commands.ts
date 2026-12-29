@@ -1,5 +1,6 @@
 import type { MenuCommand, MenuPlace } from "../core/core";
 import { SCREEN_NAMES, TABS, type Screen, type Studio } from "../studio";
+import { isTryGoing } from "../trying/trying";
 import { accelerator } from "./keys";
 
 /**
@@ -159,6 +160,80 @@ export const COMMANDS: Command[] = [
     when: isRunOpen,
     run: (studio) => studio.nextNumbers(),
   },
+  ...(["write", "flow", "store"] as const).map((screen): Command => ({
+    id: `${screen}.try`,
+    name: "Try Step",
+    keys: "r",
+    screen,
+    keyLine: "always",
+    when: (studio) => studio.stepHere() !== null,
+    run: (studio) => void studio.tryStep(),
+  })),
+  {
+    id: "flow.goOn",
+    name: "Go On from Here",
+    keys: "g",
+    screen: "flow",
+    keyLine: "always",
+    when: (studio) => studio.stepHere() !== null,
+    run: (studio) => void studio.goOnFromHere(),
+  },
+  {
+    id: "try.start",
+    name: "Try",
+    keys: "mod+enter",
+    screen: "try",
+    keyLine: "always",
+    waitsForRelease: true,
+    run: ({ trying }) => void trying.try(),
+  },
+  {
+    id: "try.model",
+    name: "Add a Model",
+    keys: "m",
+    screen: "try",
+    keyLine: "always",
+    when: ({ trying }) => trying.step()?.as_it_ran.model != null,
+    run: ({ trying }) => trying.openModels(),
+  },
+  {
+    id: "try.goOn",
+    name: "Go On with This Reply",
+    keys: "g",
+    screen: "try",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: ({ trying }) => trying.chosenTry()?.status === "done",
+    run: (studio) => void studio.goOnWithReply(),
+  },
+  {
+    id: "try.keep",
+    name: "Keep This Prompt",
+    keys: "mod+s",
+    screen: "try",
+    keyLine: "always",
+    when: ({ trying }) => trying.isEdited(),
+    run: ({ trying }) => void trying.keep(),
+  },
+  {
+    id: "try.stop",
+    name: "Stop the Try",
+    keys: "s",
+    screen: "try",
+    waitsForRelease: true,
+    when: ({ trying }) => trying.chosenTry() !== null && isTryGoing(trying.chosenTry()!),
+    run: ({ trying }) => void trying.stop(trying.chosen()),
+  },
+  {
+    id: "try.close",
+    name: "Close the Try",
+    keys: "x",
+    screen: "try",
+    waitsForRelease: true,
+    when: ({ trying }) => trying.chosenTry() !== null,
+    run: ({ trying }) => void trying.close(trying.chosen()),
+  },
+  { id: "try.back", name: "Back", keys: "escape", screen: "try", keyLine: "always", run: (studio) => studio.backFromTrying() },
   {
     id: "text.find",
     name: "Find and Replace",
@@ -317,9 +392,16 @@ export function runCommand(id: string, studio: Studio) {
   if (command && canRun(command, studio)) command.run?.(studio);
 }
 
+/** The command that a key of the native menu means here: the menu has only one of those with the same key. */
+export function hereFor(id: string, studio: Studio): string {
+  const chosen = COMMANDS.find((command) => command.id === id);
+  if (!chosen?.keys || isAvailable(chosen, studio)) return id;
+  return COMMANDS.find((other) => other.keys === chosen.keys && other.run && isAvailable(other, studio))?.id ?? id;
+}
+
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {
-  const isSettings = studio.screen() === "settings";
+  const isSettings = studio.screen() === "settings" || studio.screen() === "try";
   const isWriting = studio.screen() === "write" && studio.writing.active() !== null;
   const isWatching = (studio.screen() === "flow" || studio.screen() === "store") && isRunOpen(studio);
   return COMMANDS.filter(
@@ -327,7 +409,8 @@ export function keyLineCommands(studio: Studio): Command[] {
       command.keyLine &&
       isAvailable(command, studio) &&
       !(command.keyLine === "tabs" && isSettings) &&
-      !(command.givesWay && (isWriting || isWatching)),
+      !(command.givesWay && (isWriting || isWatching || studio.screen() === "try")) &&
+      !(command.id === "palette.open" && studio.screen() === "try" && !studio.narrow()),
   );
 }
 

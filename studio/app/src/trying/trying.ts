@@ -1,0 +1,310 @@
+import { createSignal } from "solid-js";
+import type {
+  BeforeStart,
+  Core,
+  GoOnWith,
+  ModelChoice,
+  OpenText,
+  RunNews,
+  RunOptions,
+  TryStep,
+  TryView,
+  TryWith,
+} from "../core/core";
+import { toast } from "../kit/toast";
+import { visible } from "../kit/quoted";
+import { wordsOf } from "../kit/words-of";
+import { TICK_MS } from "../runs/watching";
+
+/** The column of the run's own reply. The others have the ids of their tries. */
+export const AS_IT_RAN = "as-it-ran";
+
+export const isTryGoing = ({ status }: TryView) => status === "waits" || status === "runs" || status === "stopping";
+
+/** What is asked before something starts from a step of a run, or before a text is changed: one dialog for all. */
+export type StartAsked = { run: string; step: string; before: BeforeStart; problem: string | null } & (
+  | { what: "try"; changed: TryWith }
+  | { what: "go-on"; value: GoOnWith }
+  /** The person hasn't said yet whether the step runs again or has a value of theirs, `now` its own. */
+  | { what: "choose"; name: string; now: string | null }
+);
+/** The files as they would be, and what has changed in them since the run. */
+export type KeepAsked = { files: OpenText[]; notes: string[] };
+
+/** Whether there is anything to say before it starts. */
+const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart) =>
+  asks.length > 0 || notes.length > 0 || cannot !== null || run.unsupported.length > 0 || run.not_fetched.length > 0;
+/** A yes to what was shown. What electricity can't run yet, cof runs. */
+const yesTo = ({ asks, run }: BeforeStart): RunOptions => ({
+  label: null,
+  engine: run.unsupported.length > 0 ? "cof" : null,
+  allow: asks,
+});
+
+/** What the prompt is while it is edited, without the empty lines at its end: they come back when it is used. */
+const endOf = (text: string) => /\n*$/.exec(text)![0];
+export const withoutEnd = (text: string) => text.slice(0, text.length - endOf(text).length);
+
+export type TryingStart = {
+  core: Core;
+  failed: (error: unknown) => void;
+  /** The texts that are open in the editors. */
+  openTexts: () => OpenText[];
+  /** Puts new texts into the editors, where they can be undone. */
+  change: (files: OpenText[]) => Promise<void>;
+};
+
+/** What was tried of a step of a run, and what there is to try. */
+export function createTrying({ core, failed, openTexts, change }: TryingStart) {
+  // Plain values, for a signal has its new value only later.
+  let its: TryStep | null = null;
+  let all: TryView[] = [];
+  let text = "";
+  let shown = false;
+
+  const [step, setStep] = createSignal<TryStep | null>(null);
+  const [tries, setTries] = createSignal<TryView[]>([]);
+  const [chosen, setChosen] = createSignal(AS_IT_RAN);
+  const [isEdited, setIsEdited] = createSignal(false);
+  const [models, setModels] = createSignal<ModelChoice[] | null>(null);
+  const [modelsOpen, setModelsOpen] = createSignal(false);
+  const [asked, setAsked] = createSignal<StartAsked | null>(null);
+  const [keepAsked, setKeepAsked] = createSignal<KeepAsked | null>(null);
+  const [told, setTold] = createSignal("");
+  const [clock, setClock] = createSignal(Date.now());
+  /** The text for each step, for when one comes back to it. */
+  const texts = new Map<string, string>();
+  const keyOf = ({ run, step }: { run: string; step: string }) => `${run} ${step}`;
+
+  let ticking: ReturnType<typeof setInterval> | undefined;
+  const keepTime = () => {
+    const goes = shown && all.some(isTryGoing);
+    if (!goes) {
+      clearInterval(ticking);
+      ticking = undefined;
+    } else if (ticking === undefined) {
+      setClock(Date.now());
+      ticking = setInterval(() => {
+        if (!document.hidden) setClock(Date.now());
+      }, TICK_MS);
+    }
+  };
+  const put = (now: TryView[]) => {
+    all = now;
+    setTries(all);
+    keepTime();
+  };
+
+  /** What is told to a screen reader when a try is over. */
+  const wordsOfEnd = ({ came, status }: TryView): string => {
+    const by = came.line ?? its?.names.at(-1) ?? "";
+    if (status === "stopped") return `The try with ${by} was stopped`;
+    if (status === "failed") return `The try with ${by} failed. ${came.error ?? ""}`.trim();
+    const { question } = came;
+    const answer = question?.answer ? `. ${question.text ?? question.name} ${question.answer}, ${question.leads ?? ""}` : "";
+    return `The try with ${by} is done${came.time ? ` after ${came.time}` : ""}${answer}`;
+  };
+
+  const hear = ({ try: view }: RunNews) => {
+    if (!view || view.run !== its?.run || view.step !== its.step) return;
+    const at = all.findIndex(({ id }) => id === view.id);
+    const before = all[at];
+    put(at < 0 ? [...all, view] : all.with(at, view));
+    if (before && isTryGoing(before) && !isTryGoing(view)) setTold(wordsOfEnd(view));
+  };
+
+  const prompt = () => (its?.prompt && text !== withoutEnd(its.prompt.text) ? text + endOf(its.prompt.text) : null);
+  const chosenTry = () => tries().find(({ id }) => id === chosen()) ?? null;
+  /** What would be tried now: the text on the left, with the model of the chosen column. */
+  const changed = (model?: ModelChoice): TryWith => {
+    if (model) return { prompt: prompt(), model: { provider: model.provider, model: model.model } };
+    const came = all.find(({ id }) => id === chosen())?.came;
+    const isOther = came && its && (came.provider !== its.as_it_ran.provider || came.model !== its.as_it_ran.model);
+    const other = isOther && came.provider && came.model ? { provider: came.provider, model: came.model } : null;
+    return { prompt: prompt(), model: other };
+  };
+
+  const startTry = async (run: string, row: string, wanted: TryWith, before: BeforeStart) => {
+    const id = await core.tryStep(run, row, wanted, yesTo(before));
+    setAsked(null);
+    if (its && keyOf(its) === keyOf({ run, step: row })) {
+      // The news of it can come sooner than its id, or later.
+      const now = await core.tries(run);
+      if (its && keyOf(its) === keyOf({ run, step: row })) put(now.filter(({ step }) => step === row));
+      setChosen(id);
+    }
+  };
+  const goOn = async (run: string, row: string, value: GoOnWith, before: BeforeStart) => {
+    const id = await core.goOn(run, row, value, yesTo(before));
+    setAsked(null);
+    return id;
+  };
+
+  return {
+    /** The step that is tried, and the run it is of. */
+    step,
+    /** Its tries, the first one first. */
+    tries,
+    chosen,
+    choose: setChosen,
+    chosenTry,
+    /** Whether the text isn't the one that ran. */
+    isEdited,
+    models,
+    modelsOpen,
+    asked,
+    keepAsked,
+    told,
+    hear,
+    /** Milliseconds since a try's step began, moving only while a try goes. */
+    since: (started: string | null) => (started === null ? 0 : Math.max(clock() - Date.parse(started), 0)),
+    /** Whether the view is on the page: its clocks go only then. */
+    show(on: boolean) {
+      shown = on;
+      keepTime();
+    },
+    /** Opens a step of a run. Answers whether it can be tried, and says why not. */
+    async open(run: string, row: string): Promise<boolean> {
+      try {
+        const found = await core.tryStepOf(run, row);
+        if (found.cannot) {
+          toast(found.cannot);
+          return false;
+        }
+        const known = await core.tries(run);
+        its = found;
+        text = texts.get(keyOf(found)) ?? withoutEnd(found.prompt?.text ?? "");
+        setIsEdited(prompt() !== null);
+        setStep(found);
+        put(known.filter(({ step }) => step === row));
+        setChosen(all.at(-1)?.id ?? AS_IT_RAN);
+        return true;
+      } catch (error) {
+        failed(error);
+        return false;
+      }
+    },
+    text: () => text,
+    /** The editor has another text. */
+    setText(now: string) {
+      text = now;
+      if (its) texts.set(keyOf(its), now);
+      setIsEdited(prompt() !== null);
+    },
+    changed,
+    /** Goes to the column beside the chosen one. */
+    chooseBeside(by: number) {
+      const ids = [AS_IT_RAN, ...all.map(({ id }) => id)];
+      setChosen((id) => ids[Math.min(Math.max(ids.indexOf(id) + by, 0), ids.length - 1)]!);
+    },
+    openModels() {
+      setModelsOpen(true);
+      const run = its?.run;
+      if (run === undefined) return;
+      setModels(null);
+      core.models(run).then(
+        (found) => {
+          if (its?.run === run) setModels(found);
+        },
+        (error: unknown) => {
+          setModelsOpen(false);
+          failed(error);
+        },
+      );
+    },
+    closeModels: () => setModelsOpen(false),
+    /** Tries the step with the text as it is now. Asks first, if there is something to ask. */
+    async try(model?: ModelChoice) {
+      if (!its) return;
+      const { run, step } = its;
+      setModelsOpen(false);
+      const wanted = changed(model);
+      try {
+        const before = await core.beforeTry(run, step, wanted);
+        if (hasToAsk(before)) setAsked({ what: "try", run, step, before, changed: wanted, problem: null });
+        else await startTry(run, step, wanted, before);
+      } catch (error) {
+        failed(error);
+      }
+    },
+    /** Asks how a new run goes on from a step, which is `now` what it was. */
+    async askGoOn(run: string, step: string, name: string, now: string | null) {
+      try {
+        const before = await core.beforeGoOn(run, step, "nothing");
+        setAsked({ what: "choose", run, step, before, name, now, problem: null });
+      } catch (error) {
+        failed(error);
+      }
+    },
+    /** Goes on with the reply of the chosen try. Answers with the new run, or null if there is something to ask. */
+    async goOnWithReply(): Promise<string | null> {
+      const it = all.find(({ id }) => id === chosen());
+      if (!it) return null;
+      const value: GoOnWith = { try: it.id };
+      try {
+        const before = await core.beforeGoOn(it.run, it.step, value);
+        if (!hasToAsk(before)) return await goOn(it.run, it.step, value, before);
+        setAsked({ what: "go-on", run: it.run, step: it.step, before, value, problem: null });
+      } catch (error) {
+        failed(error);
+      }
+      return null;
+    },
+    /**
+     * Starts what was asked about, with a yes to what was shown and nothing else. If there is more to say by
+     * now, that is asked. Answers with the new run, if it is one.
+     */
+    async startAsked(chosenValue?: GoOnWith): Promise<string | null> {
+      const about = asked();
+      if (!about) return null;
+      const { run, step, before } = about;
+      const value = about.what === "go-on" ? about.value : (chosenValue ?? "nothing");
+      const again = () => (about.what === "try" ? core.beforeTry(run, step, about.changed) : core.beforeGoOn(run, step, value));
+      try {
+        if (about.what !== "try") return await goOn(run, step, value, before);
+        await startTry(run, step, about.changed, before);
+        return null;
+      } catch (error) {
+        const now = await again().catch(() => null);
+        if (!now?.asks.some((key) => !before.asks.includes(key))) throw error;
+        setAsked({ ...about, before: now, problem: wordsOf(error) });
+        return null;
+      }
+    },
+    dontStart: () => setAsked(null),
+    stop: (id: string) => core.stopTry(id).catch(failed),
+    /** Closes a try, which deletes it. */
+    async close(id: string) {
+      try {
+        await core.closeTry(id);
+        const at = all.findIndex((view) => view.id === id);
+        put(all.filter((view) => view.id !== id));
+        setChosen((now) => (now === id ? ((all[at] ?? all.at(-1))?.id ?? AS_IT_RAN) : now));
+      } catch (error) {
+        failed(error);
+      }
+    },
+    /** Puts the text into the document, or into the file that has the prompt. Nothing is saved. */
+    async keep() {
+      const now = prompt();
+      if (!its || now === null) return;
+      try {
+        const kept = await core.keep(its.run, its.step, { prompt: now, model: null }, openTexts());
+        if (kept.notes.length > 0) return void setKeepAsked(kept);
+        if (kept.files.length === 0) return void toast("The document says it already");
+        await this.keepNow(kept.files);
+      } catch (error) {
+        failed(error);
+      }
+    },
+    /** The same, after a yes to what was said of it. */
+    async keepNow(files: OpenText[]) {
+      setKeepAsked(null);
+      await change(files);
+      toast(`Kept in ${visible(files.map(({ path }) => path).join(", "))}. It isn’t saved yet`);
+    },
+    dontKeep: () => setKeepAsked(null),
+  };
+}
+
+export type Trying = ReturnType<typeof createTrying>;

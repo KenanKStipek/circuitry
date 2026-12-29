@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import type {
   BeforeRun,
   Core,
+  EarlierLine,
   LastRun,
   RunDocument,
   RunInput,
@@ -11,6 +12,7 @@ import type {
   RunView,
   StepDetail,
   StepRow,
+  TryReply,
   ValueDetail,
   Values,
 } from "../core/core";
@@ -34,7 +36,12 @@ export type Asked = {
   problem: string | null;
 };
 
-export type WatchingStart = { core: Core; failed: (error: unknown) => void };
+export type WatchingStart = {
+  core: Core;
+  failed: (error: unknown) => void;
+  /** Hears the news of a try. */
+  heardTry?: (news: RunNews) => void;
+};
 
 /** The value of the step that ended last, while the run goes. */
 function writtenLast(view: RunView, { rows }: Values): string | null {
@@ -58,7 +65,7 @@ function sameRows(before: Values | null, now: Values): Values {
  * The runs, and the one that is open: what all screens share of them. The core tells what changes, at
  * most ten times a second. What didn't change stays the same object, and so its part of the page as it is.
  */
-export function createWatching({ core, failed }: WatchingStart) {
+export function createWatching({ core, failed, heardTry }: WatchingStart) {
   // Plain values, for a signal has its new value only later. The signals are what the page shows of them.
   let view: RunView | null = null;
   let runs: RunList | null = null;
@@ -86,6 +93,8 @@ export function createWatching({ core, failed }: WatchingStart) {
   const [search, setSearch] = createSignal("");
   const [lastRun, setLastRun] = createSignal<LastRun | null>(null);
   const [asked, setAsked] = createSignal<Asked | null>(null);
+  const [earlier, setEarlier] = createSignal<EarlierLine | null>(null);
+  const [asItRan, setAsItRan] = createSignal<TryReply | null>(null);
   const [told, setTold] = createSignal("");
   const [clock, setClock] = createSignal(Date.now());
 
@@ -104,6 +113,21 @@ export function createWatching({ core, failed }: WatchingStart) {
     }
   };
 
+  /** The run that the open one goes on in, and what the step where it began was there. */
+  const earlierOnes = createAsking(
+    (id: string) => core.earlierLine(id),
+    (line, id) => {
+      setEarlier(line);
+      const from = view?.run.id === id ? view.run.from : null;
+      if (!line || !from?.is_edited) return;
+      // A step that can't be tried has nothing to show here, and that is no news.
+      const show = ({ as_it_ran }: { as_it_ran: TryReply }) => {
+        if (view?.run.id === id) setAsItRan(as_it_ran);
+      };
+      core.tryStepOf(line.id, from.step).then(show, () => {});
+    },
+    failed,
+  );
   const documents = createAsking((id: string) => core.runDocument(id), setDocument, failed);
   const details = createAsking(({ run, row }: { run: string; row: string }) => core.runStep(run, row), setDetail, failed);
   const stores = createAsking(
@@ -165,7 +189,8 @@ export function createWatching({ core, failed }: WatchingStart) {
   };
 
   const hear = (news: RunNews) => {
-    if (news.runs || news.runs_change) {
+    if (news.try) heardTry?.(news);
+    else if (news.runs || news.runs_change) {
       runs =
         news.runs ?? applyRunListChange(runs ?? { totals: { runs: 0, tokens: "", cost: null }, lines: [] }, news.runs_change!);
       for (const { id, can_stop } of runs.lines) if (can_stop) own.add(id);
@@ -179,6 +204,10 @@ export function createWatching({ core, failed }: WatchingStart) {
       if (isAnother) {
         setDocument(null);
         documents.want(view.run.id);
+        setEarlier(null);
+        setAsItRan(null);
+        if (view.run.from) earlierOnes.want(view.run.id);
+        else earlierOnes.drop();
         store = null;
         setValues(null);
         showValue(null);
@@ -218,12 +247,16 @@ export function createWatching({ core, failed }: WatchingStart) {
     }
   };
 
+  const openOwn = (id: string) => {
+    own.add(id);
+    return open(id);
+  };
+
   /** Starts it and opens the run. Fails with the core's words. */
   const start = async (path: string, inputs: RunInput[], options: RunOptions) => {
     const id = await core.startRun(path, inputs, options);
-    own.add(id);
     setAsked(null);
-    return open(id);
+    return openOwn(id);
   };
 
   return {
@@ -253,6 +286,12 @@ export function createWatching({ core, failed }: WatchingStart) {
     /** Only values that have this text in them are in the Store, if there is one. */
     search,
     searchFor,
+    /** The run that the open one goes on in, up to where they part and after it. */
+    earlier,
+    /** What the step where the open run began was in the earlier one, if the person wrote it anew. */
+    asItRan,
+    /** Opens a run that the Studio has just started. */
+    openOwn,
     /** What the document in the Write screen did in its latest run. */
     lastRun,
     lookAtLastRun(path: string | null) {
@@ -294,6 +333,13 @@ export function createWatching({ core, failed }: WatchingStart) {
       const id = its ?? view.decisions.findLast((other) => other.step === of)?.row;
       stopFollowing();
       if (id !== undefined) goTo({ step, row: id });
+    },
+    /** Selects a row by hand. */
+    selectRow(row: string) {
+      const step = view?.steps.find(({ id }) => id === row)?.step;
+      if (!step) return;
+      stopFollowing();
+      goTo({ step, row });
     },
     toggleFollowing() {
       isFollowing = !isFollowing;

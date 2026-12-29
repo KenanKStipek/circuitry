@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, For, onSettled, Show } from "solid-js";
-import { canRun, COMMANDS, isAvailable, menuCommands, runCommand } from "./commands/commands";
+import { canRun, COMMANDS, hereFor, isAvailable, menuCommands, runCommand } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
@@ -21,6 +21,8 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { StoreScreen } from "./store/StoreScreen";
 import { TABS, useStudio, type Tab } from "./studio";
 import { ThemeDialog } from "./themes/ThemeDialog";
+import { TryDialogs } from "./trying/TryDialogs";
+import { TryScreen } from "./trying/TryScreen";
 import { applyTheme } from "./themes/theme-vars";
 import { Difference } from "./write/Difference";
 import { LeaveDialog } from "./write/LeaveDialog";
@@ -82,7 +84,7 @@ export function App(props: AppProps) {
     onWidth();
     width.addEventListener("change", onWidth);
     props.core
-      .setMenu(menuCommands(), (id) => run(id, "menu"))
+      .setMenu(menuCommands(), (id) => run(hereFor(id, studio), "menu"))
       .then(() => props.core.onLeave((runs) => studio.leaveWindow(runs)))
       .then(() => studio.watching.begin())
       .then(() => {
@@ -156,6 +158,16 @@ export function App(props: AppProps) {
     (on) => press.set(on),
   );
 
+  /** What a try is, in the line below it. */
+  const TryLine = () => {
+    const question = () => studio.trying.step()?.as_it_ran.question;
+    return (
+      <span class="muted">
+        only this step runs{question() ? ", and the question after it" : ""}. The rest of the document waits.
+      </span>
+    );
+  };
+
   const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
     if (tab === "runs") return RunsScreen;
     if (tab === "flow") return FlowScreen;
@@ -166,7 +178,7 @@ export function App(props: AppProps) {
   return (
     <Tabs
       class="window"
-      value={studio.screen() === "settings" ? null : studio.screen()}
+      value={studio.screen() === "settings" || studio.screen() === "try" ? null : studio.screen()}
       onValueChange={(tab) => tab && studio.show(tab as Tab)}
     >
       <TopBar />
@@ -183,17 +195,22 @@ export function App(props: AppProps) {
         <Show when={studio.screen() === "settings"}>
           <SettingsScreen />
         </Show>
+        <Show when={studio.screen() === "try" && studio.trying.step()} keyed>
+          <TryScreen />
+        </Show>
       </main>
       <p class="totals">
         <Show
           when={studio.screen() === "settings"}
           fallback={
-            <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
-              {(path) => (
-                <span class="muted">
-                  {studio.folder()?.path}/{path()}
-                </span>
-              )}
+            <Show when={studio.screen() !== "try"} fallback={<TryLine />}>
+              <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
+                {(path) => (
+                  <span class="muted">
+                    {studio.folder()?.path}/{path()}
+                  </span>
+                )}
+              </Show>
             </Show>
           }
         >
@@ -220,9 +237,13 @@ export function App(props: AppProps) {
       <LeaveDialog />
       <LeaveRunsDialog />
       <RunDialog />
+      <TryDialogs />
       <ElectricityDialogs />
       <p class="sr-only" role="status" aria-label="What the Run Does">
         {studio.watching.told()}
+      </p>
+      <p class="sr-only" role="status" aria-label="What a Try Does">
+        {studio.trying.told()}
       </p>
       <ThemeDialog />
       <Toasts />
