@@ -224,7 +224,9 @@ jq .runtime.last_run.totals runs/7.json
 }
 ```
 
-The events say which steps they came from:
+Only `effects_run` isn't the number in that line. It counts the document as well, not just its steps.
+
+The events say which steps the tokens came from:
 
 ```bash
 jq -r 'select(.ev == "end" and .tokens_sent) |

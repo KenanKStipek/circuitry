@@ -49,6 +49,17 @@ const COMMANDS: &[&str] = &[
     "dismiss_run",
     "run_document",
     "last_run",
+    "before_go_on",
+    "go_on",
+    "earlier_line",
+    "try_step_of",
+    "models",
+    "before_try",
+    "try_step",
+    "tries",
+    "stop_try",
+    "close_try",
+    "keep",
 ];
 
 fn main() {

@@ -6,11 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use electricity_compiler::Entry;
-use electricity_compiler::bundled::is_bundled;
-use electricity_compiler::library::{approval_for, library_root, limits_of, needed_by};
+use electricity_compiler::bundled::{self, is_bundled};
+use electricity_compiler::library::{approval_for, is_cached, library_root, limits_of, needed_by};
 use electricity_compiler::use_children::iter_use_children;
 use electricity_config::dotenv::dotenv_values;
-use electricity_config::trust_store_path;
+use electricity_config::{resolve_config_for_run, trust_store_path};
 use electricity_platform::environment::variable_name;
 use electricity_platform::run_place::RunPlace;
 use electricity_value::Value;
@@ -60,6 +60,35 @@ pub fn run_place(computer: &Computer, started_in: &Path) -> RunPlace {
         home: Some(home.clone()),
         variables,
     }
+}
+
+/// What `cof eject` calls the document at *path*, if that is one of a library: of one that was
+/// fetched, only what `cof list` shows says it.
+pub fn library_name(path: &Path, started_in: &Path, computer: &Computer) -> Option<String> {
+    let own = |root: &Path| {
+        let name = path.strip_prefix(root).ok()?.with_extension("");
+        let parts = name.iter().map(|part| part.to_string_lossy());
+        Some(parts.collect::<Vec<_>>().join("/"))
+    };
+    if is_bundled(path) {
+        return own(&bundled::root());
+    }
+    // Where `cof` is installed, it has the same one on the disk.
+    let is_installed = |root: &&Path| {
+        root.ends_with("circuitry/curation")
+            && root
+                .components()
+                .any(|it| it.as_os_str() == "site-packages")
+    };
+    if let Some(root) = path.ancestors().find(is_installed) {
+        return own(root);
+    }
+    let place = run_place(computer, started_in);
+    let (home, variables) = (place.home.clone(), place.variables.clone());
+    let _place = place.enter();
+    let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
+    let runtime = config.ok().and_then(|it| it.config.runtime);
+    is_cached(path, runtime.as_ref()).then(|| "<its name in cof list>".to_string())
 }
 
 /// The engines don't read an `.env` that somebody else can write to.

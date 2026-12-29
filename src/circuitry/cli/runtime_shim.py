@@ -39,6 +39,7 @@ from ..core.compiler import (
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
 from ..core.cycle_check import _walk_effects
+from ..core.disabled import DISABLED_META_KEY, without_disabled
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -65,6 +66,7 @@ from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
+from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
 from ..core.resume import Cursor, drop_bad_writes
 from ..core.rewind import (
@@ -377,6 +379,11 @@ class RunResult:
     cleanup_effects: frozenset[str] = frozenset()
     # `--from`/`--set`: the paths of the steps of the earlier run that this one reused.
     reused_steps: list[str] = field(default_factory=list)
+    # How many effects ran, and how many `--from`/`--set` reused. Unlike
+    # `totals.effects_run` and `reused.effects` in the state, neither counts a
+    # document (the run's own, or a reflector's) or a disabled effect.
+    effects_ran: int = 0
+    effects_reused: int = 0
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -517,6 +524,9 @@ class _TotalsAccumulator:
 
     def __init__(self) -> None:
         self.effects_run = 0
+        #: Those of ``effects_run`` that are steps: see ``RunResult.effects_ran``.
+        self.effects_ran = 0
+        self.documents = {"prime"}
         self.tokens_sent = 0
         self.tokens_received = 0
         self.tokens_cached_in: int | None = None
@@ -529,6 +539,8 @@ class _TotalsAccumulator:
             return
         if meta.get("completed_at"):
             self.effects_run += 1
+            if effect_path not in self.documents and not meta.get(DISABLED_META_KEY):
+                self.effects_ran += 1
         # The same keys, precedence and presence rule as this one effect's
         # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
@@ -1379,22 +1391,29 @@ def run(req: RunRequest) -> RunResult:
         # library-ref preflight still run; an injected adapter is not a
         # license to skip everything else (#265 part 4).
         if not req.skip_preflight and not req.dry_run and req.config is not None:
-            preflight_runtime = with_document_aliases(req.config.runtime, effective.runtime)
+            runtime_for_preflight = preflight_runtime(req.config.runtime, effective.runtime)
+            switched_off = {
+                path
+                for path, override in (profile.effects if profile is not None else {}).items()
+                if override.get("enabled") is False
+            }
+            rest = still_runs(orch, rewound.cursor) if rewound is not None else None
             preflight_results = preflight(
                 document,
                 req.config,
                 skip_adapter_check=req.adapter is not None,
-                runtime=preflight_runtime,
+                runtime=runtime_for_preflight,
                 came_in=came_in,
+                still_runs=without_disabled(orch if rest is None else rest, switched_off),
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
                 document,
                 preflight_results,
-                preflight_runtime,
+                runtime_for_preflight,
                 file_cache=file_cache,
                 run_adapter=resolved_adapter,
-                still_runs=still_runs(orch, rewound.cursor) if rewound is not None else None,
+                still_runs=rest,
             )
             preflight_errors = format_preflight_errors(hard_results)
             if preflight_errors:
@@ -1599,6 +1618,7 @@ def run(req: RunRequest) -> RunResult:
 
         if until is not None:
             runtime_config[STOP_AFTER_KEY] = until
+        runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,
@@ -1678,6 +1698,8 @@ def run(req: RunRequest) -> RunResult:
             declared_outputs=_declared_outputs(orch),
             cleanup_effects=_cleanup_effects(orch),
             reused_steps=rewound.steps if rewound is not None else [],
+            effects_ran=totals_accumulator.effects_ran,
+            effects_reused=rewound.effects if rewound is not None else 0,
         )
         return result
 
@@ -1833,6 +1855,7 @@ def run(req: RunRequest) -> RunResult:
             interrupted=interrupted,
             sigterm=sigterm,
             sighup=sighup,
+            effects_ran=totals_accumulator.effects_ran,
         )
         return result
     finally:
@@ -2317,16 +2340,8 @@ def _validate(
             for name, labels in child_secret_labels.items()
         }
 
-        orch_runtime_raw = orch.get("runtime")
-        orch_runtime = orch_runtime_raw if isinstance(orch_runtime_raw, dict) else {}
-        accepted_orch_runtime = _split_orchestration_runtime(
-            orch_runtime,
-            trusted=trusted,
-            enabled_adapters=config.enabled_adapters if config is not None else None,
-            document_name=orchestration_path.name,
-        )[0]
-        merged_runtime = _merge_runtime(
-            (config.runtime if config is not None else {}) or {}, accepted_orch_runtime
+        merged_runtime, accepted_orch_runtime = runtime_of_a_run(
+            orch, config, trusted=trusted, document_name=orchestration_path.name
         )
         from ..core.lint import splitting_merge_warnings
 
@@ -2453,18 +2468,18 @@ def _validate(
         # smoke tests, ``cof check --skip-preflight``) bypass it.
         web_search_engines: list[str] = []
         if config is not None and not skip_preflight:
-            preflight_runtime = with_document_aliases(config.runtime, merged_runtime)
+            runtime_for_preflight = preflight_runtime(config.runtime, merged_runtime)
             preflight_results = preflight(
                 document,
                 config,
                 skip_adapter_check=skip_adapter_check,
-                runtime=preflight_runtime,
+                runtime=runtime_for_preflight,
                 file_cache=file_cache,
             )
             hard_results, soft_results = classify_preflight_results(
                 document,
                 preflight_results,
-                preflight_runtime,
+                runtime_for_preflight,
                 file_cache=file_cache,
                 run_adapter=run_adapter,
             )
@@ -2502,11 +2517,27 @@ def _validate(
         return {"ok": False, "errors": [finding_of(e)], "warnings": lint_warnings}
 
 
-def with_document_aliases(
+def runtime_of_a_run(
+    orch: dict[str, Any], config: CircuitryConfig | None, *, trusted: bool, document_name: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The ``runtime`` that a run of *orch* has, but for what a profile or an
+    option sets, and what of it is the document's own."""
+    own = orch.get("runtime")
+    accepted = _split_orchestration_runtime(
+        own if isinstance(own, dict) else {},
+        trusted=trusted,
+        enabled_adapters=config.enabled_adapters if config is not None else None,
+        document_name=document_name,
+    )[0]
+    return _merge_runtime((config.runtime if config is not None else {}) or {}, accepted), accepted
+
+
+def preflight_runtime(
     config_runtime: dict[str, Any] | None, run_runtime: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """*config_runtime* plus the adapter aliases *run_runtime* defines, and its
-    settings for ``web_search``, which say the engine that has to be set up.
+    """*config_runtime* plus the adapter aliases *run_runtime* defines, its
+    settings for ``web_search``, which say the engine that has to be set up, and
+    its libraries, which say what a ``ref:`` leads to.
 
     Preflight builds adapters from the config alone, not from the run's merge
     of config and a trusted document's ``runtime:``. An alias that only the
@@ -2522,6 +2553,8 @@ def with_document_aliases(
     web_search = _web_search_settings(run_runtime)
     if web_search:
         base["plugins"] = {**(base.get("plugins") or {}), "web_search": web_search}
+    if "library" in (run_runtime or {}):
+        base["library"] = (run_runtime or {})["library"]
     return base
 
 
@@ -2532,6 +2565,7 @@ def preflight(
     skip_adapter_check: bool = False,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
+    still_runs: dict[str, Any] | None = None,
     file_cache: dict[Path, bytes] | None = None,
 ) -> list[tuple[str, CheckResult]]:
     """Walk an orchestration's referenced extensions and call ``check()`` on
@@ -2559,9 +2593,12 @@ def preflight(
     (``PromptRuntime._resolve_adapter``) (#265 part 9).
 
     *runtime*: the runtime config adapters and tools are built from, when it
-    is not ``config.runtime``: see :func:`with_document_aliases`.
+    is not ``config.runtime``: see :func:`preflight_runtime`.
 
     *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
+
+    *still_runs* is the document without the steps that this run doesn't take: no
+    ``use`` of those is looked up.
 
     *file_cache*, when given, is the calling cycle's own cache (#405): the
     same document bytes the gate digested and compile read, not a second
@@ -2577,17 +2614,23 @@ def preflight(
     runtime_cfg = (config.runtime if runtime is None else runtime) or {}
     results: list[tuple[str, CheckResult]] = []
 
-    # `use ref:` entries served by a source that was never refreshed fail here,
-    # before any effect runs, carrying the `cof library refresh` command that
-    # fixes them. Resolvable-but-missing refs are left to the run's own error.
+    # `use ref:` entries that no source has, or that are served by one that was
+    # never refreshed, fail here, before any effect runs, the latter carrying the
+    # `cof library refresh` command that fixes them.
     from ..core.library_ref import check_use_refs
 
-    for ref, message in check_use_refs(
-        orch, root_path=orchestration_path, runtime=runtime_cfg, came_in=came_in
-    ):
-        results.append(
-            (f"library_ref:{ref}", CheckResult(ok=False, missing=[], message=message))
+    results += [
+        (
+            f"library_ref:{problem.ref}",
+            CheckResult(ok=False, message=problem.message, is_absorbed=problem.is_absorbed),
         )
+        for problem in check_use_refs(
+            orch if still_runs is None else still_runs,
+            root_path=orchestration_path,
+            runtime=runtime_cfg,
+            came_in=came_in,
+        )
+    ]
 
     for adapter_name in sorted(checked_adapter_refs):
         try:
@@ -2795,7 +2838,8 @@ def classify_preflight_results(
     (``on_error: skip``/``continue``): the run degrades gracefully without
     it, so it shouldn't hard-fail the whole orchestration. A failing
     ``tool:<name>`` result is soft in the same way (#1081), and there the
-    ``on_error`` of a group around the effect counts too. Everything else
+    ``on_error`` of a group around the effect counts too. One that says itself
+    that the run goes on without it (``is_absorbed``) is soft. Everything else
     (already-ok results, runtime_plugin/library_ref results, an unknown
     adapter or tool name, and those with at least one non-tolerant usage)
     stays hard: an adapter that doesn't exist is a configuration mistake, not
@@ -2831,6 +2875,9 @@ def classify_preflight_results(
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
+        if not result.ok and result.is_absorbed:
+            soft.append((label, result))
+            continue
         if not result.ok and label.startswith("tool:"):
             tool_name = label.split(":", 1)[1]
             told = _classify_missing_tool(

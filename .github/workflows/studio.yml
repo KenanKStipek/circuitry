@@ -131,6 +131,20 @@ jobs:
           cargo build -p electricity-cli
           echo "STUDIO_TEST_ELECTRICITY=$PWD/target/debug/electricity" >> "$GITHUB_ENV"
 
+      # Some of those runs have the other engine. One system is enough for that.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.11"
+
+      - name: install cof
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          python -m venv "$RUNNER_TEMP/cof"
+          "$RUNNER_TEMP/cof/bin/python" -m pip install . -c electricity/scripts/generator-constraints.txt
+          echo "STUDIO_TEST_COF=$RUNNER_TEMP/cof/bin/cof" >> "$GITHUB_ENV"
+
       # On Windows the test program of a crate that links Tauri doesn't start:
       # it lacks the manifest that the app itself gets. The core has none of that.
       - name: cargo test

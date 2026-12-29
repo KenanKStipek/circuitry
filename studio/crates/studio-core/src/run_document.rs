@@ -77,6 +77,25 @@ impl RunDocument {
         in_its_branch.or(of_its_kind).or(steps.first()).copied()
     }
 
+    /// The step at *path*, or the nearest one around it, with its path: a pass is in its loop, and a
+    /// step of a used document, or one that a model wrote, is in the step that runs it.
+    pub fn nearest<'a>(&self, path: &'a str, state: &Value) -> Option<(&'a str, &Step)> {
+        let around = path.rmatch_indices('.').map(|(at, _)| &path[..at]);
+        let mut paths = std::iter::once(path).chain(around);
+        paths.find_map(|path| Some((path, self.step(path, state)?)))
+    }
+
+    /// The loop without a name around the step at *path* whose steps are written in *group*.
+    pub fn unnamed_loop_in(&self, group: &str, path: &str, state: &Value) -> Option<&Step> {
+        let (_, step) = self.nearest(path, state)?;
+        let (place, _) = without_passes(group);
+        let unnamed = self.unnamed.get(&place)?.iter();
+        let mut around = unnamed.filter_map(|id| self.steps.get(id));
+        around.find(|it| {
+            it.kind == "loop" && starts_with_place(&step.document_path, &it.document_path)
+        })
+    }
+
     /// Whether more than one step can write *path*.
     pub fn is_shared(&self, path: &str) -> bool {
         self.steps_at(path).len() > 1
@@ -125,6 +144,82 @@ impl RunDocument {
         let around = place.strip_suffix(".iter_<N>").unwrap_or(&place);
         let mut unnamed = self.unnamed.get(around)?.iter().filter_map(decides);
         unnamed.next().filter(|_| unnamed.next().is_none())
+    }
+
+    /// The question that the engine asks right after the step at *path*: the row that asks it, its
+    /// field (`if` or `while`), and for a `while` how many passes there are then.
+    pub fn question_after(
+        &self,
+        path: &str,
+        state: &Value,
+    ) -> Option<(String, &'static str, Option<u32>)> {
+        let step = self.step(path, state)?;
+        let (list, nth) = step.document_path.rsplit_once('[')?;
+        let nth: usize = nth.trim_end_matches(']').parse().ok()?;
+        let (around, _) = path.rsplit_once('.')?;
+        let asks =
+            |step: &Step, field: &str| step.condition.as_ref().is_some_and(|it| it.field == field);
+        if let Some(next) = self.steps.get(&format!("{list}[{}]", nth + 1)) {
+            let row = match &next.name {
+                Some(name) => format!("{around}.{}", name.text),
+                None => around.to_string(),
+            };
+            return asks(next, "if").then_some((row, "if", None));
+        }
+        let holder = self.steps.get(list.strip_suffix(".body")?)?;
+        if !asks(holder, "while") {
+            return None;
+        }
+        match around.rsplit_once('.') {
+            Some((row, pass)) if pass_index(pass).is_some() => {
+                Some((row.to_string(), "while", Some(pass_index(pass)? + 1)))
+            }
+            // Without a name its passes have no place of their own.
+            _ => Some((around.to_string(), "while", None)),
+        }
+    }
+
+    /// The steps of each `finally:` of the document around what is at *path*: where each one is in
+    /// *state*.
+    pub fn cleaned_up_around(&self, path: &str, state: &Value) -> Vec<String> {
+        let nearest = self.nearest(path, state);
+        let place = nearest.map_or("", |(_, step)| &step.document_path);
+        let is_around = |holder: &str| {
+            holder.is_empty() || starts_with_place(place, holder.trim_end_matches('.'))
+        };
+        let mut found: Vec<(usize, String)> = Vec::new();
+        for (place, other) in &self.steps {
+            let Some((holder, _)) = place.rsplit_once("finally[") else {
+                continue;
+            };
+            let at = other.state_path.as_deref().filter(|_| is_around(holder));
+            let at = at.and_then(|at| in_the_same_pass(at, path, false, state));
+            found.extend(at.map(|at| (self.order[place], at)));
+        }
+        found.sort();
+        found.into_iter().map(|(_, it)| it).collect()
+    }
+
+    /// The step at *place*, its `document_path`, and all steps in it that a run can get to before it
+    /// ends after the one at *until*, or all of them.
+    pub fn inside(&self, place: &str, until: Option<&str>) -> Vec<&Step> {
+        let is_in = |step: &Step, place: &str| starts_with_place(&step.document_path, place);
+        let mut steps: Vec<&Step> = self.steps.values().collect();
+        steps.retain(|step| is_in(step, place));
+        steps.sort_by_key(|step| self.order[&step.document_path]);
+        let Some(last) = until.and_then(|until| self.steps.get(until)) else {
+            return steps;
+        };
+        // An earlier pass of a loop around both gets to what comes after it.
+        let loops = steps.iter().filter(|step| step.kind == "loop");
+        let mut around = loops.filter(|step| is_in(last, &step.document_path));
+        let around = around.next().map(|step| step.document_path.clone());
+        let end = self.order[&last.document_path];
+        steps.retain(|step| {
+            let is_again = around.as_ref().is_some_and(|around| is_in(step, around));
+            is_again || is_in(step, &last.document_path) || self.order[&step.document_path] < end
+        });
+        steps
     }
 
     /// The names of the steps in the branch *word* (`then`, `else`) of *step*.
@@ -341,6 +436,36 @@ effects:
         let two = format!("effects: [{step}, {step}]");
         let two = RunDocument::read(&two, Path::new("a.yml"));
         assert!(two.deciding("prime", "if").is_none());
+    }
+
+    #[test]
+    fn what_a_group_gets_to_before_its_run_ends_has_the_earlier_passes_whole() {
+        let text = "
+effects:
+  - type: dynamic
+    name: room
+    effects:
+      - {type: tool, name: a, provider: cel}
+      - type: loop
+        name: again
+        max_iterations: 2
+        body:
+          - {type: tool, name: b, provider: cel}
+          - {type: tool, name: c, provider: cel}
+      - {type: tool, name: d, provider: cel}
+";
+        let document = RunDocument::read(text, Path::new("a.yml"));
+        let names = |until: Option<&str>| {
+            let steps = document.inside("effects[0]", until).into_iter();
+            let names = steps.map(|step| step.name.as_ref().unwrap().text.as_str());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names(None), "room a again b c d");
+        assert_eq!(names(Some("effects[0].effects[0]")), "room a");
+        assert_eq!(
+            names(Some("effects[0].effects[1].body[0]")),
+            "room a again b c"
+        );
     }
 
     #[test]

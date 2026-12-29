@@ -335,7 +335,9 @@ mod tests {
                 () = tokio::time::sleep(Duration::from_millis(10)) => false,
             }
         };
+        // In this order: both timers can be due at once, and the mark comes first then.
         tokio::select! {
+            biased;
             () = mark => unreachable!(),
             cancelled = cancelled => assert!(cancelled),
         }

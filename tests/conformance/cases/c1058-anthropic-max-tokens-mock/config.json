@@ -1,0 +1,38 @@
+{
+  "runtime": {
+    "adapters": {
+      "anthropic": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "stream": false
+      },
+      "claude_zero": {
+        "adapter": "anthropic",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "stream": false,
+        "max_tokens": 0
+      },
+      "claude_config": {
+        "adapter": "anthropic",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "stream": false,
+        "max_tokens": 2048
+      },
+      "claude_text": {
+        "adapter": "anthropic",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "stream": false,
+        "max_tokens": "8192"
+      },
+      "claude_document": {
+        "adapter": "anthropic",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__",
+        "stream": false,
+        "max_tokens": 2048
+      },
+      "other_server": {
+        "adapter": "anthropic",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/other"
+      }
+    }
+  }
+}

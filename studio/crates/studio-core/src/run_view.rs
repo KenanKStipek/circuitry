@@ -7,6 +7,7 @@ use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format::{self, ClockZone};
 use oscilloscope_core::history;
 use oscilloscope_core::model::{self, NodeMeta, ProcessState, SkipReason, StatusKind};
+use oscilloscope_core::names;
 use oscilloscope_core::render::{self, Header, Row, RowKind};
 use oscilloscope_core::summary::json_value_summary;
 use serde::Serialize;
@@ -14,6 +15,7 @@ use serde_json::Value;
 use specta::Type;
 
 use crate::changes::{Changes, Keyed};
+use crate::earlier::{self, Reused};
 use crate::run_document::{Found, pass_index, steps_of_a_plan};
 use crate::run_reader::{DecisionEvent, RunReader, pass_around};
 
@@ -61,7 +63,26 @@ pub struct RunHead {
     /// How long it took, once it has ended.
     pub time: Option<String>,
     pub error: Option<String>,
+    /// The totals are of this run alone, without what `from` has reused.
     pub totals: Totals,
+    /// The earlier run that it goes on in.
+    pub from: Option<CameFrom>,
+}
+
+/// Where a run comes from that started from a step of an earlier one.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct CameFrom {
+    /// The engine's own id of the earlier run.
+    pub run_id: String,
+    /// The name that every run with this id has, `misty-spruce`, for one that has no label.
+    pub name: String,
+    /// The row that it started at.
+    pub step: String,
+    /// `pass 2 › review`
+    pub place: String,
+    /// The person wrote the step's value.
+    pub is_edited: bool,
+    pub reused: Reused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -93,12 +114,25 @@ impl RunStatus {
 pub struct LastStep {
     /// Its place in the document as it was then: its `document_path`.
     pub step: String,
+    /// The row of its last pass: what a try of it, or a run that goes on from it, names.
+    pub row: String,
     pub name: String,
     pub kind: String,
     /// `3 passes · 21.1s`, and `13.4 kt · $0.05`.
     pub lines: Vec<String>,
     /// What it wrote last, in one line, and cut.
     pub value: Option<String>,
+}
+
+/// What a run has spent itself.
+pub struct Spent {
+    pub sent: u64,
+    pub received: u64,
+    pub cached: Option<u64>,
+    /// The tokens of the calls that go, as far as they are known.
+    pub estimate: u64,
+    pub usd: Option<f64>,
+    pub is_lower_bound: bool,
 }
 
 /// osi's Totals line.
@@ -154,6 +188,10 @@ pub struct StepRow {
     /// While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`.
     pub line: Option<String>,
     pub error: Option<String>,
+    /// It ran in the earlier run that this one goes on in. Its time is the one that it took there.
+    pub is_reused: bool,
+    /// The person wrote its value.
+    pub is_edited: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -212,6 +250,36 @@ pub enum DecisionKind {
     While,
     /// Whether a reflector's model said that it is done.
     Done,
+}
+
+impl QuestionAfter {
+    pub fn forget_the_answer(&mut self) {
+        self.answer = None;
+        self.is_yes = None;
+        self.leads = None;
+        self.probability = None;
+    }
+}
+
+/// The question that comes right after a step.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct QuestionAfter {
+    /// The question or the expression, as the document has it.
+    pub text: Option<String>,
+    /// Of the `if` or the loop that asks.
+    pub name: String,
+    pub row: String,
+    /// What a yes leads to: `again`, or the steps in `then`.
+    pub yes: String,
+    /// `go on`, or the steps in `else`.
+    pub no: String,
+    /// `yes`, `no`, `true`, `false`, once it was asked.
+    pub answer: Option<String>,
+    pub is_yes: Option<bool>,
+    /// The one of `yes` and `no` that the answer leads to.
+    pub leads: Option<String>,
+    /// `0.83`, from a decision model.
+    pub probability: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -448,7 +516,18 @@ impl<'a> Moment<'a> {
             let plan = &reader.plan;
             history::apply_history_to_header(&mut header, usual, state, &reader.model, plan, now);
         }
-        let flat = reader.model.flatten_run_state(state.unwrap_or(&NOTHING));
+        let mut flat = reader.model.flatten_run_state(state.unwrap_or(&NOTHING));
+        // osi takes the branch away from an `if` that was entered in the middle, until an event tells
+        // it again. The engine asks nothing there, and tells nothing.
+        let from = state.and_then(|state| state.pointer("/runtime/last_run/from/step"));
+        let from = from.and_then(Value::as_str).unwrap_or_default();
+        for path in from.match_indices('.').map(|(at, _)| &from[..at]) {
+            let is_told = reader.decisions.iter().any(|told| told.path == path);
+            if let Some(node) = flat.get_mut(path).filter(|_| !is_told) {
+                let branch = node.meta.get("branch").and_then(Value::as_str);
+                node.branch = branch.map(str::to_string);
+            }
+        }
         let all_rows = rendered.unfolded_rows;
         let (rows, names) = rows_to_show(&all_rows, &flat);
         let rows = in_the_documents_order(rows, |path| {
@@ -600,13 +679,115 @@ impl<'a> Moment<'a> {
             time: time.map(time_text),
             error: error.or_else(|| self.known.error.clone()),
             totals: self.totals(),
+            from: self.came_from(),
         }
+    }
+
+    fn came_from(&self) -> Option<CameFrom> {
+        let last_run = self.state().pointer("/runtime/last_run")?;
+        let from = last_run.get("from")?;
+        let run_id = from["run_id"].as_str().unwrap_or_default();
+        let step = from["step"].as_str()?;
+        let edited = from["edited"].as_array().into_iter().flatten();
+        let edited: Vec<&str> = edited.filter_map(Value::as_str).collect();
+        let reused = self.flat.keys().filter(|path| self.is_reused(path));
+        let reused = reused.filter(|path| !edited.contains(&path.as_str()));
+        let mut reused = reused.map(|path| self.flat[path].meta);
+        let is_least = reused.any(|meta| {
+            let (sent, received) = model::node_tokens(meta);
+            let cost = meta.get("cost_usd").and_then(Value::as_f64);
+            sent + received > 0 && cost.unwrap_or(0.0) <= 0.0
+        });
+        let nodes = edited.iter().map(|path| path.split('.'));
+        let nodes =
+            nodes.filter_map(|mut path| path.try_fold(self.state(), |at, part| at.get(part)));
+        let nodes: Vec<&Value> = nodes.collect();
+        Some(CameFrom {
+            name: names::display_name(None, Some(run_id)).unwrap_or_default(),
+            run_id: run_id.to_string(),
+            place: self.short_name(step),
+            is_edited: !edited.is_empty(),
+            reused: Reused::of(&earlier::without(&last_run["reused"], &nodes), is_least),
+            step: step.to_string(),
+        })
+    }
+
+    /// Whether it started from a step of an earlier run.
+    fn goes_on(&self) -> bool {
+        self.state().pointer("/runtime/last_run/from").is_some()
+    }
+
+    /// Whether the step at *path* ran before this run began, or every step in it, for a pass.
+    fn is_reused(&self, path: &str) -> bool {
+        if !self.goes_on() {
+            return false;
+        }
+        match self.flat.get(path) {
+            Some(node) => self.is_from_before(node.completed_at.as_deref()),
+            None => {
+                let mut inside = model::subtree_entries(path, &self.flat).peekable();
+                inside.peek().is_some() && inside.all(|(path, _)| self.is_reused(path))
+            }
+        }
+    }
+
+    fn is_from_before(&self, at: Option<&str>) -> bool {
+        let at = at.and_then(parse_instant);
+        at.zip(self.start()).is_some_and(|(at, start)| at < start)
+    }
+
+    /// How long what is reused at *path* took when it ran: on the clock of this run it took no time.
+    fn took_before(&self, path: &str) -> Option<u32> {
+        let nodes = || model::subtree_entries(path, &self.flat).map(|(_, node)| node);
+        let at = |at: &Option<String>| parse_instant(at.as_deref()?);
+        let started = nodes().filter_map(|node| at(&node.created_at)).min()?;
+        let ended = nodes().filter_map(|node| at(&node.completed_at)).max()?;
+        let took = ended.signed_duration_since(started).num_milliseconds();
+        u32::try_from(took).ok()
+    }
+
+    /// osi's figures, without what an earlier run did: while a run goes they are of the whole state.
+    pub fn spent(&self) -> Spent {
+        let header = &self.header;
+        let mut spent = Spent {
+            sent: header.tokens_sent,
+            received: header.tokens_received,
+            cached: header.tokens_cached_in,
+            estimate: header.tokens_sent_live_estimate + header.tokens_received_live_estimate,
+            usd: header.cost.map(|cost| cost.usd),
+            is_lower_bound: header.cost.is_some_and(|cost| cost.is_lower_bound),
+        };
+        if !self.goes_on() {
+            return spent;
+        }
+        let totals = model::run_totals(self.state()).filter(|totals| !totals.is_null());
+        if let Some(totals) = totals {
+            // They are of this run alone, but osi adds up the cached ones itself.
+            let cached = totals["tokens_cached_in"].as_u64();
+            spent.cached = cached.filter(|it| *it > 0);
+            return spent;
+        }
+        for path in self.flat.keys().filter(|path| self.is_reused(path)) {
+            let meta = self.flat[path].meta;
+            let (sent, received) = model::node_tokens(meta);
+            let (cached, _) = model::node_cached_tokens(meta);
+            spent.sent = spent.sent.saturating_sub(sent);
+            spent.received = spent.received.saturating_sub(received);
+            let left = |all: u64| all.saturating_sub(cached.unwrap_or(0));
+            spent.cached = spent.cached.map(left).filter(|it| *it > 0);
+            let usd = meta.get("cost_usd").and_then(Value::as_f64);
+            // Two sums of the same prices can differ in their last digits.
+            let left = |all: f64| all - usd.unwrap_or(0.0);
+            spent.usd = spent.usd.map(left).filter(|usd| *usd > 1e-9);
+        }
+        spent
     }
 
     pub fn totals(&self) -> Totals {
         let header = &self.header;
-        let sent = header.tokens_sent + header.tokens_sent_live_estimate;
-        let received = header.tokens_received + header.tokens_received_live_estimate;
+        let spent = self.spent();
+        let sent = spent.sent + header.tokens_sent_live_estimate;
+        let received = spent.received + header.tokens_received_live_estimate;
         let known = header.effects_planned;
         let more = header.effects_planned_is_lower_bound && self.known.status.is_going();
         let effects = known.map_or_else(
@@ -619,18 +800,18 @@ impl<'a> Moment<'a> {
         let eta = header.history_eta_ts.as_ref();
         let eta = eta.or(header.innermost_loop_eta_ts.as_ref());
         let eta = eta.filter(|_| self.known.status == RunStatus::Running);
+        // Its share is one of everything in the state.
+        let unpriced = header.cost.filter(|_| !self.goes_on());
         Totals {
             sent: format!("↑{}", format::format_tokens_arrow(sent)),
             received: format!("↓{}", format::format_tokens_arrow(received)),
-            cached: format::format_cached_suffix(header.tokens_cached_in),
+            cached: format::format_cached_suffix(spent.cached),
             tokens: format::format_tokens(sent + received),
-            is_estimate: sent + received != header.tokens_sent + header.tokens_received,
-            cost: header
-                .cost
-                .map(|cost| format::format_cost(cost.usd, cost.is_lower_bound)),
-            unpriced: header
-                .cost
-                .and_then(|cost| format::format_unpriced_share(cost.unpriced_share)),
+            is_estimate: spent.estimate > 0,
+            cost: spent
+                .usd
+                .map(|usd| format::format_cost(usd, spent.is_lower_bound)),
+            unpriced: unpriced.and_then(|cost| format::format_unpriced_share(cost.unpriced_share)),
             effects,
             effects_done: header.effects_done.try_into().unwrap_or(u32::MAX),
             effects_known: known.and_then(|known| known.try_into().ok()),
@@ -651,12 +832,12 @@ impl<'a> Moment<'a> {
             let inside = steps[at + 1..].iter().take_while(|step| step.depth > depth);
             let started = inside.clone().filter_map(|step| step.started).min();
             let ended = inside.filter_map(|step| step.ended).max();
+            let took = steps[at].is_reused.then(|| self.took_before(&steps[at].id));
             let step = &mut steps[at];
             step.started = started;
             step.ended = ended.filter(|_| has_ended(step.status));
-            step.time = started
-                .zip(step.ended)
-                .map(|(from, to)| time_text(to - from));
+            let took = took.unwrap_or(started.zip(step.ended).map(|(from, to)| to - from));
+            step.time = took.map(time_text);
             step.line = line_of(step);
         }
         steps
@@ -672,6 +853,12 @@ impl<'a> Moment<'a> {
         };
         let ended = ended.filter(|_| status != StepStatus::Running);
         let time = started.zip(ended).map(|(from, to)| time_text(to - from));
+        let is_reused = self.is_reused(path);
+        let is_edited = node.is_some_and(|node| node.meta["edited"] == Value::Bool(true));
+        let time = match is_reused {
+            true => self.took_before(path).map(time_text),
+            false => time,
+        };
         let tokens = self.tokens(path).filter(|tokens| *tokens > 0);
         let usual = match status {
             StepStatus::Waiting | StepStatus::Running => self.usual_time(path),
@@ -700,7 +887,12 @@ impl<'a> Moment<'a> {
             usual,
             line: doing.and_then(|node| doing_now(node).or_else(|| self.asking(row, node))),
             error: failure.filter(|_| matches!(status, StepStatus::Failed | StepStatus::Handled)),
+            is_reused,
+            is_edited,
         };
+        if is_edited {
+            step.line = Some("edited by you".to_string());
+        }
         if step.line.is_none() {
             step.line = line_of(&step);
         }
@@ -768,7 +960,8 @@ impl<'a> Moment<'a> {
         }
     }
 
-    /// Sent and received, of a step and what is in it.
+    /// Sent and received, of a step and what is in it. What an earlier run did in a group that this
+    /// one has gone on in isn't this one's.
     fn tokens(&self, path: &str) -> Option<u64> {
         let model = &self.reader.model;
         if !self.flat.contains_key(path)
@@ -777,7 +970,20 @@ impl<'a> Moment<'a> {
             return Some(sent + received);
         }
         let (sent, received) = model::subtree_tokens(path, &self.flat);
-        Some(sent + received + model.kept_tokens_under(path, &self.flat))
+        let all = sent + received + model.kept_tokens_under(path, &self.flat);
+        let before = self.reused_in(path).map(|meta| {
+            let (sent, received) = model::node_tokens(meta);
+            sent + received
+        });
+        Some(all.saturating_sub(before.sum()))
+    }
+
+    /// The steps in the group at *path* that ran before this run began, unless all of it did.
+    fn reused_in(&self, path: &str) -> impl Iterator<Item = &'a Value> {
+        let is_part = self.goes_on() && !self.is_reused(path);
+        let nodes = is_part.then(|| model::subtree_entries(path, &self.flat));
+        let nodes = nodes.into_iter().flatten();
+        nodes.filter_map(|(path, node)| self.is_reused(path).then_some(node.meta))
     }
 
     fn cost(&self, path: &str) -> Option<String> {
@@ -787,9 +993,10 @@ impl<'a> Moment<'a> {
 
     /// In dollars, and whether a call in it has used tokens and said no price.
     fn price(&self, path: &str) -> (f64, bool) {
+        let is_all = self.is_reused(path);
         let nodes = model::subtree_entries(path, &self.flat);
         let (mut usd, mut unpriced) = (0.0, false);
-        for (_, node) in nodes {
+        for (_, node) in nodes.filter(|(path, _)| is_all || !self.is_reused(path)) {
             let (sent, received) = model::node_tokens(node.meta);
             match node.meta.get("cost_usd").and_then(Value::as_f64) {
                 Some(cost) if cost > 0.0 => usd += cost,
@@ -819,6 +1026,7 @@ impl<'a> Moment<'a> {
             let at = at.unwrap_or_else(|| {
                 let last = LastStep {
                     step: step.clone(),
+                    row: String::new(),
                     name: row.name.clone(),
                     kind: row.kind.clone(),
                     lines: Vec::new(),
@@ -829,8 +1037,12 @@ impl<'a> Moment<'a> {
             });
             let (last, sum) = &mut steps[at];
             let (usd, unpriced) = self.price(&row.id);
+            last.row = row.id.clone();
             sum.passes += 1;
-            sum.time += row.ended.map_or(0, |ended| ended - started);
+            sum.time += match row.is_reused {
+                true => self.took_before(&row.id).unwrap_or(0),
+                false => row.ended.map_or(0, |ended| ended - started),
+            };
             sum.tokens += self.tokens(&row.id).unwrap_or(0);
             sum.usd += usd;
             sum.unpriced |= unpriced;
@@ -947,9 +1159,14 @@ impl<'a> Moment<'a> {
                 times: vec![answer],
             });
         }
-        if !self.reader.model.has_events() {
-            decisions.extend(self.ifs_in_state());
-        }
+        // An earlier run's events aren't there: what it decided is only in the state.
+        let has_events = self.reader.model.has_events();
+        let mut before = self.ifs_in_state();
+        before.retain(|it| {
+            let is_told = decisions.iter().any(|told| told.id == it.id);
+            !has_events || !is_told && self.goes_on_in(&it.row)
+        });
+        decisions.splice(0..0, before);
         for row in &self.rows {
             let plans = self.plans_of(row);
             if plans.is_empty() {
@@ -986,7 +1203,14 @@ impl<'a> Moment<'a> {
         }
     }
 
-    /// The branch that each `if` says it took, of a run without events.
+    /// Whether this run began in the `if` at *path*, or after it.
+    fn goes_on_in(&self, path: &str) -> bool {
+        let from = self.state().pointer("/runtime/last_run/from/step");
+        let from = from.and_then(Value::as_str).unwrap_or_default();
+        from.starts_with(&format!("{path}.")) || self.is_reused(path)
+    }
+
+    /// The branch that each `if` says it took, where no event tells it.
     fn ifs_in_state(&self) -> Vec<Decision> {
         let ifs = self.flat.iter().filter_map(|(path, node)| {
             let branch = node.branch.clone()?;
@@ -1056,6 +1280,50 @@ impl<'a> Moment<'a> {
             followed,
             otherwise,
         }
+    }
+
+    /// The question right after the step at *path*, with what was answered the last time.
+    pub fn question_after(&self, path: &str) -> Option<QuestionAfter> {
+        let document = &self.reader.document;
+        let (row, field, passes) = document.question_after(path, self.state())?;
+        let step = document.deciding(&row, field);
+        let kind = match field {
+            "while" => DecisionKind::While,
+            _ => DecisionKind::If,
+        };
+        let mut events = self.reader.decisions.iter().rev();
+        let event = events.find(|event| {
+            let raw = &event.raw;
+            let asked_after = raw.get("iteration").and_then(Value::as_u64);
+            event.path == row
+                && raw.get("kind").and_then(Value::as_str) == Some(field)
+                && passes.is_none_or(|passes| asked_after == Some(u64::from(passes)))
+        });
+        let answer = event.map(|event| self.answer(event, kind));
+        let (yes, no) = match kind {
+            DecisionKind::While => ("again".to_string(), "go on".to_string()),
+            _ => {
+                let names = |word| step.map(|step| document.names_in(step, word).join(", "));
+                let names = |word| names(word).filter(|names| !names.is_empty());
+                let or = |names: Option<String>| names.unwrap_or_else(|| "go on".to_string());
+                (or(names("then")), or(names("else")))
+            }
+        };
+        let asked = step.and_then(|step| step.condition.as_ref()?.text.as_ref());
+        Some(QuestionAfter {
+            text: asked.map(|text| text.text.trim().to_string()),
+            name: self.decides(&row, kind),
+            row,
+            is_yes: answer.as_ref().map(|answer| answer.is_yes),
+            leads: answer.as_ref().map(|answer| match answer.is_yes {
+                true => yes.clone(),
+                false => no.clone(),
+            }),
+            probability: answer.as_ref().and_then(|it| it.probability.clone()),
+            answer: answer.map(|answer| answer.answer),
+            yes,
+            no,
+        })
     }
 
     /// What follows a yes, and what a no.
@@ -1363,6 +1631,7 @@ impl<'a> Moment<'a> {
             end,
             status,
         };
+        let goes_on = self.goes_on();
         let mut bars = Vec::new();
         for call in self.reader.model.step_intervals() {
             let path = call.path.as_str();
@@ -1372,6 +1641,9 @@ impl<'a> Moment<'a> {
             let (Some((start, end)), true) = (times, is_call(path)) else {
                 continue;
             };
+            if goes_on && self.is_from_before(Some(&call.end_ts)) {
+                continue;
+            }
             let nth = nth.entry(path).or_default();
             let status = match call.ok {
                 true => StepStatus::Done,
