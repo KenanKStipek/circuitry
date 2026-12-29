@@ -19,12 +19,14 @@ import pytest
 
 from circuitry.adapters._retry import AdapterCallError
 from circuitry.adapters.anthropic import AnthropicAdapter
+from circuitry.adapters.claude_code import ClaudeCodeAdapter
 from circuitry.adapters.factory import configured_timeout_seconds
 from circuitry.adapters.ollama import OllamaAdapter
 from circuitry.adapters.openai import OpenAIAdapter
 from circuitry.adapters.perplexity import PerplexityAdapter
 from circuitry.adapters.pi import PiAdapter
 from circuitry.adapters.vllm import VllmAdapter
+from circuitry.agent_cli import AgentCliError
 from circuitry.core.prompt import PromptDefinition, PromptRuntime
 from circuitry.reply_limit import SetTimeout, reply_limit
 
@@ -214,6 +216,31 @@ def test_the_limits_that_nobody_set(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (streamed.whole, streamed.first_byte, streamed.silence) == (None, 600, 300)
     assert streamed.silence_words(before_first_byte=True).startswith("nothing came for 10 minutes.")
     assert reply_limit("x", None, streamed=False).whole == 600
+
+
+@pytest.mark.parametrize("adapter", [PiAdapter, ClaudeCodeAdapter])
+def test_a_coding_agent_may_think_for_half_an_hour_without_a_line(
+    adapter: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They print a line when they start, and nothing while a model thinks without showing it."""
+    monkeypatch.delenv("CIRCUITRY_TEST_REPLY_LIMITS", raising=False)
+    given: list[Any] = []
+
+    def run(cmd: Any, **others: Any) -> Any:
+        given.append(others["timeout_seconds"])
+        raise AgentCliError("not started")
+
+    monkeypatch.setattr(sys.modules[adapter.__module__], "run_agent_cli", run)
+    for streams, seconds in ((True, None), (False, None), (True, 90)):
+        with pytest.raises(AdapterCallError):
+            adapter(streams=streams).generate(model="m", prompt="p", timeout_seconds=seconds)
+    streamed, whole, limited = given
+    assert (streamed.whole, streamed.first_byte, streamed.silence) == (None, 600, 1800)
+    assert streamed.silence_words(before_first_byte=False).startswith(
+        "nothing more came for 30 minutes. "
+    )
+    assert whole.whole == 1800
+    assert limited.whole == 90
 
 
 @pytest.mark.parametrize(

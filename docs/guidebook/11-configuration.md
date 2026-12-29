@@ -149,7 +149,7 @@ The [page about profiles](../profiles.md) has the rest.
 
 ## More time
 
-A model may write for as long as it likes. A prompt fails only when nothing comes any more: when there is no word for five minutes, or for ten minutes at the start, because a large model on your own computer has to be loaded first. Even that can be too short:
+A model may write for as long as it likes. A prompt fails only when nothing comes any more: when there is no word for five minutes, or for ten minutes at the start, because a large model on your own computer has to be loaded first. With `pi` and `claude_code` it is half an hour, since they say nothing while their model thinks. Even that can be too short:
 
 ```
 nothing came for 10 minutes. To wait longer, set

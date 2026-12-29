@@ -20,6 +20,10 @@ FIRST_BYTE_SECONDS = 600.0
 SILENCE_SECONDS = 300.0
 #: A reply that isn't streamed, in all.
 WHOLE_REPLY_SECONDS = 600.0
+#: Between two lines of ``pi`` or ``claude``, and for a whole reply of theirs that isn't
+#: streamed. They print nothing while a model thinks without showing it, which can take
+#: a quarter of an hour, and they look after the connection to its server themselves.
+AGENT_CLI_SECONDS = 1800.0
 
 #: For tests only: ``<first byte>,<silence>,<whole reply>`` in seconds.
 _TEST_LIMITS_ENV = "CIRCUITRY_TEST_REPLY_LIMITS"
@@ -90,17 +94,21 @@ class ReplyLimit:
         )
 
 
-def _default_seconds() -> tuple[float, float, float]:
+def _default_seconds(*, agent_cli: bool) -> tuple[float, float, float]:
     raw = os.environ.get(_TEST_LIMITS_ENV)
     if raw:
         first_byte, silence, whole = (float(part) for part in raw.split(","))
         return first_byte, silence, whole
+    if agent_cli:
+        return FIRST_BYTE_SECONDS, AGENT_CLI_SECONDS, AGENT_CLI_SECONDS
     return FIRST_BYTE_SECONDS, SILENCE_SECONDS, WHOLE_REPLY_SECONDS
 
 
-def reply_limit(adapter: str, timeout_seconds: int | None, *, streamed: bool) -> ReplyLimit:
+def reply_limit(
+    adapter: str, timeout_seconds: int | None, *, streamed: bool, agent_cli: bool = False
+) -> ReplyLimit:
     """The limits of a call to *adapter*. *timeout_seconds* is what somebody
-    set, ``None`` when nobody did."""
+    set, ``None`` when nobody did. *agent_cli*: the adapter runs a coding agent's command."""
     if timeout_seconds is not None:
         return ReplyLimit(
             adapter,
@@ -108,7 +116,7 @@ def reply_limit(adapter: str, timeout_seconds: int | None, *, streamed: bool) ->
             is_set=True,
             setting=getattr(timeout_seconds, "setting", None),
         )
-    first_byte, silence, whole = _default_seconds()
+    first_byte, silence, whole = _default_seconds(agent_cli=agent_cli)
     if streamed:
         return ReplyLimit(adapter, first_byte=first_byte, silence=silence)
     return ReplyLimit(adapter, whole=whole)

@@ -20,6 +20,10 @@ const FIRST_BYTE_SECONDS: f64 = 600.0;
 const SILENCE_SECONDS: f64 = 300.0;
 /// A reply that isn't streamed, in all.
 const WHOLE_REPLY_SECONDS: f64 = 600.0;
+/// Between two lines of `pi` or `claude`, and for a whole reply of theirs that isn't streamed. They
+/// print nothing while a model thinks without showing it, which can take a quarter of an hour, and
+/// they look after the connection to its server themselves.
+const AGENT_CLI_SECONDS: f64 = 1800.0;
 
 /// For tests only: `<first byte>,<silence>,<whole reply>` in seconds.
 const TEST_LIMITS_ENV: &str = "CIRCUITRY_TEST_REPLY_LIMITS";
@@ -44,7 +48,26 @@ enum Kind {
 /// The limits of a call to *adapter*. *timeout* is what somebody set, `None`
 /// when nobody did.
 pub fn reply_limit(adapter: &str, timeout: Option<&SetTimeout>, streamed: bool) -> ReplyLimit {
-    let (first_byte, between, whole) = default_seconds();
+    let limits = default_seconds(SILENCE_SECONDS, WHOLE_REPLY_SECONDS);
+    limit_of(adapter, timeout, streamed, limits)
+}
+
+/// The same for an adapter that runs a coding agent's command.
+pub fn agent_cli_reply_limit(
+    adapter: &str,
+    timeout: Option<&SetTimeout>,
+    streamed: bool,
+) -> ReplyLimit {
+    let limits = default_seconds(AGENT_CLI_SECONDS, AGENT_CLI_SECONDS);
+    limit_of(adapter, timeout, streamed, limits)
+}
+
+fn limit_of(
+    adapter: &str,
+    timeout: Option<&SetTimeout>,
+    streamed: bool,
+    (first_byte, between, whole): (f64, f64, f64),
+) -> ReplyLimit {
     let kind = match timeout {
         Some(set) => Kind::Set(set.clone()),
         None if streamed => Kind::Silence {
@@ -163,14 +186,15 @@ fn in_words(seconds: f64) -> String {
     in_seconds(seconds)
 }
 
-fn default_seconds() -> (f64, f64, f64) {
+/// Before the first byte, between two, and for a whole reply.
+fn default_seconds(between: f64, whole: f64) -> (f64, f64, f64) {
     std::env::var(TEST_LIMITS_ENV)
         .ok()
         .and_then(|raw| {
             let mut parts = raw.split(',').map(|part| part.parse().ok());
             Some((parts.next()??, parts.next()??, parts.next()??))
         })
-        .unwrap_or((FIRST_BYTE_SECONDS, SILENCE_SECONDS, WHOLE_REPLY_SECONDS))
+        .unwrap_or((FIRST_BYTE_SECONDS, between, whole))
 }
 
 #[cfg(test)]
@@ -192,6 +216,25 @@ mod tests {
              To wait longer, set `runtime.adapters.x.timeout_seconds`: it limits the whole call \
              instead."
         );
+    }
+
+    #[test]
+    fn a_coding_agent_may_think_for_half_an_hour_without_a_line() {
+        let limit = agent_cli_reply_limit("pi", None, true);
+        assert!(matches!(
+            limit.timeout_model(),
+            TimeoutModel::Silence { first_byte, between }
+                if first_byte.as_secs() == 600 && between.as_secs() == 1800
+        ));
+        assert!(
+            limit
+                .words(false)
+                .starts_with("nothing more came for 30 minutes. ")
+        );
+        let whole = agent_cli_reply_limit("pi", None, false);
+        assert_eq!(whole.whole(), Some(Duration::from_secs(1800)));
+        let set = agent_cli_reply_limit("pi", Some(&90.into()), true);
+        assert_eq!(set.whole(), Some(Duration::from_secs(90)));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::agent_cli::{
 use crate::config::{
     EnvPairs, cfg_value_or, env_pairs, require_str, resolve_truthy_str, stream_flag, string_list,
 };
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::agent_cli_reply_limit;
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
     DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command, pi_stream_delta,
@@ -101,7 +101,7 @@ impl Adapter for PiAdapter {
                 }
             }
         };
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
+        let limit = agent_cli_reply_limit(&self.name, call.timeout.as_ref(), self.streams);
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,

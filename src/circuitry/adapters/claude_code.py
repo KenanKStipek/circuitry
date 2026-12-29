@@ -99,7 +99,9 @@ class ClaudeCodeAdapter:
                 proc = run_agent_cli(
                     cmd,
                     env=child_env(self.unset_env, env={**TEXT_ONLY_ENV, **dict(self.env)}),
-                    timeout_seconds=reply_limit(self.name, timeout_seconds, streamed=self.streams),
+                    timeout_seconds=reply_limit(
+                        self.name, timeout_seconds, streamed=self.streams, agent_cli=True
+                    ),
                     input=prompt,
                     cwd=workdir,
                     on_line=_on_line if self.streams else None,
