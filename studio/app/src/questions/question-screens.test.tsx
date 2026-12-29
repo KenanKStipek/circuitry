@@ -139,7 +139,7 @@ test("the line of a run that can’t be opened leads to its question", async () 
   fireEvent.dblClick(line);
   await settle();
   expect([studio.screen(), studio.answering.opened()?.id]).toEqual(["runs", "elsewhere-2/1"]);
-  await studio.goToQuestion("elsewhere-1/1");
+  studio.goToQuestion("elsewhere-1/1");
   await settle();
   expect(studio.answering.opened()?.id).toBe("elsewhere-1/1");
 });

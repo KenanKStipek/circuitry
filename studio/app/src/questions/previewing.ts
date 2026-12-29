@@ -48,7 +48,10 @@ export function createPreviewing({ core, failed }: { core: Core; failed: (error:
       return now && { now, next: await stateOf(now, of) };
     },
     (found, { step }) => {
-      if (!found) return void (keeps || clear());
+      if (!found) {
+        if (!keeps) clear();
+        return;
+      }
       const { now, next } = found;
       if (state !== next) state?.stop();
       before = now;
