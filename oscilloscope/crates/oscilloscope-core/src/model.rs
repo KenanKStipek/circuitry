@@ -266,7 +266,7 @@ pub enum CallLimit {
         seconds: f64,
         set_by: Option<String>,
     },
-    /// So long without a sign from the model, before its first one and after it.
+    /// So long without anything from the server or the adapter's program, before the first byte and after it.
     Silence { first_byte: f64, between: f64 },
 }
 

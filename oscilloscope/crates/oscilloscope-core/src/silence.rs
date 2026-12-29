@@ -47,7 +47,10 @@ impl ModelWait {
             false => live.started_at.as_deref(),
         };
         let since = DateTime::parse_from_rfc3339(since?).ok()?.to_utc();
-        let ends = live.limit.as_ref().map(|limit| ends(limit, has_begun));
+        let ends = live
+            .limit
+            .as_ref()
+            .map(|limit| ends(live, limit, has_begun));
         let about = match live.streaming {
             true => [Some(meaning(live, has_begun)), ends, hint(live)]
                 .into_iter()
@@ -99,15 +102,19 @@ pub fn silence_text(seconds: f64) -> String {
     }
 }
 
-fn meaning(live: &PromptLive, has_begun: bool) -> String {
-    let command = match live.adapter.as_str() {
+/// The program that the adapter runs, as its own makers write it. `None` for one that asks a server.
+fn program(live: &PromptLive) -> Option<&'static str> {
+    match live.adapter.as_str() {
         "pi" => Some("pi"),
         "claude_code" => Some("Claude Code"),
         _ => None,
-    };
-    if let Some(command) = command {
+    }
+}
+
+fn meaning(live: &PromptLive, has_begun: bool) -> String {
+    if let Some(program) = program(live) {
         return format!(
-            "{command} prints nothing while a model thinks without showing it. \
+            "{program} prints nothing while a model thinks without showing it. \
              At a high thinking level that can take a quarter of an hour."
         );
     }
@@ -119,7 +126,7 @@ fn meaning(live: &PromptLive, has_begun: bool) -> String {
     "It may be thinking without showing it.".to_string()
 }
 
-fn ends(limit: &CallLimit, has_begun: bool) -> String {
+fn ends(live: &PromptLive, limit: &CallLimit, has_begun: bool) -> String {
     match limit {
         CallLimit::Whole { seconds, set_by } => {
             let by = set_by.as_ref().map(|name| format!(" ({name})"));
@@ -139,7 +146,14 @@ fn ends(limit: &CallLimit, has_begun: bool) -> String {
                 true => span_text(*between, *first_byte),
                 false => limit_text(*between),
             };
-            format!("The call ends by itself after {time} without a sign.")
+            // Not the model's sign: a server's `ping` counts for the limit too,
+            // so the model can have been silent for longer than that.
+            let whose = program(live).unwrap_or(match between > first_byte {
+                // A coding agent's under a name that somebody gave it.
+                true => "its program",
+                false => "the server",
+            });
+            format!("The call ends by itself after {time} without any sign of life from {whose}.")
         }
     }
 }
@@ -221,7 +235,7 @@ mod tests {
             [
                 "Nothing has come from the model for 2m 10s.",
                 "It may be thinking without showing it.",
-                "The call ends by itself after 5 to 10 minutes without a sign.",
+                "The call ends by itself after 5 to 10 minutes without any sign of life from the server.",
             ]
         );
         assert_eq!(silence_text(3_905.0), "1h 05m");
@@ -237,7 +251,7 @@ mod tests {
             wait.about,
             [
                 "It may be thinking without showing it.",
-                "The call ends by itself after 5 minutes without a sign.",
+                "The call ends by itself after 5 minutes without any sign of life from the server.",
             ]
         );
         // Anthropic's own count of the prompt comes before any word does.
@@ -307,11 +321,43 @@ mod tests {
                 "Nothing has come from the model for 2m 10s.",
                 "pi prints nothing while a model thinks without showing it. At a high thinking \
                  level that can take a quarter of an hour.",
-                "The call ends by itself after 30 minutes without a sign.",
+                "The call ends by itself after 30 minutes without any sign of life from pi.",
                 "A lower thinking level answers sooner: `runtime.adapters.pi.thinking`, or a \
                  level behind the model's name, such as `:low`.",
             ]
         );
+    }
+
+    /// A server that sends a `ping` while its model thinks keeps the call alive.
+    #[test]
+    fn a_silence_longer_than_the_limit_says_whose_sign_the_limit_waits_for() {
+        let before_a_word = meta("anthropic", json!({}));
+        assert_eq!(
+            sentences(&before_a_word, 720),
+            [
+                "Nothing has come from the model for 12m 00s.",
+                "It may be thinking without showing it.",
+                "The call ends by itself after 5 to 10 minutes without any sign of life from the \
+                 server.",
+            ]
+        );
+        let begun = json!({"first_token_at": SIGN, "updated_at": SIGN});
+        let said = sentences(&meta("anthropic", begun), 60 + 480);
+        assert_eq!(said[0], "Nothing has come from the model for 8m 00s.");
+        assert_eq!(
+            said[2],
+            "The call ends by itself after 5 minutes without any sign of life from the server."
+        );
+        let limit = json!({"first_byte_s": 600, "silence_s": 1800});
+        let whose = |adapter| {
+            let said = sentences(&meta(adapter, json!({"limit": limit})), 2_400);
+            assert_eq!(said[0], "Nothing has come from the model for 40m 00s.");
+            let start = "The call ends by itself after 30 minutes without any sign of life from ";
+            said[2].strip_prefix(start).unwrap().to_string()
+        };
+        assert_eq!(whose("pi"), "pi.");
+        assert_eq!(whose("claude_code"), "Claude Code.");
+        assert_eq!(whose("my_pi"), "its program.");
     }
 
     #[test]

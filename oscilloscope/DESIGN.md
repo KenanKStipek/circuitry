@@ -1553,7 +1553,9 @@ it from the prompt's `meta.live`: 30 seconds after `updated_at`, or after
 (`track::prompt_doing`) in place of what it was doing, and the pane and the
 full-screen step have the sentences: what the silence can mean for this
 adapter, when the call ends by itself (`meta.live.limit`), and for `pi` that a
-lower thinking level answers sooner. The time is osi's own clock against the engine's, so nothing counts
+lower thinking level answers sooner. The limit counts anything that comes, a
+server's `ping` too, so its sentence says whose sign of life it means: the
+server's, or the program's (`pi`, Claude Code). The time is osi's own clock against the engine's, so nothing counts
 down to the end: a computer that slept would make it wrong. Nothing is said
 while the step waits for its turn (`meta.waiting_for`), when the clock runs
 backwards, or for a step that can't be running. When `meta.live.streaming` is

@@ -16620,7 +16620,7 @@ mod tape_frame_goldens {
             for said in [
                 "Nothing has come from the model for 2m 19s.",
                 "pi prints nothing while a model thinks without showing it.",
-                "The call ends by itself after 30 minutes without a sign.",
+                "The call ends by itself after 30 minutes without any sign of life from pi.",
                 "A lower thinking level answers sooner: `runtime.adapters.pi.thinking`, \
                  or a level behind the model's name, such as `:low`.",
             ] {

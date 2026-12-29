@@ -108,6 +108,9 @@ test("a model that has said nothing for a while is news, and no more than that",
   const line = box(page, REVIEW).locator(".line");
   await expect(line).toHaveText("nothing for 2m");
   await expect(step).toContainText(/Nothing has come from the model for 2m 1\ds\./);
+  // What is said is of the program that the step runs with.
+  await expect(step).toContainText("claude_code / sonnet");
+  await expect(step).toContainText("Claude Code prints nothing");
   await expect(step).toContainText("The call ends by itself 20 minutes after its start");
   await expect(step.locator(".step-wait code")).toHaveText("timeout_ms");
   await expect(step).not.toContainText("thinking · ");

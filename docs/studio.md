@@ -141,8 +141,10 @@ The **Runs** screen and the first line of the window say which model a run had, 
 Some models think for minutes without a sign. After 30 seconds the step says so in the drawing, `nothing for 2m`, and it goes with the next word. The step's own panel counts the seconds, and says:
 
 - what it can mean: `pi` and Claude Code print nothing while a model thinks without showing it, and a model on this computer may still have to be loaded,
-- when the call ends by itself, for example after 30 minutes without a sign, or 60 seconds after its start because of the prompt's `timeout_ms`,
+- when the call ends by itself, for example after 5 minutes without any sign of life from the server, or 60 seconds after its start because of the prompt's `timeout_ms`,
 - for `pi`, how to choose a lower thinking level, which answers sooner.
+
+A server can show signs of life while its model says nothing, so a silence can last longer than that.
 
 It isn't an error, and there is nothing to do. If you don't want to wait, press **■ Stop**. When a reply comes in one piece (`runtime.adapters.<name>.stream: false`, or an adapter that doesn't stream), the panel says only when the call ends.
 

@@ -426,8 +426,10 @@ stands in the place of the time. The step's pane says what that can mean
 (on the Flow it has few rows: `enter` opens the step, with all of it):
 `pi` and Claude Code print nothing while a model thinks without showing it,
 and a model on this computer may still have to be loaded. It also says when
-the call ends by itself, such as after 30 minutes without a sign, or 60
-seconds after its start because of the prompt's `timeout_ms`. It isn't an
+the call ends by itself, such as after 5 minutes without any sign of life
+from the server, or 60 seconds after its start because of the prompt's
+`timeout_ms`. A server can show signs of life while its model says nothing,
+so a silence can last longer than that. It isn't an
 error, and it goes with the next word. When a reply comes in one piece
 (`runtime.adapters.<name>.stream: false`, or an adapter that doesn't stream)
 only the end of the call is said.
