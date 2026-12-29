@@ -923,21 +923,14 @@ fn resizing_below_80_columns_bounces_store_back_to_the_tape() {
     send_bytes(&mut master, b"3");
     wait_for_screen_text(&captured_buf, "STORE", Duration::from_secs(10));
 
+    // The Tape in place of the Store, which isn't offered below 80 columns.
     let before_60 = captured_buf.lock().unwrap().len();
     resize_pty(&slave_path, 60, 24);
-    wait_for_pattern_since(&captured_buf, before_60, b"Tape", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-        assert!(
-            screen.contains("Tape"),
-            "expected the Tape's own panel title once the terminal is too narrow for Store; screen:\n{screen}"
-        );
-        assert!(
-            !screen.contains("STORE"),
-            "the Store must not still be offered below 80 columns; screen:\n{screen}"
-        );
-    }
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        captured_buf.lock().unwrap().len() > before_60
+            && screen.contains("Tape")
+            && !screen.contains("STORE")
+    });
 
     send_bytes(&mut master, b"q");
     // Confirming a live-run cancel with `y` only works once the
@@ -1832,21 +1825,14 @@ fn resizing_the_flow_screen_drops_the_story_pane_then_bounces_to_the_tape() {
             && screen.contains("slow")
     });
 
+    // The Tape in place of the Flow, which isn't offered below 80 columns.
     let before_60 = captured_buf.lock().unwrap().len();
     resize_pty(&slave_path, 60, 24);
-    wait_for_pattern_since(&captured_buf, before_60, b"Tape", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-        assert!(
-            screen.contains("Tape"),
-            "expected the Tape's own panel title once the terminal is too narrow for Flow; screen:\n{screen}"
-        );
-        assert!(
-            !screen.contains("Flow"),
-            "Flow must not still be offered below 80 columns; screen:\n{screen}"
-        );
-    }
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        captured_buf.lock().unwrap().len() > before_60
+            && screen.contains("Tape")
+            && !screen.contains("Flow")
+    });
 
     send_bytes(&mut master, b"q");
     // Confirming a live-run cancel with `y` only works once the
