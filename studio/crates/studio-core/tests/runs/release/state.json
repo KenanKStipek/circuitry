@@ -1,0 +1,360 @@
+{
+ "input": {
+  "version": "0.5"
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "6611cd07-53b7-4f62-b44e-e248b4cf3cc0",
+   "orchestration_path": "release.yml",
+   "document_hash": "1f0e1cc4b1b696414f7642831b92eab9f66b10c813adb642f8d91e35cd107918",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-29T10:12:04.302086+00:00",
+   "completed_at": "2026-12-29T10:12:10.206235+00:00",
+   "label": "Release Notes",
+   "totals": {
+    "wall_time_s": 5.931852042,
+    "effects_run": 9,
+    "tokens_sent": 860,
+    "tokens_received": 38,
+    "cost_usd": null,
+    "paused_s": 4.333
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "6611cd07-53b7-4f62-b44e-e248b4cf3cc0",
+ "_timestamp": "20261229_101204",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-29T10:12:04.346484+00:00",
+   "completed_at": "2026-12-29T10:12:10.205118+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "notes": {
+   "value": {
+    "iterations": 2,
+    "termination": {
+     "reason": "condition_false"
+    },
+    "effects_by_iteration": [
+     {
+      "executed_effects": [
+       {
+        "type": "PromptDefinition",
+        "name": "draft"
+       },
+       {
+        "type": "ToolDefinition",
+        "name": "approve"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "executed_effects": [
+       {
+        "type": "PromptDefinition",
+        "name": "draft"
+       },
+       {
+        "type": "ToolDefinition",
+        "name": "approve"
+       }
+      ],
+      "count": 2
+     }
+    ]
+   },
+   "meta": {
+    "created_at": "2026-12-29T10:12:04.346619+00:00",
+    "completed_at": "2026-12-29T10:12:07.641434+00:00",
+    "error": null,
+    "max_iterations": 3,
+    "min_iterations": 1,
+    "labels": null,
+    "mode": "cel",
+    "progress": {
+     "done": 2,
+     "total": 3,
+     "elapsed_s": 3.294504167,
+     "eta_s": 1.6472520835
+    },
+    "completed_passes": [
+     0,
+     1
+    ]
+   },
+   "iter_0": {
+    "draft": {
+     "value": "- Runs can ask a person.\n- Faster.",
+     "meta": {
+      "created_at": "2026-12-29T10:12:04.347466+00:00",
+      "completed_at": "2026-12-29T10:12:04.348491+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Write release notes for 0.5.",
+      "prompt_sent_sha256": "7c10ecc22c8a47ebc5d9f8ab908d20cfc27a7fe5e4df48e92feda481eb445b93",
+      "prompt_chars": 28,
+      "tokens_sent": 400,
+      "tokens_received": 16,
+      "tokens_sent_total": 400,
+      "tokens_received_total": 16,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 400,
+        "tokens_received": 16
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    },
+    "approve": {
+     "value": {
+      "what": "change",
+      "change": "Say first what it is for."
+     },
+     "meta": {
+      "created_at": "2026-12-29T10:12:04.348671+00:00",
+      "completed_at": "2026-12-29T10:12:06.402383+00:00",
+      "provider": "ask",
+      "error": null,
+      "stdout": null,
+      "stderr": null,
+      "exit_code": null,
+      "waiting_for": null,
+      "params_rendered": {
+       "title": "Release Notes for 0.5",
+       "details": "- Runs can ask a person.\n- Faster.",
+       "countdown": "2h",
+       "fields": {
+        "what": {
+         "question": "What should happen with these notes?",
+         "options": [
+          {
+           "value": "publish",
+           "label": "Publish",
+           "description": "Tags the version and uploads the files."
+          },
+          {
+           "value": "change",
+           "label": "Change Something",
+           "description": "The model writes them again."
+          },
+          {
+           "value": "stop",
+           "label": "Stop Here",
+           "description": "Nothing is published."
+          }
+         ],
+         "default": "publish"
+        },
+        "change": {
+         "question": "What should the model change?",
+         "lines": 4,
+         "when": "what == 'change'"
+        }
+       }
+      },
+      "question": {
+       "id": "6611cd07-53b7-4f62-b44e-e248b4cf3cc0/1",
+       "asked_at": "2026-12-29T10:12:04.349823+00:00",
+       "answered_at": "2026-12-29T10:12:06.402276+00:00",
+       "from": "studio",
+       "waited_ms": 2052
+      },
+      "raw": {}
+     }
+    }
+   },
+   "iter_1": {
+    "draft": {
+     "value": "A run can stop and ask before it publishes.\n\n- `ask`, a new tool",
+     "meta": {
+      "created_at": "2026-12-29T10:12:06.402997+00:00",
+      "completed_at": "2026-12-29T10:12:06.403174+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "Write release notes for 0.5.",
+      "prompt_sent_sha256": "7c10ecc22c8a47ebc5d9f8ab908d20cfc27a7fe5e4df48e92feda481eb445b93",
+      "prompt_chars": 28,
+      "tokens_sent": 460,
+      "tokens_received": 22,
+      "tokens_sent_total": 460,
+      "tokens_received_total": 22,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 460,
+        "tokens_received": 22
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    },
+    "approve": {
+     "value": {
+      "what": "publish",
+      "change": null
+     },
+     "meta": {
+      "created_at": "2026-12-29T10:12:06.403327+00:00",
+      "completed_at": "2026-12-29T10:12:07.641025+00:00",
+      "provider": "ask",
+      "error": null,
+      "stdout": null,
+      "stderr": null,
+      "exit_code": null,
+      "waiting_for": null,
+      "params_rendered": {
+       "title": "Release Notes for 0.5",
+       "details": "A run can stop and ask before it publishes.\n\n- `ask`, a new tool",
+       "countdown": "2h",
+       "fields": {
+        "what": {
+         "question": "What should happen with these notes?",
+         "options": [
+          {
+           "value": "publish",
+           "label": "Publish",
+           "description": "Tags the version and uploads the files."
+          },
+          {
+           "value": "change",
+           "label": "Change Something",
+           "description": "The model writes them again."
+          },
+          {
+           "value": "stop",
+           "label": "Stop Here",
+           "description": "Nothing is published."
+          }
+         ],
+         "default": "publish"
+        },
+        "change": {
+         "question": "What should the model change?",
+         "lines": 4,
+         "when": "what == 'change'"
+        }
+       }
+      },
+      "question": {
+       "id": "6611cd07-53b7-4f62-b44e-e248b4cf3cc0/2",
+       "asked_at": "2026-12-29T10:12:06.403919+00:00",
+       "answered_at": "2026-12-29T10:12:07.640956+00:00",
+       "from": "terminal",
+       "waited_ms": 1236
+      },
+      "raw": {}
+     }
+    }
+   },
+   "last": {
+    "$ref": "iter_1"
+   }
+  },
+  "publish": {
+   "value": true,
+   "meta": {
+    "created_at": "2026-12-29T10:12:07.641563+00:00",
+    "completed_at": "2026-12-29T10:12:10.205023+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "tokens_sent": null,
+    "tokens_received": null,
+    "error": null,
+    "flow": "tree",
+    "dry_run": false,
+    "labels": null
+   },
+   "announce": {
+    "value": "2026-12-31",
+    "meta": {
+     "created_at": "2026-12-29T10:12:07.642248+00:00",
+     "completed_at": "2026-12-29T10:12:10.204664+00:00",
+     "provider": "ask",
+     "error": null,
+     "stdout": null,
+     "stderr": null,
+     "exit_code": null,
+     "waiting_for": null,
+     "params_rendered": {
+      "question": "Which day should it be announced?",
+      "format": "date",
+      "default": "2026-12-30"
+     },
+     "question": {
+      "id": "6611cd07-53b7-4f62-b44e-e248b4cf3cc0/3",
+      "asked_at": "2026-12-29T10:12:07.646096+00:00",
+      "answered_at": "2026-12-29T10:12:10.204615+00:00",
+      "from": "cof answer",
+      "waited_ms": 2558
+     },
+     "raw": {}
+    }
+   },
+   "upload": {
+    "value": "",
+    "meta": {
+     "created_at": "2026-12-29T10:12:07.642455+00:00",
+     "completed_at": "2026-12-29T10:12:09.158410+00:00",
+     "provider": "shell",
+     "error": null,
+     "stdout": "",
+     "stderr": "",
+     "exit_code": 0,
+     "waiting_for": null,
+     "params_rendered": {
+      "command": "sleep",
+      "args": [
+       "1.5"
+      ],
+      "allowed_commands": [
+       "sleep"
+      ]
+     },
+     "binary": "/bin/sleep",
+     "raw": {
+      "args": [
+       "1.5"
+      ],
+      "cwd": null,
+      "binary": "/bin/sleep"
+     }
+    }
+   }
+  }
+ }
+}

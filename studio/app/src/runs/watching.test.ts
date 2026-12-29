@@ -1,6 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Core } from "../core/core";
+import type { Core, Questions, RunNews } from "../core/core";
+import { askedElsewhere } from "../core/stand-in-questions";
 import { recordedRuns } from "../core/stand-in-runs";
 import { standInCore } from "../core/stand-in-core";
 import { recordedTries, WENT_ON } from "../core/stand-in-tries";
@@ -270,4 +271,88 @@ describe("a run that goes on in another", () => {
     await pass(9_000);
     expect(watching.selected()?.row).toBe("prime.goal");
   });
+});
+
+describe("a run that asks a person", () => {
+  const options = { label: null, engine: null, allow: [] };
+  const begin = async () => {
+    const opened = await watch("asks=yes");
+    await opened.watching.start("release.yml", [], options);
+    await opened.pass(0);
+    return opened;
+  };
+  /** Until it waits at another question than that. */
+  const waits = async ({ watching, pass }: Awaited<ReturnType<typeof watch>>, before: string | null = null) => {
+    const asked = () => watching.run()!.steps.find(({ status }) => status === "asks")?.question?.id ?? null;
+    for (let turn = 0; turn < 200 && (asked() === null || asked() === before); turn++) await pass(20);
+    expect(asked()).not.toBeNull();
+    return asked()!;
+  };
+  /** A field that somebody types into. */
+  const typing = () => {
+    const field = document.body.appendChild(document.createElement("input"));
+    field.focus();
+    return field;
+  };
+
+  it("selects its question when it begins to wait, also when nobody follows it", async () => {
+    const opened = await begin();
+    const { watching } = opened;
+    watching.select("effects[0]");
+    const id = await waits(opened);
+    expect([watching.question(), watching.isNewQuestion(id)]).toEqual([id, true]);
+  });
+
+  it("doesn’t select a question while somebody types, and does when they are done", async () => {
+    const opened = await begin();
+    const { watching, pass } = opened;
+    watching.select("effects[0]");
+    const field = typing();
+    const id = await waits(opened);
+    expect(watching.question()).toBeNull();
+    field.remove();
+    // With the next news of the run.
+    await watching.open(watching.run()!.run.id);
+    await pass(0);
+    expect(watching.question()).toBe(id);
+  });
+
+  it("selects each question once: who goes away from it stays away", async () => {
+    const opened = await begin();
+    const { watching, pass } = opened;
+    await waits(opened);
+    watching.select("effects[0]");
+    await watching.open(watching.run()!.run.id);
+    await pass(0);
+    expect(watching.question()).toBeNull();
+  });
+
+  it("has a clock that goes as long as a question waits, whatever is open", async () => {
+    const opened = await begin();
+    const { watching, pass } = opened;
+    await waits(opened);
+    const then = watching.clock();
+    await watching.open("issue");
+    await pass(1_000);
+    expect(watching.clock() - then).toBeGreaterThanOrEqual(900);
+  });
+});
+
+it("keeps the questions of the news that overtake the reply about them", async () => {
+  const [line] = (await askedElsewhere()).map(({ line }) => line);
+  let hear: (news: RunNews) => void = () => {};
+  const core = {
+    ...standInCore(new URLSearchParams()),
+    onRunNews: async (listener: typeof hear) => void (hear = listener),
+    questions: async () => {
+      hear({ questions: { questions: [line!], trouble: null } });
+      return { questions: [], trouble: null };
+    },
+  };
+  const heardQuestions = vi.fn<(questions: Questions) => void>();
+  const watching = createWatching({ core, failed: vi.fn(), heardQuestions });
+  await watching.begin();
+  flush();
+  expect(heardQuestions.mock.calls.map(([{ questions }]) => questions.map(({ id }) => id))).toEqual([[line!.id]]);
+  expect(watching.line()).toBe(line!.id);
 });

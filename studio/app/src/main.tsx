@@ -33,6 +33,11 @@ if (!inApp && address.has("drawing")) {
   studio.show("write");
 }
 
+if (!inApp && address.has("form")) {
+  write = await (await import("./questions/FormPage")).formPage(address);
+  studio.show("write");
+}
+
 render(
   () => (
     <StudioContext value={studio}>

@@ -6,6 +6,7 @@ import { passNote } from "./words";
 export const SIGNS: Record<StepStatus, string> = {
   waiting: "·",
   running: "●",
+  asks: "?",
   done: "✓",
   failed: "✗",
   handled: "✗",
@@ -17,6 +18,7 @@ export const SIGNS: Record<StepStatus, string> = {
 export const STATUS_WORDS: Record<StepStatus, string> = {
   waiting: "not yet",
   running: "running",
+  asks: "waits for you",
   done: "done",
   failed: "failed",
   handled: "failed, handled",

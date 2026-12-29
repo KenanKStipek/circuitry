@@ -190,6 +190,11 @@ pub struct People {
     run: CancellationToken,
 }
 
+/// What is on record of a wait. 0 says that nobody was waited for, however quick somebody was.
+fn waited_ms(wait: Duration) -> i64 {
+    i64::try_from(wait.as_millis()).unwrap_or(i64::MAX).max(1)
+}
+
 impl People {
     /// *run* is what stops the run.
     pub fn new(
@@ -277,7 +282,7 @@ impl People {
                     given,
                     source,
                     record,
-                    waited_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+                    waited_ms: waited_ms(started.elapsed()),
                 }));
             }
             if let Some(shown) = &mut shown {
@@ -398,4 +403,15 @@ fn keep(countdown: &mut Countdown, started: Instant, opened: &OpenQuestion) {
 /// On stderr, if anybody is there to read it.
 pub fn say(text: &str) {
     let _ = write!(std::io::stderr(), "{text}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_answers_at_once_was_waited_for() {
+        assert_eq!(waited_ms(Duration::from_micros(900)), 1);
+        assert_eq!(waited_ms(Duration::from_millis(1500)), 1500);
+    }
 }

@@ -52,6 +52,17 @@ import type {
   Values_Serialize,
   Version,
   Written_Serialize,
+  AnswerSent_Serialize,
+  Became,
+  FieldDraft_Serialize,
+  Form_Serialize,
+  FormField_Serialize,
+  FormOption_Serialize,
+  FormPreview_Serialize,
+  LookedAt_Serialize,
+  OpenedQuestion_Serialize,
+  QuestionLine_Serialize,
+  Questions_Serialize,
 } from "./bindings";
 
 export type {
@@ -121,6 +132,27 @@ export type TryView = TryView_Serialize;
 export type RunDocument = RunDocument_Serialize;
 /** What each step did in the latest run of a document. */
 export type LastRun = LastRun_Serialize;
+/** The questions to a person that wait on this computer, the oldest first. */
+export type Questions = Questions_Serialize;
+export type QuestionLine = QuestionLine_Serialize;
+/** The form of a question, as it is shown. */
+export type Form = Form_Serialize;
+export type FormField = FormField_Serialize;
+export type FormOption = FormOption_Serialize;
+/** What somebody has put into one field so far. */
+export type FieldDraft = FieldDraft_Serialize;
+/** What is asked now, and what is wrong with the draft. */
+export type LookedAt = LookedAt_Serialize;
+export type OpenedQuestion = OpenedQuestion_Serialize;
+export type AnswerSent = AnswerSent_Serialize;
+/** The form of a step that somebody writes. */
+export type FormPreview = FormPreview_Serialize;
+/** A form as it is recorded for the tests. `when` is only for what stands in for the core. */
+export interface RecordedForm extends Pick<OpenedQuestion, "form" | "draft" | "looked"> {
+  name: string;
+  when: (string | null)[];
+}
+export type { Became };
 export type RunNews = RunNews_Serialize;
 export type RunView = RunView_Serialize;
 export type RunChange = RunChange_Serialize;
@@ -264,9 +296,25 @@ export interface Core {
   closeTry(id: string): Promise<void>;
   /** The files with what was tried in them, for the editors: `open` is what these have now. Nothing is written. */
   keep(run: string, step: string, changed: TryWith, open: OpenText[]): Promise<Keep>;
+  /** Every question that is open, whoever started its run. The news tell what is new. */
+  questions(): Promise<Questions>;
+  /** One of them with its form, and what somebody has begun to write into it. */
+  question(id: string): Promise<OpenedQuestion>;
+  /** Keeps what somebody writes, lets the countdown stand meanwhile, and says what is asked and what is wrong. */
+  writeAnswer(id: string, draft: FieldDraft[]): Promise<LookedAt>;
+  /** The countdown goes on. */
+  putOff(id: string): Promise<void>;
+  /** Answers it, and waits until the run has looked at the answer. */
+  answer(id: string, draft: FieldDraft[]): Promise<AnswerSent>;
+  /** Why it isn't open any more. */
+  whatBecameOf(id: string): Promise<Became>;
+  /** Asks for a file or a folder with the system's dialog, as an answer. Answers with null for "never mind". */
+  choosePath(question: string, folder: boolean): Promise<string | null>;
+  /** The form of a step (`effects[1]`) in the text of a document, with what is tried in it. Null if it asks nothing. */
+  previewForm(path: string, text: string, step: string, draft: FieldDraft[] | null): Promise<FormPreview | null>;
   /**
-   * Hears of the open run, of the list and of the tries, in the order in which it happened. `run-changes.ts` applies
-   * what changed. A try is always told whole.
+   * Hears of the open run, of the list, of the tries and of the questions, in the order in which it happened. `run-changes.ts` applies
+   * what changed. A try is always told whole, and so are the questions.
    */
   onRunNews(hear: (news: RunNews) => void): Promise<void>;
 }

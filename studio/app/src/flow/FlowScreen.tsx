@@ -6,6 +6,7 @@ import { Split, type SplitPart } from "../frame/Split";
 import { Drawer } from "../kit/drawer";
 import { overlayOf } from "../runs/on-document";
 import { RUN_STATUS } from "../runs/status";
+import { QuestionPane } from "../questions/QuestionPane";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { DecisionPane } from "./DecisionPane";
@@ -125,11 +126,14 @@ function Flow() {
     );
   }
 
+  // Whichever question is selected here is the one that is answered.
+  createEffect(studio.questionHere, (id) => studio.answering.show(id));
+
   function RightPanes() {
     // As long as nothing was selected by hand the panes stay where they are, also when the run ends.
     const isWhole = createMemo(() => kind() !== "step" && !watching.following());
     const story = () => <StoryPane onPlan={setPlan} />;
-    return (
+    const others = () => (
       <Show
         when={isWhole()}
         fallback={
@@ -144,6 +148,11 @@ function Flow() {
         }
       >
         <About />
+      </Show>
+    );
+    return (
+      <Show when={studio.questionHere()} fallback={others()}>
+        {(id) => <QuestionPane id={id()} />}
       </Show>
     );
   }

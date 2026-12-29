@@ -262,3 +262,44 @@ test("and of a step that is tried, and of a run that goes on after it", async ({
   await expect(page.getByRole("banner")).toContainText("Ended 25.6s");
   await expectAllListed(page, "a run that goes on");
 });
+
+test("and of a question in the Flow, in Runs and in Write", async ({ page }) => {
+  await open(page, "&asks=all");
+  await page.keyboard.press("0");
+  await expect(page.getByRole("group", { name: "Waiting for You" })).toBeVisible();
+  await expectAllListed(page, "the questions of all runs");
+  await page.keyboard.press("a");
+  const box = page.locator(".question-box");
+  await expect(box).toBeVisible();
+  await expectAllListed(page, "a question beside the runs");
+  await page.keyboard.press("Control+Enter");
+  await expect(box.getByText(/needs an answer/)).toBeVisible();
+  await expectAllListed(page, "a field with a mistake");
+  await page.keyboard.press("Control+o");
+  await page.getByRole("treeitem", { name: "release.yml" }).click();
+  await page.locator(".tree-row", { hasText: "page" }).first().click();
+  // Off the bracket that the step begins with, whose mark isn't looked at here.
+  await page.locator(".cm-line", { hasText: "name: page" }).click();
+  await expect(page.getByRole("radio", { name: "Stop Here" })).toBeVisible();
+  await expectAllListed(page, "a form in Write");
+  await page.keyboard.press("Control+Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
+  await expect(page.getByRole("banner")).toContainText("Waits for You");
+  await expect(box).toBeVisible();
+  await expectAllListed(page, "a question in the Flow");
+});
+
+test("and of every kind of field", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 2400 });
+  for (const form of ["every_kind", "pages", "big"]) {
+    await open(page, `&form=${form}`);
+    await page.locator("[data-field] :is(input, textarea)").first().focus();
+    await expectAllListed(page, form);
+    await page.keyboard.press("Control+Enter");
+    if (form !== "big") await expect(page.getByText(/needs an answer/).first()).toBeVisible();
+    await expectAllListed(page, `${form}, after a try`);
+  }
+  await page.getByRole("combobox").press("Enter");
+  await expect(page.locator(".options-chosen")).toBeVisible();
+  await expectAllListed(page, "an option of many");
+});

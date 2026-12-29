@@ -69,6 +69,7 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
   const [open, setOpen] = createSignal<OpenText[]>([], same);
   const [active, setActive] = createSignal<string | null>(null);
   const [documentPath, setDocumentPath] = createSignal<string | null>(null);
+  const [documentText, setDocumentText] = createSignal("");
   const [inspection, setInspected] = createSignal<Inspection | null>(null);
   const [counts, setCounts] = createSignal<Counts>({ errors: 0, warnings: 0 }, same);
   const [selected, setSelected] = createSignal<StepId | null>(null);
@@ -95,6 +96,7 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
 
   const publishDocument = () => {
     const now = document?.inspection ?? null;
+    setDocumentText(document?.state.doc.toString() ?? "");
     // While only words are typed the outline stays the same, and nothing is drawn again.
     const outline = now ? withoutPlaces(now.outline) : "";
     if (outline !== outlined || now === null) setInspected(now);
@@ -373,6 +375,8 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
     documentPath,
     /** What the core says of the document. It stays the same as long as its steps do. */
     inspection,
+    /** The text of the document as it was read last, a moment after somebody typed. */
+    documentText,
     counts,
     selected,
     canFix,

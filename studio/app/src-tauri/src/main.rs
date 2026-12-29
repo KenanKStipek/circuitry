@@ -1,6 +1,7 @@
 //! Circuitry Studio's shell: a window around the page, and `studio-core` as commands for it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod attention;
 mod commands;
 mod menu;
 mod runs;
@@ -82,6 +83,14 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::stop_try,
             runs::close_try,
             runs::keep,
+            runs::questions,
+            runs::question,
+            runs::write_answer,
+            runs::put_off,
+            runs::answer,
+            runs::what_became_of,
+            runs::choose_path,
+            runs::preview_form,
         ])
         .events(collect_events![
             menu::MenuChosen,

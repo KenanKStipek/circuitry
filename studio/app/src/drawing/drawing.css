@@ -173,6 +173,17 @@
   .drawing-box.running .line {
     fill: var(--c-text);
   }
+  .drawing-box.asks .body {
+    fill: color-mix(in oklab, var(--c-accent-secondary) 13%, var(--c-background));
+    stroke: var(--c-accent-secondary);
+    stroke-width: 2.4;
+  }
+  .of-run .drawing-box.asks .sign {
+    fill: var(--c-accent-secondary);
+  }
+  .of-run .drawing-box.asks :is(.title, .line) {
+    fill: var(--c-text);
+  }
   .of-run .drawing-box.failed .body {
     stroke: var(--c-error);
   }

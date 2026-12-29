@@ -203,6 +203,7 @@ impl Page {
             News::RunsChange(change) => self.list.apply(&change),
             News::Run(view) => self.view = Some(view),
             News::RunChange(change) => self.view.as_mut().unwrap().apply(&change),
+            News::Questions(_) => {}
             News::Try(it) => {
                 self.tries.insert(it.id.clone(), *it);
             }

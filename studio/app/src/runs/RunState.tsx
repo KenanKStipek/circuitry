@@ -5,6 +5,7 @@ import { Quoted, visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
 import { shortName } from "../models/short-name";
 import { useStudio } from "../studio";
+import { waitText } from "../questions/wait-text";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
 
@@ -16,6 +17,13 @@ export function RunState(props: { run: RunView["run"] }) {
   const studio = useStudio();
   const { watching } = studio;
   const status = () => RUN_STATUS[props.run.status];
+  /** How long it took, how long it goes by now, or how long it has waited for the person. */
+  const time = () => {
+    const { time, started, paused } = props.run;
+    if (time !== null) return time;
+    const since = watching.since(started);
+    return props.run.status === "waits" && paused?.since != null ? waitText(since - paused.since) : timeText(since);
+  };
   return (
     <>
       <span class="faint">·</span>
@@ -23,7 +31,7 @@ export function RunState(props: { run: RunView["run"] }) {
         <b>
           {status().sign} {status().word}
         </b>{" "}
-        <span>{props.run.time ?? timeText(watching.since(props.run.started))}</span>
+        <span>{time()}</span>
       </span>
       <Show when={props.run.from}>
         <>
@@ -56,6 +64,37 @@ export function RunState(props: { run: RunView["run"] }) {
   );
 }
 
+/** `? Waits for You 3m12s`: the way to a question from wherever one is, unless it is in what one looks at. */
+export function QuestionsButton() {
+  const studio = useStudio();
+  const { answering, watching } = studio;
+  const all = () => answering.questions();
+  const isShown = () => {
+    // There they are on top of the list.
+    if (studio.screen() === "runs") return false;
+    const run = ["flow", "store"].includes(studio.screen()) ? watching.run()?.run : undefined;
+    return all().length > (run?.status === "waits" ? run.questions : 0);
+  };
+  const isOne = () => all().length === 1;
+  const words = () => (isOne() ? "Waits for You" : "Questions Wait for You");
+  const number = () => (isOne() ? waitText(watching.clock() - Date.parse(all()[0]!.asked_at)) : all().length);
+  return (
+    <Show when={isShown()}>
+      <Button
+        class="questions-button"
+        title="Go to the question that has waited longest"
+        aria-label={isOne() ? words() : `${all().length} ${words()}`}
+        aria-keyshortcuts="a"
+        onClick={() => studio.nextQuestion()}
+      >
+        <b>?</b>
+        <span class={{ "is-first": !isOne() }}>{number()}</span>
+        <span class="questions-words">{words()}</span>
+      </Button>
+    </Show>
+  );
+}
+
 /** `● 2 Running · ✓ 1 Ended`: how many of the runs that go, and of those that ended lately. */
 export function RunCounts() {
   const { watching } = useStudio();
@@ -66,6 +105,7 @@ export function RunCounts() {
       count: lines.filter((line) => all.includes(line.status)).length,
     });
     const all = [
+      of("waits", "waits"),
       of("running", "starting", "running", "stopping"),
       of("ended", "ended"),
       of("failed", "failed", "lost"),
@@ -78,8 +118,9 @@ export function RunCounts() {
       {(status) => (
         <>
           <span class="faint">·</span>
-          <span class={["run-state", status().look]}>
-            {status().sign} {status().count} {status().word}
+          <span class={["run-state", status().look]} title={status().word}>
+            {status().sign} {status().count}{" "}
+            <span class="count-word">{status().count > 1 ? status().word.replace("Waits", "Wait") : status().word}</span>
           </span>
         </>
       )}

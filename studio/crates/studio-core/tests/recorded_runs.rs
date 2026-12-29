@@ -9,8 +9,13 @@ use serde_json::{Value, json};
 use studio_core::run_list::{RunLine, RunList, RunListTotals};
 use studio_core::run_view::time_text;
 
+/// The runs of the list: all but `release`, which is there only once the page has started it.
+fn listed() -> impl Iterator<Item = String> {
+    playback::all().into_iter().filter(|name| name != "release")
+}
+
 fn totals() -> RunListTotals {
-    let runs = playback::all().into_iter();
+    let runs = listed();
     let runs =
         runs.map(|name| Recording::open(&name).state["runtime"]["last_run"]["totals"].take());
     let runs: Vec<Value> = runs.collect();
@@ -33,8 +38,7 @@ fn the_pages_recorded_runs_are_these() {
         (name, run)
     });
     let runs = runs.collect::<serde_json::Map<_, _>>();
-    let lines = playback::all().into_iter().map(|name| line(&name, None));
-    let mut lines: Vec<RunLine> = lines.collect();
+    let mut lines: Vec<RunLine> = listed().map(|name| line(&name, None)).collect();
     lines.sort_by(|a, b| b.started.cmp(&a.started));
     let list = RunList {
         totals: totals(),

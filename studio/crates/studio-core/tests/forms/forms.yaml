@@ -1,0 +1,124 @@
+# The params of `ask` steps, for the page's own tests: what the core makes of each one is in
+# `app/src/core/recorded-forms.json`.
+
+release:
+  title: Release notes for 1.4
+  details: |
+    ## New
+
+    - `ask`: a run asks a person, and goes on with the answer.
+    - Answers come from the terminal, from a file or over stdin.
+
+    ## Fixed
+
+    - A run that was stopped says so in its summary.
+  fields:
+    what:
+      question: What should happen with these notes?
+      options:
+        - {value: publish, label: Publish, description: Tags the version and uploads the files.}
+        - {value: change, label: Change Something, description: The model writes them again.}
+        - {value: stop, label: Stop Here, description: Nothing is published.}
+      default: stop
+    change:
+      question: What should the model change?
+      lines: 4
+      when: "what == 'change'"
+
+pull_request:
+  title: Open a pull request with this patch?
+  details: |
+    def test_parse_duration():
+        assert parse_duration("45s") == 45
+        assert parse_duration("90m") == 5400
+        assert parse_duration("1h30m") == 5400
+        assert parse_duration("1m1m") == 120
+        for bad in ("", "10", "1d", "1h 30m", "-5s", "\h"):
+            with pytest.raises(ValueError):
+                parse_duration(bad)
+
+
+    def test_format_duration():
+        assert format_duration(45) == "45s"
+        assert format_duration(5400) == "1h30m"
+  fields:
+    what:
+      question: Open a pull request with this patch?
+      options:
+        - {value: open, label: Open It, description: Pushes the branch. The pull request has your name.}
+        - {value: change, label: Change Something, description: The model goes back to the loop with what you write.}
+        - {value: stop, label: Stop Here, description: Nothing is opened. The patch stays in the run.}
+      default: open
+    title:
+      question: Title of the pull request
+      default: Accept combined units such as “1h30m”
+      when: "what == 'open'"
+
+every_kind:
+  title: Every kind of field
+  fields:
+    line: {question: One line, default: a text}
+    lines: {question: Several lines, lines: 3, required: false}
+    count: {question: A whole number, type: integer}
+    share: {question: A number between two ends, type: number, min: 0, max: 1, default: 0.5}
+    sure: {question: Yes or no, type: boolean, default: true}
+    level:
+      question: One of these, or your own
+      options: [low, high]
+      other: true
+    tags:
+      question: Several of these
+      type: array
+      options:
+        - {value: new, label: New}
+        - {value: fixed, label: Fixed, description: Something that didn't work before.}
+        - {value: gone, label: Removed}
+      min: 1
+      max: 2
+      default: [new]
+    order:
+      question: In which order?
+      type: array
+      order: true
+      options: [first, second, third]
+      default: [first, second, third]
+    names: {question: As many as you like, type: array, required: false}
+    day: {question: A day, format: date, default: "2026-12-30"}
+    hour: {question: A time, format: time, required: false}
+    moment: {question: A day and a time, format: date-time, required: false}
+    file: {question: A file, format: file, required: false}
+    folder: {question: A folder, format: folder, required: false}
+
+pages:
+  title: A trip
+  fields:
+    where:
+      question: Where to?
+      page: Place
+      options:
+        - {value: sea, label: The Sea, preview: "Sun, sand and wind."}
+        - {value: hills, label: The Hills, preview: "| Day | Way |\n| --- | --- |\n| 1 | 12 km |\n| 2 | 18 km |"}
+    nights: {question: How many nights?, page: Time, type: integer, min: 1, max: 14, default: 3}
+    why: {question: Why so long?, page: Time, when: nights > 7}
+    note: {question: Anything else?, page: The Rest, lines: 3, required: false}
+
+single:
+  question: Which tone should the answer have?
+  options: [friendly, plain, formal]
+
+own_answers:
+  title: Answers of one's own
+  fields:
+    topics:
+      question: Which topics?
+      type: array
+      options: [install, usage]
+      other: true
+      default: [errors, limits]
+    steps:
+      question: In which order?
+      type: array
+      order: true
+      other: true
+      options: [build, test]
+      default: [lint, build]

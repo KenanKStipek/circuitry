@@ -50,12 +50,17 @@ export function lanesOf(view: RunView, outline?: Outline): Lane[] {
     const line = free < 0 ? lane.ends.length : free;
     lane.ends[line] = bar.end ?? Infinity;
     lane.lines = Math.max(lane.lines, line + 1);
-    lane.bars.push({ bar, line, label: bar.kind === "call" ? bar.name : bar.kind === "plan" ? "plan" : word(own?.step) });
+    lane.bars.push({ bar, line, label: labelOf(bar, () => word(own?.step)) });
   }
   return Array.from(lanes.values())
     .toSorted((one, other) => one.order - other.order)
     .map(({ id, name, bars, lines }) => ({ id, name, bars, lines }));
 }
+
+const labelOf = (bar: Bar, word: () => string): string => {
+  if (bar.kind === "question") return bar.end === null ? "waits for you" : `waited ${timeText(bar.end - bar.start)}`;
+  return bar.kind === "call" ? bar.name : bar.kind === "plan" ? "plan" : word();
+};
 
 /** `bug?`, of a question that a model is asked: there is no room for more in a bar. */
 export function lastWords(outline: Outline | undefined) {
@@ -116,7 +121,7 @@ export function wordsOf({ bar }: LaneBar, view: RunView, clock: (at: number) => 
     bar.end === null
       ? `since ${clock(bar.start)}`
       : `${clock(bar.start)} to ${clock(bar.end)} · ${timeText(bar.end - bar.start)}`;
-  return [row?.pass, name, answer && `“${answer}”`, time, bar.status === "done" || bar.status === "running" ? null : bar.status]
-    .filter(Boolean)
-    .join(" · ");
+  const isUsual = bar.status === "done" || bar.status === "running" || bar.status === "asks";
+  const waited = bar.kind === "question" && (row?.question?.answered ? `answered ${row.question.answered}` : "waits for you");
+  return [row?.pass, name, waited, answer && `“${answer}”`, time, isUsual ? null : bar.status].filter(Boolean).join(" · ");
 }

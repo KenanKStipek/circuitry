@@ -3,6 +3,27 @@
   .is-running {
     color: var(--c-accent-primary);
   }
+  .is-waiting,
+  .questions-button {
+    color: var(--c-accent-secondary);
+  }
+  .questions-button {
+    display: inline-flex;
+    flex: none;
+    gap: 5px;
+    font: 600 15px/1.2 var(--sans);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .questions-button .questions-words {
+    order: 1;
+  }
+  .questions-button span:not(.questions-words, .is-first) {
+    order: 2;
+  }
+  .questions-button:hover {
+    text-decoration: underline;
+  }
   .is-done {
     color: var(--c-status-done);
   }
@@ -22,7 +43,7 @@
   .top .run-state b {
     font-weight: 600;
   }
-  .top .run-state span {
+  .top .run-state span:not(.count-word) {
     color: var(--c-text);
   }
   .top .clock {
@@ -54,7 +75,11 @@
   }
   /* There the engine, or the run that this one comes from, is what one doesn't see anywhere else. The app's name isn't. */
   @media (width < 1100px) {
-    .top:has(.run-engine, .run-from) :is(.name, .faint, .screen-tab kbd) {
+    .top:has(.run-engine, .run-from) :is(.name, .faint, .screen-tab kbd),
+    .top .questions-words,
+    .top:has(.run-state) .faint,
+    .top:has(.questions-button, .is-waiting) :is(.run-engine, .run-from),
+    .top .run-state:not(.is-waiting) .count-word {
       display: none;
     }
   }
@@ -109,6 +134,19 @@
       display: none;
     }
   }
+  .run-line.is-question {
+    grid-template-columns: 22px minmax(140px, 4fr) minmax(80px, 1.4fr) minmax(70px, 1.4fr) 76px minmax(0, 2.6fr);
+  }
+  /* Beside the form of a question there is room for what tells the runs apart. */
+  .split-part:has(+ * + .split-part .question-box) .run-line:not(.is-question) {
+    grid-template-columns: 22px minmax(100px, 2fr) minmax(80px, 1.6fr) 76px 86px minmax(110px, 2fr);
+  }
+  .split-part:has(+ * + .split-part .question-box) .run-line > :is(.run-model, .run-cost, .run-effects) {
+    display: none;
+  }
+  .runs-trouble {
+    margin-bottom: 10px;
+  }
   .run-line > * {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -130,6 +168,9 @@
   .run.is-running .run-sign,
   .run.is-running .run-name {
     color: var(--c-accent-primary);
+  }
+  .run.is-waiting :is(.run-sign, .run-name) {
+    color: var(--c-accent-secondary);
   }
   .run.is-done .run-sign {
     color: var(--c-status-done);
@@ -182,6 +223,10 @@
   }
   .run-phases :is(.waiting, .skipped, .not-taken) {
     color: var(--c-fg-muted);
+  }
+  .run-phases .asks {
+    color: var(--c-accent-secondary);
+    font-weight: 600;
   }
   .run-phases .running {
     color: var(--c-accent-primary);

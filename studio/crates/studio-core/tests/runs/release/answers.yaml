@@ -1,0 +1,4 @@
+# What is asked, in this order: how long it waits, and who answers.
+- {after: 2, from: studio, answer: {what: change, change: Say first what it is for.}}
+- {after: 1.2, from: terminal, answer: {what: publish}}
+- {after: 2.5, from: cof answer, answer: "2026-12-31"}
