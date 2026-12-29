@@ -355,6 +355,14 @@ class _SignalWatcher:
         interrupt here (see ``CancellationToken.is_set``).
         """
         with self._taking:
+            # The kernel gives a signal to one thread, ordinarily the main one,
+            # and the handler that writes to the pipe runs only once that
+            # thread is on a CPU: on a busy computer this one can be milliseconds
+            # ahead of it. A signal that still waits then is handled here:
+            # `pthread_sigmask` doesn't return before one that it unblocks, and
+            # that is pending for the process, has been delivered (POSIX).
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, self._watched)
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             try:
                 data = os.read(self._read_fd, 1024)
             except BlockingIOError:

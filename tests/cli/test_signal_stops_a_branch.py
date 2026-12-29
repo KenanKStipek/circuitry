@@ -437,6 +437,48 @@ def test_a_branch_that_asks_sees_which_signal_has_arrived(
     assert token.signum == signal.SIGHUP
 
 
+def test_a_branch_handles_a_signal_that_waits_for_another_thread(
+    held_back_watcher: interrupts._SignalWatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kernel has chosen a thread that isn't on a CPU, so nothing is in the
+    pipe. It delivers the signal to one that unblocks it. No test can hold back
+    a thread in the kernel, so the delivery is made here."""
+    set_mask = signal.pthread_sigmask
+    asker: list[int] = []
+
+    def deliver(how: int, mask: Any) -> Any:
+        before = set_mask(how, mask)
+        if threading.get_ident() in asker:
+            if how == signal.SIG_BLOCK:
+                assert signal.SIGTERM in mask
+            elif signal.SIGTERM not in mask:
+                asker.clear()
+                _arrive(signal.SIGTERM)
+        return before
+
+    def ask() -> bool:
+        asker.append(threading.get_ident())
+        return get_token().is_set()
+
+    monkeypatch.setattr(signal, "pthread_sigmask", deliver)
+    thread, answers = _on_a_thread(ask)
+    thread.join(_LONG)
+    assert answers == [True]
+
+
+def test_a_look_leaves_the_threads_signals_as_they_were(
+    held_back_watcher: interrupts._SignalWatcher,
+) -> None:
+    def look() -> set[Any]:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        get_token().is_set()
+        return signal.pthread_sigmask(signal.SIG_BLOCK, set())
+
+    thread, answers = _on_a_thread(look)
+    thread.join(_LONG)
+    assert answers == [{signal.SIGTERM}]
+
+
 def test_a_branch_waits_for_one_that_has_read_the_signal_and_not_said_so(
     held_back_watcher: interrupts._SignalWatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
