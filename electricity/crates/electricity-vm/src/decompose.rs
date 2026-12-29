@@ -930,7 +930,7 @@ fn child_run_ctx<'a>(
         adapters: run_ctx.adapters,
         default_adapter: Rc::clone(&run_ctx.default_adapter),
         model_locked: false,
-        adapter_timeout_seconds: run_ctx.adapter_timeout_seconds,
+        adapter_timeout: run_ctx.adapter_timeout.clone(),
         complexity,
         decomposition_depth,
         orchestration_dir: run_ctx.orchestration_dir,
@@ -3609,7 +3609,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: true,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 3,
             orchestration_dir: &dir,
@@ -3629,7 +3629,7 @@ mod tests {
         assert!(!child.dry_run);
         // Every other field is the caller's own, unchanged.
         assert_eq!(child.model, "m");
-        assert_eq!(child.adapter_timeout_seconds, 120);
+        assert_eq!(child.adapter_timeout, Some(120.into()));
     }
 
     #[test]
@@ -3652,7 +3652,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 5,
             orchestration_dir: &dir,

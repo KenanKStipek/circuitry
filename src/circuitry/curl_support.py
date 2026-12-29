@@ -29,13 +29,15 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from . import http_conventions
-from .core.cancellation import run_tracked
+from .core.cancellation import OutputSilent, SilenceLimit, run_tracked
 from .core.output_limit import OutputLimitExceeded
+from .reply_limit import ReplyLimit
 
 
 def redact_host_url(url: str) -> str:
@@ -342,6 +344,7 @@ def _strip_markers(text: str) -> str:
 def _run_curl_posix(
     cmd: list[str], config_bytes: bytes, data: str | None,
     *, on_line: Callable[[str], None] | None = None, text: bool = True,
+    silence: SilenceLimit | None = None,
 ) -> subprocess.CompletedProcess[Any]:
     """POSIX: the config travels through a pipe this process creates and
     keeps open just long enough for curl to read it via ``--config
@@ -359,6 +362,7 @@ def _run_curl_posix(
             pass_fds=(read_fd,),
             on_line=on_line,
             text=text,
+            silence=silence,
         )
     finally:
         os.close(read_fd)
@@ -367,6 +371,7 @@ def _run_curl_posix(
 def _run_curl_windows(
     cmd: list[str], config_bytes: bytes, data: str | None,
     *, on_line: Callable[[str], None] | None = None, text: bool = True,
+    silence: SilenceLimit | None = None,
 ) -> subprocess.CompletedProcess[Any]:
     """Windows: `Popen` rejects a non-empty ``pass_fds`` and there's no
     ``/dev/fd``, so the config is written to a file in the per-user temp
@@ -377,7 +382,9 @@ def _run_curl_windows(
     try:
         with os.fdopen(fd, "wb") as config_file:
             config_file.write(config_bytes)
-        return run_tracked([*cmd, "--config", path], input=data, on_line=on_line, text=text)
+        return run_tracked(
+            [*cmd, "--config", path], input=data, on_line=on_line, text=text, silence=silence
+        )
     finally:
         os.remove(path)
 
@@ -387,7 +394,7 @@ def _build_config_and_cmd(
     url: str,
     headers: Mapping[str, str] | Sequence[tuple[str, str]],
     data: str | None,
-    timeout_seconds: int,
+    timeout_seconds: float | None,
     extra_args: Sequence[str] = (),
     fail: bool = True,
     form_fields: Sequence[tuple[str, str]] = (),
@@ -438,8 +445,7 @@ def _build_config_and_cmd(
         "--proto",
         "=http,https",
         *(["--fail-with-body"] if fail else []),
-        "--max-time",
-        str(int(timeout_seconds)),
+        *([] if timeout_seconds is None else ["--max-time", f"{timeout_seconds:.10g}"]),
     ]
     write_out = _RETRY_AFTER_WRITE_OUT_FORMAT if _curl_supports_retry_after_header() else ""
     if report_status:
@@ -457,7 +463,7 @@ def run_curl(
     url: str,
     headers: Mapping[str, str] | Sequence[tuple[str, str]] = (),
     data: str | None = None,
-    timeout_seconds: int,
+    timeout_seconds: int | ReplyLimit,
     form_fields: Sequence[tuple[str, str]] = (),
     text: bool = True,
     report_status: bool = False,
@@ -482,22 +488,60 @@ def run_curl(
     (issue #818: ``comfyui``'s own image download) returns
     ``stdout``/``stderr`` as ``bytes``, for a binary response body.
     *report_status* has curl write the response's HTTP status to ``stderr``
-    too, for :func:`extract_http_status`.
+    too, for :func:`extract_http_status`. A :class:`ReplyLimit` as
+    *timeout_seconds* is for a call to a model: when it ends the call,
+    ``stderr`` says so in its words.
     """
+    limit, seconds = (
+        (timeout_seconds, timeout_seconds.whole)
+        if isinstance(timeout_seconds, ReplyLimit)
+        else (None, int(timeout_seconds))
+    )
     config_bytes, cmd = _build_config_and_cmd(
         url=url,
         headers=headers,
         data=data,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=seconds,
+        extra_args=_connect_timeout(limit),
         form_fields=form_fields,
         report_status=report_status,
     )
+    started_at = time.monotonic()
     try:
         if os.name == "nt":
-            return _run_curl_windows(cmd, config_bytes, data, text=text)
-        return _run_curl_posix(cmd, config_bytes, data, text=text)
+            proc = _run_curl_windows(cmd, config_bytes, data, text=text)
+        else:
+            proc = _run_curl_posix(cmd, config_bytes, data, text=text)
+        return proc if limit is None else _in_words_of(limit, proc, started_at)
     except OutputLimitExceeded as exc:
         raise OutputLimitExceeded("the response body has", exc.limit) from None
+
+
+def _connect_timeout(limit: ReplyLimit | None) -> tuple[str, ...]:
+    """curl gives up on connecting after five minutes by itself, sooner than
+    the limits that nobody set."""
+    if limit is None or limit.is_set:
+        return ()
+    longest = limit.first_byte if limit.whole is None else limit.whole
+    return ("--connect-timeout", f"{longest:.10g}")
+
+
+def _ended_by_limit(cmd: Any, words: str) -> subprocess.CompletedProcess[Any]:
+    """A call that a time limit ended, as curl reports one: exit 28. What had
+    come is left out, since an error shows a body in place of the reason."""
+    return subprocess.CompletedProcess(cmd, 28, "", f"curl: (28) {words}")
+
+
+def _in_words_of(
+    limit: ReplyLimit, proc: subprocess.CompletedProcess[Any], started_at: float
+) -> subprocess.CompletedProcess[Any]:
+    """*proc*, or, when *limit* is what ended it, the same in its words. curl
+    also exits with 28 when the system gives up on connecting."""
+    if proc.returncode != 28 or limit.whole is None:
+        return proc
+    if time.monotonic() - started_at < limit.whole:
+        return proc
+    return _ended_by_limit(proc.args, limit.whole_words())
 
 
 def probe_head(url: str, *, timeout_seconds: int) -> subprocess.CompletedProcess[str]:
@@ -529,7 +573,7 @@ def run_curl_streaming(
     url: str,
     headers: Mapping[str, str] | Sequence[tuple[str, str]] = (),
     data: str | None = None,
-    timeout_seconds: int,
+    limit: ReplyLimit,
     on_line: Callable[[str], None],
 ) -> subprocess.CompletedProcess[str]:
     """Like :func:`run_curl`, but calls ``on_line`` with each line of the
@@ -547,14 +591,27 @@ def run_curl_streaming(
     the complete joined stdout, the same ``returncode``/``stderr`` a failed
     call would have without streaming, so :func:`curl_failure_message` on a
     failure needs no special casing.
+
+    A *limit* without ``whole`` seconds ends the call only when nothing has
+    come for too long, measured here: curl's own ``--speed-time`` counts bytes
+    a second, and a slow model writes very few (#1164). curl keeps the TCP
+    connection alive by default.
     """
     config_bytes, cmd = _build_config_and_cmd(
         url=url,
         headers=headers,
         data=data,
-        timeout_seconds=timeout_seconds,
-        extra_args=("--no-buffer",),
+        timeout_seconds=limit.whole,
+        extra_args=("--no-buffer", *_connect_timeout(limit)),
     )
-    if os.name == "nt":
-        return _run_curl_windows(cmd, config_bytes, data, on_line=on_line)
-    return _run_curl_posix(cmd, config_bytes, data, on_line=on_line)
+    silence = (
+        SilenceLimit(limit.first_byte, limit.silence) if limit.whole is None else None
+    )
+    started_at = time.monotonic()
+    run = _run_curl_windows if os.name == "nt" else _run_curl_posix
+    try:
+        proc = run(cmd, config_bytes, data, on_line=on_line, silence=silence)
+    except OutputSilent as exc:
+        words = limit.silence_words(before_first_byte=exc.before_first_byte)
+        return _ended_by_limit(exc.cmd, words)
+    return _in_words_of(limit, proc, started_at)

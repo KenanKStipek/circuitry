@@ -1,0 +1,10 @@
+name: c1165-context-window-full
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: anthropic
+    template: "hi"
+  - type: prompt
+    name: mistral
+    template: "hi"

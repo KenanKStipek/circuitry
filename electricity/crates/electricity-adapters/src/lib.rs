@@ -52,6 +52,7 @@ pub mod openai_compat;
 pub mod perplexity;
 pub mod pi;
 pub mod replicate;
+pub mod reply_limit;
 pub mod scripted;
 pub mod temperature;
 pub mod transport;

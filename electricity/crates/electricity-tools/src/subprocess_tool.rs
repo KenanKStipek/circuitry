@@ -408,6 +408,7 @@ pub(crate) async fn run_binary(
         env_remove: Vec::new(),
         env_set: Vec::new(),
         output_limit: output_limit.cloned(),
+        silence: None,
     };
 
     let completed = match process::run_tracked(&cmd, &opts, token, on_live, None, None).await {
@@ -422,7 +423,7 @@ pub(crate) async fn run_binary(
                 cause: ErrorCause::None,
             });
         }
-        Err(err @ ProcError::Timeout { .. }) => {
+        Err(err @ (ProcError::Timeout { .. } | ProcError::Silent { .. })) => {
             return Err(ToolError {
                 py_class: PyExc::RuntimeError,
                 message: err.to_string(),
@@ -644,7 +645,7 @@ pub(crate) async fn run_command(
     process::run_tracked(cmd, &opts, call.token, None, None, None)
         .await
         .map_err(|err| match err {
-            ProcError::Timeout { .. } => match timed_out {
+            ProcError::Timeout { .. } | ProcError::Silent { .. } => match timed_out {
                 Some(message) => error(PyExc::RuntimeError, message),
                 None => {
                     let cmd = Value::List(cmd.iter().cloned().map(Value::Str).collect());

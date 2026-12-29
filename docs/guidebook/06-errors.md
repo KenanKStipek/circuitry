@@ -158,7 +158,7 @@ A test can hang, and a model can think for an hour. `timeout_ms` says how long o
 
 After two minutes the program is stopped, and the step has failed, with everything that this means: `retries` if there are any, then `on_error`.
 
-A tool without a `timeout_ms` gets five minutes. A prompt gets what the configuration allows its adapter, and there a `timeout_ms` can only make it shorter. A large model on your own computer may need minutes only to start. That is a matter of your computer, not of the document, so give it more time in the configuration (chapter 11).
+A tool without a `timeout_ms` gets five minutes. A prompt needs none: its answer may take as long as it likes while the model is writing, and the step fails only when nothing comes for minutes. A `timeout_ms` there limits the whole answer. How long is too long for your computer, the configuration says (chapter 11), and a `timeout_ms` can only make that shorter.
 
 If the limit depends on the task, it can come from the state: `timeout_ms: {from: input.limit, default: 120000}`.
 

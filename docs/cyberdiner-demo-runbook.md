@@ -85,7 +85,7 @@ chmod 600 circuitry.config.json
 
 Notes:
 
-- `timeout_seconds` bounds the whole submit-and-poll sequence for one prompt.
+- `timeout_seconds` bounds the whole submit-and-poll sequence for one prompt; without it, ten minutes.
   Raise it when the cook fleet is cold; a job that never gets picked up fails
   with `timed out … waiting for job <id> to complete (last status='pending')`.
 - `enabled_tools: []` / `enabled_plugins: []` lock the demo down to the adapter
@@ -242,7 +242,7 @@ Optional knobs: `CYBERDINER_TIER` (default `cheap`) and
 | --- | --- |
 | `doctor` shows `['host:…']` for cyberdiner | expo unreachable — check the URL (root URL, no `/beta` suffix), VPN, TLS |
 | `cyberdiner: HTTP 401 …` | bad or revoked API key; mint a fresh `ck_…` |
-| `cyberdiner: timed out … (last status='pending')` | no cook is serving that tier, or the fleet is cold — start a cook, try another tier, or raise `timeout_seconds` |
+| `cyberdiner: job … wasn't complete in time (last status='pending')` | no cook is serving that tier, or the fleet is cold — start a cook, try another tier, or raise `timeout_seconds` |
 | `cyberdiner: job <id> timed out server-side before being claimed …` | expo retired the job itself (~5 min, `reason=claim_timeout`): no cook was serving that tier in time — start a cook for it, or submit to a tier the fleet is actually covering |
 | `cyberdiner: job <id> failed: …` | the cook reported failure; the message is expo's `errorMessage` verbatim |
 | `cyberdiner: HTTP 422 … missing field` \| `… is not a CyberDiner job envelope` | the endpoint isn't an expo `/beta` job route (proxy, wrong host, or an expo predating the camelCase + `data`-envelope format) |

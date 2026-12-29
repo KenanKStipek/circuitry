@@ -244,6 +244,7 @@ impl ToolPlugin for FfmpegPlugin {
             env_remove: Vec::new(),
             env_set: Vec::new(),
             output_limit: call.output_limit.cloned(),
+            silence: None,
         };
 
         let completed =
@@ -258,7 +259,7 @@ impl ToolPlugin for FfmpegPlugin {
                         cause: ErrorCause::None,
                     });
                 }
-                Err(ProcError::Timeout { .. }) => {
+                Err(ProcError::Timeout { .. } | ProcError::Silent { .. }) => {
                     return Err(ToolError {
                         py_class: PyExc::RuntimeError,
                         message: format!("ffmpeg timed out after {}s", call.timeout_seconds),

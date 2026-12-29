@@ -32,6 +32,7 @@ from ..curl_support import (
 from ..default_models import unknown_default_model_hint
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
 from .base import GenerateOptions, GenerateProgress, GenerateResult, last_user_index
@@ -294,7 +295,7 @@ def chat_completion(
     cfg: OpenAICompatibleConfig,
     model: str,
     prompt: str,
-    timeout_seconds: int = 120,
+    timeout_seconds: int | None = None,
     extra_headers: dict[str, str] | None = None,
     extra_body: dict[str, object] | None = None,
     options: GenerateOptions | None = None,
@@ -348,6 +349,7 @@ def chat_completion(
     # the message) — credentials are effectively never that short.
     secrets = [api_key] + [v for v in (extra_headers or {}).values() if len(v) >= 8]
 
+    limit = reply_limit(cfg.name, timeout_seconds, streamed=cfg.streams)
     if cfg.streams:
         assembly = StreamAssembly(options.on_progress)
         try:
@@ -355,7 +357,7 @@ def chat_completion(
                 url=url,
                 headers=headers,
                 data=json.dumps(payload),
-                timeout_seconds=timeout_seconds,
+                limit=limit,
                 on_line=assembly.on_line,
             )
         except FileNotFoundError as e:
@@ -367,7 +369,7 @@ def chat_completion(
                 url=url,
                 headers=headers,
                 data=json.dumps(payload),
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=limit,
             )
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e
