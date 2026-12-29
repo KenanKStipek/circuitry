@@ -522,13 +522,13 @@ def test_ffmpeg_vf_drawtext_sanitizes_non_text_fields(monkeypatch: pytest.Monkey
     [
         (
             {"filter_complex": "[0:v]hflip[a]", "map": "[a]"},
-            ["-filter_complex", "[0:v]hflip[a]", "-frames:v", "1", "-af", "volume=2", "-map", "[a]"],
+            ["-filter_complex", "[0:v]hflip[a]", "-frames:v", "1", "-filter:a", "volume=2", "-map", "[a]"],
         ),
         (
             {"vf_drawtext": {"text": "hi"}},
-            ["-vf", 'drawtext=text="hi"', "-frames:v", "1", "-af", "volume=2"],
+            ["-vf", 'drawtext=text="hi"', "-frames:v", "1", "-filter:a", "volume=2"],
         ),
-        ({"vf_drawtext": {}}, ["-frames:v", "1", "-af", "volume=2"]),
+        ({"vf_drawtext": {}}, ["-frames:v", "1", "-filter:a", "volume=2"]),
     ],
 )
 def test_ffmpeg_flags_go_behind_the_filter(
@@ -541,7 +541,7 @@ def test_ffmpeg_flags_go_behind_the_filter(
         return FakeProc(returncode=0)
 
     monkeypatch.setattr("subprocess.Popen", fake_run)
-    flags = {"flags": "-frames:v 1 -af volume=2"}
+    flags = {"flags": "-frames:v 1 -filter:a volume=2"}
     FfmpegPlugin().execute(params={"input": "a.mp4", "output": "b.png", **given, **flags})
     assert captured == [[_FFMPEG_PATH, "-y", "-i", "a.mp4", *expected, "b.png"]]
 
