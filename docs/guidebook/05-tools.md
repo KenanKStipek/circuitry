@@ -340,7 +340,7 @@ The last line says which keys work. Enter chooses `send`, and one line stays of 
 ? go → send
 ```
 
-The value of the step is your answer, here `send`, and a later step can go one way or another by it. That is what chapter 7 is about. You needn't stay at this terminal. `esc` puts the question off. `cof answer` shows in any other terminal what waits, and you can answer there. You can even close the first one: the question stays open.
+The value of the step is your answer, here `send`, and a later step can go one way or another by it. That is what chapter 7 is about. You needn't stay at this terminal. `cof answer` shows in any other one what waits, and you can answer there. `esc` puts the question off here. You can even close the first one: the question stays open.
 
 If you want to know several things, make it a form. Every entry in `fields` is a question of its own, and `when` leaves one out if an earlier answer makes it needless:
 
