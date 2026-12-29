@@ -3605,7 +3605,7 @@ fn schema_accepts(branch: &Value, instance: &Value, root: &Value) -> bool {
 /// genuinely exponential in nesting depth once a document goes deep
 /// enough to fail at every level (issue #498's own
 /// follow-up -- `tests/
-/// nested_any_of_depth.rs` pins 30 levels staying well under a second).
+/// nested_any_of_depth.rs` pins how the work grows with the depth).
 fn evaluate_branch<'a>(
     branch: &'a Value,
     instance: &'a Value,

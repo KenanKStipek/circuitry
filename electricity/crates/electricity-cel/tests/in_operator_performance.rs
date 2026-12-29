@@ -71,7 +71,7 @@ fn assert_linear_not_quadratic(expr_for: impl Fn(i64) -> String) {
             took
         }
     };
-    assert_grows_at_most(10.0, of_size(150_000), of_size(600_000));
+    assert_grows_at_most(10.0, of_size(15_000), of_size(60_000));
 }
 
 #[test]

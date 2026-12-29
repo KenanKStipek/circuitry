@@ -2181,7 +2181,7 @@ pub(crate) fn row_kind_for(
 /// the state pane already has this cheaply from its own tree walk
 /// (`build_state_tree`), and calling `subtree_entries` again for every
 /// row of a deep state turned the whole pane's build quadratic (the
-/// same scan this file's `redraw_from_a_2000_node_state_...` test
+/// same scan this file's `a_redraw_from_a_2000_node_state_...` test
 /// exists to catch).
 fn row_kind_for_with_has_children(
     path: &str,
