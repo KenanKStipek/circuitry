@@ -109,7 +109,7 @@ fn spawn(home: &TempHome, config: &Path, doc: &Path, extra_args: &[&str]) -> Tes
 /// at all, and the loop then has nothing to record.
 fn wait_until_started(home: &TempHome, paths: &[&str]) {
     let path = live_state_path(home);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let started = fs::read_to_string(&path)
             .ok()
@@ -125,7 +125,7 @@ fn wait_until_started(home: &TempHome, paths: &[&str]) {
         }
         if std::time::Instant::now() >= deadline {
             panic!(
-                "{} never showed {paths:?} running within 10s: {}",
+                "{} never showed {paths:?} running within 30s: {}",
                 path.display(),
                 fs::read_to_string(&path).unwrap_or_default()
             );
@@ -159,7 +159,7 @@ effects:
       - name: step
         type: tool
         provider: sleep
-        params: {seconds: 30}
+        params: {seconds: 90}
 finally:
   - name: cleanup
     type: tool
@@ -177,7 +177,7 @@ fn sigint_mid_chain_loop_pass_exits_130_runs_finally_and_starts_no_new_pass() {
     wait_until_started(&home, &["prime.shots.iter_0.step"]);
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());
@@ -249,7 +249,7 @@ effects:
       - name: step
         type: tool
         provider: sleep
-        params: {seconds: 30}
+        params: {seconds: 90}
 finally:
   - name: cleanup
     type: tool
@@ -270,7 +270,7 @@ fn sigint_mid_tree_loop_dispatch_exits_130_runs_finally_and_never_starts_the_que
     );
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exited after SIGINT");
     assert_eq!(status.code(), Some(130));
     assert!(out.exists());

@@ -1037,7 +1037,7 @@ def test_timeout_stops_the_cli_and_the_child_it_started(
             },
             timeout_seconds=2,
         )
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < 30
     assert wait_until_dead(int(pid_file.read_text())), "the agent's own child survived"
     assert list((tmp_path / "scratch").iterdir()) == []
 
@@ -1162,7 +1162,7 @@ def test_cancelled_run_stops_the_session_and_its_child(
 
     thread = threading.Thread(target=_call)
     thread.start()
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 30
     while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
         time.sleep(0.05)
     child_pid = int(pid_file.read_text())

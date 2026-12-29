@@ -1118,7 +1118,7 @@ def test_a_second_signal_right_after_the_first_leaves_no_process(
         finally:
             proc.kill()
             proc.wait()
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + 30
             while (still := _processes_with(mark)) and time.monotonic() < deadline:
                 time.sleep(0.02)
             for line in still:

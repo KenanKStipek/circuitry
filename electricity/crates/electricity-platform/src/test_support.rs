@@ -2,8 +2,145 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 #[cfg(unix)]
 use std::{io::Write, process::Stdio};
+
+/// How long this thread has computed. The time in which another thread or program
+/// had the processor doesn't count, as it does on the clock.
+fn computed() -> Duration {
+    #[cfg(unix)]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `time` is there for as long as the call takes.
+        let got = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+        assert_eq!(got, 0, "this system doesn't say what a thread computes");
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let [mut created, mut ended, mut kernel, mut user] = [zero; 4];
+        // SAFETY: the four are there for as long as the call takes.
+        let got = unsafe {
+            GetThreadTimes(
+                GetCurrentThread(),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(got, 0, "this system doesn't say what a thread computes");
+        // In units of 100 ns.
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+    }
+}
+
+/// What *work* returns, and how long this thread computed for it. What *work* has
+/// other threads or programs do isn't in it.
+pub fn computing_time<T>(work: impl FnOnce() -> T) -> (T, Duration) {
+    let before = computed();
+    let result = std::hint::black_box(work());
+    (result, computed() - before)
+}
+
+/// One measurement is as many runs as take this long together. (Windows counts
+/// what a thread computes in steps of 16 ms.)
+const MEASURED: Duration = Duration::from_millis(if cfg!(windows) { 160 } else { 10 });
+
+/// The time of one run of *run*, which gives it by [`computing_time`].
+fn time_of_one(run: &mut dyn FnMut() -> Duration) -> Duration {
+    let (mut all, mut runs) = (Duration::ZERO, 0);
+    while all < MEASURED {
+        all += run();
+        runs += 1;
+    }
+    all / runs
+}
+
+/// Fails if the work of size *large* computes more than *most* times as long as
+/// that of size *small*. *of_size* prepares the work of a size, which is then
+/// done once in each run and gives its time by [`computing_time`], so that what
+/// it needs isn't in it.
+///
+/// The size doubles from *small* to *large*, and the first one that is over
+/// *most* already is the last: a function that has become quadratic fails in
+/// seconds, where the large size itself could take it hours.
+#[track_caller]
+pub fn assert_grows_at_most<Work: FnMut() -> Duration>(
+    most: f64,
+    [small, large]: [usize; 2],
+    of_size: impl Fn(usize) -> Work,
+) {
+    let mut of_small = of_size(small);
+    // The first run also does what is done once in a program.
+    let fastest = (0..3).map(|_| time_of_one(&mut of_small)).min().unwrap();
+    let budget = fastest.mul_f64(most);
+    let mut size = small;
+    while size < large {
+        size = (size * 2).min(large);
+        let mut of_this = of_size(size);
+        if size == large || of_this() > budget {
+            let names = [small, size].map(|size| format!("size {size}"));
+            compare(most, names, &mut of_small, &mut of_this);
+        }
+    }
+}
+
+/// Fails if *work* computes more than *most* times as long as *measure*, which is
+/// another work to hold it against. Both give their time by [`computing_time`].
+#[track_caller]
+pub fn assert_takes_at_most(
+    most: f64,
+    mut measure: impl FnMut() -> Duration,
+    mut work: impl FnMut() -> Duration,
+) {
+    let names = ["the measure", "the work"].map(String::from);
+    compare(most, names, &mut measure, &mut work);
+}
+
+/// They run in turns, five times each, and the fastest of each counts: beside
+/// other programs a processor is slower too. One that is over *most* gets more
+/// turns, since a function that doesn't grow too fast is under it in the end, but
+/// no more than three once they have computed for five seconds.
+#[track_caller]
+fn compare(
+    most: f64,
+    [small_name, large_name]: [String; 2],
+    small: &mut dyn FnMut() -> Duration,
+    large: &mut dyn FnMut() -> Duration,
+) {
+    let mut fastest = [Duration::MAX; 2];
+    let mut growth = f64::INFINITY;
+    let started = computed();
+    for turn in 1..=20 {
+        fastest[0] = fastest[0].min(time_of_one(small));
+        fastest[1] = fastest[1].min(time_of_one(large));
+        growth = fastest[1].as_secs_f64() / fastest[0].as_secs_f64();
+        let long = turn >= 3 && computed() - started > Duration::from_secs(5);
+        if long || (turn >= 5 && growth <= most) {
+            break;
+        }
+    }
+    let [small, large] = fastest;
+    let times = format!(
+        "{small_name} takes {small:.2?} and {large_name} {large:.2?}: \
+         {growth:.2} times as long, at most {most}"
+    );
+    eprintln!("{times}");
+    assert!(growth <= most, "{times} is right");
+}
 
 /// A file that a test wrote can be executed. On Windows, its name says that.
 pub fn make_executable(_path: &Path) {
@@ -166,7 +303,7 @@ pub fn end_group(pid: u32) {
 
 /// How long the handler of [`while_a_console_handler_runs`] takes.
 #[cfg(windows)]
-pub const CONSOLE_HANDLER_RUNS: std::time::Duration = std::time::Duration::from_secs(6);
+pub const CONSOLE_HANDLER_RUNS: Duration = Duration::from_secs(6);
 
 /// Runs the test *name* of this test program once more, in a process that has a
 /// console of its own, and fails if it fails there. `true` in that process.
@@ -194,9 +331,9 @@ pub fn in_a_console_of_its_own(name: &str) -> bool {
 /// How long *act* takes while the system calls a console handler that doesn't end
 /// yet. For a process of [`in_a_console_of_its_own`], once.
 #[cfg(windows)]
-pub fn while_a_console_handler_runs(act: impl FnOnce()) -> std::time::Duration {
+pub fn while_a_console_handler_runs(act: impl FnOnce()) -> Duration {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
     };
@@ -217,10 +354,54 @@ pub fn while_a_console_handler_runs(act: impl FnOnce()) -> std::time::Duration {
     }
     let sent = Instant::now();
     while !RUNS.load(Ordering::SeqCst) {
-        assert!(sent.elapsed() < Duration::from_secs(20), "no event came");
+        assert!(sent.elapsed() < Duration::from_secs(30), "no event came");
         std::thread::sleep(Duration::from_millis(10));
     }
     let start = Instant::now();
     act();
     start.elapsed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads every item for each of the first *times* items.
+    fn read(items: &[u64], times: usize) -> Duration {
+        let sum = |_| -> u64 { std::hint::black_box(items).iter().sum() };
+        computing_time(|| (0..times).map(sum).fold(0, u64::wrapping_add)).1
+    }
+
+    #[test]
+    fn growth_is_what_is_measured() {
+        let of_size = |n| {
+            let items = vec![1; n];
+            move || read(&items, 100)
+        };
+        assert_grows_at_most(30.0, [1_000, 10_000], of_size);
+    }
+
+    #[test]
+    #[should_panic(expected = "times as long, at most 30 is right")]
+    fn a_quadratic_function_grows_too_fast() {
+        // The large size would take it weeks.
+        assert_grows_at_most(30.0, [200, 200_000_000], |n| {
+            assert!(n <= 200 * 64, "the size {n} isn't needed to see it");
+            let items = vec![1; n];
+            move || read(&items, n)
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "times as long, at most 3 is right")]
+    fn a_work_that_takes_too_long_fails() {
+        let items = vec![1; 1_000];
+        assert_takes_at_most(3.0, || read(&items, 100), || read(&items, 1_000));
+    }
+
+    #[test]
+    fn a_thread_that_waits_does_not_compute() {
+        let (_, took) = computing_time(|| std::thread::sleep(Duration::from_millis(500)));
+        assert!(took < Duration::from_millis(250), "{took:?}");
+    }
 }

@@ -337,7 +337,7 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !is_zombie(pid) {
             assert!(
                 Instant::now() < deadline,
@@ -346,7 +346,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         drop(ChildGuard::new(child));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while is_zombie(pid) {
             assert!(
                 Instant::now() < deadline,
@@ -369,7 +369,7 @@ mod tests {
     async fn a_command_that_exits_at_once_with_no_ready_reports_the_exit() {
         let child = std::process::Command::new("false").spawn().unwrap();
         let pid = child.id();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !is_zombie(pid) {
             assert!(
                 Instant::now() < deadline,

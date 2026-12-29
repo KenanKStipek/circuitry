@@ -1928,6 +1928,7 @@ dependencies = [
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",
+ "electricity-platform",
  "electricity-template",
  "electricity-value",
  "indexmap",

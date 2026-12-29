@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::history;
 use support::{
     DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, assert_no_leftover_process,
-    e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, resize_pty, send_bytes,
+    e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, patient, resize_pty, send_bytes,
     show_the_tape, spawn_osi_on_pty, wait_for_step_start, wait_with_timeout, write_doc,
 };
 
@@ -35,6 +35,7 @@ fn wait_for_screen(
     timeout: Duration,
     done: impl Fn(&str) -> bool,
 ) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
@@ -56,6 +57,7 @@ fn wait_for_screen(
 /// still land after this point; reading the buffer straight away
 /// risks missing whatever bytes were in flight at that exact moment.
 fn wait_for_drain_to_stop(captured_buf: &DrainedPty, timeout: Duration) {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         if captured_buf.stop_reason().is_some() {
@@ -233,6 +235,7 @@ fn wait_for_a_different_run_start(
     previous_run_id: &str,
     timeout: Duration,
 ) -> String {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(events_path) {
@@ -262,6 +265,7 @@ fn wait_for_a_different_run_start(
 /// Polls *events_path* until it carries a `run_end` line, bounded at
 /// *timeout*.
 fn wait_for_run_end(events_path: &Path, timeout: Duration) {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(events_path) {
@@ -569,6 +573,7 @@ fn wait_for_stdout(
     timeout: Duration,
     done: impl Fn(&str) -> bool,
 ) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let text = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();

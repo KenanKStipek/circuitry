@@ -65,4 +65,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
 insta = "1"

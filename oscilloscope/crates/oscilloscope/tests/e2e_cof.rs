@@ -325,7 +325,7 @@ fn a_second_sigint_during_cleanup_aborts_with_no_leftover_process() {
     let doc = write_doc(
         work.path(),
         "do.yml",
-        "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\nfinally:\n  - name: cleanup\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"10\"]\n      allowed_commands: [\"sleep\"]\n",
+        "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\nfinally:\n  - name: cleanup\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"90\"]\n      allowed_commands: [\"sleep\"]\n",
     );
     let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
 
@@ -349,7 +349,11 @@ fn a_second_sigint_during_cleanup_aborts_with_no_leftover_process() {
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }
-    std::thread::sleep(Duration::from_millis(500));
+    wait_for_step_start(
+        &run_dir.join("events.jsonl"),
+        "prime.cleanup",
+        Duration::from_secs(20),
+    );
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }
@@ -363,8 +367,7 @@ fn a_second_sigint_during_cleanup_aborts_with_no_leftover_process() {
     // osi's own exit code is still the engine's (130); the real point
     // of this test, per issue #424, is that forwarding a
     // *second* signal is exercised end to end at all, and still leaves
-    // nothing running regardless of which of the two paths the engine
-    // took.
+    // nothing running.
     assert_eq!(status.code(), Some(130), "stdout:\n{stdout}");
     assert!(stdout.contains("cancelling"), "stdout:\n{stdout}");
     assert!(stdout.contains("exit 130"), "stdout:\n{stdout}");

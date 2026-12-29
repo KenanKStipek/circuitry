@@ -3603,9 +3603,8 @@ fn schema_accepts(branch: &Value, instance: &Value, root: &Value) -> bool {
 /// violations -- doubling every failing anyOf/oneOf branch's own cost,
 /// recursively, for a `$ref` branch nested inside another anyOf/oneOf:
 /// genuinely exponential in nesting depth once a document goes deep
-/// enough to fail at every level (issue #498's own
-/// follow-up -- `tests/
-/// nested_any_of_depth.rs` pins 30 levels staying well under a second).
+/// enough to fail at every level (issue #498's own follow-up; a test
+/// beside [`crate::validate_prompt_schema`] pins how the work grows).
 fn evaluate_branch<'a>(
     branch: &'a Value,
     instance: &'a Value,
@@ -3883,22 +3882,34 @@ fn extras_msg_values(extras: &[&Value]) -> (String, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::{
+        assert_grows_at_most, assert_takes_at_most, computing_time,
+    };
+
+    /// Fails if [`has_duplicate`] compares every pair of the items *item_at*
+    /// gives, which are unique: ten times the items take about ten times
+    /// as long, and a hundred times if it does.
+    #[track_caller]
+    fn assert_uniq_items_is_not_quadratic(item_at: impl Fn(u64) -> Value) {
+        let of_size = |n: usize| {
+            let items: Vec<Value> = (0..n as u64).map(&item_at).collect();
+            move || {
+                let (duplicate, took) = computing_time(|| has_duplicate(&items));
+                assert!(!duplicate);
+                took
+            }
+        };
+        assert_grows_at_most(35.0, [500, 5_000], of_size);
+    }
 
     /// Issue #778's own step 5: the brute-force `O(n^2)` `uniqueItems`
     /// check this module used to run took several seconds on a
     /// 20,000-item array in a debug build -- unusable on anything
-    /// realistic. [`has_duplicate`]'s own hash-bucketed fast path must
-    /// stay well under a second even at a much larger size.
+    /// realistic. [`has_duplicate`] has its own hash-bucketed fast path.
     #[test]
     fn uniq_items_stays_fast_at_scale() {
+        assert_uniq_items_is_not_quadratic(|i| Value::from(i as i64));
         let items: Vec<Value> = (0..50_000).map(|i| Value::from(i as i64)).collect();
-        let start = std::time::Instant::now();
-        assert!(!has_duplicate(&items));
-        assert!(
-            start.elapsed().as_secs() < 2,
-            "has_duplicate(50_000 unique items) took {:?}",
-            start.elapsed()
-        );
 
         let mut with_duplicate = items.clone();
         with_duplicate.push(Value::from(1i64));
@@ -3939,19 +3950,13 @@ mod tests {
     /// all-pairs scan.
     #[test]
     fn uniq_items_of_lists_stays_fast_at_scale() {
-        let items: Vec<Value> = (0..600_000u64)
-            .map(|i| {
-                let shuffled = i.wrapping_mul(2_654_435_761) % 1_000_000;
-                Value::List(vec![Value::from(shuffled as i64), Value::from(i as i64)])
-            })
-            .collect();
-        let start = std::time::Instant::now();
+        let item_at = |i: u64| {
+            let shuffled = i.wrapping_mul(2_654_435_761) % 1_000_000;
+            Value::List(vec![Value::from(shuffled as i64), Value::from(i as i64)])
+        };
+        assert_uniq_items_is_not_quadratic(item_at);
+        let items: Vec<Value> = (0..600_000).map(item_at).collect();
         assert!(!has_duplicate(&items));
-        assert!(
-            start.elapsed().as_secs() < 10,
-            "has_duplicate(600_000 unique shuffled list items) took {:?}",
-            start.elapsed()
-        );
 
         let mut with_duplicate = items.clone();
         with_duplicate.push(items[1234].clone());
@@ -4167,8 +4172,7 @@ mod tests {
     /// branch validity used to compile a fresh `jsonschema`-crate
     /// validator per branch per instance node -- `schema_accepts`'s own
     /// engine-authority fast path (no crate compile at all for a fully
-    /// supported branch) must stay well under a second even with many
-    /// branches.
+    /// supported branch) costs about what evaluating each branch does.
     #[test]
     fn any_of_with_many_branches_stays_fast() {
         let mut branches = Vec::new();
@@ -4178,18 +4182,25 @@ mod tests {
             branches.push(Value::Dict(schema));
         }
         let mut schema = Dict::new();
-        schema.insert(key("anyOf"), Value::List(branches));
+        schema.insert(key("anyOf"), Value::List(branches.clone()));
         let schema = Value::Dict(schema);
         let instance = Value::from(1999i64);
 
-        let start = std::time::Instant::now();
-        let mut violations = Vec::new();
-        evaluate(&schema, &instance, &schema, &[], &[], &mut violations);
-        assert!(violations.is_empty(), "the last branch should have matched");
-        assert!(
-            start.elapsed().as_secs() < 2,
-            "anyOf over 2000 branches took {:?}",
-            start.elapsed()
-        );
+        let violations = |schema: &Value| {
+            let mut violations = Vec::new();
+            evaluate(schema, &instance, schema, &[], &[], &mut violations);
+            violations.len()
+        };
+        let each_branch = || {
+            let (failed, took) = computing_time(|| branches.iter().map(violations).sum::<usize>());
+            assert_eq!(failed, 1999);
+            took
+        };
+        let any_of = || {
+            let (failed, took) = computing_time(|| violations(&schema));
+            assert_eq!(failed, 0, "the last branch should have matched");
+            took
+        };
+        assert_takes_at_most(10.0, each_branch, any_of);
     }
 }

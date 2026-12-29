@@ -1273,7 +1273,7 @@ mod tests {
         /// The first news that *which* takes.
         fn news<T>(&self, mut which: impl FnMut(News) -> Option<T>) -> T {
             loop {
-                let news = self.news.recv_timeout(Duration::from_secs(20));
+                let news = self.news.recv_timeout(Duration::from_secs(30));
                 if let Some(it) = which(news.expect("nothing more is told")) {
                     return it;
                 }
@@ -1507,7 +1507,7 @@ mod tests {
                     return it;
                 }
                 assert!(
-                    started.elapsed() < Duration::from_secs(20),
+                    started.elapsed() < Duration::from_secs(30),
                     "it never comes"
                 );
                 std::thread::sleep(Duration::from_millis(10));

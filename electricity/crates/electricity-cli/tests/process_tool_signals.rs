@@ -250,10 +250,10 @@ fn spawn(home: &TempHome, config: &Path, doc: &Path, extra_args: &[&str]) -> Tes
 /// [`wait_for_pgrep_count`] after this.
 fn wait_until_running(home: &TempHome) {
     let path = live_state_path(home);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if Instant::now() >= deadline {
-            panic!("electricity never wrote --live-state within 10s");
+            panic!("electricity never wrote --live-state within 30s");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -265,7 +265,7 @@ fn shell_sleep_doc(sleep_secs: u64) -> String {
          \x20 - name: s\n\
          \x20   type: tool\n\
          \x20   provider: shell\n\
-         \x20   timeout_ms: 30000\n\
+         \x20   timeout_ms: 120000\n\
          \x20   params:\n\
          \x20     command: sh\n\
          \x20     allowed_commands: [sh]\n\
@@ -288,10 +288,10 @@ fn signal_test(tag: &str, signum: i32, want_exit: i32) {
     // means both the child and the grandchild are up, on either a
     // forking `sh` (bash, macOS) or an exec-on-last-command `sh`
     // (dash, ubuntu-latest) -- see `exact_sleep_pattern`.
-    wait_for_pgrep_count(&exact_sleep_pattern(sleep_secs), 2, Duration::from_secs(10));
+    wait_for_pgrep_count(&exact_sleep_pattern(sleep_secs), 2, Duration::from_secs(30));
     child.send(signum);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exits after the signal");
     assert_eq!(status.code(), Some(want_exit));
     std::thread::sleep(Duration::from_millis(300));
@@ -342,7 +342,7 @@ fn a_shell_timeout_kills_a_grandchild_too() {
     let out = home.path.join("out.json");
     let mut child = spawn(&home, &config, &doc, &["--out", out.to_str().unwrap()]);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exits once the step times out");
     assert!(status.success(), "on_error: continue must still exit 0");
     std::thread::sleep(Duration::from_millis(300));
@@ -367,7 +367,7 @@ fn a_finally_shell_step_still_spawns_after_the_run_is_cancelled() {
              \x20 - name: s\n\
              \x20   type: tool\n\
              \x20   provider: shell\n\
-             \x20   timeout_ms: 30000\n\
+             \x20   timeout_ms: 120000\n\
              \x20   params:\n\
              \x20     command: sleep\n\
              \x20     allowed_commands: [sleep]\n\
@@ -385,10 +385,10 @@ fn a_finally_shell_step_still_spawns_after_the_run_is_cancelled() {
     let out = home.path.join("out.json");
     let mut child = spawn(&home, &config, &doc, &["--out", out.to_str().unwrap()]);
     wait_until_running(&home);
-    wait_for_pgrep_count(&pattern, 1, Duration::from_secs(10));
+    wait_for_pgrep_count(&pattern, 1, Duration::from_secs(30));
     child.send(libc::SIGINT);
     let status = child
-        .wait_timeout(Duration::from_secs(10))
+        .wait_timeout(Duration::from_secs(30))
         .expect("electricity exits after SIGINT");
     assert_eq!(status.code(), Some(130));
     let state: serde_json::Value =

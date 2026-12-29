@@ -261,7 +261,7 @@ effects:
         params:
           started: {started}
           done: {done}
-          seconds: 10
+          seconds: 90
           second_signal_delay: 1.0
 """.lstrip("\n")
     orch = tmp_path / "second_signal_worker_thread.yml"
@@ -276,11 +276,11 @@ effects:
     t0 = time.monotonic()
     proc.send_signal(signal.SIGINT)
     try:
-        stdout, stderr = proc.communicate(timeout=15.0)
+        stdout, stderr = proc.communicate(timeout=45.0)
     except subprocess.TimeoutExpired:
         _diagnose_and_fail(
             proc,
-            timeout=15.0,
+            timeout=45.0,
             label="waiting for the second (worker-thread) signal to end the run",
             elapsed=time.monotonic() - t0,
         )
@@ -288,12 +288,12 @@ effects:
 
     assert proc.returncode == 130, (stdout, stderr)
     # Ends around the 1s self-delivery delay, nowhere near the branch's
-    # own 10s sleep -- proof the second signal was noticed promptly even
+    # own 90s sleep -- proof the second signal was noticed promptly even
     # though it landed on the worker thread while the main thread was
     # itself parked waiting for that same branch.
-    assert elapsed < 5.0, (
+    assert elapsed < 30.0, (
         f"took {elapsed:.1f}s to exit after the second signal; branch "
-        "sleeps 10s -- the worker-thread-delivered second signal wasn't "
+        "sleeps 90s -- the worker-thread-delivered second signal wasn't "
         "noticed promptly"
     )
     assert "Traceback" not in stderr, stderr

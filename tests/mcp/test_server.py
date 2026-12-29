@@ -41,7 +41,7 @@ def fresh_manager(monkeypatch: pytest.MonkeyPatch) -> RunManager:
                 pass
 
 
-def _wait_until(predicate, timeout: float = 2.0, interval: float = 0.01) -> bool:
+def _wait_until(predicate, timeout: float = 30.0, interval: float = 0.01) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -54,7 +54,7 @@ def _settled(
     run_id: str,
     *,
     until: Callable[[dict[str, Any]], bool] | None = None,
-    timeout: float = 2.0,
+    timeout: float = 30.0,
     interval: float = 0.01,
 ) -> dict[str, Any]:
     """get_run_state, polled until `until` (default: status != 'running').
@@ -547,7 +547,7 @@ def test_run_orchestration_default_rejects_non_claude_pin(tmp_path: Path) -> Non
             template: "hi"
     """)
     started = srv._run_orchestration_impl(orchestration=str(p))  # no override
-    assert _wait_until(lambda: started["run_id"] in srv._manager._runs, timeout=1.0)
+    assert _wait_until(lambda: started["run_id"] in srv._manager._runs)
     final = srv._get_run_state_impl(run_id=started["run_id"])
     assert _wait_until(
         lambda: srv._get_run_state_impl(run_id=started["run_id"])["status"] == "failed",

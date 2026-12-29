@@ -99,7 +99,7 @@ def test_sigusr1_dump_goes_to_file_when_dump_file_env_var_is_set(tmp_path: Path)
     assert ready_line == "ready\n", f"child did not start as expected: {ready_line!r}"
     try:
         proc.send_signal(signal.SIGUSR1)
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 30.0
         dump_text = ""
         while time.monotonic() < deadline:
             if dump_path.exists():
@@ -160,7 +160,7 @@ def test_diagnose_and_fail_writes_no_macos_crash_report(tmp_path: Path) -> None:
     # already exited -- observed up to ~20s on this suite's own machine.
     # Polled, not a flat sleep: most of the time there is nothing to find
     # at all (nothing crashed), so this returns in well under 20s.
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + 30.0
     crashed_pids: set[object] = set()
     while time.monotonic() < deadline:
         after = set(reports_dir.glob("Python-*.ips")) if reports_dir.exists() else set()

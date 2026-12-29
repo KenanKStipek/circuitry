@@ -29,7 +29,7 @@ fn a_step_that_a_second_signal_kills_gets_no_further() {
         let done = runtime.block_on(run).map(|done| done.exit_code);
         went_on.send(done.ok()).unwrap();
     });
-    let patience = Instant::now() + Duration::from_secs(20);
+    let patience = Instant::now() + Duration::from_secs(30);
     while !started.exists() {
         assert!(Instant::now() < patience, "the step didn't start");
         std::thread::sleep(Duration::from_millis(10));

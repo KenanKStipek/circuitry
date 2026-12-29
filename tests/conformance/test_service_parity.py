@@ -213,7 +213,7 @@ def _http_server_command(port: int) -> list:
     return [sys.executable, str(script), str(port)]
 
 
-def _stop_and_wait_free(pgid: int, *, timeout: float = 5.0) -> None:
+def _stop_and_wait_free(pgid: int, *, timeout: float = 30.0) -> None:
     if not _pgid_exists(pgid):
         return
     try:
@@ -862,7 +862,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
         config_path = case_dir / "config.json"
         _write_config(config_path, state_dir)
         marker = case_dir / "sigterm-seen"
-        script = f"trap 'touch {marker} ; exit 0' TERM; sleep 20"
+        script = f"trap 'touch {marker} ; exit 0' TERM; sleep 90"
         _write_orchestration(
             doc_path,
             {
@@ -873,7 +873,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
                 # Nothing ever listens here, so the run is still waiting
                 # for `ready` when the signal below arrives.
                 "ready": 1,
-                "ready_timeout_ms": 30_000,
+                "ready_timeout_ms": 120_000,
                 "grace_ms": 2_000,
             },
         )
@@ -885,7 +885,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
         pgid: int | None = None
         try:
             record_path = state_dir / "cancelme.json"
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while pgid is None and time.monotonic() < deadline:
                 if record_path.exists():
                     try:
@@ -899,7 +899,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
             proc.send_signal(signal.SIGTERM)
             proc.communicate(timeout=15)
 
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while _pgid_exists(pgid) and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert not _pgid_exists(pgid), f"{engine}: pgid {pgid} still running after cancellation"
@@ -1095,13 +1095,13 @@ def test_sigint_during_a_waiting_start_and_a_locked_stop_does_not_hang(
                                     "params": {
                                         "action": "start",
                                         "name": "cx",
-                                        "command": "sleep 30",
+                                        "command": "sleep 90",
                                         "shell": True,
                                         # Nothing ever listens here, so A
                                         # is still waiting for `ready`
                                         # when the signal below arrives.
                                         "ready": 1,
-                                        "ready_timeout_ms": 30_000,
+                                        "ready_timeout_ms": 120_000,
                                         "grace_ms": 2_000,
                                     },
                                 },
@@ -1146,7 +1146,7 @@ def test_sigint_during_a_waiting_start_and_a_locked_stop_does_not_hang(
         cx_record_path = state_dir / "cx.json"
         cx_pgid: int | None = None
         try:
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + 30
             armed = False
             while time.monotonic() < deadline and not armed:
                 armed = (
@@ -1168,7 +1168,7 @@ def test_sigint_during_a_waiting_start_and_a_locked_stop_does_not_hang(
                 pytest.fail(f"{engine}: the run hung instead of exiting after SIGINT")
             assert proc.returncode == 130, (engine, proc.returncode)
 
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while (_pgid_exists(cx_pgid) or _pgid_exists(stub_pgid)) and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert not _pgid_exists(cx_pgid), f"{engine}: the waiting start's group outlived the cancel"

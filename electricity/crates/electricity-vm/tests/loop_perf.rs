@@ -32,10 +32,11 @@ use electricity_bytecode::{
     Condition, EffectPath, Escape, LeafKind, LoopFlow, LoopId, LoopSpec, NodeKind, OnError, Op,
     ParamNode, Region, RetryPolicy, TemplateText, ToolOp, UseSource,
 };
+use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_value::Value;
 use electricity_vm::{CancellationToken, Limiter, NullObserver, Store};
 use indexmap::IndexMap;
-use std::time::Instant;
+use std::time::Duration;
 use support::{json_registry, run_ctx};
 
 fn k(s: &str) -> Value {
@@ -115,11 +116,35 @@ fn named_each_chain_loop(name: &str, flow: LoopFlow, max_concurrency: Option<u32
     }
 }
 
-async fn run_each_chain_of(
-    n: usize,
-    flow: LoopFlow,
-    max_concurrency: Option<u32>,
-) -> std::time::Duration {
+/// How long this thread computes for a run of *root*, which is all on this
+/// thread: the runtime has no other, and `json` starts none.
+fn computing_time_of_a_run(
+    root: Op,
+    store: &Store,
+    ctx: &electricity_vm::RunContext<'_>,
+) -> Duration {
+    let program = support::program(root);
+    let token = CancellationToken::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (ran, took) = computing_time(|| {
+        runtime.block_on(electricity_vm::execute_root(
+            &program,
+            store,
+            &Value::None,
+            ctx,
+            &NullObserver,
+            &token,
+            electricity_vm::Resume::No,
+        ))
+    });
+    ran.unwrap();
+    took
+}
+
+fn run_each_chain_of(n: usize, flow: LoopFlow, max_concurrency: Option<u32>) -> Duration {
     let store = Store::new();
     let items: Vec<Value> = (0..n).map(|i| Value::from(i as i64)).collect();
     store.set_leaf(&store.root, k("items"), Value::List(items));
@@ -127,24 +152,11 @@ async fn run_each_chain_of(
     let loop_op = named_each_chain_loop("shots", flow, max_concurrency);
     let root = support::chain_dynamic(EffectPath::root(), "prime", OnError::Fail, vec![loop_op]);
 
-    let token = CancellationToken::new();
     let registry = json_registry();
     let limiter = Limiter::new();
     let ctx = run_ctx(&registry, &limiter);
 
-    let t0 = Instant::now();
-    electricity_vm::execute_root(
-        &support::program(root),
-        &store,
-        &Value::None,
-        &ctx,
-        &NullObserver,
-        &token,
-        electricity_vm::Resume::No,
-    )
-    .await
-    .unwrap();
-    t0.elapsed()
+    computing_time_of_a_run(root, &store, &ctx)
 }
 
 /// Regression guard, chain flow: the dominant case for `live_ctx`'s own
@@ -182,22 +194,12 @@ async fn run_each_chain_of(
 /// CI runner): 8x (tightened from a pre-#484 15x) gives several times
 /// today's own measured ≈2-3x headroom for machine noise while still
 /// catching a regression back toward either superlinear shape.
-#[tokio::test]
+#[test]
 #[ignore]
-async fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
-    let small = run_each_chain_of(250, LoopFlow::Chain, None).await;
-    let large = run_each_chain_of(1000, LoopFlow::Chain, None).await;
-
-    eprintln!("chain each: 250 passes = {small:?}, 1000 passes = {large:?}");
-
-    if small.as_millis() > 0 {
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        assert!(
-            ratio < 8.0,
-            "1000 passes took {ratio:.1}x as long as 250 passes ({small:?} -> {large:?}); \
-             expected under issue #484's own 8x ceiling for a truly linear cost"
-        );
-    }
+fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
+    assert_grows_at_most(8.0, [250, 1000], |n| {
+        move || run_each_chain_of(n, LoopFlow::Chain, None)
+    });
 }
 
 /// Same guard, tree flow with bounded concurrency: isolated per-pass
@@ -215,23 +217,14 @@ async fn chain_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() 
 /// fallback instead of flattening, exactly like `with_prev_overlay`'s
 /// own fix for chain `each`'s `prev` overlay): 250 passes ≈ 5-10ms,
 /// 1000 passes ≈ 18-30ms, ≈2-4x -- at or under the ≈4x a truly linear
-/// cost gives, same as chain `each` above.
-#[tokio::test]
+/// cost gives, same as chain `each` above. A copied collection is only
+/// most of the work with more passes than that: 2,000 and 8,000.
+#[test]
 #[ignore]
-async fn tree_each_loop_of_a_thousand_passes_stays_within_a_generous_ceiling() {
-    let small = run_each_chain_of(250, LoopFlow::Tree, Some(8)).await;
-    let large = run_each_chain_of(1000, LoopFlow::Tree, Some(8)).await;
-
-    eprintln!("tree each (max_concurrency=8): 250 passes = {small:?}, 1000 passes = {large:?}");
-
-    if small.as_millis() > 0 {
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        assert!(
-            ratio < 8.0,
-            "1000 passes took {ratio:.1}x as long as 250 passes ({small:?} -> {large:?}); \
-             expected under issue #484's own 8x ceiling for a truly linear cost"
-        );
-    }
+fn tree_each_loop_of_thousands_of_passes_stays_within_a_generous_ceiling() {
+    assert_grows_at_most(8.0, [2000, 8000], |n| {
+        move || run_each_chain_of(n, LoopFlow::Tree, Some(8))
+    });
 }
 
 fn named_while_loop(name: &str, max_iterations: u32) -> Op {
@@ -266,29 +259,16 @@ fn named_while_loop(name: &str, max_iterations: u32) -> Op {
     }
 }
 
-async fn run_while_of(n: u32) -> std::time::Duration {
+fn run_while_of(n: usize) -> Duration {
     let store = Store::new();
-    let loop_op = named_while_loop("shots", n);
+    let loop_op = named_while_loop("shots", n as u32);
     let root = support::chain_dynamic(EffectPath::root(), "prime", OnError::Fail, vec![loop_op]);
 
-    let token = CancellationToken::new();
     let registry = json_registry();
     let limiter = Limiter::new();
     let ctx = run_ctx(&registry, &limiter);
 
-    let t0 = Instant::now();
-    electricity_vm::execute_root(
-        &support::program(root),
-        &store,
-        &Value::None,
-        &ctx,
-        &NullObserver,
-        &token,
-        electricity_vm::Resume::No,
-    )
-    .await
-    .unwrap();
-    t0.elapsed()
+    computing_time_of_a_run(root, &store, &ctx)
 }
 
 /// Issue #463's own acceptance test: a `while` loop, one `json` tool
@@ -311,22 +291,10 @@ async fn run_while_of(n: u32) -> std::time::Duration {
 /// acceptance ceiling (its body: "growth from 250 to 1000 passes stays
 /// within about 4x"; 8x keeps headroom over that for machine noise
 /// while still catching a regression back toward the old ≈20x shape).
-#[tokio::test]
+#[test]
 #[ignore]
-async fn while_loop_of_a_thousand_passes_stays_within_the_issues_own_ceiling() {
-    let small = run_while_of(250).await;
-    let large = run_while_of(1000).await;
-
-    eprintln!("while: 250 passes = {small:?}, 1000 passes = {large:?}");
-
-    if small.as_millis() > 0 {
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        assert!(
-            ratio < 8.0,
-            "1000 passes took {ratio:.1}x as long as 250 passes ({small:?} -> {large:?}); \
-             expected under #463's own 8x ceiling for a truly linear cost"
-        );
-    }
+fn while_loop_of_a_thousand_passes_stays_within_the_issues_own_ceiling() {
+    assert_grows_at_most(8.0, [250, 1000], |n| move || run_while_of(n));
 }
 
 /// A `use` effect's own body, inline so no file I/O enters the
@@ -390,12 +358,11 @@ fn named_while_use_loop(name: &str, max_iterations: u32) -> Op {
     }
 }
 
-async fn run_while_use_of(n: u32) -> std::time::Duration {
+fn run_while_use_of(n: usize) -> Duration {
     let store = Store::new();
-    let loop_op = named_while_use_loop("shots", n);
+    let loop_op = named_while_use_loop("shots", n as u32);
     let root = support::chain_dynamic(EffectPath::root(), "prime", OnError::Fail, vec![loop_op]);
 
-    let token = CancellationToken::new();
     let registry = json_registry();
     let limiter = Limiter::new();
     let mut ctx = run_ctx(&registry, &limiter);
@@ -403,19 +370,7 @@ async fn run_while_use_of(n: u32) -> std::time::Duration {
     // refuses a `use` effect outright before this loop ever starts.
     ctx.supported = electricity_bytecode::Supported::current(&[]);
 
-    let t0 = Instant::now();
-    electricity_vm::execute_root(
-        &support::program(root),
-        &store,
-        &Value::None,
-        &ctx,
-        &NullObserver,
-        &token,
-        electricity_vm::Resume::No,
-    )
-    .await
-    .unwrap();
-    t0.elapsed()
+    computing_time_of_a_run(root, &store, &ctx)
 }
 
 /// PR #482: `execute_use` still took a full `live_ctx`
@@ -428,20 +383,8 @@ async fn run_while_use_of(n: u32) -> std::time::Duration {
 /// [`while_loop_of_a_thousand_passes_stays_within_the_issues_own_ceiling`]
 /// guards the tool leaf's own fix. `#[ignore]`d for the same reason as
 /// every other guard in this file.
-#[tokio::test]
+#[test]
 #[ignore]
-async fn while_loop_of_a_thousand_passes_with_a_use_effect_stays_within_the_issues_own_ceiling() {
-    let small = run_while_use_of(250).await;
-    let large = run_while_use_of(1000).await;
-
-    eprintln!("while (use effect): 250 passes = {small:?}, 1000 passes = {large:?}");
-
-    if small.as_millis() > 0 {
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        assert!(
-            ratio < 8.0,
-            "1000 passes took {ratio:.1}x as long as 250 passes ({small:?} -> {large:?}); \
-             expected under #463's own 8x ceiling for a truly linear cost"
-        );
-    }
+fn while_loop_of_a_thousand_passes_with_a_use_effect_stays_within_the_issues_own_ceiling() {
+    assert_grows_at_most(8.0, [250, 1000], |n| move || run_while_use_of(n));
 }

@@ -8702,7 +8702,7 @@ mod tests {
         unsafe {
             libc::kill(std::process::id() as i32, libc::SIGINT);
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let mut code = None;
         while code.is_none() && std::time::Instant::now() < deadline {
             code = pending_signal_exit_code(&mut signals, "test");
@@ -8958,7 +8958,7 @@ mod tests {
                 "--log".to_string(),
             ]))
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if handle.is_finished() {
                 break;

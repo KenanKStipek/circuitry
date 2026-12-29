@@ -137,7 +137,7 @@ def _write_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
     )
 
 
-def _wait_for_tool_start(live_state_path: Path, *, timeout: float = 20.0) -> None:
+def _wait_for_tool_start(live_state_path: Path, *, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if live_state_path.exists():
@@ -157,7 +157,7 @@ def _assert_no_fake_pi_survives(fake_path: Path) -> None:
     """`pgrep -f <fake_path>` -- the absolute path is unique to this test's
     own `tmp_path`, so this can never match an unrelated `pi` process
     elsewhere on a shared machine. `pgrep` exits `1` when nothing matches."""
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         result = subprocess.run(
             ["pgrep", "-f", str(fake_path)], capture_output=True, text=True, check=False
@@ -175,7 +175,7 @@ def _assert_no_orphan_markers(pi_marker: Path, grandchild_marker: Path) -> None:
     fallback and write one. A kill that missed the grandchild would still
     let it vanish on its own, within its own bound, the same way `pgrep`
     alone could never catch that gap -- but not before it wrote this file."""
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         if not pi_marker.exists() and not grandchild_marker.exists():
             return

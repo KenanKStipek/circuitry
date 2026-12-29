@@ -41,7 +41,7 @@ requires_sighup = pytest.mark.skipif(
 
 #: Long enough that a run only finishes early because it was actually
 #: cancelled, never because the branch happened to complete on its own.
-_BRANCH_SLEEP_SECONDS = 60
+_BRANCH_SLEEP_SECONDS = 90
 
 #: How long a cancelled run may take to actually exit — loose on purpose,
 #: what matters is "nowhere near _BRANCH_SLEEP_SECONDS", not a tight bound
@@ -54,8 +54,7 @@ _BRANCH_SLEEP_SECONDS = 60
 #: branch finished on its own, because `as_completed()` sat in one
 #: unbounded wait the whole time (now fixed: `core.cancellation.
 #: as_completed_promptly`, used by `core.dynamic`/`core.loop`). With that
-#: fixed, this goes back to a tight-ish bound — `test_run_sighup_pty.py`'s
-#: own 20.0 has never been reported flaky even under load.
+#: fixed, this goes back to a tight-ish bound.
 _STOP_BOUND_SECONDS = _BRANCH_SLEEP_SECONDS / 3
 
 #: How long `communicate()`/`wait()` are given to actually observe the
