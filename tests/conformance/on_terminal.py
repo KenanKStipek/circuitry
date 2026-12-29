@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+from .screen import Screen
 
 SECONDS = 60
 #: Makes the terminal the one that its keys, such as Ctrl-C, belong to.
@@ -22,11 +26,23 @@ class OnTerminal:
     goes to *stdout*, or to the terminal, too."""
 
     def __init__(
-        self, program: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdout: Path | None = None
+        self,
+        program: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        stdout: Path | None = None,
+        size: tuple[int, int] | None = None,
     ) -> None:
         import pty
 
         self._keys, theirs = pty.openpty()
+        self._name = os.ttyname(theirs)
+        #: What stands on it, if it has a *size*: its columns and its lines.
+        self.now: Screen | None = None
+        if size is not None:
+            self.now = Screen(*size)
+            self.resize(size)
         out = theirs if stdout is None else os.open(stdout, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         self.process = subprocess.Popen(
             [sys.executable, "-c", _OWN, *program], cwd=cwd, env=env, stdin=theirs, stdout=out, stderr=theirs
@@ -34,6 +50,7 @@ class OnTerminal:
         for fd in {theirs, out}:
             os.close(fd)
         self._shown = b""
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._is_open = True
 
     @property
@@ -50,6 +67,8 @@ class OnTerminal:
             except OSError:
                 read = b""
             self._shown += read
+            if self.now is not None:
+                self.now.feed(self._decoder.decode(read))
             return bool(read)
         return True
 
@@ -60,6 +79,39 @@ class OnTerminal:
             goes_on = self._read(0.1)
             if not goes_on or time.monotonic() > deadline:
                 raise AssertionError(f"{text!r} never came {count} times. There is:\n{self.screen}")
+
+    def shows(self, *texts: str, without: str | None = None) -> str:
+        """Wait until all of *texts* stand there at once, and *without* doesn't."""
+        assert self.now is not None
+        deadline = time.monotonic() + SECONDS
+        while not all(text in str(self.now) for text in texts) or (without and without in str(self.now)):
+            goes_on = self._read(0.05)
+            if not goes_on or time.monotonic() > deadline:
+                raise AssertionError(f"{texts} never stood there without {without}. There is:\n{self.now}")
+        return str(self.now)
+
+    def write_from_elsewhere(self, text: str) -> None:
+        """As a program that writes to the terminal itself."""
+        with open(self._name, "w", encoding="utf-8") as terminal:
+            terminal.write(text)
+
+    def resize(self, size: tuple[int, int]) -> None:
+        import fcntl
+        import termios
+
+        columns, lines = size
+        fcntl.ioctl(self._keys, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0))
+        if self.now is not None:
+            self.now.resize(columns, lines)
+
+    def settings(self) -> list[object]:
+        """Those of the terminal, which a program can change."""
+        import termios
+
+        found = termios.tcgetattr(self._keys)
+        # macOS notes there that it reads again what was typed before.
+        found[3] &= ~termios.PENDIN
+        return found
 
     def type(self, text: str) -> None:
         os.write(self._keys, text.encode())

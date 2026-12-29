@@ -1039,15 +1039,17 @@ pub fn answered(path: &str, form: &Value, value: &Value, source: Option<&str>, w
     line
 }
 
-/// The line of a question that was put off. *how* says where else it can be answered.
-pub fn put_off(path: &str, how: Option<&str>) -> Line {
+/// The line of a question that was put off. *how* says where else it can be answered,
+/// and *is_next* if enter shows it again.
+pub fn put_off(path: &str, how: Option<&str>, is_next: bool) -> Line {
     let mut line = vec![
         span("? ", Style::Accent),
         span(name_of(path), Style::Bold),
-        plain(" waits for you   "),
-        span("enter", Style::Key),
-        plain(" Answer"),
+        plain(" waits for you"),
     ];
+    if is_next {
+        line.extend([plain("   "), span("enter", Style::Key), plain(" Answer")]);
+    }
     line.extend(how.map(|how| dim(format!("   {how}"))));
     line
 }

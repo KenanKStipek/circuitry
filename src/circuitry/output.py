@@ -152,6 +152,10 @@ console = ResilientConsole(theme=THEME)
 #: end of a line then, and is shown again below what somebody else writes.
 before_others_write: Callable[[], None] | None = None
 
+#: Set once a form was drawn on the terminal (``ask.screen``). Whoever ends this program
+#: without its cleanup calls it: a shell can't be used with the settings of a form.
+put_terminal_back: Callable[[], None] | None = None
+
 
 def others_write() -> None:
     """To call before anything but a question is written on the terminal."""
@@ -242,6 +246,11 @@ def hide_live_regions() -> None:
             _lives_are_hidden = True
             for live in reversed(_lives):
                 live.stop()
+                # Else it goes up by its old height when it is shown again, over what
+                # was written since.
+                rendered = getattr(getattr(live, "_live", live), "_live_render", None)
+                if rendered is not None:
+                    rendered._shape = None
 
 
 def show_live_regions() -> None:

@@ -99,6 +99,7 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
     (one(default="x", details=DETAILS), (80, 22), ["page-down", text(" "), "page-up", "home", "esc", "enter"]),
     (one(lines=3), (60, 14), [paste("first line\r\nsecond " + "word " * 20), "up", "up", "up", "end", "down", "down",
                               "newline", text("x"), "newline", "newline", "newline", "home", "up", "backspace", "ctrl+g",
+                              {"not_edited": "There is no editor \x1b[2Jnope."}, "ctrl+g",
                               {"edited": "from the\teditor\x07\nsecond\n\n"}, "enter"]),
     (one(lines=2, default=WIDE_TEXT * 2), (60, 14), ["left"] * 7 + ["backspace", "up", "right", "delete", "enter"]),
     (one(default=WIDE_TEXT * 2), (44, 14), ["left"] * 9 + ["home", *["right"] * 14, "delete", "enter"]),
@@ -192,6 +193,8 @@ def drawn(params: dict[str, Any], size: tuple[int, int], does: list[Any], *, by_
             elif what == "edited":
                 assert form.text_to_edit() is not None
                 form.edited(given)
+            elif what == "not_edited":
+                form.not_edited(given)
             else:
                 form.refused(given)
         else:

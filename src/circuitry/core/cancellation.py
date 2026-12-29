@@ -69,6 +69,7 @@ from multiprocessing.process import BaseProcess
 from pathlib import Path
 from typing import Any, TypeVar
 
+from .. import output
 from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
 from .programs_of_run import program_env, program_stdin
 
@@ -542,6 +543,8 @@ class CancellationToken:
             return
         if self._ending is None:
             self._ending = _Event()
+            if output.put_terminal_back is not None:
+                output.put_terminal_back()
             deadline = time.monotonic() + _START_WAIT_SECONDS
             while self._others_starting and time.monotonic() < deadline:
                 time.sleep(0.001)

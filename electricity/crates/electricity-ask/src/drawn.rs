@@ -225,8 +225,14 @@ impl<'a> DrawnForm<'a> {
             let text = several_lines(text).trim_end_matches('\n').to_string();
             self.views[at].caret = text.chars().count();
             self.drafts[at].text = text;
+            self.message = None;
             self.look();
         }
+    }
+
+    /// No editor could be opened.
+    pub fn not_edited(&mut self, why: &str) {
+        self.message = Some(why.to_string());
     }
 
     /// The run hasn't taken the answer.

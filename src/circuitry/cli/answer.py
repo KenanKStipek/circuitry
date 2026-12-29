@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,6 +23,7 @@ from .console import console
 # Every command loads this module. So what only this one needs, CEL among it, is loaded
 # by the functions that use it.
 if TYPE_CHECKING:
+    from ..ask.drawn import Clock
     from ..ask.folder import Outcome, WaitingQuestion, WaitingRun
     from ..ask.sources import PlacesOfRun
 
@@ -228,6 +229,35 @@ def _time(text: Any) -> str:
         return "an unknown time"
 
 
+def _clock(question: WaitingQuestion) -> Clock:
+    from ..ask.drawn import Clock
+
+    left = question.remaining_ms()
+    remaining_ms, stands = (None, False) if left is None else left
+    try:
+        since = datetime.fromisoformat(str(question.data.get("asked_at")))
+        waited_s = max(0, int((datetime.now(since.tzinfo) - since).total_seconds()))
+    except ValueError:
+        waited_s = 0
+    return Clock(waited_s, remaining_ms, stands)
+
+
+def _end_with_cleanup() -> dict[signal.Signals, Any]:
+    """A signal that would end this program at once ends it with its ``finally:``: the
+    terminal has the settings of the form. What the signals did before."""
+
+    def end(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    signums = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    before = {signum: signal.getsignal(signum) for signum in signums}
+    # Under `nohup`, a hangup changes nothing.
+    before = {signum: handler for signum, handler in before.items() if handler is not signal.SIG_IGN}
+    for signum in before:
+        signal.signal(signum, end)
+    return before
+
+
 def _ask(found: list[Waiting]) -> None:
     """Show the form of one of them in this terminal, until it has an answer."""
     from ..ask.folder import NEWER_VERSION, FolderError, Outcome, hold, let_go, send
@@ -260,9 +290,13 @@ def _ask(found: list[Waiting]) -> None:
         form=PlainForm(form, places=places),
         elsewhere=None,
         was_announced=True,
+        question=data,
+        places=places,
+        clock=lambda: _clock(question),
     )
     terminal.ask(asked)
     is_held = False
+    before = _end_with_cleanup()
     try:
         while os.path.exists(question.folder / "question.json"):
             typed_now = terminal.turn(asked)
@@ -278,11 +312,13 @@ def _ask(found: list[Waiting]) -> None:
             elif typed_now is not None and left is not None:
                 is_held = True  # First, because Ctrl-C can come in between.
                 hold(question, by=_SOURCE)
-            time.sleep(_POLL_S)
+            terminal.wait(asked, _POLL_S)
         terminal.close(asked, None)
         gone = Outcome("another" if run.is_there() else "gone")
         _tell(run, question, gone, None, json_out=False)
     finally:
+        terminal.stop()
         if is_held:
             let_go(question)
-        terminal.stop()
+        for signum, handler in before.items():
+            signal.signal(signum, handler)

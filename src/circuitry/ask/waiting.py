@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.cancellation import deferred_signal_region, get_token, process_token
+from .drawn import Clock
+from .drawn_terminal import DrawnTerminal
 from .folder import OpenQuestion, QuestionsOfRun, hold, let_go, timestamp, unusable
 from .form import Form, Places, check_answer, default_answer, joined
-from .plain import PlainForm, has_its_answer, introduction
+from .plain import PlainForm, introduction
 from .terminal import LATER_KEY, Asked, Terminal, Typed, announcement
 
 #: How often a question that waits looks for its answer, and for a stop.
@@ -112,6 +114,10 @@ class PausedTime:
             self._change(self._asking, path, -1)
 
     @property
+    def is_paused(self) -> bool:
+        return self._paused[1] is not None
+
+    @property
     def seconds(self) -> float:
         seconds, since = self._paused
         return seconds if since is None else seconds + self._now() - since
@@ -145,7 +151,7 @@ class People:
         *,
         document: str,
         paused: PausedTime,
-        terminal: Terminal | None = None,
+        terminal: Terminal | DrawnTerminal | None = None,
         on_ask: Callable[[str, int | None], None] = lambda path, countdown_ms: None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -181,10 +187,16 @@ class People:
         asked_at, countdown_ms = data["asked_at"], question.form.countdown_ms
         with deferred_signal_region():
             opened = self._folder.ask(data)
+        countdown = None if countdown_ms is None else Countdown(countdown_ms, now=self._now)
         asked = self._shown_as(data, question)
+        asked.clock = lambda: Clock(
+            waited_s=int(self._now() - started),
+            remaining_ms=None if countdown is None else countdown.remaining_ms,
+            stands=countdown is not None and opened.is_held(),
+            is_paused=self._paused.is_paused,
+        )
         said = None
         try:
-            countdown = None if countdown_ms is None else Countdown(countdown_ms, now=self._now)
             if countdown is not None:
                 _keep(countdown, opened)
             record = {"id": opened.id, "asked_at": asked_at}
@@ -200,7 +212,8 @@ class People:
                 return None
             given, source, value = taken
             elsewhere = None if source == "terminal" else source
-            said = has_its_answer(path, question.form.data, value, source=elsewhere)
+            if self._terminal is not None:
+                said = self._terminal.came_to(asked, value, source=elsewhere)
             # 0 says that nobody was waited for, however quick somebody was.
             waited_ms = max(1, round((self._now() - started) * 1000))
             return Waited(given, source, record, waited_ms)
@@ -221,7 +234,8 @@ class People:
             self._terminal.stop()
 
     def _shown_as(self, data: Mapping[str, Any], question: Question) -> Asked:
-        elsewhere = f"Answer it from another terminal with: cof answer {self._folder.run_id[:8]}"
+        command = f"cof answer {self._folder.run_id[:8]}"
+        elsewhere = f"Answer it from another terminal with: {command}"
         how = f"{LATER_KEY} puts it off, and Ctrl-C stops the run.\n{elsewhere}"
         return Asked(
             path=data["path"],
@@ -229,6 +243,9 @@ class People:
             introduction=introduction(data, how=how, places=question.places),
             form=PlainForm(question.form.data, places=question.places),
             elsewhere=elsewhere,
+            question=data,
+            places=question.places,
+            command=command,
         )
 
     def _answer(
@@ -273,10 +290,13 @@ class People:
                     continue
             if not opened.is_there():
                 raise ValueError(FOLDER_REMOVED)
-            time.sleep(_POLL_S)
+            if self._terminal is None:
+                time.sleep(_POLL_S)
+            else:
+                self._terminal.wait(asked, _POLL_S)
 
 
-def _turn(terminal: Terminal, asked: Asked, opened: OpenQuestion) -> Typed | None:
+def _turn(terminal: Terminal | DrawnTerminal, asked: Asked, opened: OpenQuestion) -> Typed | None:
     """The answer, if somebody has typed all of it."""
     typed = terminal.turn(asked)
     if typed is None or typed.is_answered:

@@ -202,6 +202,7 @@ fn draw(entry: &Dict, corpus: &Corpus, today: NaiveDate) -> Result<(), String> {
                 Some("clock") => clock = clock_of(given),
                 Some("size") => drawn.resize(size_of(given)),
                 Some("edited") => drawn.edited(given.as_str().expect("a text")),
+                Some("not_edited") => drawn.not_edited(given.as_str().expect("a text")),
                 Some("refused") => drawn.refused(given.as_str().expect("a text")),
                 _ => {}
             }
@@ -230,7 +231,7 @@ fn draw(entry: &Dict, corpus: &Corpus, today: NaiveDate) -> Result<(), String> {
         is_the_look(&drawn.lines(&clock), &mut before, step)
             .map_err(|it| format!("{said}:\n{it}"))?;
     }
-    let line = put_off(path, Some("cof answer 1f0c2a9b"));
+    let line = put_off(path, Some("cof answer 1f0c2a9b"), true);
     match line == line_of(at(entry, "put_off")) {
         true => Ok(()),
         false => Err(as_text(&[line])),

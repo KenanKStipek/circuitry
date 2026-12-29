@@ -163,7 +163,12 @@ class DrawnForm:
             text = several_lines(text).rstrip("\n")
             self._drafts[self._focus].text = text
             self._views[self._focus].caret = len(text)
+            self._message = None
             self._look()
+
+    def not_edited(self, why: str) -> None:
+        """No editor could be opened."""
+        self._message = why
 
     def refused(self, why: str) -> None:
         """The run hasn't taken the answer."""
@@ -1239,8 +1244,9 @@ def answered(path: str, form: Mapping[str, Any], value: Any, *, source: str | No
     return [*line, (cut(one_line(whole_answer(form, value)), max(room, 10)), ""), *end]
 
 
-def put_off(path: str, *, how: str | None) -> Line:
-    """The line of a question that was put off."""
-    line: Line = [("? ", "accent"), (name_of(path), "bold"), (" waits for you   ", "")]
-    line += [("enter", "key"), (" Answer", "")]
+def put_off(path: str, *, how: str | None, is_next: bool = True) -> Line:
+    """The line of a question that was put off. *is_next* says if enter shows it again."""
+    line: Line = [("? ", "accent"), (name_of(path), "bold"), (" waits for you", "")]
+    if is_next:
+        line += [("   ", ""), ("enter", "key"), (" Answer", "")]
     return line if how is None else [*line, (f"   {how}", "dim")]
