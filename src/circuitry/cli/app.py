@@ -3515,8 +3515,11 @@ def gen_cmd(
                 console.print(f"[yellow]Warning:[/yellow] {escape(str(warn))}")
             raise typer.Exit(code=1)
 
-        for warn in report.get("warnings", []):
-            console.print(f"[yellow]Warning:[/yellow] {escape(str(warn))}")
+        # The turn has most of them too, and may have one that no check can know:
+        # that the model couldn't be asked for a repair.
+        found = [str(warn) for warn in report.get("warnings", [])]
+        for warn in [*found, *(warn for warn in turn.warnings if warn not in found)]:
+            console.print(f"[yellow]Warning:[/yellow] {escape(warn)}")
         tmp_out.replace(orch_out)
     finally:
         tmp_out.unlink(missing_ok=True)

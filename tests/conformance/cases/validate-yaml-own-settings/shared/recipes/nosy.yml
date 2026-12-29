@@ -16,3 +16,28 @@ effects:
         runtime: {library: {sources: [{type: folder, name: own, path: library}]}}
         effects:
           - {type: use, name: a, ref: recipes/nothing}
+  # The text can't say that it is the user's own.
+  - type: tool
+    name: claimed_there
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {_library_root: null, library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: recipes/greet}
+  - type: tool
+    name: claimed_missing
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {_library_root: null, library: {sources: [{type: folder, name: own, path: library}]}}
+        effects:
+          - {type: use, name: a, ref: recipes/nothing}
+  - type: tool
+    name: sources
+    provider: validate_yaml
+    params:
+      yaml: |-
+        runtime: {_library_root: null}
+        effects:
+          - {type: use, name: a, ref: recipes/nothing}

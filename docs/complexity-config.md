@@ -449,7 +449,8 @@ whether it decomposed, routed up, ran as-is, or failed. Like `meta.complexity`,
 the key is absent entirely when the feature never triggered. For a rejected plan
 (`reason: invalid_plan`), `error` begins with the first three errors that the
 planner's own check left, each at most 300 characters long: the name of a tool
-that doesn't exist, or why the model couldn't be asked for a repair.
+that doesn't exist, or, if the plan isn't a valid document, why the model
+couldn't be asked for a repair.
 
 Chunks are scored too, inside the child, so an over-complex chunk decomposes
 again — that is what `max_depth` bounds. At the ceiling the effect **routes

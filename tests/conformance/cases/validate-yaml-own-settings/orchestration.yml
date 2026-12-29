@@ -68,3 +68,6 @@ effects:
     outputs:
       there: {path: prime.there.value.errors}
       missing: {path: prime.missing.value.errors}
+      claimed_there: {path: prime.claimed_there.value.errors}
+      claimed_missing: {path: prime.claimed_missing.value.errors}
+      sources: {path: prime.sources.value.errors}

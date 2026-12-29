@@ -336,11 +336,14 @@ def test_the_libraries_that_the_document_names_count(tmp_path: Path) -> None:
     assert error.startswith("runtime.library.sources must be")
 
 
-def test_a_librarys_document_learns_nothing_of_a_folder_that_it_names(tmp_path: Path) -> None:
-    """Not even whether an entry is there."""
+@pytest.mark.parametrize("claimed", [{}, {"_library_root": None}])
+def test_a_librarys_document_learns_nothing_of_a_folder_that_it_names(
+    tmp_path: Path, claimed: dict[str, None]
+) -> None:
+    """Not even whether an entry is there, whatever the text says of where it is from."""
     from circuitry.capability_gate import LIBRARY_ROOT_KEY
 
-    own = f"runtime: {json.dumps({'library': {'sources': _own_library(tmp_path)}})}\n"
+    own = f"runtime: {json.dumps({**claimed, 'library': {'sources': _own_library(tmp_path)}})}\n"
     there, missing = (
         _verdict_in_a_run(own + _use(ref), {LIBRARY_ROOT_KEY: str(tmp_path / "lib")})
         for ref in ("recipes/mine", "recipes/other")
@@ -355,12 +358,15 @@ def test_a_library_that_was_never_fetched_is_no_mistake_of_the_document(tmp_path
     assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])
 
 
-def test_a_librarys_document_is_not_told_which_libraries_there_are(tmp_path: Path) -> None:
+@pytest.mark.parametrize("claimed", ["", "runtime: {_library_root: null}\n"])
+def test_a_librarys_document_is_not_told_which_libraries_there_are(
+    tmp_path: Path, claimed: str
+) -> None:
     from circuitry.capability_gate import LIBRARY_ROOT_KEY
 
     ref = _use("utilities/critic")
     (own,) = _verdict(yaml=ref)["errors"]
-    (of_library,) = _verdict_in_a_run(ref, {LIBRARY_ROOT_KEY: str(tmp_path)})["errors"]
+    (of_library,) = _verdict_in_a_run(claimed + ref, {LIBRARY_ROOT_KEY: str(tmp_path)})["errors"]
     assert "(curation)" in own
     assert "utilities/critic" in of_library
     assert "curation" not in of_library

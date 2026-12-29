@@ -97,6 +97,7 @@ def _document_errors(
     """The errors of the first check that has some, in the order of ``cof check``
     (``cli.runtime_shim.validate``). What it has to warn about on the way goes to
     *warnings*."""
+    from ..capability_gate import LIBRARY_ROOT_KEY
     from ..core.lint import splitting_merge_warnings
     from ..core.provider_names import misspelled_adapters, unknown_tool_findings
 
@@ -135,7 +136,10 @@ def _document_errors(
 
         groups, _errors = parse_concurrency_groups(merged.get("concurrency_groups"))
         errors = unknown_concurrency_group_errors(compiled, frozenset(groups), orch)
-    return errors or _missing_ref_errors(orch, merged, warnings)
+    # Whose document the step is in is said by the run alone: *orch* could write
+    # the key into its own `runtime:`.
+    came_in = runtime.get(LIBRARY_ROOT_KEY)
+    return errors or _missing_ref_errors(orch, merged, warnings, came_in=came_in)
 
 
 def _runtime_of_a_run(orch: dict[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
@@ -171,18 +175,17 @@ def _setting_errors(runtime: dict[str, Any]) -> list[str]:
 
 
 def _missing_ref_errors(
-    orch: dict[str, Any], runtime: dict[str, Any], warnings: list[str]
+    orch: dict[str, Any], runtime: dict[str, Any], warnings: list[str], *, came_in: Any
 ) -> list[str]:
     """One error for each ``use: ref:`` of *orch* that no library of the run has.
     One that an ``on_error`` lets the run go on without is a warning.
 
     A document may have libraries of its own. Those are folders of the user's, so
-    a library's document isn't told what is in them."""
-    from ..capability_gate import LIBRARY_ROOT_KEY
+    a library's document isn't told what is in them. *came_in* is the folder that
+    the document with the step came in, if it is a library's."""
     from ..cli.library_sources import LibrarySourceError
     from ..core.library_ref import check_use_refs
 
-    came_in = runtime.get(LIBRARY_ROOT_KEY)
     own_runtime = orch.get("runtime")
     has_own_libraries = isinstance(own_runtime, dict) and "library" in own_runtime
     if came_in is not None and has_own_libraries:
