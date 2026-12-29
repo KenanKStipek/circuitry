@@ -252,7 +252,7 @@ def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytes
         assert run.terminal.ends() == 0
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="needs the modes of files")
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs the modes of files")
 def test_cof_answer_says_so_if_it_cannot_write(
     tmp_path: Path, electricity_binary: Path, questions: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:

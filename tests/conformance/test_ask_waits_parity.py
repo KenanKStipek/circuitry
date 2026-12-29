@@ -344,14 +344,14 @@ def test_a_folder_that_others_can_open_fails_the_step(start: Start, questions: P
 
 def test_every_program_knows_the_run_that_started_it(tmp_path: Path, electricity_binary: Path) -> None:  # noqa: F811
     writes = {"command": "sh", "args": ["-c", "echo $CIRCUITRY_RUN_ID"], "allowed_commands": ["sh"]}
-    own = {**writes, "env": {"CIRCUITRY_RUN_ID": "mine"}}
     serves = {
         "name": "s", "action": "start", "command": ["sh", "-c", "echo $CIRCUITRY_RUN_ID > served; sleep 60"],
         "allowed_commands": ["sh"], "log": "log",
+        # A step can't pass for a person.
+        "env": {"CIRCUITRY_RUN_ID": "mine"},
     }  # fmt: skip
     steps = [
         {"type": "tool", "name": "one", "provider": "shell", "params": writes},
-        {"type": "tool", "name": "two", "provider": "shell", "params": own},
         {"type": "tool", "name": "serves", "provider": "service", "params": serves},
         {"type": "tool", "name": "waits", "provider": "shell", "params": {**writes, "args": ["-c", "until [ -s served ]; do sleep 0.05; done; cat served"]}},
         {"type": "tool", "name": "ends", "provider": "service", "params": {"name": "s", "action": "stop"}},
@@ -363,5 +363,5 @@ def test_every_program_knows_the_run_that_started_it(tmp_path: Path, electricity
         told = engines.told(engine)
         assert told["code"] == 0, told["said"]
         run_id = told["state"]["runtime"]["last_run"]["run_id"]
-        for name in ("one", "two", "waits"):
+        for name in ("one", "waits"):
             assert str(node_at(told, name)["value"]).strip() == run_id, (engine, name)
