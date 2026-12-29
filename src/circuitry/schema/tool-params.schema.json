@@ -122,9 +122,28 @@
           "type": "boolean",
           "description": "Whether upper and lower case are the same in values."
         },
+        "any_value": {
+          "const": true,
+          "description": "The tool takes any other value without a word. Without this key it refuses the step."
+        },
         "text_too": {
           "const": false,
           "description": "It has to be a real number, or a real true or false: the same as a text doesn't work, so neither does a template. Without this key a text works too."
+        },
+        "takes_too": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["text", "number", "bool", "list", "mapping", "any"] },
+          "description": "The kinds of values that the tool takes beside its own, as it makes what it needs of them; any is all of them."
+        },
+        "leaves_out": {
+          "const": true,
+          "description": "A value of any other kind is left out, as if it weren't there. Without this key the tool refuses the step."
+        },
+        "any_entries": {
+          "const": true,
+          "description": "What is in the list can be of any kind. Without this key the tool refuses an entry of another kind than the list's."
         },
         "only_with": {
           "$ref": "#/$defs/When",
@@ -150,7 +169,11 @@
       "additionalProperties": false,
       "properties": {
         "param": { "type": "string" },
-        "values": { "type": "array", "minItems": 1 }
+        "values": { "type": "array", "minItems": 1 },
+        "refused": {
+          "const": true,
+          "description": "Beside only_with: otherwise the tool refuses the step. Without this key it leaves the parameter out."
+        }
       }
     },
     "OneOf": {

@@ -63,8 +63,8 @@ PARAMS = ToolParams(
     takes=(
         Param("webhook_url", "text", "The address of the channel's webhook. Discord shows it in the settings of the channel.", needed=True),
         Param("content", "text", "The message.", needed=True),
-        Param("username", "text", "The name to post under.", default_about="the webhook's own"),
-        Param("avatar_url", "text", "The address of a picture to show beside the name.", default_about="the webhook's own"),
+        Param("username", "text", "The name to post under.", default_about="the webhook's own", leaves_out=True),
+        Param("avatar_url", "text", "The address of a picture to show beside the name.", default_about="the webhook's own", leaves_out=True),
         Param("tts", "bool", "Has Discord read the message aloud.", default=False),
     ),
     extra="discord",

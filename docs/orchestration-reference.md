@@ -76,6 +76,7 @@ effects:
 - **An unknown key** on an effect or at the top level is ignored, so it is reported. One that is a near miss of a key that effect knows — `whlie:`, `max_iteration:`, `temlpate:`, or `adapter:` on a `prompt` where `provider:` belongs — is an **error** naming the key it meant. Any other unknown key is a **warning**. Inside `each:`, `if:`/`while:` conditions, `retries:`, `messages:` and `assets:` entries, every key is known, so any other key is a schema error.
 - **A misspelled value** says what it was meant to be, by the same rule: `type: promt` can only be `prompt`. So do `flow`, `prompt_type`, `mode`, `on_error`, `resume`, the type of an input and a tool's `provider`. For the name of an adapter it is a **warning**: a name that is close to none can be an alias in another configuration, and preflight reports it.
 - **A tool that doesn't exist** is an error naming the step, with `--skip-preflight` too: no machine has it. `cof check` looks for one in the documents that a document uses as well, those of a library and the text of an `inline:` included. A run starts all the same, and only that step fails, under its `on_error`.
+- **A wrong parameter of a tool** is an error where the tool would refuse it, and a **warning** where it would only ignore it: see [Checked before the run](#tool-params-checked). It is looked for in the documents that a document uses as well.
 - **`runtime.complexity` settings that can't work** (bands without a last one for every score, `routing` without `scoring`, a misspelled weight), in the config or in the document, are an error that names the file.
 - **An `interface.inputs` default that doesn't match its declared `type`** is an error naming the input, the type and the value — the same rule a caller-supplied value is checked against once it's filled in, but without that check's string coercion: a YAML/JSON default is already a typed value, not a CLI `-e`/`use:` value crossing as text, so a quoted numeral (`default: "3"` for an `integer` input) is flagged with a hint to remove the quotes rather than silently accepted.
 - **A loop needs exactly one of `each` or `while`.** One with neither would run zero passes and report a clean termination.
@@ -1236,7 +1237,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 | `provider` | string | yes | — | Plugin name, such as `shell`, `http`, `fs` or `ffmpeg`. An unknown one is an error that lists them all |
 | `prompt` | string | no | — | Primary input text. Mustache-rendered. For comfyui: the image generation prompt |
 | `model` | string | no | — | Model/checkpoint name. For comfyui: checkpoint filename |
-| `params` | object | no | `{}` | What the tool takes: [Tools and their parameters](tools.md) has every tool's, and `cof info tool:<name>` prints one of them. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
+| `params` | object | no | `{}` | What the tool takes: [Tools and their parameters](tools.md) has every tool's, and `cof info tool:<name>` prints one of them. All string values support Mustache rendering. A leaf anywhere in `params` (any depth, in objects and lists), `{from: <path>}`, passes the value at that path unchanged instead of rendering it (see [Params by reference](#params-by-reference)). Takes precedence over top-level `prompt`/`model`. What is wrong with them is said [before the run](#tool-params-checked). Quote every `args` entry: an unquoted `0x1`, `off` or `-0` reaches the tool as `1`, `False`, `0` (`cof check` warns) |
 | `params_json` | string | no | — | A Mustache template rendered to text and parsed as JSON, producing a real array/object instead of a Mustache-rendered string. Deep-merged over `params` (wins on overlapping keys). See [`params_json`](#params_json) below |
 | `timeout_ms` | integer or `{from, default}` | no | — | Per-effect timeout in milliseconds. Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
 | `retries` | object | no | — | `{max_attempts, backoff_ms}` — `backoff_ms: 0` means no wait between attempts; a missing `backoff_ms` is the default of 1000 ms. See [Retries](#tool-retries) below |
@@ -1245,6 +1246,47 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 | `description` | string | no | — | |
 | `label` | string | no | — | Mustache template rendered when this tool starts, against the same context `params`/`params_json` render against — see [Labelling an effect](#labelling-an-effect) |
 | `group` | string | no | — | Joins a named concurrency-group slot (`runtime.concurrency_groups.<name>`) — see [Concurrency Limits](#concurrency-limits). Must name a group `runtime.concurrency_groups` defines; `cof check` rejects an unknown one |
+
+<a id="tool-params-checked"></a>
+#### Checked before the run
+
+Circuitry knows what each of its tools takes ([Tools and their parameters](tools.md)), and compares every `tool` step with it before anything runs:
+
+```yaml
+effects:
+  - type: tool
+    name: page
+    provider: notion
+    params: {mode: create_page, parent_id: "{{input.database}}", title: Report}
+  - type: tool
+    name: text
+    provider: fs
+    params: {mode: open, path: notes.txt}
+```
+
+```
+Invalid
+ - effects[0]: the tool 'notion' needs 'properties', a mapping, in mode 'create_page'.
+ - effects[1]: 'mode' of the tool 'fs' can't be 'open'. It can be 'read', 'write', 'append', 'list', 'stat', 'exists' or 'delete'.
+Warning: effects[0]: the tool 'notion' has no parameter 'title': it is ignored. In mode 'create_page' it takes 'mode', 'parent_id', 'data_source_id' and 'properties'.
+```
+
+| In `params` there is | |
+|---|---|
+| a parameter that the tool doesn't have | a warning, with "did you mean" for a slip. **In a later release it will be an error.** It is one now if the tool needs the parameter that was meant |
+| no parameter that the tool needs, in the `mode` that the step chooses | an error |
+| a `mode`, or another value that isn't one of those possible | an error if the tool refuses it, else a warning |
+| a value of the wrong kind, such as a list for a text | an error if the tool refuses it, a warning if it leaves it out, and nothing if it can read it (`"5"` for a number) |
+| a parameter that this `mode` doesn't use, or that only counts together with another one | a warning; an error if the tool refuses it |
+| two parameters that exclude each other | an error if the tool refuses them, else a warning for the one that doesn't count |
+
+- **An error stops the run before its first step.** `cof check`, `validate_yaml` and the check of a plan that a model makes during a run have the same errors and warnings. So has a document that a `use` step runs: it is refused before its own first step.
+- **Where the run can go on without the step** (its `on_error`, or that of a group around it, lets it), an error is a warning instead.
+- **Nothing is said about what is filled in when the step runs**, a template, `{from: ...}` or `{secret: ...}`, nor about what depends on it: with `mode: "{{input.mode}}"` a missing parameter isn't reported.
+- **Nothing is said about a value that is empty, `false` or 0** where the parameter wants something else. Many tools take that as if the parameter weren't there (`thinking: ""` of `agent`, for any `engine`); one that refuses it says so when the step runs.
+- **[`params_json`](#params_json) is checked when the step runs**, just before the tool is called, together with `params`. An error fails the step, under its `on_error` but without `retries`, because it would be the same again. A warning is in the step's `meta.warnings`.
+- **`ask`, `cel` and a few others** check some of their parameters themselves, and say it in their own words.
+- **A tool of an extension** isn't checked: Circuitry doesn't know what it takes.
 
 #### Params by reference
 
@@ -1528,8 +1570,9 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
 - **`web_search`** (see `docs/plugins/web_search.md`) fails on any answer that
   isn't a 2xx. A search that finds nothing succeeds, with an empty list.
 - **`meta.warnings`** is a list of what you should know about a call that
-  succeeded, each also logged; absent when there is nothing. Today only
-  `web_search` gives one, when DuckDuckGo has no answer.
+  succeeded, each also logged; absent when there is nothing. `web_search`
+  gives one when DuckDuckGo has no answer, and every tool gives one for a
+  parameter that it ignores, if [`params_json`](#params_json) brought it.
 - **Soft-outcome plugins** (`wikipedia`, `dns`, `port_check`,
   `validate_yaml`) keep `ok: true` regardless of outcome and report it on
   their own fields instead: a missing Wikipedia page or an NXDOMAIN lookup
@@ -2168,7 +2211,8 @@ previous step assembled (`prime.person_json.value`):
 A `params_json` that fails to render to valid JSON, or renders to something
 other than a JSON object, is a hard error (not silently ignored) — it is
 treated like any other tool-effect failure and follows the effect's
-`on_error` policy.
+`on_error` policy. So is one that brings a parameter that the tool refuses:
+see [Checked before the run](#tool-params-checked).
 
 A handful of keys are security boundaries a plugin enforces — today, only
 `shell`'s `allowed_commands` — and `params_json` may never set one: setting
@@ -2900,7 +2944,8 @@ effects:
         name: upscale
         provider: comfyui
         group: gpu
-        params: {image: "{{frame}}"}
+        prompt: "the same scene, sharper"
+        params: {reference_image: "{{{frame}}}", denoise: 0.2}
 ```
 Every iteration of `render_frames` still runs in parallel; only the
 `upscale` tool call inside each one waits its turn for the single `gpu`
@@ -3473,6 +3518,7 @@ unresolved read that decides the result raises instead:
     - type: tool
       name: close_position
       provider: webhook
+      params: {url: "https://example.com/close"}
 ```
 
 Without `strict`, a `tick` that failed to produce a `price` would evaluate the

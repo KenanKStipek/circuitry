@@ -13,8 +13,21 @@ import jsonschema
 import pytest
 
 from circuitry.plugins.factory import PLUGIN_REGISTRY
-from circuitry.plugins.tool_page import params_table, together, tool_json, tool_markdown
-from circuitry.plugins.tool_params import Mode, OneOf, Param, ToolParams, When
+from circuitry.plugins.tool_page import (
+    params_table,
+    together,
+    tool_brief,
+    tool_json,
+    tool_markdown,
+)
+from circuitry.plugins.tool_params import (
+    Mode,
+    OneOf,
+    Param,
+    ToolParams,
+    When,
+    params_of,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "src" / "circuitry" / "schema"
@@ -114,6 +127,34 @@ def test_a_tools_page_says_all_that_its_table_does() -> None:
     assert page.count("An entry of `plugs` can be a mapping, with:\n\n") == 1
     assert page.count("| `of` | text | nothing | What it is made of. |") == 1
     assert page.endswith("```yaml\n- {type: tool, provider: wood}\n```\n")
+
+
+def test_what_a_model_gets_of_a_tool_says_all_that_its_table_does() -> None:
+    assert tool_brief("wood", TABLE) == """\
+wood: Cuts wood.
+  mode: saw | glue; without it saw
+  wood: text or list of texts; NEEDED. What to cut.
+  length: whole number; NEEDED in saw. How long.
+  colour: red | blue; without it red. Of the wood | the paint.
+  paint: text; NEEDED with colour: blue. Which paint.
+  dry: true or false; only with paint; without it false. Waits.
+  nails: whole number. How many.
+  holes: mapping. Where to drill.
+    size: whole number; NEEDED. How wide.
+    plugs: list. What goes in.
+      of: text. What it is made of.
+  plugs: list. More.
+    of: text. What it is made of.
+  screws: whole number. How many. Not a text or a template. Not for a guest.
+  In glue, exactly one of nails or screws has to be there.
+  Example:
+    - {type: tool, provider: wood}
+"""
+
+
+def test_what_a_model_gets_can_stand_in_a_template() -> None:
+    for tool in PLUGIN_REGISTRY:
+        assert "{{" not in tool_brief(tool, params_of(tool)), tool
 
 
 def test_what_a_tool_has_for_programs_has_the_keys_of_an_entry() -> None:

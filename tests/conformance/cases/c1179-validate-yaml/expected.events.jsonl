@@ -1,0 +1,8 @@
+{"v":1,"seq":0,"ts":"2026-12-29T14:15:09.386Z","ev":"run_start","run_id":"4dba0aa6-b52b-4bf2-a4c6-3d59ebb93470","orchestration":"orchestration.yml","label":"c1179-validate-yaml","config":null,"engine":"cof 0.4.1","pid":81450}
+{"v":1,"seq":1,"ts":"2026-12-29T14:15:09.388Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T14:15:09.388Z","ev":"start","id":1,"path":"prime.refused"}
+{"v":1,"seq":3,"ts":"2026-12-29T14:15:09.399Z","ev":"end","id":1,"path":"prime.refused","ok":true,"ms":11}
+{"v":1,"seq":4,"ts":"2026-12-29T14:15:09.399Z","ev":"start","id":2,"path":"prime.left_out"}
+{"v":1,"seq":5,"ts":"2026-12-29T14:15:09.401Z","ev":"end","id":2,"path":"prime.left_out","ok":true,"ms":3}
+{"v":1,"seq":6,"ts":"2026-12-29T14:15:09.402Z","ev":"end","id":0,"path":"prime","ok":true,"ms":14}
+{"v":1,"seq":7,"ts":"2026-12-29T14:15:09.402Z","ev":"run_end","ok":true}

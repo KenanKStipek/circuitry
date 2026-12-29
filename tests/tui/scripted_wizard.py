@@ -104,6 +104,7 @@ class ScriptedWizardAdapter:
                         "unknowns": [],
                         "ready_to_draft": True,
                         "reason": "The goal is concrete enough to draft.",
+                        "tools": [],
                     }
                 ),
                 raw={},

@@ -1,0 +1,11 @@
+name: c1179-plan-repaired
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    max_iterations: 1
+    allow_tools: [http, fs, json]
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "Propose steps."}

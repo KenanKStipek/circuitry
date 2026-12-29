@@ -36,6 +36,7 @@
 //! | [`library_sources`] (#1045) | `cli/library_sources.py`, `cli/github_source.py`, `core/library_ref.py` |
 //! | [`library`] | `cli/document_consent.py` |
 //! | [`lint`] (#428) | `core/lint.py::lint_orchestration` |
+//! | [`tool_param_check`] (#1179) | `core/tool_param_check.py` |
 //!
 //! # Known divergences
 //!
@@ -178,6 +179,8 @@ pub mod reflector_prime;
 pub mod schema_instance;
 pub mod state_ns;
 pub mod structural;
+pub mod tool_param_check;
+mod tool_params;
 pub mod use_children;
 
 pub use compile::compile_document;

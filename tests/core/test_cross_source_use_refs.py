@@ -354,7 +354,7 @@ def test_a_failed_run_that_was_resumed_has_the_warning_too(
     for pin in saved:
         if pin["source"] == "hub":
             pin["sha"] = "0" * 40
-    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}}
+    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"input": "{"}}
     root = _write(
         tmp_path / "root.yml",
         {"effects": [{"type": "use", "name": "kid", "path": "kid.yml"}, fails]},

@@ -1,0 +1,3 @@
+effects:
+  - {type: tool, name: first, provider: clock, params: {format: "never runs"}}
+  - {type: tool, name: page, provider: fs, params: {pth: notes.txt}}

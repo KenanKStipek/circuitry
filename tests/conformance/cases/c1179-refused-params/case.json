@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1179",
+  "description": "What the tools would refuse of the params in a document stops the run before its first step, with a sentence for each: a mode or a value that isn't there, a slip in a name that is needed, a parameter that is missing, one of the wrong kind, an entry of a list, one that another parameter asks for or rules out, and one in the text of an inline child.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "error_compare": "exact"
+}

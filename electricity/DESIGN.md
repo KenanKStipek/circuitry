@@ -561,6 +561,13 @@ two. Both forms always end with a trailing `\n` (matching `cli/app.py`'s `_write
 5. **Compile.** `electricity-compiler` turns the checked document into the bytecode IR (§5),
    rooted at `"prime"` for both a top-level run and a `use` child (each isolated in its own
    state, runtime-semantics §2.4).
+6. **The parameters of each tool step** (#1179), after the compiler, so that `ask`, `cel`, `http`,
+   `agent` and `systemone` say what they check themselves first. `electricity-compiler`'s
+   `tool_param_check` is `core/tool_param_check.py`, and reads the same table: a copy of
+   `schema/tool-params.json`, made by `scripts/generate_schema_corpus.py`. The sentences are compared word for
+   word (`tests/golden/problems.json`, the `c1179-*` conformance cases). It runs over the document
+   after the profile's overrides, over a `use` child when it is loaded, over a generated plan, and in
+   the VM over what a step with `params_json` ends up with.
 
 ---
 

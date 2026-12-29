@@ -75,7 +75,11 @@ from ..core.problems import finding_of, problems
 from ..core.programs_of_run import empty_program_stdin, programs_of_a_run, tell_programs
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
-from ..core.provider_names import misspelled_adapters, unknown_tool_findings
+from ..core.provider_names import (
+    PlacedEffect,
+    misspelled_adapters,
+    unknown_tool_findings,
+)
 from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
 from ..core.resume import Cursor, drop_bad_writes
@@ -101,6 +105,7 @@ from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
+from ..core.tool_param_check import tool_param_findings
 from ..core.use import DOCUMENT_PATH_KEY, ChildChangedError, child_loader
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
@@ -1311,6 +1316,15 @@ def run(req: RunRequest) -> RunResult:
                     root_def, effect_overrides, profile_name=profile.name
                 )
 
+        param_findings = tool_param_findings(
+            orch, is_left_out=partial(_is_left_out, profile.effects if profile is not None else {})
+        )
+        if param_findings.errors:
+            raise ValueError(
+                "Orchestration validation failed:\n"
+                + "\n".join(f"  - {error}" for error in param_findings.errors)
+            )
+
         # The root document is the first "enclosing document" a nested
         # use/reflector effect's generated child is judged against (#772).
         # Walked off the compiled, profile-overridden `root_def` -- after
@@ -1488,6 +1502,7 @@ def run(req: RunRequest) -> RunResult:
 
             warnings.extend(lint_orchestration(orch))
             warnings.extend(unknown_key_warnings(orch))
+            warnings.extend(param_findings.warnings)
             warnings.extend(
                 tree_sibling_warnings(
                     orch,
@@ -2155,6 +2170,16 @@ def _relative_to_root(path: str, root_dir: Path) -> str:
         return path
 
 
+def _is_left_out(overrides: Mapping[str, Mapping[str, Any]], placed: PlacedEffect) -> bool:
+    """Whether a profile's *overrides* turn this step off, or give it another
+    tool: then its ``params`` aren't for the one that the document names."""
+    path = placed.named_path.removeprefix("prime.")
+    return "provider" in overrides.get(path, {}) or any(
+        override.get("enabled") is False and f"{path}.".startswith(f"{off}.")
+        for off, override in overrides.items()
+    )
+
+
 def _use_path_child_check_errors(
     orch: dict[str, Any],
     *,
@@ -2473,6 +2498,11 @@ def _validate(
             file_cache=file_cache,
             declared=root_def.prompts,
         )
+        # After the compiler, as some tools have sentences of their own there.
+        param_findings = tool_param_findings(orch)
+        lint_warnings += param_findings.warnings
+        if param_findings.errors:
+            return {"ok": False, "errors": param_findings.errors, "warnings": lint_warnings}
         # The secrets the document names (#598), for `cof check` to list;
         # compiling already refused them in a limited document.
         root_named_secrets = sorted(

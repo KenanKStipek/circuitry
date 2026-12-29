@@ -7,4 +7,4 @@ effects:
       command: fake
       allowed_commands: [fake]
       args: ["--stdout", "{}"]
-      parse: yaml
+      parse: "{{input.format}}"

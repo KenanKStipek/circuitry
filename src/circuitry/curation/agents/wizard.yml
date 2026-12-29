@@ -131,7 +131,12 @@ effects:
               description: Whether enough is known to write or revise YAML now.
             reason:
               type: string
-          required: [intent, unknowns, ready_to_draft, reason]
+            tools:
+              type: array
+              items:
+                type: string
+              description: The names of the tools that the orchestration will use.
+          required: [intent, unknowns, ready_to_draft, reason, tools]
           additionalProperties: false
         template: |
           You are interpreting a design conversation about a Circuitry
@@ -158,6 +163,12 @@ effects:
             now. A vague goal with obvious defaults is still ready. Reserve
             false for the case where drafting would be guessing.
           - reason: one sentence justifying ready_to_draft.
+          - tools: the tools that the orchestration will need, by their names in
+            this list, at most eight and the most important first. You get their
+            parameters when you write it. Not `shell` for what another one does.
+            Empty when model calls are enough.
+
+          {{> tools_by_purpose}}
 
           Return ONLY the JSON object. No explanation. No markdown.
 
@@ -178,6 +189,34 @@ effects:
           - type: dynamic
             name: decide
             effects: &draft_steps
+              # ── What the tools take ─────────────────────────────────────
+              # The model has named the tools that it wants to use, and gets
+              # exactly their parameters, so that it doesn't have to guess any:
+              # those of the first eight. A draft that is there can name more.
+              - type: tool
+                name: wanted
+                provider: cel
+                params:
+                  expr: >-
+                    ['awk', 'base64', 'cel', 'clock', 'diff_patch', 'hash', 'hex', 'json', 'math',
+                    'regex', 'sed', 'uuid', 'validate_yaml', '7z', 'csv', 'fs', 'gzip', 'tar',
+                    'zip', 'docker', 'gh', 'git', 'kubectl', 'linter', 'pytest', 'ripgrep', 'agent',
+                    'ask', 'mcp', 'python_eval', 'service', 'shell', 'http', 'playwright', 'rss',
+                    'screenshot', 'weather', 'web_fetch', 'web_search', 'webhook', 'wikipedia',
+                    'yt_dlp', 'discord', 'email_smtp', 'gcalendar', 'gdrive', 'github', 'jira',
+                    'linear', 'notion', 'slack', 'postgres', 's3', 'surrealdb', 'comfyui',
+                    'exiftool', 'ffmpeg', 'html_extract', 'imagemagick', 'mediainfo', 'ocr',
+                    'pandoc', 'pdf_extract', 'pdf_render', 'xml', 'embed', 'rerank', 'systemone',
+                    'vector_search', 'dns', 'env_vars', 'gpg', 'ping', 'port_check', 'process_list',
+                    'system_info', 'traceroute', 'whois']
+                    .filter(tool, [0, 1, 2, 3, 4, 5, 6, 7].exists(n, n < size(state.prime.turn.interpret.value.tools) && state.prime.turn.interpret.value.tools[n] == tool)
+                    || (has(state.input.draft) && state.input.draft != null && state.input.draft.matches('provider[\'\"]? *: *[\'\"]?' + tool + '\\b')))
+                    .map(tool, {tool: true})
+
+              - type: yield
+                name: wanted_params
+                template: "{{> tool_params}}"
+
               - type: prompt
                 name: respond
                 prompt_type: object
@@ -253,7 +292,9 @@ effects:
                              required: [title]
                              additionalProperties: false
                            template: |
-                             Summarize {{input.article}} as JSON. Return ONLY the JSON object.
+                             Summarize {{input.article}}. Return ONLY JSON: {"title": "..."}
+                       Most models never see the schema: the template shows the shape of the answer,
+                       with every key, as here. Else they make up their own, and the step fails.
 
                     2) dynamic — a named container. Writes prime.<name>.<child>.value.
                        Required: type, name, effects (non-empty list).
@@ -300,6 +341,9 @@ effects:
                          than max_iterations the loop FAILS at start; each.truncate: true takes only
                          the first ones instead.
                        - while is a condition block, as `if` has, checked before each pass.
+                         max_iterations and min_iterations stand beside it, never in it. If it reads
+                         a step of the body, it needs min_iterations: 1: before the first pass there
+                         is nothing to read, and the loop would end at once.
                        - collect: <body effect name> gathers that effect's .value from every pass
                          into prime.<loop_name>.collected.value. Requires a named loop.
                        - A NAMED loop writes each pass under prime.<loop_name>.iter_<N>.<child>.value
@@ -357,7 +401,8 @@ effects:
                        allow_tools. Use it only when the steps genuinely cannot be known up front.
                        Steps written at run time (a plan here, a rendered `inline` of a use) may use
                        only the tools that this document has in steps of its own. allow_tools, a
-                       literal list, names more: allow_tools: [web_fetch]. The default is none.
+                       literal list, names more: allow_tools: [web_fetch]. The default is none. `ask`
+                       always has to be named there, also if the document has it.
 
                     8) yield — renders a template and stores the text. No model call.
                        Required: type, name, template. Optional: inputs, label, description,
@@ -427,8 +472,9 @@ effects:
                       to a host; whois looks up who owns a domain.
 
                     === TOOL PARAMS ===
-                    What you will usually need (* = required). For a tool or a mode without params
-                    here, don't guess silently: say it in a comment at the step and in `say`.
+                    What you will usually need (* = required). For a tool or a mode whose params
+                    aren't in this text, don't guess silently: say it in a comment at the step and
+                    in `say`.
                     cel          *expr, schema, strict (see 5 above)
                     json         mode: parse|stringify|extract, *input, path (extract)
                     regex        *pattern, *input, mode: findall|match|search|sub, replacement
@@ -477,7 +523,8 @@ effects:
                                  result_file and result_schema (for JSON). Give it a timeout_ms.
                     shell        *command, args (a list), stdin, cwd, allowed_commands (a literal
                                  list; without it only ls cat head tail wc echo pwd date run)
-                    python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
+                    python_eval  *code, inputs (the code's variables, by name), mode: eval|exec (exec
+                                 returns `result`)
                     mcp          *server, *tool, arguments
                     These run the program of their name and take args (its arguments, a list of
                     strings), stdin, cwd and parse: json (its output): 7z, awk, docker, exiftool, gh,
@@ -486,9 +533,65 @@ effects:
                     Tokens come from the environment, other secrets (password, webhook_url) from inputs,
                     never the file.
 
-                    === NOT POSSIBLE YET ===
-                    A run that waits for a person (`ask` doesn't). Say so in `say`; don't build around
-                    it.
+                    === ASKING A PERSON ===
+                    An `ask` step shows a question or a form, and the run waits for the answer.
+                    - Use it where the goal has a person read, choose, approve or correct something
+                      DURING the run, and before a step that can't be taken back (publish, send to
+                      others, delete, pay), unless the goal has the run work by itself. Before such a
+                      step the default is the option that does nothing: a default counts without a
+                      person, too. What the person knows before the start is an input, not a question.
+                    - A run that nobody watches (a schedule) would wait for ever: no `ask` there, or
+                      one with a `default` in every field and a `countdown`.
+                    - With `question`, the answer is prime.<name>.value. With `fields`, it is
+                      prime.<name>.value.<field>.
+                    Until the person is content:
+                      effects:
+                        - type: loop
+                          name: review
+                          min_iterations: 1
+                          max_iterations: 50
+                          while: {mode: cel, expr: "state.prime.answer.value.what == 'change'"}
+                          body:
+                            - type: prompt
+                              name: draft
+                              template: |
+                                Write a post about {{{input.topic}}}. Return ONLY the post.
+                                {{#prime.review.prev}}
+                                Your last version: {{{prime.review.prev.draft.value}}}
+                                Change this in it: {{{prime.review.prev.answer.value.change}}}
+                                {{/prime.review.prev}}
+                            - type: tool
+                              name: answer
+                              provider: ask
+                              params:
+                                title: Is this post good?
+                                details: {from: prime.draft.value}
+                                fields:
+                                  what:
+                                    options:
+                                      - {value: good, label: Go On}
+                                      - {value: change, label: Change Something}
+                                    default: good
+                                  change: {question: "What should change?", lines: 10, when: "what == 'change'"}
+                        - type: yield
+                          name: post
+                          template: "{{{prime.review.last.draft.value}}}"
+                    - Show it again after a change, as here, with going on as the default if that does
+                      nothing that can't be taken back. So for one page after another, too, it is a
+                      `while` loop, not an `each` over the pages. A `cel` step gives each pass what the
+                      one before has left, and another one counts the page on only when the answer says
+                      so:
+                      expr: "state.iter.index == 0 ? state.prime.pages.value : state.prime.review.prev.after.value"
+                    - What the person has said must not get lost. It can be about the whole document
+                      although it was said of one page: give it in their own words to every step that
+                      changes something, also where a model finds nothing to change on that page.
+                    - No condition can tell that a text wasn't answered: `== null` is never true. A
+                      field with `options` says what to do, as `what` does, and the text has a `when`.
+                      A list can be asked: without an answer it is [], and size(...) == 0 finds that.
+                    - To choose from what a model proposes: type: array, required: false, and
+                      {from: prime.<step>.value.<list>} for `options` and `default`. Two equal options
+                      fail the step, and so does an empty list: uniqueItems: true in the schema of the
+                      model's list, and an `if` around the question.
 
                     === COMPOSING PROMPTS ===
                     A top-level `prompts:` map declares named text. `{{> name}}` splices in a
@@ -514,6 +617,8 @@ effects:
                     Named loop, one iteration .......... prime.<loop>.iter_<N>.<name>.value
                     Named loop, final pass ............. prime.<loop>.last.<name>.value
                     Named loop, collected .............. prime.<loop>.collected.value
+                    In a named chain loop, pass before . prime.<loop>.prev.<name>.value (none in the
+                                                         first pass)
                     Loop body, a step in THIS pass ..... prime.<name>.value
                     Named conditional branch effect .... prime.<cond>.<name>.value
                     Unnamed loop / conditional ......... prime.<name>.value (merged into parent)
@@ -521,8 +626,9 @@ effects:
                     Loop `as` variable (not a namespace) {{<as_name>}} — bare, current pass only
 
                     In templates:  {{input.<name>}} for caller input, {{prime.step.value}} for an
-                                   effect output (double braces; triple to skip HTML escaping:
-                                   {{{prime.step.value}}})
+                                   effect output. In a tool's params and a use's inputs, two
+                                   braces turn & < > and quotes into HTML: write three there for a
+                                   text, {{{prime.step.value}}}, or {from: prime.step.value}.
 
                     === CEL ===
                     CEL appears in if.expr, while.expr, the cel tool's expr and expect. It is the
@@ -572,7 +678,17 @@ effects:
                     - Prefer deterministic primitives: a CEL condition over a model condition, a
                       cel or other tool over a prompt, whenever the task allows it.
                     - End templates that feed other effects with "Return ONLY ..." so the output
-                      stays clean.
+                      stays clean. Tell a prompt that wants JSON to quote words inside a text with
+                      single quotes, and do so in its example: with double ones a small model writes
+                      JSON that can't be read.
+                    - Let code check what a model claims. For the corrections of a last look, ask for
+                      the wrong words exactly as they stand there and for the right ones; a
+                      python_eval step keeps what is really in the text, and replaces it.
+                    - A reply can still miss its schema: retries: {max_attempts: 3} on a JSON prompt.
+                      If the run can go on without it, on_error: skip as well. Its value may be missing
+                      then, and {from: ...} of it fails: a cel step gives the way on, and a report says
+                      what wasn't done.
+                      "has(state.prime.look.value.found) ? state.prime.look.value.found : []"
                 schema:
                   type: object
                   properties:
@@ -587,6 +703,11 @@ effects:
                 template: |
                   {{{wizard_prime}}}
 
+                  {{#prime.turn.decide.wanted_params.value}}
+                  === THE TOOLS THAT YOU NAMED ===
+                  All that they take. Where TOOL PARAMS above says something else, this counts.
+                  {{{prime.turn.decide.wanted_params.value}}}
+                  {{/prime.turn.decide.wanted_params.value}}
                   === THIS TURN ===
                   You are mid-conversation with a human. Produce the orchestration.
 
@@ -657,6 +778,31 @@ effects:
                   mode: cel
                   expr: "state.prime.turn.decide.check.value.ok == false || size(state.prime.turn.decide.check.value.warnings) > 0"
                 body:
+                  # The draft can use tools that weren't named at first.
+                  - type: tool
+                    name: wanted
+                    provider: cel
+                    params:
+                      expr: >-
+                        ['awk', 'base64', 'cel', 'clock', 'diff_patch', 'hash', 'hex', 'json', 'math',
+                        'regex', 'sed', 'uuid', 'validate_yaml', '7z', 'csv', 'fs', 'gzip', 'tar',
+                        'zip', 'docker', 'gh', 'git', 'kubectl', 'linter', 'pytest', 'ripgrep', 'agent',
+                        'ask', 'mcp', 'python_eval', 'service', 'shell', 'http', 'playwright', 'rss',
+                        'screenshot', 'weather', 'web_fetch', 'web_search', 'webhook', 'wikipedia',
+                        'yt_dlp', 'discord', 'email_smtp', 'gcalendar', 'gdrive', 'github', 'jira',
+                        'linear', 'notion', 'slack', 'postgres', 's3', 'surrealdb', 'comfyui',
+                        'exiftool', 'ffmpeg', 'html_extract', 'imagemagick', 'mediainfo', 'ocr',
+                        'pandoc', 'pdf_extract', 'pdf_render', 'xml', 'embed', 'rerank', 'systemone',
+                        'vector_search', 'dns', 'env_vars', 'gpg', 'ping', 'port_check', 'process_list',
+                        'system_info', 'traceroute', 'whois']
+                        .filter(tool, [0, 1, 2, 3, 4, 5, 6, 7].exists(n, n < size(state.prime.turn.interpret.value.tools) && state.prime.turn.interpret.value.tools[n] == tool)
+                        || state.prime.turn.decide.check.value.yaml.matches('provider[\'\"]? *: *[\'\"]?' + tool + '\\b'))
+                        .map(tool, {tool: true})
+
+                  - type: yield
+                    name: wanted_params
+                    template: "{{> tool_params}}"
+
                   - type: prompt
                     name: respond
                     prompt_type: object
@@ -676,6 +822,11 @@ effects:
                     template: |
                       {{{wizard_prime}}}
 
+                      {{#prime.turn.decide.wanted_params.value}}
+                      === THE TOOLS THAT YOU NAMED ===
+                      All that they take. Where TOOL PARAMS above says something else, this counts.
+                      {{{prime.turn.decide.wanted_params.value}}}
+                      {{/prime.turn.decide.wanted_params.value}}
                       === REPAIR TASK ===
                       The validator found problems in the orchestration below. Fix it.
 
@@ -859,3 +1010,1476 @@ effects:
             # ── Branch B: draft, validate, revise ───────────────────────────────
             # The same steps as the always_draft branch above.
             else: *draft_steps
+
+# ─── What the wizard knows of the tools ─────────────────────────────────────
+# From the tools' own tables: `python scripts/generate-guidebook-appendices.py`
+# writes both texts.
+prompts:
+  tools_by_purpose: |
+    Values and text: awk runs an awk program over text; base64 encodes and decodes
+      Base64; cel computes a value with a CEL expression; clock tells the time;
+      diff_patch compares two texts, or applies a patch; hash computes a checksum;
+      hex encodes and decodes hexadecimal; json reads, writes and picks from JSON;
+      math works out an arithmetic expression; regex searches or replaces with a
+      regular expression; sed runs a sed script over text; uuid makes a unique
+      identifier; validate_yaml checks a Circuitry document.
+    Files and archives: 7z packs and unpacks 7-Zip archives; csv reads and writes
+      CSV; fs reads, writes, lists and deletes files; gzip compresses and expands
+      gzip; tar packs and unpacks tar archives; zip packs and unpacks zip archives.
+    Code: docker; gh runs gh, GitHub's command line; git; kubectl; linter runs ruff
+      or eslint; pytest; ripgrep searches files with rg.
+    Programs, agents and other tools: agent gives a task to pi or Claude Code; ask
+      asks a person a question, and waits for the answer; mcp calls a tool on an MCP
+      server; python_eval evaluates restricted Python; service starts a background
+      process, and stops it; shell runs one program from a list of allowed ones.
+    The internet: http sends a request, or downloads a file; playwright drives a
+      browser; rss reads an RSS or Atom feed; screenshot takes a picture of a web
+      page; weather looks up the weather; web_fetch reads the main text of a web
+      page; web_search searches the web; webhook posts to a webhook; wikipedia reads
+      a Wikipedia article; yt_dlp downloads video and audio with yt-dlp.
+    Messages and services: discord posts to Discord; email_smtp sends an email;
+      gcalendar reads and writes Google Calendar; gdrive reads and writes Google
+      Drive; github uses GitHub's API; jira reads and writes Jira; linear reads and
+      writes Linear; notion reads and writes Notion; slack posts to Slack.
+    Databases and storage: postgres runs SQL on Postgres; s3 lists, gets and puts
+      objects in S3; surrealdb queries SurrealDB.
+    Pictures, sound and documents: comfyui makes a picture with ComfyUI; exiftool
+      reads and writes metadata of media files; ffmpeg converts video and audio;
+      html_extract picks parts out of HTML; imagemagick edits pictures, and makes
+      one of a PDF's page; mediainfo describes a media file; ocr reads the text in a
+      picture; pandoc converts documents; pdf_extract reads the text of a PDF;
+      pdf_render makes a PDF of HTML; xml reads and queries XML.
+    Meaning and decisions: embed turns text into vectors; rerank orders texts by how
+      well they answer; systemone makes a typed decision about a piece of state;
+      vector_search searches by meaning.
+    This computer and the network: dns looks up a name; env_vars reads environment
+      variables; gpg encrypts, decrypts, signs and verifies; ping checks whether a
+      host answers; port_check checks whether a port is open; process_list lists the
+      running processes; system_info describes the machine; traceroute shows the way
+      to a host; whois looks up who owns a domain.
+  tool_params: |
+    {{#prime.turn.decide.wanted.value}}
+    {{#awk}}
+    awk: Runs an awk program over text.
+      args: list of texts; NEEDED. The awk program, then the files to read. Without a file it reads stdin.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: second_words
+          provider: awk
+          params:
+            args: ["{print $2}"]
+            stdin: "one two three"
+
+    {{/awk}}
+    {{#base64}}
+    base64: Encodes and decodes Base64.
+      mode: encode | decode; without it encode
+      input: text; NEEDED. The text to encode, or the Base64 to decode.
+      encoding: text; without it utf-8. The character encoding of the plain text.
+      urlsafe: true or false; without it false. Uses - and _ in place of + and /, and no = at the end, so that the result can stand in a web address.
+      Example:
+        - type: tool
+          name: encoded
+          provider: base64
+          params:
+            mode: encode
+            input: "Hello, world"
+
+    {{/base64}}
+    {{#cel}}
+    cel: Computes a value with a CEL expression.
+      expr: text; NEEDED. The expression, in the language that if and while use too. It sees the state of the run as state.
+      strict: true or false; without it false. Fails the step when the expression names something that isn't in the state. Without it, the result is empty (null) and the step has a warning. Not a text or a template.
+      schema: mapping. A JSON Schema, which says what the result has to look like. A result that doesn't fit fails the step.
+      Example:
+        - type: tool
+          name: total
+          provider: cel
+          params:
+            expr: "[3, 4, 5].map(n, n * 2)"
+
+    {{/cel}}
+    {{#clock}}
+    clock: Tells the time.
+      format: text; without it %Y-%m-%dT%H:%M:%S%z. How to write the time, with the codes of strftime: %Y-%m-%d is the date.
+      timezone: text; without it UTC. The time zone, such as Europe/Berlin.
+      epoch: true or false; without it false. Gives the seconds since 1970 as a number. format then does nothing.
+      Example:
+        - type: tool
+          name: today
+          provider: clock
+          params:
+            format: "%Y-%m-%d"
+            timezone: Europe/Berlin
+
+    {{/clock}}
+    {{#diff_patch}}
+    diff_patch: Compares two texts, or applies a patch.
+      mode: diff | patch; without it diff
+      from: text; NEEDED; only in diff. The old text, or the path of its file (see from_path).
+      to: text; NEEDED; only in diff. The new text, or the path of its file (see to_path).
+      from_path: true or false; only in diff; without it false. from is the path of a file to read.
+      to_path: true or false; only in diff; without it false. to is the path of a file to read.
+      context: whole number; only in diff; without it 3. How many unchanged lines to show around each change.
+      from_label: text; only in diff; without it a. What the diff calls the old text.
+      to_label: text; only in diff; without it b. What the diff calls the new text.
+      patch: text; NEEDED; only in patch. The diff to apply.
+      target: text; NEEDED; only in patch. The path of the file to change.
+      patch needs the program patch; diff needs nothing.
+      Example:
+        - type: tool
+          name: changes
+          provider: diff_patch
+          params:
+            from: "one\ntwo\n"
+            to: "one\nthree\n"
+
+    {{/diff_patch}}
+    {{#hash}}
+    hash: Computes a checksum.
+      input: text; NEEDED. The text, or the path of a file (see from_path).
+      algorithm: md5 | sha1 | sha224 | sha256 | sha384 | sha512 | sha3_256 | sha3_512 | blake2b | blake2s; without it sha256. How to compute it. md5 and sha1 can tell whether a file has changed, but aren't safe for secrets.
+      from_path: true or false; without it false. input is the path of a file to read.
+      encoding: text; without it utf-8. The character encoding of the text. A file is read as it is.
+      output_format: hex | base64; without it hex. How to write the checksum.
+      Example:
+        - type: tool
+          name: checksum
+          provider: hash
+          params:
+            input: download.zip
+            from_path: true
+
+    {{/hash}}
+    {{#hex}}
+    hex: Encodes and decodes hexadecimal.
+      mode: encode | decode; without it encode
+      input: text; NEEDED. The text to encode, or the digits to decode.
+      encoding: text; without it utf-8. The character encoding of the plain text.
+      separator: text; only in encode; without it none. One character to put between every two digits, such as :.
+      Example:
+        - type: tool
+          name: digits
+          provider: hex
+          params:
+            input: "Hello"
+            separator: ":"
+
+    {{/hex}}
+    {{#json}}
+    json: Reads, writes and picks from JSON.
+      mode: parse | stringify | extract; without it parse
+      input: anything; NEEDED in parse; without it null. With parse, the JSON text. With stringify, any value. With extract, a value, or JSON text.
+      path: text; NEEDED; only in extract. Where the part is: names with dots between them, and places in a list in brackets, such as user.pets[0].name.
+      indent: whole number; only in stringify; without it everything on one line. How many spaces to indent each level with.
+      default: anything; only in extract; without it null. What to give when there is nothing at path.
+      Example:
+        - type: tool
+          name: first_pet
+          provider: json
+          params:
+            mode: extract
+            input: '{"user": {"pets": [{"name": "Rex"}]}}'
+            path: user.pets[0].name
+
+    {{/json}}
+    {{#math}}
+    math: Works out an arithmetic expression.
+      expression: text; NEEDED. Numbers, brackets, and +, -, *, /, // (without the rest), % (only the rest) and ** (to the power of).
+      Example:
+        - type: tool
+          name: price
+          provider: math
+          params:
+            expression: "(19.90 * 3) * 1.19"
+
+    {{/math}}
+    {{#regex}}
+    regex: Searches or replaces with a regular expression.
+      mode: findall | search | match | sub; without it findall
+      pattern: text; NEEDED. The regular expression, as Python writes them.
+      input: text; NEEDED. The text to search.
+      flags: IGNORECASE | MULTILINE | DOTALL | VERBOSE | ASCII; without it none. How to read the pattern: IGNORECASE makes upper and lower case the same, MULTILINE lets ^ and $ fit at every line, DOTALL lets . fit a line break too, VERBOSE allows spaces and comments in the pattern, ASCII keeps \w and the like to plain English letters.
+      replacement: text; NEEDED; only in sub. What to put in place of what fits. \1 is the first group of the pattern.
+      count: whole number; only in sub; without it 0. How many to replace at most; 0 is all of them.
+      Example:
+        - type: tool
+          name: numbers
+          provider: regex
+          params:
+            pattern: "[0-9]+"
+            input: "3 apples and 12 pears"
+
+    {{/regex}}
+    {{#sed}}
+    sed: Runs a sed script over text.
+      args: list of texts; NEEDED. The sed script, then the files to read. Without a file it reads stdin.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: in_english
+          provider: sed
+          params:
+            args: ["s/colour/color/g"]
+            stdin: "My favourite colour is blue."
+
+    {{/sed}}
+    {{#uuid}}
+    uuid: Makes a unique identifier.
+      version: 1 | 4 | 5; without it 4. How to make it: 4 is random, 1 is from the time and this computer, 5 is always the same for the same name.
+      namespace: text; NEEDED with version: 5; only with version: 5. What kind of name name is: dns, url, oid, x500, or an identifier of your own.
+      name: text; NEEDED with version: 5; only with version: 5. The name to make the identifier from.
+      count: whole number; without it 1. How many to make. More than one come as a list.
+      hex: true or false; without it false. Leaves out the dashes.
+      Example:
+        - type: tool
+          name: ticket
+          provider: uuid
+          params: {}
+
+    {{/uuid}}
+    {{#validate_yaml}}
+    validate_yaml: Checks a Circuitry document.
+      yaml: text; without it an empty document, which has an error. The document.
+      strip_fences: true or false; without it true. Takes away the marks that a model often puts around YAML (three backticks, and lone --- lines).
+      compile: true or false; without it true. Checks the meaning too, for instance that no two steps have the same name, and not only the form.
+      max_errors: whole number; without it 20. How many errors to give at most, and how many warnings.
+      Example:
+        - type: tool
+          name: verdict
+          provider: validate_yaml
+          params:
+            yaml: {from: prime.draft.value}
+
+    {{/validate_yaml}}
+    {{#7z}}
+    7z: Packs and unpacks 7-Zip archives.
+      args: list of texts; NEEDED. What to do (a packs, x unpacks, l lists), the archive, then the files.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: pack
+          provider: 7z
+          params:
+            args: ["a", "reports.7z", "reports"]
+
+    {{/7z}}
+    {{#csv}}
+    csv: Reads and writes CSV.
+      mode: parse | write; without it parse
+      input: text or list; NEEDED. With parse, the CSV text, or the path of a file (see from_path). With write, the rows: a list of mappings, or a list of lists.
+      delimiter: text; without it ,. The character between two cells.
+      has_header: true or false; only in parse; without it true. The first row has the names of the columns, and each row becomes a mapping. With false, each row is a list.
+      from_path: true or false; only in parse; without it false. input is the path of a file to read.
+      header: list of texts; only in write; without it the names in the rows, when they are mappings; otherwise no header. The names of the columns, in their order.
+      Example:
+        - type: tool
+          name: rows
+          provider: csv
+          params:
+            mode: parse
+            input: people.csv
+            from_path: true
+
+    {{/csv}}
+    {{#fs}}
+    fs: Reads, writes, lists and deletes files.
+      mode: read | write | append | list | stat | exists | delete; without it read
+      path: text; NEEDED. The path of the file or folder.
+      content: text; NEEDED; only in write, append. The text to write.
+      encoding: text; only in read, write, append; without it utf-8. The character encoding of the file.
+      create_dirs: true or false; only in write, append; without it true. Makes the folders on the way to the file that aren't there yet.
+      recursive: true or false; only in delete; without it false. Allows a folder to be deleted, with everything in it.
+      Example:
+        - type: tool
+          name: notes
+          provider: fs
+          params:
+            mode: read
+            path: notes.txt
+
+    {{/fs}}
+    {{#gzip}}
+    gzip: Compresses and expands gzip.
+      mode: compress | decompress; without it compress
+      input: text; NEEDED. The text, or the path of a file (see from_path).
+      from_path: true or false; without it false. input is the path of a file, and the result goes to the file output.
+      output: text; NEEDED with from_path: true; only with from_path: true. The path of the new file.
+      encoding: text; only with from_path: false; without it utf-8. The character encoding of the plain text.
+      Example:
+        - type: tool
+          name: smaller
+          provider: gzip
+          params:
+            mode: compress
+            from_path: true
+            input: report.txt
+            output: report.txt.gz
+
+    {{/gzip}}
+    {{#tar}}
+    tar: Packs and unpacks tar archives.
+      mode: create | extract | list; without it create
+      archive: text; NEEDED. The path of the archive.
+      sources: list of texts; NEEDED; only in create. The paths of what to pack.
+      arcnames: list of texts; only in create; without it the last part of each path. What to call each of the sources in the archive, in the same order.
+      compression: "" | gz | bz2 | xz; only in create; without it an empty text. How to make the archive smaller. Without it, it isn't compressed.
+      destination: text; only in extract; without it .. The folder to unpack into.
+      Example:
+        - type: tool
+          name: backup
+          provider: tar
+          params:
+            mode: create
+            archive: backup.tar.gz
+            sources: [notes, photos]
+            compression: gz
+
+    {{/tar}}
+    {{#zip}}
+    zip: Packs and unpacks zip archives.
+      mode: create | extract | list; without it create
+      archive: text; NEEDED. The path of the archive.
+      sources: list of texts; NEEDED; only in create. The paths of what to pack.
+      arcnames: list of texts; only in create; without it the last part of each path. What to call each of the sources in the archive, in the same order.
+      destination: text; only in extract; without it .. The folder to unpack into.
+      Example:
+        - type: tool
+          name: unpacked
+          provider: zip
+          params:
+            mode: extract
+            archive: photos.zip
+            destination: photos
+
+    {{/zip}}
+    {{#docker}}
+    docker: Runs docker.
+      args: list of texts; NEEDED. What comes after docker: the subcommand and its options.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: containers
+          provider: docker
+          params:
+            args: ["ps", "--all"]
+
+    {{/docker}}
+    {{#gh}}
+    gh: Runs gh, GitHub's command line.
+      args: list of texts; NEEDED. What comes after gh: the subcommand and its options.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Log in once with gh auth login.
+      Example:
+        - type: tool
+          name: open_pulls
+          provider: gh
+          params:
+            args: ["pr", "list", "--json", "number,title"]
+            parse: json
+
+    {{/gh}}
+    {{#git}}
+    git: Runs git.
+      args: list of texts; NEEDED. What comes after git: the subcommand and its options.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: last_commits
+          provider: git
+          params:
+            args: ["log", "--oneline", "-10"]
+            cwd: ./my-project
+
+    {{/git}}
+    {{#kubectl}}
+    kubectl: Runs kubectl.
+      args: list of texts; NEEDED. What comes after kubectl: the subcommand and its options.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: pods
+          provider: kubectl
+          params:
+            args: ["get", "pods", "-o", "json"]
+            parse: json
+
+    {{/kubectl}}
+    {{#linter}}
+    linter: Runs ruff or eslint.
+      args: list of texts; NEEDED. What comes after ruff or eslint: options, and the files to check.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: lint
+          provider: linter
+          params:
+            args: ["check", "src"]
+            allow_nonzero: true
+
+    {{/linter}}
+    {{#pytest}}
+    pytest: Runs pytest.
+      args: list of texts; NEEDED. What comes after pytest: options, and the tests to run.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: tests
+          provider: pytest
+          params:
+            args: ["-q", "tests"]
+            allow_nonzero: true
+
+    {{/pytest}}
+    {{#ripgrep}}
+    ripgrep: Searches files with rg.
+      args: list of texts; NEEDED. What comes after rg: options, the pattern to look for, and where.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: todos
+          provider: ripgrep
+          params:
+            args: ["--line-number", "TODO", "src"]
+            allow_nonzero: true  # rg says 1 when it finds nothing
+
+    {{/ripgrep}}
+    {{#agent}}
+    agent: Gives a task to pi or Claude Code.
+      prompt: text or mapping; NEEDED. The task. It can also be read from a file that a step before has written: {file: {from: <state path>}, within: <folder>}.
+      engine: pi | claude_code; without it the one in your config, else pi. Which program does the work.
+      cwd: text; without it the working folder. The folder to work in.
+      model: text; without it the program's own choice. Which model to use, by the name that the program has for it.
+      thinking: text; only with engine: pi; without it pi's own choice. How much pi lets the model think, such as low or high.
+      permission_mode: text; only with engine: claude_code; without it dontAsk with tools, otherwise Claude Code's own choice. What Claude Code may do without asking, such as plan or acceptEdits.
+      trust_project_settings: true or false; only with engine: claude_code; without it false. Lets Claude Code use the settings that the project itself brings, which can start programs.
+      tools: list of texts; without it all that the program has. The only tools that the agent may use, by the names that the program has for them.
+      exclude_tools: list of texts; without it none. Tools that the agent may not use.
+      session: text; without it a new session. Goes on with an earlier session: the meta.raw.session_id of its step.
+      extra_args: list of texts; without it none. More options for the program, as on its command line.
+      env: mapping; without it none. Environment variables to set for the program.
+      unset_env: list of texts; without it ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN. Environment variables that the program doesn't get to see.
+      result_file: text; NEEDED with result_schema; without it value is the agent's last answer. A JSON file that the agent has to write. What is in it is then the step's value.
+      result_schema: mapping; without it any JSON will do. A JSON Schema, which says what result_file has to look like. If it doesn't fit, the agent gets one chance to repair it.
+      transcript: text; without it a file in a temporary folder. The file to write what the agent did into.
+      It needs pi or claude on your computer, and you have to be logged in there.
+      Example:
+        - type: tool
+          name: fix
+          provider: agent
+          timeout_ms: 1800000
+          params:
+            engine: claude_code
+            cwd: ./my-project
+            prompt: "The tests in tests/test_dates.py fail. Find out why, and repair it."
+
+    {{/agent}}
+    {{#ask}}
+    ask: Asks a person a question, and waits for the answer.
+      question: text. What to ask. The answer is the value of the step.
+      fields: mapping. A form with 1 to 100 fields. The value of the step has the answer to each one under its name.
+        question: text; without it the field's name. What to ask.
+        type: string | integer | number | boolean | array; without it the type of the options, else string. What kind of value the answer is. array is a list, for more than one answer.
+        options: list. What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around yes, no, on and off: YAML reads them as true and false.
+          value: anything; NEEDED. What the answer is when this one is chosen: a text, a number, or true or false.
+          label: text; without it the value. What the person sees.
+          description: text. A sentence that says more about it.
+          preview: text. A longer text to look at before choosing, over several lines.
+        other: true or false; only with options; without it false. Allows an answer of one's own, too. Not a text or a template.
+        order: true or false; only with type: array; without it false. Keeps the order in which the person puts the options. Without it, the answer has them in the order of the list. It needs options. Not a text or a template.
+        lines: whole number. How many lines there are to write a text in, 1 to 50. Not with options.
+        min: number. The least that a number can be, or the fewest entries of an array.
+        max: number. The most that a number can be, or the most entries of an array.
+        format: date | time | date-time | file | folder. What a text has to be: a date (2026-12-30), a time (14:30), a date-time (2026-12-30T14:30), or the path of a file or a folder that is there. A path starts in the folder that the run works in, or with ~/. Not with options.
+        default: anything. The answer when nobody gives one. It has to be one that the field takes.
+        required: true or false; without it true. Whether there has to be an answer. With false, no answer is null, or [] for an array. Not a text or a template.
+        when: text; without it it is always asked. An expression in CEL that reads the fields before this one by their names, such as what == 'change'. When it is false, the field isn't asked, and its answer is null.
+        page: text. The name of the page that the field is on, for a form with several pages.
+      title: text; without it the question, or the name of the step. One line above the form.
+      details: text. A text to read before answering, over several lines.
+      countdown: text or true or false; without it false. How long to wait for a person before the defaults count: 90s, 20m, 2h, 1h30m, 1d, or true for an hour. Without it, the run waits as long as it takes.
+      type: string | integer | number | boolean | array; only with question; without it the type of the options, else string. What kind of value the answer is. array is a list, for more than one answer.
+      options: list; only with question. What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around yes, no, on and off: YAML reads them as true and false.
+        value: anything; NEEDED. What the answer is when this one is chosen: a text, a number, or true or false.
+        label: text; without it the value. What the person sees.
+        description: text. A sentence that says more about it.
+        preview: text. A longer text to look at before choosing, over several lines.
+      other: true or false; only with options; without it false. Allows an answer of one's own, too. Not a text or a template.
+      order: true or false; only with type: array; without it false. Keeps the order in which the person puts the options. Without it, the answer has them in the order of the list. It needs options. Not a text or a template.
+      lines: whole number; only with question. How many lines there are to write a text in, 1 to 50. Not with options.
+      min: number; only with question. The least that a number can be, or the fewest entries of an array.
+      max: number; only with question. The most that a number can be, or the most entries of an array.
+      format: date | time | date-time | file | folder; only with question. What a text has to be: a date (2026-12-30), a time (14:30), a date-time (2026-12-30T14:30), or the path of a file or a folder that is there. A path starts in the folder that the run works in, or with ~/. Not with options.
+      default: anything; only with question. The answer when nobody gives one. It has to be one that the field takes.
+      required: true or false; only with question; without it true. Whether there has to be an answer. With false, no answer is null, or [] for an array. Not a text or a template.
+      Exactly one of question or fields has to be there.
+      You answer in the terminal that the run was started in, or with cof answer from another one. --answers takes the answers from a file, and --no-ask the defaults. A plan that a model makes during a run can only ask where the document says allow_tools: [ask].
+      Example:
+        - type: tool
+          name: publish
+          provider: ask
+          params:
+            question: Publish these notes?
+            options: [publish, stop]
+            default: stop
+
+    {{/ask}}
+    {{#mcp}}
+    mcp: Calls a tool on an MCP server.
+      operation: call | list_tools; without it call
+      server: text; NEEDED. Which server, by its name in your config.
+      tool: text; NEEDED; only in call. Which of the server's tools.
+      arguments: mapping; only in call; without it none. What the server's tool takes, by name.
+      parse: auto | json | text; only in call; without it auto. How to read the answer: json, text, or auto, which takes data when there is some and text otherwise.
+      fail_on_error: true or false; only in call; without it true. Fails the step when the server says that its tool failed. With false the step goes on, and meta.raw.is_error says it.
+      The server has to be in your config, under runtime.plugins.mcp.servers.
+      Example:
+        - type: tool
+          name: issues
+          provider: mcp
+          params:
+            server: github
+            tool: search_issues
+            arguments:
+              q: "is:open label:bug"
+
+    {{/mcp}}
+    {{#python_eval}}
+    python_eval: Evaluates restricted Python.
+      mode: eval | exec; without it eval
+      code: text; NEEDED. The Python. It can't import anything, and can't reach files, the network or other programs.
+      inputs: mapping; without it none. Values for the code, by the name of the variable. A name can't start with _.
+      Example:
+        - type: tool
+          name: longest
+          provider: python_eval
+          params:
+            code: "max(words, key=len)"
+            inputs:
+              words: [sun, moon, star]
+
+    {{/python_eval}}
+    {{#service}}
+    service: Starts a background process, and stops it.
+      action: start | stop | status; NEEDED
+      name: text; NEEDED. What to call the service. stop and status find it by this name. Letters, digits, _, . and -.
+      namespace: text; without it none. Keeps two services with the same name apart, for instance one for each project.
+      command: list of texts or text; NEEDED; only in start. The program and what comes after it, one text for each word. With shell: true, one text. A plan that a model makes during a run can only start programs that your config or a shell step of your own document allows.
+      shell: true or false; only in start; without it false. Has /bin/sh run the command, so that it can have pipes and the like. params_json can't set it. A plan that a model makes during a run can't use it.
+      cwd: text; only in start; without it the working folder. The folder to run it in.
+      env: mapping; only in start; without it none. Environment variables to set for it. A plan that a model makes during a run can't set PATH, or one that starts with LD_ or DYLD_.
+      ports: list of whole numbers; only in start; without it none. The ports it will listen on. The step fails when one is taken.
+      ready: text or whole number; only in start; without it ready as soon as it has started. How to tell that it is ready: an address that answers, or a port on this computer that is open.
+      ready_timeout_ms: milliseconds; only in start; without it 60000. How long to wait for ready.
+      log: text; only in start; without it a file in the tool's own folder. The file for what it prints.
+      grace_ms: milliseconds; only in start, stop; without it 5000. How long it has to end by itself before it is made to. With start, this is for a service that didn't get ready.
+      It works on Linux and macOS, not on Windows.
+      Example:
+        - type: tool
+          name: server
+          provider: service
+          params:
+            action: start
+            name: docs
+            command: [python3, -m, http.server, "8000"]
+            ready: http://localhost:8000
+
+    {{/service}}
+    {{#shell}}
+    shell: Runs one program from a list of allowed ones.
+      command: text; NEEDED. The name of the program, without a path. It has to be in allowed_commands.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      args: list of texts; without it nothing. What comes after the program, one text for each word. There is no shell, so |, > and * mean nothing special.
+      allowed_commands: list of texts; without it ls, cat, head, tail, wc, echo, pwd and date. The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a {from: ...} and params_json can't set them. A plan that a model makes during a run can only name programs that your config or a shell step of your own document allows.
+      Example:
+        - type: tool
+          name: lines
+          provider: shell
+          params:
+            command: wc
+            args: ["-l", "notes.txt"]
+
+    {{/shell}}
+    {{#http}}
+    http: Sends a request, or downloads a file.
+      url: text; NEEDED. The address, with http:// or https://.
+      method: text; without it GET. What kind of request: GET reads, POST sends something, and there are PUT, PATCH, DELETE and others.
+      headers: mapping; without it none. Headers to send along, by name. A key goes here as {secret: <name>}, with a name from runtime.secrets in your config, so that it never stands in the document. A document from a library, and a plan that a model makes during a run, can't name a secret.
+      params: mapping; without it nothing. What to add to the address after the ?, by name.
+      json: anything. What to send, as JSON.
+      body: text. What to send, as it is.
+      parse: auto | json | text; without it auto. How to read the answer: json, text, or auto, which reads it as JSON when the server says that it is. With save_to, it can only be auto.
+      fail_on_error: true or false; without it true. Fails the step when the server answers with an error (400 or more). With false the step goes on, and meta.status_code has the number.
+      redirects: follow | never | strip_auth; without it strip_auth when a header has a secret, otherwise follow. What to do when the server points to another address: follow goes there, never doesn't and fails the step, strip_auth goes there without your key, and only over https.
+      save_to: text. The file to save the answer in, as a path inside the working folder (or inside within). A document from a library, and a plan that a model makes during a run, can't save a file with this tool.
+      within: text; only with save_to; without it the working folder. The full path of the folder that save_to is in. A document from a library, and a plan that a model makes during a run, can't set it, and neither can params_json.
+      overwrite: true or false; only with save_to; without it false. Replaces the file when it is already there. Without it, the step fails then.
+      max_bytes: whole number; only with save_to; without it 104857600. The largest answer to save, in bytes. A larger one fails the step.
+      json and body can't stand in the same step.
+      Example:
+        - type: tool
+          name: repo
+          provider: http
+          params:
+            url: https://api.github.com/repos/kenankstipek/circuitry
+            parse: json
+
+    {{/http}}
+    {{#playwright}}
+    playwright: Drives a browser.
+      mode: text | html | steps; without it text
+      url: text; NEEDED. The address of the page.
+      steps: list of mappings; only in steps; without it nothing to do. What to do on the page. Each one has an action (click, fill, wait_for or extract) and a selector, which says where as in CSS. fill takes a value. extract takes an attribute: text, html, or one of the element's own, such as href.
+      browser: chromium | firefox | webkit; without it chromium. Which browser to use.
+      headless: true or false; without it true. Runs the browser without a window.
+      user_agent: text; without it the browser's own. What the browser says that it is.
+      Get the browser once with playwright install chromium.
+      Example:
+        - type: tool
+          name: headline
+          provider: playwright
+          params:
+            url: https://example.com
+            mode: steps
+            steps:
+              - {action: extract, selector: h1}
+
+    {{/playwright}}
+    {{#rss}}
+    rss: Reads an RSS or Atom feed.
+      url: text; NEEDED. The address of the feed, or the path of a file.
+      limit: whole number; without it all of them. How many entries to give at most. Not a text or a template.
+      Example:
+        - type: tool
+          name: news
+          provider: rss
+          params:
+            url: https://hnrss.org/frontpage
+            limit: 5
+
+    {{/rss}}
+    {{#screenshot}}
+    screenshot: Takes a picture of a web page.
+      url: text; NEEDED. The address of the page.
+      output: text; NEEDED. The path of the new picture. Its ending, .png or .jpeg, says what kind.
+      full_page: true or false; without it true. Takes the whole page. With false, only what fits in the window.
+      viewport: mapping; without it 1280 by 720. The size of the window, as width and height in pixels.
+      wait_for: text; without it doesn't wait. Waits until this is on the page before it takes the picture. It is a CSS selector, such as #chart.
+      Get the browser once with playwright install chromium.
+      Example:
+        - type: tool
+          name: picture
+          provider: screenshot
+          params:
+            url: https://example.com
+            output: example.png
+
+    {{/screenshot}}
+    {{#weather}}
+    weather: Looks up the weather.
+      location: text; without it where your internet address is. A city, the code of an airport, or a place as @latitude,longitude.
+      format: text; without it a small picture of the weather, in letters. What to say, with the codes of wttr.in: %C is the sky, %t the temperature.
+      json: true or false; without it false. Gives the whole forecast as data.
+      format and json: true can't stand in the same step.
+      Example:
+        - type: tool
+          name: weather
+          provider: weather
+          params:
+            location: Lisbon
+            format: "%C, %t"
+
+    {{/weather}}
+    {{#web_fetch}}
+    web_fetch: Reads the main text of a web page.
+      mode: text | markdown | html | json; without it text
+      url: text; NEEDED. The address of the page.
+      timeout_ms: milliseconds; without it as long as the step has. How long to wait for the server, each time that it is quiet. It can't be longer than the step has.
+      user_agent: text; without it circuitry/0.1 (+https://github.com/kenankstipek/circuitry). What to tell the server about who asks.
+      include_images: true or false; only in text, markdown; without it false. Keeps the links to pictures.
+      fail_on_error: true or false; without it true. Fails the step when the server answers with an error (400 or more). With false the step goes on, and meta.status_code has the number.
+      Example:
+        - type: tool
+          name: article
+          provider: web_fetch
+          params:
+            url: https://example.com
+            mode: markdown
+
+    {{/web_fetch}}
+    {{#web_search}}
+    web_search: Searches the web.
+      query: text; NEEDED. What to look for.
+      engine: brave | tavily | exa | searxng | duckduckgo; without it the one in your config, else the first whose key you have, else your SearXNG server, else duckduckgo. Who to ask.
+      max_results: whole number; only when engine is brave, tavily, exa or searxng; without it 5. How many pages to give at most: 20 is the most with brave and tavily, 100 with exa.
+      recency: day | week | month | year; only when engine is brave, tavily, exa or searxng; without it of any age. Only pages from the last day, week, month or year.
+      include_domains: list of texts; only when engine is brave, tavily or exa; without it all sites. Only pages from these sites, such as example.com.
+      exclude_domains: list of texts; only when engine is brave, tavily or exa; without it none. No pages from these sites.
+      base_url: text; only when engine is searxng or duckduckgo; without it the one in your config. The address of your SearXNG server. Without an engine, any address to ask.
+      query_param: text; only with engine: duckduckgo; without it q. What an address of your own calls the text to look for.
+      extra_params: mapping; without it none. More for the engine, by its own names, such as country. They win over the ones above.
+      brave, tavily and exa need a key in BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY. searxng needs a server of your own. duckduckgo needs nothing, but only knows short facts.
+      Example:
+        - type: tool
+          name: found
+          provider: web_search
+          params:
+            query: "how long do honeybees live"
+            max_results: 3
+
+    {{/web_search}}
+    {{#webhook}}
+    webhook: Posts to a webhook.
+      url: text; NEEDED. The address of the webhook.
+      method: text; without it POST. What kind of request to send.
+      json: anything. What to send, as JSON.
+      data: anything. What to send, as a form (a mapping) or as it is (a text).
+      headers: mapping; without it none. Headers to send along, by name.
+      params: mapping; without it nothing. What to add to the address after the ?, by name.
+      retries: whole number; without it 0. How often to try again when the server can't be reached or has an error of its own (500 to 599). It waits longer each time.
+      fail_on_error: true or false; without it true. Fails the step when the server answers with an error (400 or more). With false the step goes on, and meta.status_code has the number.
+      json and data can't stand in the same step.
+      Example:
+        - type: tool
+          name: tell
+          provider: webhook
+          params:
+            url: https://example.com/hooks/done
+            json: {status: finished}
+
+    {{/webhook}}
+    {{#wikipedia}}
+    wikipedia: Reads a Wikipedia article.
+      mode: summary | text | sections; without it summary
+      title: text; NEEDED. The title of the article. An article that isn't there gives null.
+      language: text; without it en. Which Wikipedia, by the code of its language, such as de.
+      user_agent: text; without it circuitry/0.1 (https://github.com/kenankstipek/circuitry). What to tell Wikipedia about who asks. Its rules want a name and an address.
+      Example:
+        - type: tool
+          name: about_bees
+          provider: wikipedia
+          params:
+            title: Honey bee
+
+    {{/wikipedia}}
+    {{#yt_dlp}}
+    yt_dlp: Downloads video and audio with yt-dlp.
+      args: list of texts; NEEDED. What comes after yt-dlp: options, and the address of the video.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: about_the_video
+          provider: yt_dlp
+          params:
+            args: ["--dump-json", "https://www.youtube.com/watch?v=jNQXAC9IVRw"]
+            parse: json
+
+    {{/yt_dlp}}
+    {{#discord}}
+    discord: Posts to Discord.
+      webhook_url: text; NEEDED. The address of the channel's webhook. Discord shows it in the settings of the channel.
+      content: text; NEEDED. The message.
+      username: text; without it the webhook's own. The name to post under.
+      avatar_url: text; without it the webhook's own. The address of a picture to show beside the name.
+      tts: true or false; without it false. Has Discord read the message aloud.
+      Example:
+        - type: tool
+          name: tell
+          provider: discord
+          params:
+            webhook_url: {from: input.webhook}
+            content: "The report is ready."
+
+    {{/discord}}
+    {{#email_smtp}}
+    email_smtp: Sends an email.
+      host: text; NEEDED. The mail server to send it with.
+      port: whole number; without it 587. The port of the mail server.
+      username: text; without it doesn't log in. The name to log in with. It only logs in when there is a password too.
+      password: text; without it doesn't log in. The password to log in with.
+      use_tls: true or false; without it true. Encrypts the connection.
+      from_addr: text; NEEDED. Whose email it is.
+      to: text or list of texts; NEEDED. Who gets it: one address, or a list.
+      cc: text or list of texts; without it nobody. Who gets a copy.
+      bcc: text or list of texts; without it nobody. Who gets a copy that the others don't see.
+      subject: text; without it an empty text. The line above the email.
+      body: text; NEEDED. The email itself.
+      content_type: text/plain | text/html; without it text/plain. What the body is: plain text, or HTML.
+      Example:
+        - type: tool
+          name: send
+          provider: email_smtp
+          params:
+            host: smtp.example.com
+            username: {from: input.user}
+            password: {from: input.password}
+            from_addr: reports@example.com
+            to: [ann@example.com]
+            subject: The weekly report
+            body: {from: prime.report.value}
+
+    {{/email_smtp}}
+    {{#gcalendar}}
+    gcalendar: Reads and writes Google Calendar.
+      mode: list_events | create_event | delete_event; without it list_events
+      calendar_id: text; without it primary. Which calendar. Google shows its id in the calendar's settings.
+      time_min: text; only in list_events; without it no limit. Only events that end after this time, such as 2026-05-01T00:00:00Z.
+      time_max: text; only in list_events; without it no limit. Only events that start before this time.
+      max_results: whole number; only in list_events; without it 50. How many events to give at most.
+      summary: text; NEEDED; only in create_event. The title of the event.
+      start: text or mapping; NEEDED; only in create_event. When it starts, such as 2026-05-01T09:00:00+02:00. For a whole day, {date: "2026-05-01"}.
+      end: text or mapping; NEEDED; only in create_event. When it ends, written like start.
+      description: text; only in create_event; without it none. More about the event.
+      event_id: text; NEEDED; only in delete_event. Which event to delete: the id that list_events gives.
+      The variable has the path of the key file of a Google service account, and the calendar has to be shared with that account.
+      Example:
+        - type: tool
+          name: meeting
+          provider: gcalendar
+          params:
+            mode: create_event
+            summary: Planning
+            start: "2026-05-01T09:00:00+02:00"
+            end: "2026-05-01T10:00:00+02:00"
+
+    {{/gcalendar}}
+    {{#gdrive}}
+    gdrive: Reads and writes Google Drive.
+      mode: list | upload | download | delete; without it list
+      query: text; only in list; without it all that the account can see. Which files, in Drive's own search language, such as name contains 'report'.
+      page_size: whole number; only in list; without it 50. How many files to give at most.
+      path: text; NEEDED; only in upload. The path of the file to upload.
+      name: text; only in upload; without it its own name. What to call it in Drive.
+      parent_id: text; only in upload; without it the top folder. The id of the folder in Drive to put it in.
+      mime_type: text; only in upload; without it found out from its name. What kind of file it is, such as application/pdf.
+      file_id: text; NEEDED; only in download, delete. Which file: the id that list gives.
+      destination: text; NEEDED; only in download. The path to save the file at.
+      The variable has the path of the key file of a Google service account, and the files have to be shared with that account.
+      Example:
+        - type: tool
+          name: put_in_drive
+          provider: gdrive
+          params:
+            mode: upload
+            path: report.pdf
+
+    {{/gdrive}}
+    {{#github}}
+    github: Uses GitHub's API.
+      mode: get_repo | list_issues | create_issue | list_pulls | get_pull; without it get_repo
+      repo: text; NEEDED. The repository, as owner/name.
+      state: open | closed | all; only in list_issues, list_pulls; without it open. Which ones to give.
+      limit: whole number; only in list_issues, list_pulls; without it 50. How many to look at. With list_issues, pull requests count too and are then left out, so there can be fewer.
+      title: text; NEEDED; only in create_issue. The title of the new issue.
+      body: text; only in create_issue; without it an empty text. The text of the new issue, in Markdown.
+      labels: list of texts; only in create_issue; without it none. Labels for the new issue.
+      number: whole number; NEEDED; only in get_pull. The number of the pull request.
+      Without the key you can still read public repositories, but not often.
+      Example:
+        - type: tool
+          name: open_issues
+          provider: github
+          params:
+            mode: list_issues
+            repo: kenankstipek/circuitry
+            limit: 10
+
+    {{/github}}
+    {{#jira}}
+    jira: Reads and writes Jira.
+      mode: get_issue | search | create_issue | transition; without it get_issue
+      key: text; NEEDED; only in get_issue, transition. Which issue, such as PROJ-123.
+      jql: text; NEEDED; only in search. What to search for, in Jira's own search language, such as project = PROJ AND status = Open.
+      fields: list of texts; only in search; without it Jira's own choice. Which fields of each issue to give.
+      project: text; NEEDED; only in create_issue. The key of the project for the new issue, such as PROJ.
+      summary: text; NEEDED; only in create_issue. The title of the new issue.
+      description: text; only in create_issue; without it none. The text of the new issue.
+      issuetype: text; only in create_issue; without it Task. What kind of issue, by the names of your project.
+      status: text; NEEDED; only in transition. The status to move the issue to, such as Done.
+      These are the address of your site (https://acme.atlassian.net), your email address, and a token that Atlassian gives you.
+      Example:
+        - type: tool
+          name: my_issues
+          provider: jira
+          params:
+            mode: search
+            jql: "assignee = currentUser() AND status != Done"
+
+    {{/jira}}
+    {{#linear}}
+    linear: Reads and writes Linear.
+      mode: query | list_issues; without it query
+      query: text; NEEDED; only in query. The request, in GraphQL.
+      variables: mapping; only in query; without it none. The values for the variables in the request.
+      team: text; only in list_issues; without it all teams. Only the issues of this team, by its key, such as ENG.
+      state: text; only in list_issues; without it any status. Only issues with this status, such as In Progress.
+      limit: whole number; only in list_issues; without it 50. How many issues to give at most.
+      fail_on_error: true or false; without it true. Fails the step when Linear answers with an error. With false the step goes on, and value is null.
+      Example:
+        - type: tool
+          name: in_progress
+          provider: linear
+          params:
+            mode: list_issues
+            team: ENG
+            state: In Progress
+
+    {{/linear}}
+    {{#notion}}
+    notion: Reads and writes Notion.
+      mode: query_database | get_page | create_page | search; without it query_database
+      database_id: text; only in query_database. Which database, by its id: the long number in its address.
+      parent_id: text; only in create_page. Which database to add the row to, by its id.
+      data_source_id: text; only in query_database, create_page. Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later.
+      page_id: text; NEEDED; only in get_page. Which page, by its id.
+      properties: mapping; NEEDED; only in create_page. What to write in each column, in the form that Notion's API has for it.
+      query: text; only in search; without it everything. What the title has in it.
+      filter: mapping; only in query_database; without it all of them. Which rows to give, in the form that Notion's API has for it.
+      sorts: list of mappings; only in query_database; without it Notion's own. In what order, in the form that Notion's API has for it.
+      page_size: whole number; only in query_database, search; without it 100. How many to give at most; Notion allows 100.
+      In query_database, data_source_id or database_id has to be there. The first one that is there counts.
+      In create_page, data_source_id or parent_id has to be there. The first one that is there counts.
+      The key is from an integration of yours, and the database has to be shared with it.
+      Example:
+        - type: tool
+          name: new_row
+          provider: notion
+          params:
+            mode: create_page
+            parent_id: {from: input.database}
+            properties:
+              Name:
+                title:
+                  - text: {content: "Write the report"}
+
+    {{/notion}}
+    {{#slack}}
+    slack: Posts to Slack.
+      mode: post_message | list_channels | history; without it post_message
+      channel: text; NEEDED; only in post_message, history. Which channel: its id, such as C0123456. To post, its name (#general) is enough.
+      text: text; NEEDED; only in post_message. The message.
+      thread_ts: text; only in post_message; without it a new message. Answers in the thread of the message with this ts.
+      blocks: list of mappings; only in post_message; without it only text. The message with a layout, in the form that Slack's Block Kit has for it.
+      limit: whole number; only in list_channels, history; without it 100 with list_channels, 50 with history. How many to give at most.
+      The key belongs to an app of yours in Slack, which has to be in the channel.
+      Example:
+        - type: tool
+          name: tell
+          provider: slack
+          params:
+            channel: "#general"
+            text: "The report is ready."
+
+    {{/slack}}
+    {{#postgres}}
+    postgres: Runs SQL on Postgres.
+      mode: query | execute | transaction; without it query
+      sql: text; NEEDED; only in query, execute. The statement. A value stands in it as %(name)s, and comes from params.
+      params: mapping; only in query, execute; without it none. The values for the statement, by name. The database never takes them for SQL.
+      statements: list of mappings; NEEDED; only in transaction. The statements, each with its sql and its params.
+      read_only: true or false; without it false. The database then refuses to change anything.
+      Install the driver with pip install "psycopg[binary]". In place of DATABASE_URL you can set PGHOST, PGUSER, PGPASSWORD and PGDATABASE.
+      Example:
+        - type: tool
+          name: late_orders
+          provider: postgres
+          params:
+            sql: "SELECT id, due FROM orders WHERE due < %(day)s"
+            params: {day: "2026-05-01"}
+            read_only: true
+
+    {{/postgres}}
+    {{#s3}}
+    s3: Lists, gets and puts objects in S3.
+      mode: list | get | put | delete; without it list
+      bucket: text; NEEDED. Which bucket.
+      key: text; NEEDED; only in get, put, delete. The name of the object, such as reports/may.pdf.
+      prefix: text; only in list; without it all of them. Only objects whose name starts like this.
+      content: text; only in put. The text to store.
+      path: text; only in get, put; without it with get, the object is the value. The path of the file to store, or, with get, to save the object at. With get, a document from a library, and a plan that a model makes during a run, can't save a file.
+      content_type: text; only in put; without it S3's own choice. What kind of object it is, such as text/html.
+      region: text; without it the one in your AWS settings. The AWS region of the bucket, such as eu-central-1.
+      In put, exactly one of content or path has to be there.
+      It logs in as the aws command does: with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or with your AWS profile.
+      Example:
+        - type: tool
+          name: store
+          provider: s3
+          params:
+            mode: put
+            bucket: my-reports
+            key: may.txt
+            content: {from: prime.report.value}
+
+    {{/s3}}
+    {{#surrealdb}}
+    surrealdb: Queries SurrealDB.
+      mode: query | select | create | upsert | delete; without it query
+      query: text; NEEDED; only in query. The statements, in SurrealQL.
+      params: mapping; only in query; without it none. The values for the variables in the statements ($name).
+      target: text; only in select, create, upsert, delete. What to work on: a table (person), a record (person:ann), or a range (person:1..10).
+      table: text; only in select, create. The table. Another name for target.
+      record: text; only in select, upsert, delete. The record. Another name for target.
+      data: mapping; NEEDED; only in create, upsert. What to write in the record.
+      namespace: text; without it the one in your config; without one, it is needed. Which namespace.
+      database: text; without it the one in your config; without one, it is needed. Which database.
+      In select, target, record or table has to be there. They are names for the same thing, and the first one that is there counts.
+      In create, table or target has to be there. They are names for the same thing, and the first one that is there counts.
+      In upsert and delete, record or target has to be there. They are names for the same thing, and the first one that is there counts.
+      In place of the two you can set SURREAL_TOKEN.
+      Example:
+        - type: tool
+          name: adults
+          provider: surrealdb
+          params:
+            query: "SELECT name FROM person WHERE age >= $age"
+            params: {age: 18}
+            namespace: my_app
+            database: my_app
+
+    {{/surrealdb}}
+    {{#comfyui}}
+    comfyui: Makes a picture with ComfyUI.
+      prompt: text; NEEDED. What the picture shows. It can also stand beside params, as the step's own prompt.
+      model: text; without it the one in your config; without one, it is needed. Which checkpoint to use, by the name of its file. It can also stand beside params, as the step's own model.
+      negative_prompt: text; without it an empty text. What the picture should not show.
+      width: whole number; without it 512. How wide, in pixels. With a reference_image the picture is as large as that one.
+      height: whole number; without it 512. How high, in pixels.
+      steps: whole number; without it 20. How many times to work on the picture. More take longer.
+      cfg: number; without it 7.0. How closely to follow the prompt.
+      sampler_name: text; without it euler. ComfyUI's name for the way to work on the picture.
+      scheduler: text; without it normal. ComfyUI's name for how much to change in each step.
+      seed: whole number; without it a different one each time. The same number gives the same picture again. Not a text or a template.
+      reference_image: text; without it starts from nothing. The path of a picture to start from.
+      denoise: number; without it 1.0, or 0.8 with a reference_image. How much to change the reference_image: from 0, not at all, to 1, everything.
+      workflow: mapping; without it one that fits the parameters above. A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: model, width and the others then do nothing.
+      image_output: path | base64 | url; without it the one in your config, else path. What to give: path saves the picture and gives its path, base64 gives the picture itself as text, url gives its address on your ComfyUI. A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say base64; a plan can also say url.
+      image_dir: text; without it the one in your config, else ./output/images. The folder to save the picture in, somewhere in the working folder. A document from a library, and a plan that a model makes during a run, can't set it.
+      ComfyUI has to be running, with at least one checkpoint.
+      Example:
+        - type: tool
+          name: apple
+          provider: comfyui
+          params:
+            prompt: "a red apple on a wooden table, photorealistic"
+            model: flux1-schnell-fp8.safetensors
+            steps: 4
+
+    {{/comfyui}}
+    {{#exiftool}}
+    exiftool: Reads and writes metadata of media files.
+      args: list of texts; NEEDED. What comes after exiftool: options, and the files.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: photo_data
+          provider: exiftool
+          params:
+            args: ["-json", "photo.jpg"]
+            parse: json
+
+    {{/exiftool}}
+    {{#ffmpeg}}
+    ffmpeg: Converts video and audio.
+      input: text; NEEDED. The path of the file to convert.
+      output: text; NEEDED. The path of the new file. Its ending says what kind. One that is there is replaced.
+      flags: text; without it an empty text. Options for ffmpeg, as on its command line, such as -vn -b:a 192k.
+      extra_inputs: list of texts; without it none. The paths of more files to use, for instance a sound track.
+      filter_complex: text. A filter graph, in ffmpeg's own language.
+      vf_drawtext: mapping. Writes a text on the video. text is what to write; x, y, fontsize, fontcolor, fontfile and the others are named as in ffmpeg's drawtext.
+      map: text; without it ffmpeg's own choice. Which picture or sound goes into the new file, such as 0:v.
+      Only the first one of filter_complex, vf_drawtext and flags that is there counts.
+      Example:
+        - type: tool
+          name: only_the_sound
+          provider: ffmpeg
+          params:
+            input: film.mp4
+            output: film.mp3
+            flags: "-vn -b:a 192k"
+
+    {{/ffmpeg}}
+    {{#html_extract}}
+    html_extract: Picks parts out of HTML.
+      mode: text | html | attr; without it text
+      input: text; NEEDED. The HTML, or the path of a file (see from_path).
+      selector: text; NEEDED. Which parts, as a CSS selector: article h1 is each heading in an article.
+      attribute: text; NEEDED; only in attr. Which attribute, such as href.
+      from_path: true or false; without it false. input is the path of a file to read.
+      limit: whole number; without it all of them. How many parts to give at most. Not a text or a template.
+      Example:
+        - type: tool
+          name: links
+          provider: html_extract
+          params:
+            input: '<a href="/about">About</a>'
+            selector: a
+            mode: attr
+            attribute: href
+
+    {{/html_extract}}
+    {{#imagemagick}}
+    imagemagick: Edits pictures, and makes one of a PDF's page.
+      args: list of texts; NEEDED. What comes after magick, or after convert with ImageMagick 6: the picture, what to do with it, and the new file.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: half_size
+          provider: imagemagick
+          params:
+            args: ["photo.png", "-resize", "50%", "small.png"]
+
+    {{/imagemagick}}
+    {{#mediainfo}}
+    mediainfo: Describes a media file.
+      args: list of texts; NEEDED. What comes after mediainfo: options, and the file.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: about_the_film
+          provider: mediainfo
+          params:
+            args: ["--Output=JSON", "film.mp4"]
+            parse: json
+
+    {{/mediainfo}}
+    {{#ocr}}
+    ocr: Reads the text in a picture.
+      args: list of texts; NEEDED. What comes after tesseract: the picture, - to get the text back, then options such as -l eng for the language.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: text_of_the_scan
+          provider: ocr
+          params:
+            args: ["scan.png", "-", "-l", "eng"]
+
+    {{/ocr}}
+    {{#pandoc}}
+    pandoc: Converts documents.
+      args: list of texts; NEEDED. What comes after pandoc: options, and the files. Without a file it reads stdin.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: as_html
+          provider: pandoc
+          params:
+            args: ["--from", "markdown", "--to", "html"]
+            stdin: "# Hello"
+
+    {{/pandoc}}
+    {{#pdf_extract}}
+    pdf_extract: Reads the text of a PDF.
+      mode: text | per_page | tables; without it text
+      path: text; NEEDED. The path of the PDF.
+      pages: list of whole numbers; without it all of them. Which pages. The first one is 1.
+      Example:
+        - type: tool
+          name: first_page
+          provider: pdf_extract
+          params:
+            path: invoice.pdf
+            pages: [1]
+
+    {{/pdf_extract}}
+    {{#pdf_render}}
+    pdf_render: Makes a PDF of HTML.
+      input: text; NEEDED. The HTML to make it from, or the path of a file (see from_path).
+      output: text; NEEDED. The path of the new PDF.
+      from_path: true or false; without it false. input is the path of a file to read.
+      base_url: text; without it beside the HTML file. Where the pictures and styles are that the HTML names without an address. wkhtmltopdf doesn't use it.
+      Example:
+        - type: tool
+          name: pdf
+          provider: pdf_render
+          params:
+            input: "<h1>The weekly report</h1>"
+            output: report.pdf
+
+    {{/pdf_render}}
+    {{#xml}}
+    xml: Reads and queries XML.
+      mode: parse | xpath | to_string; without it parse
+      input: text; NEEDED. The XML, or the path of a file (see from_path).
+      from_path: true or false; without it false. input is the path of a file to read.
+      xpath: text; NEEDED; only in xpath. Which parts, such as //item/title.
+      namespaces: mapping; only in xpath; without it none. The namespaces that xpath uses: each prefix, and its address.
+      pretty: true or false; only in to_string; without it false. Puts each element on a line of its own.
+      Example:
+        - type: tool
+          name: titles
+          provider: xml
+          params:
+            mode: xpath
+            input: "<list><item><title>One</title></item></list>"
+            xpath: //item/title
+
+    {{/xml}}
+    {{#embed}}
+    embed: Turns text into vectors.
+      input: text or list of texts; NEEDED. The text, or several of them. The result is always a list with one vector for each.
+      model: text; without it sentence-transformers/all-MiniLM-L6-v2. Which model, by its name on Hugging Face. It is downloaded the first time.
+      normalize: true or false; without it true. Makes all vectors equally long, so that they can be compared.
+      device: text; without it the fastest that is there. Where to compute: cpu, cuda (a graphics card from NVIDIA) or mps (a Mac's).
+      Example:
+        - type: tool
+          name: vectors
+          provider: embed
+          params:
+            input: ["a cat on the sofa", "a dog in the garden"]
+
+    {{/embed}}
+    {{#rerank}}
+    rerank: Orders texts by how well they answer.
+      query: text; NEEDED. The question.
+      candidates: list of texts; NEEDED. The texts to put in order.
+      top_k: whole number; without it all of them. How many to give at most, the best first. Not a text or a template.
+      model: text; without it cross-encoder/ms-marco-MiniLM-L-6-v2. Which model, by its name on Hugging Face. It is downloaded the first time.
+      device: text; without it the fastest that is there. Where to compute: cpu, cuda (a graphics card from NVIDIA) or mps (a Mac's).
+      Example:
+        - type: tool
+          name: best
+          provider: rerank
+          params:
+            query: "How do I reset my password?"
+            candidates:
+              - "Our offices are open from nine to five."
+              - "Click on 'Forgot password' to get a new one."
+            top_k: 1
+
+    {{/rerank}}
+    {{#systemone}}
+    systemone: Makes a typed decision about a piece of state.
+      model: text; NEEDED. Which model. It can also stand beside params, as the step's own model.
+      questions: mapping; NEEDED. What to decide. Each question has a name of its own, and a type: noul (yes, no, or not known), choice (one of several), or score (a level). It also has instructions, and criteria that say what each answer means.
+      state: anything. What to decide about.
+      state_file: text. The path of a file with what to decide about. A .json file is read as data. A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it.
+      within: text; NEEDED with state_file; only with state_file. The full path of a folder that state_file has to be in. params_json can't set it. For a document from a library, it has to be in the document's own project.
+      Exactly one of state or state_file has to be there.
+      It needs a server that can do this, whose address is in your config as runtime.plugins.systemone.base_url.
+      Example:
+        - type: tool
+          name: triage
+          provider: systemone
+          params:
+            model: small
+            state: {from: prime.message.value}
+            questions:
+              urgent:
+                type: noul
+                instructions: Does this need an answer today?
+
+    {{/systemone}}
+    {{#vector_search}}
+    vector_search: Searches by meaning.
+      mode: add | query | delete | count; without it query
+      collection: text; NEEDED. The name of the collection. It is made when it isn't there.
+      persist_path: text; without it ./.chromadb. The folder that the collections are kept in.
+      documents: list of texts; NEEDED; only in add. The texts to add.
+      ids: list of texts; only in add; without it made up. A name for each of the documents, in the same order.
+      embeddings: list; only in add; without it computed with a small model, which is downloaded the first time. The vector of each of the documents, for instance from embed.
+      metadatas: list of mappings; only in add; without it none. Facts about each of the documents, which where can then ask for.
+      query_text: text; only in query. What to look for.
+      query_embedding: list of numbers; only in query. What to look for, as a vector.
+      top_k: whole number; only in query; without it 5. How many to give at most, the closest first.
+      where: mapping; only in query, delete; without it all of them. Only texts with these facts, such as {year: 2026}.
+      ids_to_delete: list of texts; only in delete. The names of the texts to take out.
+      In query, query_text or query_embedding has to be there. The first one that is there counts.
+      In delete, ids_to_delete or where has to be there, or both.
+      Example:
+        - type: tool
+          name: closest
+          provider: vector_search
+          params:
+            mode: query
+            collection: notes
+            query_text: "how to reset a password"
+            top_k: 3
+
+    {{/vector_search}}
+    {{#dns}}
+    dns: Looks up a name.
+      domain: text; NEEDED. The name, such as example.com. One that isn't there gives an empty list.
+      type: text; without it A. What to ask for: A and AAAA are addresses, MX the mail servers, TXT notes, and there are CNAME, NS, SOA, SRV, PTR and CAA.
+      nameservers: list of texts; without it the ones your computer uses. Who to ask, by their addresses, such as 1.1.1.1.
+      Example:
+        - type: tool
+          name: mail_servers
+          provider: dns
+          params:
+            domain: example.com
+            type: MX
+
+    {{/dns}}
+    {{#env_vars}}
+    env_vars: Reads environment variables.
+      mode: get | list; without it get
+      name: text; NEEDED; only in get. Which variable.
+      default: anything; only in get; without it null. What to give when it isn't set.
+      prefix: text; only in list; without it all of them. Only variables whose name starts like this.
+      include_secrets: true or false; only in list; without it false. Shows the values of variables that look like a key or a password. Without it they are ***.
+      Example:
+        - type: tool
+          name: language
+          provider: env_vars
+          params:
+            name: LANG
+            default: en_US.UTF-8
+
+    {{/env_vars}}
+    {{#gpg}}
+    gpg: Encrypts, decrypts, signs and verifies.
+      mode: encrypt | decrypt | sign | verify; without it encrypt
+      input: text; without it an empty text. The text, or the path of a file (see from_path). With verify, what was signed. With from_path it has to be there.
+      from_path: true or false; without it false. input is the path of a file, and so is signature.
+      output: text; only in encrypt, decrypt, sign; without it the result is the step's value; but with from_path, encrypt and sign write a new file beside input, and the value is empty. The file to write the result to.
+      recipient: text; NEEDED; only in encrypt. Who can read it: the name, address or id of their key.
+      signer: text; only in sign; without it your default key. Whose key to sign with.
+      armor: true or false; only in encrypt, sign; without it true. Gives the result as text. Otherwise it is bytes, which only a file (output) can hold.
+      detached: true or false; only in sign; without it false. Gives only the signature, without what was signed.
+      signature: text; NEEDED; only in verify. The signature, or the path of its file (see from_path).
+      passphrase: text; without it none. The password of the key, on one line. gpg reads it from a file that only your user can open, and that is removed afterwards. Don't give it with cof run -e: other users of the computer can see that.
+      Example:
+        - type: tool
+          name: secret
+          provider: gpg
+          params:
+            mode: encrypt
+            recipient: ann@example.com
+            input: "The code is 1234."
+
+    {{/gpg}}
+    {{#ping}}
+    ping: Checks whether a host answers.
+      args: list of texts; NEEDED. What comes after ping: options, and the host. Say how many times (-c 4), or it never ends.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: is_it_there
+          provider: ping
+          params:
+            args: ["-c", "4", "example.com"]
+            allow_nonzero: true
+
+    {{/ping}}
+    {{#port_check}}
+    port_check: Checks whether a port is open.
+      host: text; NEEDED. Which computer, by name or address.
+      port: whole number; NEEDED. Which port, from 1 to 65535.
+      timeout_ms: milliseconds; without it 2000. How long to wait for an answer.
+      Example:
+        - type: tool
+          name: database_is_up
+          provider: port_check
+          params:
+            host: localhost
+            port: 5432
+
+    {{/port_check}}
+    {{#process_list}}
+    process_list: Lists the running processes.
+      filter: text; without it all of them. Only processes with this in their name.
+      sort_by: pid | cpu | memory | name; without it pid. What to put them in order by.
+      limit: whole number; without it all of them. How many to give at most. Not a text or a template.
+      Example:
+        - type: tool
+          name: busiest
+          provider: process_list
+          params:
+            sort_by: cpu
+            limit: 5
+
+    {{/process_list}}
+    {{#system_info}}
+    system_info: Describes the machine.
+      sections: cpu | memory | disk | network | boot | load; without it cpu, memory, disk, network, boot and load. What to tell about. What kind of system it is, is always there.
+      Example:
+        - type: tool
+          name: machine
+          provider: system_info
+          params:
+            sections: [memory, disk]
+
+    {{/system_info}}
+    {{#traceroute}}
+    traceroute: Shows the way to a host.
+      args: list of texts; NEEDED. What comes after traceroute: options, and the host.
+      cwd: text; without it the working folder. The folder to run it in.
+      stdin: text; without it nothing. A text to give to the program, as | does in a shell.
+      parse: text; without it value is the text. With json, what the program prints is read as JSON, and that is the step's value.
+      allow_nonzero: true or false; without it false. Goes on when the program ends with an error. meta.exit_code has its number.
+      Example:
+        - type: tool
+          name: way
+          provider: traceroute
+          params:
+            args: ["example.com"]
+
+    {{/traceroute}}
+    {{#whois}}
+    whois: Looks up who owns a domain.
+      domain: text; NEEDED. The domain, such as example.com.
+      Example:
+        - type: tool
+          name: owner
+          provider: whois
+          params:
+            domain: example.com
+
+    {{/whois}}
+    {{/prime.turn.decide.wanted.value}}

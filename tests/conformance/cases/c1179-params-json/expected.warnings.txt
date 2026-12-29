@@ -1,0 +1,3 @@
+WARNING: tool 'left_out': the tool 'json' doesn't use 'indent' in mode 'parse', only in 'stringify': it is ignored.
+WARNING: tool 'left_out': the tool 'json' doesn't use 'path' in mode 'parse', only in 'extract': it is ignored.
+WARNING: tool 'left_out': the tool 'json' has no parameter 'new': it is ignored. In mode 'parse' it takes 'mode' and 'input'.

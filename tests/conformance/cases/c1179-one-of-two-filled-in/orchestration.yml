@@ -1,0 +1,24 @@
+name: c1179-one-of-two-filled-in
+interface:
+  inputs:
+    url: {type: string, required: true}
+    data: {type: object}
+    text: {type: string, default: Hello.}
+effects:
+  - type: tool
+    name: one
+    provider: http
+    params:
+      url: "{{input.url}}"
+      method: POST
+      json: {from: input.data, default: null}
+      body: {from: input.text, default: null}
+  - type: tool
+    name: both
+    provider: http
+    on_error: continue
+    params:
+      url: "{{input.url}}"
+      method: POST
+      json: {from: input.data, default: {a: 1}}
+      body: {from: input.text, default: null}

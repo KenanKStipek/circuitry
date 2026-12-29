@@ -52,8 +52,8 @@ PARAMS = ToolParams(
     default_mode="summary",
     takes=(
         Param("title", "text", "The title of the article. An article that isn't there gives `null`.", needed=True),
-        Param("language", "text", "Which Wikipedia, by the code of its language, such as `de`.", default="en"),
-        Param("user_agent", "text", "What to tell Wikipedia about who asks. Its rules want a name and an address.", default=_DEFAULT_UA),
+        Param("language", "text", "Which Wikipedia, by the code of its language, such as `de`.", default="en", takes_too=("any",)),
+        Param("user_agent", "text", "What to tell Wikipedia about who asks. Its rules want a name and an address.", default=_DEFAULT_UA, takes_too=("any",)),
     ),
     extra="wikipedia",
     example="""

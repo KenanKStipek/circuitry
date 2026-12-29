@@ -1,0 +1,7 @@
+{
+  "spec_case": "curation/agents/wizard.yml, issue #1180",
+  "description": "The wizard names the tools it wants to use, and gets what they take. `fs` is named; `nothing` is, too, and there is no such tool. The first draft uses `git` as well, with a parameter that it doesn't have: the repair gets what both of them take.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

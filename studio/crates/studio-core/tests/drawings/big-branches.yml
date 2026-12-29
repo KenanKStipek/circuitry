@@ -12,7 +12,7 @@ effects:
         while: {mode: cel, expr: "state.prime.test.value != 'passed'"}
         body:
           - {type: prompt, name: patch, template: "Patch {{input.goal}}"}
-          - {type: tool, name: test, provider: pytest}
+          - {type: tool, name: test, provider: pytest, params: {args: [-q]}}
       - {type: prompt, name: explain, template: "Explain the patch."}
     else:
       - {type: tool, name: search, provider: web_search, params: {query: "{{input.goal}}"}}

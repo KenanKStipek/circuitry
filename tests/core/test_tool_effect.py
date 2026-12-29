@@ -744,7 +744,7 @@ def test_tool_runtime_params_json_builds_array_from_native_list(
     defn = ToolDefinition(
         name="get_equity_quotes",
         provider="mcp",
-        params={"server": "robinhood"},
+        params={"server": "robinhood", "tool": "quotes"},
         params_json='{"arguments": {"symbols": {{{prime.symbol_list.value}}} }}',
     )
     store = _make_store()
@@ -790,15 +790,15 @@ def test_tool_runtime_params_json_builds_empty_array_from_native_list(
     defn = ToolDefinition(
         name="x",
         provider="mcp",
-        params={},
-        params_json='{"symbols": {{{symbols}}} }',
+        params={"server": "s", "tool": "t"},
+        params_json='{"arguments": {"symbols": {{{symbols}}} }}',
     )
     store = _make_store()
     ctx: dict[str, Any] = {"symbols": []}
 
     ToolRuntime(defn).execute(store=store, ctx=ctx)
 
-    assert captured_params["symbols"] == []
+    assert captured_params["arguments"] == {"symbols": []}
 
 
 def test_tool_runtime_params_json_builds_nested_object(
@@ -837,7 +837,7 @@ def test_tool_runtime_params_json_wins_on_key_conflict(
     defn = ToolDefinition(
         name="x",
         provider="mcp",
-        params={"arguments": {"symbols": ["placeholder"], "keep": "me"}},
+        params={"server": "s", "tool": "t", "arguments": {"symbols": ["placeholder"], "keep": "me"}},
         params_json='{"arguments": {"symbols": ["AAPL"]}}',
     )
     store = _make_store()

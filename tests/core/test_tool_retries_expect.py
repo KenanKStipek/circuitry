@@ -318,7 +318,7 @@ def test_usage_before_a_later_attempt_that_raises_still_reaches_the_run_totals(
                         "type": "tool",
                         "name": "x",
                         "provider": "shell",
-                        "params": {},
+                        "params": {"command": "ls"},
                         "retries": {"max_attempts": 2, "backoff_ms": 10},
                     }
                 ]

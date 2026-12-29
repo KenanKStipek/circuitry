@@ -19,6 +19,10 @@ def file_name(text: str) -> str:
     return "doc.json" if text.lstrip("\ufeff").startswith("{") else "doc.yml"
 
 
+def tool(provider: str, params: str) -> str:
+    return f"effects:\n  - {{type: tool, name: a, provider: {provider}, params: {{{params}}}}}\n"
+
+
 def cel(expr: str) -> str:
     return f"  - {{type: if, if: {{mode: cel, expr: {json.dumps(expr)}}}, then: [{STEP.strip()[2:]}]}}\n"
 
@@ -73,8 +77,8 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "unknown-state-path", "effects[0].each.in", "state.input.rows", "input.rows",
     ),
     "a bare reference": (
-        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {text: {from: topic}}}\n",
-        "unknown-state-path", "effects[0].params.text.from", "topic", "input.topic",
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {input: {from: topic}}}\n",
+        "unknown-state-path", "effects[0].params.input.from", "topic", "input.topic",
     ),
     "bare input": (
         INPUT + "effects:\n  - type: yield\n    name: a\n    template: |\n      Über\n      {{topic}}\n",
@@ -104,7 +108,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "no YAML": ("effects: [1\n", "yaml-syntax", "", "", None),
     "empty": ("\n", "empty-document", "", None, None),
     "a group nobody set": (
-        "effects:\n  - {type: tool, name: a, provider: json, group: g, params: {}}\n",
+        "effects:\n  - {type: tool, name: a, provider: json, group: g, params: {input: x}}\n",
         "unknown-group", "effects[0].group", "group", None,
     ),
     "a prompt nobody declared": (
@@ -252,7 +256,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "unknown-state-path", "effects[0].params.input.from", "input.topc", "input.topic",
     ),
     "an input that isn't declared, in a timeout": (
-        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {}, timeout_ms: {from: input.topc, default: 9}}\n",
+        INPUT + "effects:\n  - {type: tool, name: a, provider: json, params: {input: x}, timeout_ms: {from: input.topc, default: 9}}\n",
         "unknown-state-path", "effects[0].timeout_ms.from", "input.topc", "input.topic",
     ),
     "an input that isn't declared, in a prompt's file": (
@@ -319,7 +323,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "flow: ot\neffects:\n" + STEP, "invalid-value", "flow", "ot", None,
     ),
     "near miss of a value, in capitals": (
-        "effects:\n  - {type: tool, name: a, provider: json, params: {}, on_error: Skip}\n",
+        "effects:\n  - {type: tool, name: a, provider: json, params: {input: x}, on_error: Skip}\n",
         "invalid-value", "effects[0].on_error", "Skip", "skip",
     ),
     "near miss of a mode": (
@@ -327,7 +331,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "invalid-value", "effects[0].if.mode", "cell", "cel",
     ),
     "near miss of a mode in an expect": (
-        "effects:\n  - {type: tool, name: a, provider: json, params: {}, expect: {mode: ce, expr: 'true'}}\n",
+        "effects:\n  - {type: tool, name: a, provider: json, params: {input: x}, expect: {mode: ce, expr: 'true'}}\n",
         "invalid-value", "effects[0].expect.mode", "ce", "cel",
     ),
     "near miss of an input's type": (
@@ -351,7 +355,7 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "unknown-key", "effects[0].typ", "typ", "type",
     ),
     "near miss of a tool": (
-        "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n",
+        "effects:\n  - {type: tool, name: a, provider: rigrep, params: {args: [x]}}\n",
         "unknown-tool", "effects[0].provider", "rigrep", "ripgrep",
     ),
     "a tool there isn't, in an inline": (
@@ -386,6 +390,56 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "name: Größe 😀\r\neffects:\r\n  - {type: yield, name: a, template: ü, labl: é}\r\n",
         "unknown-key", "effects[0].labl", "labl", "label",
     ),
+    "a parameter that its tool doesn't have": (
+        tool("notion", "mode: get_page, page_id: x, title: x"),
+        "unknown-key", "effects[0].params.title", "title", None,
+    ),
+    "near miss of a parameter": (
+        tool("fs", "path: a.txt, encodng: utf-8"),
+        "unknown-key", "effects[0].params.encodng", "encodng", "encoding",
+    ),
+    "near miss of a parameter that is needed": (
+        tool("fs", "pth: a.txt"), "unknown-key", "effects[0].params.pth", "pth", "path",
+    ),
+    "a parameter that is needed and missing": (
+        tool("fs", "mode: write, path: a.txt"),
+        "missing-key", "effects[0].params", "{mode: write, path: a.txt}", None,
+    ),
+    "a parameter that is needed, and no params": (
+        "effects:\n  - {type: tool, name: a, provider: fs}\n",
+        "missing-key", "effects[0]", "{type: tool, name: a, provider: fs}", None,
+    ),
+    "none of two parameters": (
+        tool("s3", "mode: put, bucket: b, key: k"),
+        "missing-key", "effects[0].params", "{mode: put, bucket: b, key: k}", None,
+    ),
+    "near miss of a tool's mode": (
+        tool("fs", "mode: raead, path: a.txt"), "invalid-value", "effects[0].params.mode", "raead", "read",
+    ),
+    "a mode that its tool doesn't have": (
+        tool("fs", "mode: open, path: a.txt"), "invalid-value", "effects[0].params.mode", "open", None,
+    ),
+    "a parameter of another mode": (
+        tool("fs", "path: a.txt, content: x"), "no-effect", "effects[0].params.content", "content", None,
+    ),
+    "a parameter without the one that it goes with": (
+        tool("http", "url: x, overwrite: true"),
+        "no-effect", "effects[0].params.overwrite", "overwrite", None,
+    ),
+    "two parameters that exclude each other": (
+        tool("http", "url: x, json: 1, body: x"),
+        "conflicting-keys", "effects[0].params.body", "body", None,
+    ),
+    "a parameter of the wrong kind": (
+        tool("fs", "path: [a.txt]"), "wrong-type", "effects[0].params.path", "[a.txt]", None,
+    ),
+    "a parameter of the wrong kind that is left out": (
+        tool("rss", "url: x, limit: many"), "wrong-type", "effects[0].params.limit", "many", None,
+    ),
+    "an entry of the wrong kind": (
+        tool("agent", "prompt: x, extra_args: [-n, 5]"),
+        "wrong-type", "effects[0].params.extra_args[1]", "5", None,
+    ),
     "a tag nobody knows": ("effects: !nobody []\n", "other", "", "", None),
     "two documents": ("a: 1\n---\nb: 2\n", "yaml-syntax", "", "", None),
     "a character no text has": ("name: a\nlabel: \x07\n", "yaml-syntax", "", "", None),
@@ -407,7 +461,131 @@ def using(path: str, more: str = "") -> str:
     return f"effects:\n  - {{type: use, name: u, path: {path}{more}}}\n"
 
 
-NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {}}\n"
+def steps(params: list[tuple[str, str]]) -> str:
+    """One step for each tool with its params, and what else it has."""
+    return "effects:\n" + "".join(
+        f"  - {{type: tool, name: s{index}, provider: {provider}, params: {{{given}}}}}\n"
+        for index, (provider, given) in enumerate(params)
+    )
+
+
+#: Each has an error.
+REFUSED = [
+    ("fs", "mode: open, file: notes.txt"),
+    ("FS", "mode: WRITE, path: a, contnt: x, 'enc-oding': y"),
+    ("fs", "mode: 5, path: a"),
+    ("fs", "path: null"),
+    ("fs", "path: 2024-01-01, 3: x, true: y"),
+    ("notion", "title: x, content: y, mode: create_page"),
+    ("notion", "mode: query_database, databse_id: x"),
+    ("uuid", "version: 5"),
+    ("uuid", "version: '5', namespace: dns"),
+    ("uuid", "version: 2"),
+    ("gzip", "input: a, from_path: 'true'"),
+    ("gcalendar", "mode: create_event, summary: s, start: 1, end: [x]"),
+    ("agent", "prompt: x, engine: pi, permission_mode: plan, trust_project_settings: 1"),
+    ("agent", "prompt: {a: b}, engine: cloude_code, env: x, tools: [a, null]"),
+    ("web_search", "query: x, engine: searxng, include_domains: [a.b], query_param: z"),
+    ("web_search", "query: x, recency: days"),
+    ("http", "url: x, json: 1, body: x, headers: x, redirects: Never"),
+    ("weather", "json: true, format: x"),
+    ("weather", "json: false, format: x"),
+    ("regex", "pattern: a, input: b, flags: [ignorecase, NO]"),
+    ("regex", "pattern: a, input: b, mode: sub, count: many"),
+    ("service", "actoin: stop, name: a"),
+    ("service", "action: start, name: [a], command: [], ports: [80, x]"),
+    ("s3", "mode: put, bucket: b, key: k"),
+    ("s3", "mode: put, bucket: b, key: k, content: x, path: y"),
+    ("surrealdb", "mode: select"),
+    ("mcp", "server: s, operation: cal"),
+    ("mcp", "server: s"),
+    ("systemone", "model: m, questions: {a: {type: noul, instructions: x}}, state: x, timeout: 1"),
+    ("rss", f"url: x, limit: {'9' * 70}x, max_output_mbs: 1"),
+    ("hash", f"input: x, algorithm: {'é' * 70}"),
+]
+
+#: Each has only warnings.
+LEFT_OUT = [
+    ("fs", "path: a, content: x, recursive: true, zzz: 1, encodng: utf-8, max_output_mbs: 1"),
+    ("http", "url: x, within: /a, overwrite: true, parse: yaml"),
+    ("ffmpeg", "input: a, output: b, flags: c, vf_drawtext: {text: x}, filter_complex: z, vf_drawtxt: x"),
+    ("rss", "url: x, limit: many"),
+    ("github", "repo: a/b, mode: list_issues, state: merged"),
+    ("comfyui", "prompt: x, image_output: file, seed: '7', mdl: x"),
+    ("uuid", "namespace: dns, name: a"),
+    ("gzip", "input: a, output: b"),
+    ("system_info", "sections: [cpu, cpus]"),
+    ("slack", "channel: a, text: b, blocks: x, thread_ts: 1.5"),
+    ("vector_search", "collection: a, query_text: x, query_embedding: [1], ids: [a]"),
+    ("7z", "args: [a], arg: b, '{{x}}': c"),
+    ("surrealdb", "mode: select, target: '{{input.t}}', record: 'a:b', table: c"),
+]
+
+#: Nothing is wrong with these, or nobody knows it yet.
+NOT_WRONG = [
+    ("fs", "mode: '{{input.mode}}', content: x, path: a"),
+    ("fs", "'{{input.key}}': a"),
+    ("fs", "mode: {from: input.mode}, path: {from: input.path}, recursive: true"),
+    ("rss", "url: '{{input.url}}', limit: '{{input.limit}}', max_output_mb: 3"),
+    ("http", "url: x, headers: {a: {secret: k}}, save_to: a, within: {from: input.within}, max_bytes: 5"),
+    ("http", "url: x, headers: [[a, b]], params: {}, body: 5"),
+    ("shell", "command: ls, args: [-n, 5, true], cwd: null, allow_nonzero: 'no'"),
+    ("web_search", "query: x, recency: week, query_param: q"),
+    ("regex", "pattern: a, input: b, mode: sub, replacement: c, flags: [IgnoreCase, '{{input.flag}}'], count: ' 1 '"),
+    ("port_check", "host: a, port: ' 80 ', timeout_ms: 1.5e3"),
+    ("clock", "epoch: 1, format: 5"),
+    ("json", "mode: Extract, path: a"),
+    ("json", "mode: '', input: x"),
+    ("uuid", "version: '{{input.version}}', name: a"),
+    ("wikipedia", "title: x, mode: ' '"),
+    ("agent", "prompt: x, thinking: low, engine: '{{input.engine}}', tools: []"),
+    # Empty, `false` or 0: many tools take it as if it weren't there.
+    ("agent", "prompt: x, engine: claude_code, thinking: ''"),
+    ("agent", "prompt: x, engine: pi, permission_mode: ' '"),
+    ("agent", "prompt: x, engine: '', thinking: low"),
+    ("agent", "prompt: x, engine: ' pi ', thinking: low"),
+    ("web_search", "query: x, engine: duckduckgo, include_domains: [], recency: ''"),
+    ("web_search", "query: x, engine: '', recency: week"),
+    ("weather", "json: true, format: ''"),
+    ("surrealdb", "mode: select, target: '', record: 'a:b'"),
+    ("fs", "path: a, encoding: false"),
+    ("uuid", "version: 0"),
+    ("service", "action: start, name: a, command: [ls], cwd: 2026"),
+    ("slack", "mode: false, channel: a, text: b"),
+    ("github", "mode: 0, repo: a/b"),
+    ("gdrive", "mode: []"),
+    # Two that exclude each other, or of which one overrides the other: what is
+    # filled in can turn out to be nothing.
+    ("http", "url: x, method: POST, json: {from: input.data, default: null}, body: {from: input.text, default: null}"),
+    ("http", "url: x, method: POST, json: {a: 1}, body: {from: input.text, default: null}"),
+    ("webhook", "url: x, json: {from: input.data, default: null}, data: {from: input.text, default: null}"),
+    ("s3", "mode: put, bucket: b, key: k, content: {from: input.text, default: null}, path: y"),
+    ("weather", "json: true, format: '{{input.format}}'"),
+    ("weather", "json: {from: input.json}, format: x"),
+    ("surrealdb", "mode: select, target: '{{input.t}}', record: 'a:b'"),
+    ("surrealdb", "mode: select, target: 'a', record: '{{input.r}}'"),
+    ("ffmpeg", "input: a, output: b, filter_complex: '{{input.filter}}', flags: [-an]"),
+]
+
+ABSORBED = """effects:
+  - {type: tool, name: a, provider: fs, on_error: skip}
+  - {type: tool, name: b, provider: fs, on_error: continue, params: {pth: x}}
+  - {type: loop, name: l, each: {in: input.rows}, on_error: break, body: [{type: tool, name: c, provider: fs}]}
+  - type: dynamic
+    name: d
+    on_error: continue
+    effects:
+      - {type: if, if: {mode: cel, expr: "true"}, then: [{type: tool, name: e, provider: fs}]}
+      - {type: use, name: u, inline: "effects: [{type: tool, name: f, provider: fs}]"}
+  - {type: use, name: v, on_error: skip, inline: "effects: [{type: tool, name: g, provider: fs}]"}
+  - {type: tool, name: h, provider: fs, params_json: '{}'}
+  - {type: tool, name: i, provider: fs, params: {pth: x, mode: open, path: 1}, params_json: '{}'}
+  - {type: tool, name: j, provider: comfyui, prompt: x}
+  - {type: tool, name: k, provider: "{{input.tool}}", params: {x: y}}
+interface: {inputs: {rows: {type: array}, tool: {type: string}}}
+"""
+
+NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {args: [x]}}\n"
 TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
 GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
 
@@ -439,9 +617,21 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
         "a.yml",
     ),
     "a used document with a tool that isn't there": ({"a.yml": using("b.yml"), "b.yml": NO_TOOL}, "a.yml"),
+    "a used document with a parameter that its tool refuses": (
+        {"a.yml": using("b.yml"), "b.yml": tool("fs", "path: 1") + "  - {type: tool, name: b, provider: fs}\n"},
+        "a.yml",
+    ),
+    "parameters that tools refuse, or leave out": ({"a.yml": steps(REFUSED)}, "a.yml"),
+    "parameters that tools leave out": ({"a.yml": steps(LEFT_OUT)}, "a.yml"),
+    "parameters that are right, or not known yet": ({"a.yml": steps(NOT_WRONG)}, "a.yml"),
+    # (`/srv` is no whole path on Windows: electricity's test leaves this one out there.)
+    "a download that has to stay in a folder": (
+        {"a.yml": steps([("http", "url: x, save_to: a, within: /srv/a, overwrit: true")])}, "a.yml",
+    ),
+    "wrong parameters where the run goes on": ({"a.yml": ABSORBED}, "a.yml"),
     "a used document with a group that isn't there": (
         {"a.yml": GROUPS + using("b.yml"),
-        "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {}, group: cpu}\n"},
+        "b.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {input: x}, group: cpu}\n"},
         "a.yml",
     ),
     "a mistake two documents down, found by two ways": (

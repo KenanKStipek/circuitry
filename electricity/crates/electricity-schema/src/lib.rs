@@ -577,6 +577,10 @@ fn uncorrected_regex_divergence(pattern: &str) -> Option<String> {
     None
 }
 
+/// `schema/tool-params.json`: every tool that comes with Circuitry, and what a
+/// step can give it.
+pub const TOOL_PARAMS: &str = include_str!("../schema/tool-params.json");
+
 fn orchestration_schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     SCHEMA.get_or_init(|| load_schema(include_str!("../schema/orchestration.schema.json")))

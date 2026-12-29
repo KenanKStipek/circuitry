@@ -1,0 +1,20 @@
+{"v":1,"seq":0,"ts":"2026-12-29T17:48:03.253Z","ev":"run_start","run_id":"f293061e-bea4-4f55-ad24-650bed8ed020","orchestration":"orchestration.yml","label":"wizard-rules-ask-loop","config":"config.json","engine":"cof 0.4.1","pid":6393}
+{"v":1,"seq":1,"ts":"2026-12-29T17:48:03.255Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T17:48:03.255Z","ev":"start","id":1,"path":"prime.review"}
+{"v":1,"seq":3,"ts":"2026-12-29T17:48:03.255Z","ev":"start","id":2,"path":"prime.review.iter_0.draft"}
+{"v":1,"seq":4,"ts":"2026-12-29T17:48:03.258Z","ev":"end","id":2,"path":"prime.review.iter_0.draft","ok":true,"ms":3}
+{"v":1,"seq":5,"ts":"2026-12-29T17:48:03.258Z","ev":"start","id":3,"path":"prime.review.iter_0.answer"}
+{"v":1,"seq":6,"ts":"2026-12-29T17:48:03.274Z","ev":"answer","id":3,"path":"prime.review.iter_0.answer","from":"stdin","waited_ms":0}
+{"v":1,"seq":7,"ts":"2026-12-29T17:48:03.274Z","ev":"end","id":3,"path":"prime.review.iter_0.answer","ok":true,"ms":16}
+{"v":1,"seq":8,"ts":"2026-12-29T17:48:03.274Z","ev":"decision","path":"prime.review","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.answer.value.what":"change"}}
+{"v":1,"seq":9,"ts":"2026-12-29T17:48:03.274Z","ev":"start","id":4,"path":"prime.review.iter_1.draft"}
+{"v":1,"seq":10,"ts":"2026-12-29T17:48:03.275Z","ev":"end","id":4,"path":"prime.review.iter_1.draft","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2026-12-29T17:48:03.275Z","ev":"start","id":5,"path":"prime.review.iter_1.answer"}
+{"v":1,"seq":12,"ts":"2026-12-29T17:48:03.288Z","ev":"answer","id":5,"path":"prime.review.iter_1.answer","from":"stdin","waited_ms":0}
+{"v":1,"seq":13,"ts":"2026-12-29T17:48:03.288Z","ev":"end","id":5,"path":"prime.review.iter_1.answer","ok":true,"ms":13}
+{"v":1,"seq":14,"ts":"2026-12-29T17:48:03.288Z","ev":"decision","path":"prime.review","kind":"while","mode":"cel","continue":false,"iteration":2,"values":{"state.prime.answer.value.what":"good"}}
+{"v":1,"seq":15,"ts":"2026-12-29T17:48:03.288Z","ev":"end","id":1,"path":"prime.review","ok":true,"ms":33}
+{"v":1,"seq":16,"ts":"2026-12-29T17:48:03.288Z","ev":"start","id":6,"path":"prime.post"}
+{"v":1,"seq":17,"ts":"2026-12-29T17:48:03.288Z","ev":"end","id":6,"path":"prime.post","ok":true,"ms":0}
+{"v":1,"seq":18,"ts":"2026-12-29T17:48:03.288Z","ev":"end","id":0,"path":"prime","ok":true,"ms":34}
+{"v":1,"seq":19,"ts":"2026-12-29T17:48:03.288Z","ev":"run_end","ok":true}

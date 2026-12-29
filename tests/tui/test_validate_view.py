@@ -100,6 +100,24 @@ def test_each_class_shows_its_own_message(run_app: Any, capture_frame: Any) -> N
     assert "definitely_not_an_adapter" in frame  # preflight
 
 
+def test_the_params_of_a_tool_are_checked(tmp_path: Path) -> None:
+    """What the tool refuses is an error, what it ignores a warning."""
+    path = tmp_path / "wrong.yml"
+    path.write_text(
+        "effects:\n  - {type: tool, name: a, provider: fs, params: {mode: open, path: x, file: x}}\n"
+    )
+    report = offline_validator(path)
+    assert report.issues == (
+        ValidationIssue(
+            "compile",
+            "effects[0]: 'mode' of the tool 'fs' can't be 'open'. It can be 'read', 'write', "
+            "'append', 'list', 'stat', 'exists' or 'delete'.",
+        ),
+    )
+    (warning,) = report.warnings
+    assert warning.startswith("effects[0]: the tool 'fs' has no parameter 'file': it is ignored.")
+
+
 def test_a_clean_file_says_so(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
