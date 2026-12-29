@@ -106,6 +106,29 @@ fn the_pages_recorded_documents_are_these() {
     assert_recorded("recorded-edits.json", &edited_documents());
 }
 
+/// The tools whose parameters the page's tests need. All of them would be most of the recording.
+const RECORDED_TOOLS: [&str; 13] = [
+    "7z",
+    "ask",
+    "email_smtp",
+    "fs",
+    "http",
+    "json",
+    "notion",
+    "regex",
+    "systemone",
+    "tar",
+    "uuid",
+    "vector_search",
+    "weather",
+];
+
+fn is_recorded(set: &str) -> bool {
+    let tool = set.strip_prefix("tool.params.");
+    let name = tool.and_then(|tool| tool.split('.').next());
+    name.is_none_or(|name| RECORDED_TOOLS.contains(&name))
+}
+
 /// The keys and the examples, as the page's stand-in for the app answers with them.
 #[test]
 fn the_pages_recorded_vocabulary_is_this() {
@@ -113,8 +136,10 @@ fn the_pages_recorded_vocabulary_is_this() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../app/src/core/recorded-vocabulary.json"
     );
+    let mut vocabulary = studio_core::vocabulary::vocabulary();
+    vocabulary.retain(|set, _| is_recorded(set));
     let now = serde_json::json!({
-        "vocabulary": studio_core::vocabulary::vocabulary(),
+        "vocabulary": vocabulary,
         "examples": studio_core::examples::all(),
         "empty": studio_core::examples::EMPTY,
     });
@@ -127,6 +152,15 @@ fn the_pages_recorded_vocabulary_is_this() {
         recorded.replace("\r\n", "\n") == now,
         "recorded-vocabulary.json isn't what the core says now: UPDATE_RECORDED=1 writes it again"
     );
+}
+
+/// `write.spec.ts` types this step from nothing with what the editor offers.
+#[test]
+fn a_step_that_is_typed_with_what_is_offered_has_no_problems() {
+    let step = include_str!("typed-step.yml");
+    let problems = |text: &str| inspect(text).problems.len();
+    assert_eq!(problems(step), 0);
+    assert_ne!(problems(&step.replace("parent_id", "page_id")), 0);
 }
 
 /// Only `mistakes` is meant to have some.

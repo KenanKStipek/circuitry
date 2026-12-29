@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,9 @@ from circuitry.plugins.base import ToolResult, validate_tool_result
 from circuitry.plugins.ffmpeg import FfmpegPlugin
 
 _FFMPEG_PATH = "/usr/bin/ffmpeg"
+
+#: The real one, before a test stands in for it.
+_REAL_FFMPEG = shutil.which("ffmpeg")
 
 
 @pytest.fixture(autouse=True)
@@ -507,3 +512,91 @@ def test_ffmpeg_vf_drawtext_sanitizes_non_text_fields(monkeypatch: pytest.Monkey
     assert "\r" not in vf_value
     assert "y=10" in vf_value
     assert "fontsize=24" in vf_value
+
+
+# --- flags beside a filter ---
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (
+            {"filter_complex": "[0:v]hflip[a]", "map": "[a]"},
+            ["-filter_complex", "[0:v]hflip[a]", "-frames:v", "1", "-filter:a", "volume=2", "-map", "[a]"],
+        ),
+        (
+            {"vf_drawtext": {"text": "hi"}},
+            ["-vf", 'drawtext=text="hi"', "-frames:v", "1", "-filter:a", "volume=2"],
+        ),
+        ({"vf_drawtext": {}}, ["-frames:v", "1", "-filter:a", "volume=2"]),
+    ],
+)
+def test_ffmpeg_flags_go_behind_the_filter(
+    given: dict[str, Any], expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        captured.append(cmd)
+        return FakeProc(returncode=0)
+
+    monkeypatch.setattr("subprocess.Popen", fake_run)
+    flags = {"flags": "-frames:v 1 -filter:a volume=2"}
+    FfmpegPlugin().execute(params={"input": "a.mp4", "output": "b.png", **given, **flags})
+    assert captured == [[_FFMPEG_PATH, "-y", "-i", "a.mp4", *expected, "b.png"]]
+
+
+@pytest.mark.parametrize("nothing", [None, "", " \n", False, 0, [], {}])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"filter_complex": "hflip"}, ["-filter_complex", "hflip"]),
+        ({"vf_drawtext": {"text": "hi"}}, ["-vf", 'drawtext=text="hi"']),
+        ({}, []),
+    ],
+)
+def test_ffmpeg_flags_that_are_nothing_add_nothing(
+    given: dict[str, Any], expected: list[str], nothing: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        captured.append(cmd)
+        return FakeProc(returncode=0)
+
+    monkeypatch.setattr("subprocess.Popen", fake_run)
+    FfmpegPlugin().execute(
+        params={"input": "a.mp4", "output": "b.png", **given, "flags": nothing}
+    )
+    assert captured == [[_FFMPEG_PATH, "-y", "-i", "a.mp4", *expected, "b.png"]]
+
+
+@pytest.mark.parametrize(
+    "option", ["-vf", "-filter:v", "-filter:v:0", "-filter", "-filter_complex", "-lavfi", "-/vf"]
+)
+def test_ffmpeg_refuses_two_filters_for_the_picture(option: str) -> None:
+    params = {"input": "a.mp4", "output": "b.mp4", "flags": f"-an {option} hflip"}
+    for given in ({"filter_complex": "vflip"}, {"vf_drawtext": {"text": "hi"}}):
+        with pytest.raises(ValueError, match=f"has a filter of its own, '{option}'"):
+            FfmpegPlugin().execute(params=params | given)
+
+
+@pytest.mark.skipif(_REAL_FFMPEG is None, reason="requires ffmpeg")
+def test_a_real_ffmpeg_makes_another_picture_with_flags_beside_a_filter(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    source = ["-f", "lavfi", "-i", "testsrc=size=64x48:rate=5:duration=2"]
+    subprocess.run([str(_REAL_FFMPEG), "-v", "error", *source, str(video)], check=True, timeout=60)
+
+    def picture(name: str, **given: Any) -> bytes:
+        output = tmp_path / name
+        params = {"input": str(video), "output": str(output), **given}
+        FfmpegPlugin(binary=_REAL_FFMPEG).execute(params=params, timeout_seconds=60)
+        return output.read_bytes()
+
+    graph = "[0:v]scale=128:96"
+    plain = picture("plain.bmp", filter_complex=graph, flags="-frames:v 1")
+    assert plain != picture("later.bmp", filter_complex=graph, flags="-ss 1.5 -frames:v 1")
+    assert plain != picture("gray.bmp", filter_complex=graph, flags="-frames:v 1 -pix_fmt gray")
+    # How the page says to choose the way that a graph scales.
+    sharp = f"{graph}:flags=lanczos+accurate_rnd+full_chroma_int"
+    assert plain != picture("sharp.bmp", filter_complex=sharp, flags="-frames:v 1")

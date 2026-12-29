@@ -718,10 +718,16 @@ impl Rows<'_> {
         let mut cells = Cells::new(c.width);
         let x = self.lead(&mut cells, step.started.as_deref(), ('●', self.accent()), 0);
         self.name(&mut cells, x, c.name_end(), step, self.accent());
-        let time = step.time_s.map(format::format_duration).unwrap_or_default();
-        cells.put_right(c.time, &time, self.text());
         let room = (c.width - 1).saturating_sub(c.doing());
-        cells.put(c.doing(), &record::cut_to(&step.result, room), self.text());
+        let is_long = display_width(&step.result) > room;
+        if is_long && oscilloscope_core::silence::is_row_text(&step.result) {
+            // How long its model has been silent says about as much as its time.
+            cells.put_right(c.width - 1, &step.result, self.text());
+        } else {
+            let time = step.time_s.map(format::format_duration).unwrap_or_default();
+            cells.put_right(c.time, &time, self.text());
+            cells.put(c.doing(), &record::cut_to(&step.result, room), self.text());
+        }
         if c.result.is_some() && step.kind == StepKind::Agent {
             let figures = (None, step.tokens, step.cost);
             self.figures(&mut cells, figures, None, [self.text(); 3]);

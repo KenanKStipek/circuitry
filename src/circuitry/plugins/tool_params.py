@@ -97,8 +97,6 @@ class Param:
     values: tuple[Any, ...] = ()
     #: Whether upper and lower case are the same in *values*.
     any_case: bool = False
-    #: Whether the tool takes any other value without a word.
-    any_value: bool = False
     #: Whether a number, or true or false, can also be a text, as a template
     #: gives it: ``"5"``, ``"false"``.
     text_too: bool = True

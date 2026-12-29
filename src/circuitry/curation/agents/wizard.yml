@@ -1663,7 +1663,7 @@ prompts:
     playwright: Drives a browser.
       mode: text | html | steps; without it text
       url: text; NEEDED. The address of the page.
-      steps: list of mappings; only in steps; without it nothing to do. What to do on the page. Each one has an action (click, fill, wait_for or extract) and a selector, which says where as in CSS. fill takes a value. extract takes an attribute: text, html, or one of the element's own, such as href.
+      steps: list of mappings; NEEDED; only in steps. What to do on the page. Each one has an action (click, fill, wait_for or extract) and a selector, which says where as in CSS. fill takes a value. extract takes an attribute: text, html, or one of the element's own, such as href.
       browser: chromium | firefox | webkit; without it chromium. Which browser to use.
       headless: true or false; without it true. Runs the browser without a window.
       user_agent: text; without it the browser's own. What the browser says that it is.
@@ -1682,7 +1682,7 @@ prompts:
     {{#rss}}
     rss: Reads an RSS or Atom feed.
       url: text; NEEDED. The address of the feed, or the path of a file.
-      limit: whole number; without it all of them. How many entries to give at most. Not a text or a template.
+      limit: whole number; without it all of them. How many entries to give at most.
       Example:
         - type: tool
           name: news
@@ -1832,8 +1832,8 @@ prompts:
     email_smtp: Sends an email.
       host: text; NEEDED. The mail server to send it with.
       port: whole number; without it 587. The port of the mail server.
-      username: text; without it doesn't log in. The name to log in with. It only logs in when there is a password too.
-      password: text; without it doesn't log in. The password to log in with.
+      username: text; without it doesn't log in. The name to log in with.
+      password: text; NEEDED with username; only with username. The password to log in with.
       use_tls: true or false; without it true. Encrypts the connection.
       from_addr: text; NEEDED. Whose email it is.
       to: text or list of texts; NEEDED. Who gets it: one address, or a list.
@@ -2086,7 +2086,7 @@ prompts:
       cfg: number; without it 7.0. How closely to follow the prompt.
       sampler_name: text; without it euler. ComfyUI's name for the way to work on the picture.
       scheduler: text; without it normal. ComfyUI's name for how much to change in each step.
-      seed: whole number; without it a different one each time. The same number gives the same picture again. Not a text or a template.
+      seed: whole number; without it a different one each time. The same number gives the same picture again.
       reference_image: text; without it starts from nothing. The path of a picture to start from.
       denoise: number; without it 1.0, or 0.8 with a reference_image. How much to change the reference_image: from 0, not at all, to 1, everything.
       workflow: mapping; without it one that fits the parameters above. A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: model, width and the others then do nothing.
@@ -2123,12 +2123,12 @@ prompts:
     ffmpeg: Converts video and audio.
       input: text; NEEDED. The path of the file to convert.
       output: text; NEEDED. The path of the new file. Its ending says what kind. One that is there is replaced.
-      flags: text; without it an empty text. Options for ffmpeg, as on its command line, such as -vn -b:a 192k.
+      flags: text; without it an empty text. Options for the new file, as on the command line of ffmpeg, such as -vn -b:a 192k. Beside filter_complex or vf_drawtext they can't have a filter of their own, such as -vf.
       extra_inputs: list of texts; without it none. The paths of more files to use, for instance a sound track.
       filter_complex: text. A filter graph, in ffmpeg's own language.
       vf_drawtext: mapping. Writes a text on the video. text is what to write; x, y, fontsize, fontcolor, fontfile and the others are named as in ffmpeg's drawtext.
       map: text; without it ffmpeg's own choice. Which picture or sound goes into the new file, such as 0:v.
-      Only the first one of filter_complex, vf_drawtext and flags that is there counts.
+      Only the first one of filter_complex and vf_drawtext that is there counts.
       Example:
         - type: tool
           name: only_the_sound
@@ -2146,7 +2146,7 @@ prompts:
       selector: text; NEEDED. Which parts, as a CSS selector: article h1 is each heading in an article.
       attribute: text; NEEDED; only in attr. Which attribute, such as href.
       from_path: true or false; without it false. input is the path of a file to read.
-      limit: whole number; without it all of them. How many parts to give at most. Not a text or a template.
+      limit: whole number; without it all of them. How many parts to give at most.
       Example:
         - type: tool
           name: links
@@ -2285,7 +2285,7 @@ prompts:
     rerank: Orders texts by how well they answer.
       query: text; NEEDED. The question.
       candidates: list of texts; NEEDED. The texts to put in order.
-      top_k: whole number; without it all of them. How many to give at most, the best first. Not a text or a template.
+      top_k: whole number; without it all of them. How many to give at most, the best first.
       model: text; without it cross-encoder/ms-marco-MiniLM-L-6-v2. Which model, by its name on Hugging Face. It is downloaded the first time.
       device: text; without it the fastest that is there. Where to compute: cpu, cuda (a graphics card from NVIDIA) or mps (a Mac's).
       Example:
@@ -2328,7 +2328,7 @@ prompts:
       collection: text; NEEDED. The name of the collection. It is made when it isn't there.
       persist_path: text; without it ./.chromadb. The folder that the collections are kept in.
       documents: list of texts; NEEDED; only in add. The texts to add.
-      ids: list of texts; only in add; without it made up. A name for each of the documents, in the same order.
+      ids: list of texts; only in add; without it made up. A name for each of the documents, in the same order and as many.
       embeddings: list; only in add; without it computed with a small model, which is downloaded the first time. The vector of each of the documents, for instance from embed.
       metadatas: list of mappings; only in add; without it none. Facts about each of the documents, which where can then ask for.
       query_text: text; only in query. What to look for.
@@ -2382,9 +2382,9 @@ prompts:
     {{#gpg}}
     gpg: Encrypts, decrypts, signs and verifies.
       mode: encrypt | decrypt | sign | verify; without it encrypt
-      input: text; without it an empty text. The text, or the path of a file (see from_path). With verify, what was signed. With from_path it has to be there.
+      input: text; NEEDED in encrypt, decrypt, sign; NEEDED with from_path: false. The text, or the path of a file (see from_path). With verify, what was signed; it can only be left out there when the file signature has that inside. An empty text has to be written: input: "".
       from_path: true or false; without it false. input is the path of a file, and so is signature.
-      output: text; only in encrypt, decrypt, sign; without it the result is the step's value; but with from_path, encrypt and sign write a new file beside input, and the value is empty. The file to write the result to.
+      output: text; only in encrypt, decrypt, sign; without it the result is the step's value; but with from_path, encrypt and sign write a new file beside input, and the value is its path. If a file with that name is there, the step fails. The file to write the result to. One that is there is replaced. The step's value is then its path.
       recipient: text; NEEDED; only in encrypt. Who can read it: the name, address or id of their key.
       signer: text; only in sign; without it your default key. Whose key to sign with.
       armor: true or false; only in encrypt, sign; without it true. Gives the result as text. Otherwise it is bytes, which only a file (output) can hold.
@@ -2435,7 +2435,7 @@ prompts:
     process_list: Lists the running processes.
       filter: text; without it all of them. Only processes with this in their name.
       sort_by: pid | cpu | memory | name; without it pid. What to put them in order by.
-      limit: whole number; without it all of them. How many to give at most. Not a text or a template.
+      limit: whole number; without it all of them. How many to give at most.
       Example:
         - type: tool
           name: busiest

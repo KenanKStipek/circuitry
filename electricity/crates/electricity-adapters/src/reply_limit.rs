@@ -11,6 +11,7 @@ use electricity_config::{SetTimeout, adapter_timeout_setting};
 use electricity_tools::agent_cli::{AgentCliLimit, py_format_g};
 use electricity_tools::http_client::TimeoutModel;
 use electricity_tools::process::SilenceLimit;
+use electricity_vm::adapter::CallLimit;
 use std::time::Duration;
 
 /// Before the first byte of a streamed reply: a model on this computer may
@@ -100,6 +101,27 @@ impl ReplyLimit {
             Kind::Set(set) => Some(Duration::from_secs(u64::from(set.seconds))),
             Kind::Whole(seconds) => Some(duration(*seconds)),
             Kind::Silence { .. } => None,
+        }
+    }
+
+    /// The same for `meta.live.limit`.
+    pub(crate) fn told(&self) -> CallLimit {
+        match &self.kind {
+            Kind::Set(set) => CallLimit::Whole {
+                seconds: f64::from(set.seconds),
+                set_by: set.setting.clone(),
+            },
+            Kind::Whole(seconds) => CallLimit::Whole {
+                seconds: *seconds,
+                set_by: None,
+            },
+            Kind::Silence {
+                first_byte,
+                between,
+            } => CallLimit::Silence {
+                first_byte: *first_byte,
+                between: *between,
+            },
         }
     }
 

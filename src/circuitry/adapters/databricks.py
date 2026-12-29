@@ -20,6 +20,7 @@ from typing import ClassVar
 from ..default_models import DEFAULT_MODELS, built_in_default
 from ..preflight import CheckResult
 from ._openai_compat import (
+    OpenAICompatibleAdapter,
     OpenAICompatibleConfig,
     chat_completion,
     check_dependencies,
@@ -39,7 +40,7 @@ def _resolve_base_url(explicit: str) -> str:
 
 
 @dataclass(frozen=True)
-class DatabricksAdapter:
+class DatabricksAdapter(OpenAICompatibleAdapter):
     accepts_images: ClassVar[bool] = True
     #: Every delta from this adapter's own stream (``reasoning_content``/
     #: ``reasoning``, where the server sends one) tells a thinking delta

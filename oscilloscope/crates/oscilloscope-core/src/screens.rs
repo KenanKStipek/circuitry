@@ -414,6 +414,9 @@ pub enum FocusDetail {
         tokens: Option<u64>,
         estimated: bool,
         snippet: Option<String>,
+        /// What there is to say about the wait for its model
+        /// ([`crate::silence`]) -- empty while there is nothing.
+        wait: Vec<String>,
     },
     Tool {
         command: Option<String>,
@@ -847,6 +850,11 @@ pub(crate) fn build_focused_step(
             tokens: details.sent.as_ref().and_then(|b| b.tokens),
             estimated: details.sent.as_ref().is_some_and(|b| b.estimated),
             snippet: details.sent.as_ref().and_then(|b| b.snippet.clone()),
+            wait: node
+                .filter(|_| row.status.kind.may_be_running())
+                .and_then(crate::silence::ModelWait::of)
+                .map(|wait| wait.sentences(now))
+                .unwrap_or_default(),
         }
     } else if row.kind == RowKind::If {
         FocusDetail::Decision(Box::new(decision_detail_for(row, flat, plan)))

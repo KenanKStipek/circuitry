@@ -59,6 +59,49 @@ fn a_view_says_what_runs_and_how_far_a_loop_is() {
     );
 }
 
+/// The page counts from the model's last sign: what it gets doesn't change while nothing comes.
+#[test]
+fn a_running_step_has_the_last_sign_of_its_model() {
+    let id = "prime.triage.fix.iter_1.review";
+    let mut player = Player::new("issue");
+    let thinks = player.at(36_000);
+    let view = thinks.view();
+    let review = step(&view, id);
+    // No word has come: since it was asked.
+    let (since, started) = (review.silent_since.unwrap(), review.started.unwrap());
+    assert!(since.abs_diff(started) <= 1, "{since} {started}");
+    let wait = thinks.detail(id).unwrap().wait.unwrap();
+    assert_eq!(Some(wait.since), review.silent_since);
+    assert!(wait.is_streamed);
+    assert_eq!(wait.about.len(), 1, "{:?}", wait.about);
+    let waits = view.steps.iter().filter(|row| row.silent_since.is_some());
+    assert_eq!(waits.count(), 1);
+    // The first word is the newest sign.
+    let view = player.at(37_300).view();
+    assert_eq!(step(&view, id).silent_since, Some(37_300));
+    let end = player.end();
+    assert_eq!(end.detail(id).unwrap().wait, None);
+    assert!(
+        end.view()
+            .steps
+            .iter()
+            .all(|row| row.silent_since.is_none())
+    );
+}
+
+/// The state of an engine that is gone still has the call's `meta.live`.
+#[test]
+fn a_step_of_a_lost_run_waits_for_no_model() {
+    let mut player = Player::new("issue");
+    player.known.status = RunStatus::Lost;
+    let moment = player.at(36_000);
+    let view = moment.view();
+    assert_eq!(view.run.status, RunStatus::Lost);
+    assert!(view.steps.iter().all(|row| row.silent_since.is_none()));
+    let review = moment.detail("prime.triage.fix.iter_1.review").unwrap();
+    assert_eq!(review.wait, None);
+}
+
 #[test]
 fn a_decision_has_what_it_read_and_both_ways() {
     let view = Player::new("issue").end().view();

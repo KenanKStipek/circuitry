@@ -327,7 +327,7 @@ ls -la dist/   # circuitry_cof-<version>.tar.gz + .whl
 | `.github/workflows/studio.yml` | the Studio's page and app, built, tested and started on macOS, Windows and Linux; nothing is published |
 | `.github/workflows/rust-release-build.yml` | Reusable workflow: a Rust workspace's release archives, and electricity's container image (`inputs.build-image`) |
 | `.github/workflows/studio-release-build.yml` | Reusable workflow: the Studio's packages, built and tried on macOS, Windows and Linux |
-| `.github/workflows/studio-packages.yml` | the same without publishing, for a change of what the packages are made of |
+| `.github/workflows/studio-packages.yml` | the same without publishing, for a change of what the packages are made of, or by hand (`gh workflow run studio-packages.yml --ref main`) |
 | `studio/app/src-tauri/tauri.packages.conf.json` | what is in the packages |
 | `pyproject.toml` | Python version source of truth |
 | `electricity/Cargo.toml` | electricity's version (`[workspace.package]`), kept equal to `pyproject.toml`'s |

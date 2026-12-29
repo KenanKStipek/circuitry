@@ -96,6 +96,14 @@ const SETTINGS = [
   },
 ];
 
+/** With `?silent=yes` nothing comes any more after so many milliseconds of `issue`: `review` runs then. */
+const SILENT_AFTER = 36_000;
+/** What the core says of the wait for a model of `claude_code`, with a limit that somebody set. */
+const ABOUT_WAIT = [
+  "Claude Code prints nothing while a model thinks without showing it. At a high thinking level that can take a quarter of an hour.",
+  "The call ends by itself 20 minutes after its start (the prompt's `timeout_ms`).",
+];
+
 /** The recorded run that asks a person. The recorded list doesn't have it: it is there once it was started. */
 const ASKS = "release";
 
@@ -105,7 +113,8 @@ const ASKS = "release";
  * times as fast. The others are over. With `?needs=yes` a document needs commands and the network
  * (`many` and `long` are for the size of the question, and a run of the second is refused),
  * and with `?unsupported=yes` electricity can't run it. With `?asks=yes` a run of `release.yml` waits at its
- * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?picture=yes` every value names a picture.
+ * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?picture=yes` every value names a picture. With
+ * `?silent=yes` the model of `issue`'s second `review` says nothing any more.
  */
 export function standInRuns(
   address: URLSearchParams,
@@ -206,6 +215,7 @@ export function standInRuns(
     const next = recorded.changes[nth];
     if (!next) return void tellList();
     const [at, what] = next;
+    if (at > SILENT_AFTER && address.has("silent")) return;
     // What comes after an answer waits for it.
     const answer = what.steps?.put.find(({ item }) => item.question?.answered && isAsked(item.question.id ?? ""));
     if (answer) return void goesOn.set(answer.item.question!.id!, () => play(id, recorded, nth, at));
@@ -361,6 +371,7 @@ export function standInRuns(
         prompt: step.prompt,
         reply: part ? { text: part, is_json: false } : null,
         is_part: true,
+        wait: now.silent_since === null ? null : { since: now.silent_since, is_streamed: true, about: ABOUT_WAIT },
         row: now,
       };
     },

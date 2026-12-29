@@ -7,6 +7,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from ..reply_limit import ReplyLimit
+
 if TYPE_CHECKING:
     from ..preflight import CheckResult
 
@@ -239,7 +241,8 @@ class Adapter(Protocol):
     keyword. It is optional in the same sense: call ``generate`` through
     :func:`call_generate`, which passes ``options`` only to an adapter that
     accepts it. An adapter that can send images says so with a class-level
-    ``accepts_images = True`` (see :func:`adapter_accepts_images`).
+    ``accepts_images = True`` (see :func:`adapter_accepts_images`), and one that
+    knows when it ends a call has a ``reply_limit`` (see :func:`adapter_reply_limit`).
     """
 
     @property
@@ -254,6 +257,15 @@ class Adapter(Protocol):
 
 def adapter_accepts_images(adapter: Any) -> bool:
     return getattr(adapter, "accepts_images", False) is True
+
+
+def adapter_reply_limit(adapter: Any, timeout_seconds: int | None) -> ReplyLimit | None:
+    """What ends a call to *adapter* that takes too long: what its
+    ``generate`` goes by for the same *timeout_seconds*. ``None`` for an
+    adapter that can't say."""
+    ask = getattr(adapter, "reply_limit", None)
+    limit = ask(timeout_seconds) if callable(ask) else None
+    return limit if isinstance(limit, ReplyLimit) else None
 
 
 def _accepts_options(generate: Any) -> bool:

@@ -674,7 +674,9 @@ async fn generate_with_fallbacks(
         let distinguishes_phases = adapter_holder.as_ref().distinguishes_thinking();
         let attempt_number = *live_attempt;
         let tokens_sent_estimate = live::estimate_tokens(prompt_sent);
-        let live_state = std::cell::RefCell::new(live::LiveAttemptState::new());
+        let live_state = std::cell::RefCell::new(live::LiveAttemptState::new(
+            adapter_holder.as_ref().call_limit(timeout.as_ref()),
+        ));
         // Tokio's own clock (never `std::time::Instant`): a test that
         // pauses time (`#[tokio::test(start_paused = true)]`) only fakes
         // this one, and the wait below (`tokio::time::sleep_until`) has

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, OneOf, Param, ToolParams
 
 _DEFAULT_PERSIST = "./.chromadb"
@@ -29,6 +29,68 @@ def _client(persist_path: str) -> Any:
     persist_dir = Path(persist_path).expanduser()
     persist_dir.mkdir(parents=True, exist_ok=True)
     return chromadb.PersistentClient(path=str(persist_dir))
+
+
+def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
+    """What to give the collection's method of the same name as *mode*."""
+
+    def given(name: str, kind: type) -> Any:
+        return _of_kind(params.get(name), kind, param=f"vector_search {mode}: params[{name!r}]")
+
+    if mode == "add":
+        documents = params.get("documents")
+        if not isinstance(documents, list) or not all(isinstance(d, str) for d in documents):
+            raise ValueError("vector_search add: params['documents'] must be list[str].")
+        request: dict[str, Any] = {"documents": list(documents)}
+        for name in ("ids", "embeddings", "metadatas"):
+            entries = given(name, list)
+            if entries is None:
+                continue
+            if name == "embeddings" and entries and not isinstance(entries[0], list):
+                entries = [entries]  # The vector of the one document.
+            if len(entries) != len(documents):
+                raise ValueError(
+                    f"vector_search add: params[{name!r}] needs one entry for each of the "
+                    f"{len(documents)} documents, got {len(entries)}."
+                )
+            request[name] = [str(i) for i in entries] if name == "ids" else entries
+        request.setdefault("ids", [str(uuid.uuid4()) for _ in documents])
+        return request
+
+    if mode == "query":
+        top_k = _as_int(params.get("top_k"), param="vector_search: params['top_k']")
+        request = {"n_results": top_k or 5}
+        where = given("where", dict)
+        if where is not None:
+            request["where"] = where
+        if isinstance(params.get("query_text"), str):
+            request["query_texts"] = [params["query_text"]]
+        elif isinstance(params.get("query_embedding"), list):
+            request["query_embeddings"] = [params["query_embedding"]]
+        else:
+            raise ValueError(
+                "vector_search query: provide params['query_text'] or "
+                "params['query_embedding']."
+            )
+        return request
+
+    if mode == "delete":
+        request = {}
+        ids = given("ids_to_delete", list)
+        where = given("where", dict)
+        if ids is not None:
+            request["ids"] = [str(i) for i in ids]
+        if where is not None:
+            request["where"] = where
+        if not request:
+            raise ValueError(
+                "vector_search delete: provide params['ids_to_delete'] or ['where']."
+            )
+        return request
+
+    if mode == "count":
+        return {}
+    raise ValueError(f"vector_search: unknown mode {mode!r}")
 
 
 PARAMS = ToolParams(
@@ -45,13 +107,13 @@ PARAMS = ToolParams(
         Param("collection", "text", "The name of the collection. It is made when it isn't there.", needed=True),
         Param("persist_path", "text", "The folder that the collections are kept in.", default=_DEFAULT_PERSIST, takes_too=("any",)),
         Param("documents", "list[text]", "The texts to add.", modes=("add",), needed=True),
-        Param("ids", "list[text]", "A name for each of the `documents`, in the same order.", modes=("add",), default_about="made up", leaves_out=True, any_entries=True),
-        Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time", leaves_out=True),
-        Param("metadatas", "list[mapping]", "Facts about each of the `documents`, which `where` can then ask for.", modes=("add",), default_about="none", leaves_out=True, any_entries=True),
+        Param("ids", "list[text]", "A name for each of the `documents`, in the same order and as many.", modes=("add",), default_about="made up", any_entries=True),
+        Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time"),
+        Param("metadatas", "list[mapping]", "Facts about each of the `documents`, which `where` can then ask for.", modes=("add",), default_about="none", any_entries=True),
         Param("query_text", "text", "What to look for.", modes=("query",)),
         Param("query_embedding", "list[number]", "What to look for, as a vector.", modes=("query",), any_entries=True),
         Param("top_k", "int", "How many to give at most, the closest first.", modes=("query",), default=5),
-        Param("where", "mapping", "Only texts with these facts, such as `{year: 2026}`.", modes=("query", "delete"), default_about="all of them", leaves_out=True),
+        Param("where", "mapping", "Only texts with these facts, such as `{year: 2026}`.", modes=("query", "delete"), default_about="all of them"),
         Param("ids_to_delete", "list[text]", "The names of the texts to take out.", modes=("delete",), any_entries=True),
     ),
     one_of=(
@@ -96,49 +158,18 @@ class VectorSearchPlugin:
         if not isinstance(collection_name, str) or not collection_name:
             raise ValueError("vector_search requires params['collection'].")
         persist_path = str(params.get("persist_path") or _DEFAULT_PERSIST)
-        client = _client(persist_path)
-        collection = client.get_or_create_collection(name=collection_name)
-
         mode = str(params.get("mode") or "query").lower()
+        request = _request(mode, params)
+        # From here on there is a folder with the collection in it.
+        collection = _client(persist_path).get_or_create_collection(name=collection_name)
 
+        value: Any
         if mode == "add":
-            documents = params.get("documents")
-            if not isinstance(documents, list) or not all(
-                isinstance(d, str) for d in documents
-            ):
-                raise ValueError(
-                    "vector_search add: params['documents'] must be list[str]."
-                )
-            kwargs: dict[str, Any] = {"documents": list(documents)}
-            ids = params.get("ids")
-            if isinstance(ids, list) and len(ids) == len(documents):
-                kwargs["ids"] = [str(i) for i in ids]
-            else:
-                kwargs["ids"] = [str(uuid.uuid4()) for _ in documents]
-            if isinstance(params.get("embeddings"), list):
-                kwargs["embeddings"] = params["embeddings"]
-            if isinstance(params.get("metadatas"), list):
-                kwargs["metadatas"] = params["metadatas"]
-            collection.add(**kwargs)
-            value: Any = {"added": len(documents), "ids": kwargs["ids"]}
+            collection.add(**request)
+            value = {"added": len(request["documents"]), "ids": request["ids"]}
 
         elif mode == "query":
-            top_k = int(params.get("top_k") or 5)
-            query_text = params.get("query_text")
-            query_embedding = params.get("query_embedding")
-            kwargs = {"n_results": top_k}
-            if isinstance(params.get("where"), dict):
-                kwargs["where"] = params["where"]
-            if isinstance(query_text, str):
-                kwargs["query_texts"] = [query_text]
-            elif isinstance(query_embedding, list):
-                kwargs["query_embeddings"] = [query_embedding]
-            else:
-                raise ValueError(
-                    "vector_search query: provide params['query_text'] or "
-                    "params['query_embedding']."
-                )
-            response = collection.query(**kwargs)
+            response = collection.query(**request)
             # chromadb returns parallel lists wrapped in outer lists; flatten
             # the single-query case for friendlier consumption.
             ids = (response.get("ids") or [[]])[0]
@@ -156,23 +187,11 @@ class VectorSearchPlugin:
             ]
 
         elif mode == "delete":
-            kwargs = {}
-            if isinstance(params.get("ids_to_delete"), list):
-                kwargs["ids"] = [str(i) for i in params["ids_to_delete"]]
-            if isinstance(params.get("where"), dict):
-                kwargs["where"] = params["where"]
-            if not kwargs:
-                raise ValueError(
-                    "vector_search delete: provide params['ids_to_delete'] or ['where']."
-                )
-            collection.delete(**kwargs)
-            value = {"deleted": kwargs.get("ids") or "via_where"}
-
-        elif mode == "count":
-            value = {"count": collection.count()}
+            collection.delete(**request)
+            value = {"deleted": request.get("ids") or "via_where"}
 
         else:
-            raise ValueError(f"vector_search: unknown mode {mode!r}")
+            value = {"count": collection.count()}
 
         return ToolResult(
             value=value,

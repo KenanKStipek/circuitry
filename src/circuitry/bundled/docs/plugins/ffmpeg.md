@@ -23,15 +23,22 @@ plugins) — unset, behaviour is unchanged.
 | --- | --- | --- | --- |
 | `input` | text | **an error** | The path of the file to convert. |
 | `output` | text | **an error** | The path of the new file. Its ending says what kind. One that is there is replaced. |
-| `flags` | text | an empty text | Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`. |
+| `flags` | text | an empty text | Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`. |
 | `extra_inputs` | list of texts | none | The paths of more files to use, for instance a sound track. |
 | `filter_complex` | text | nothing | A filter graph, in ffmpeg's own language. |
 | `vf_drawtext` | mapping | nothing | Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`. |
 | `map` | text | ffmpeg's own choice | Which picture or sound goes into the new file, such as `0:v`. |
 
-Only the first one of `filter_complex`, `vf_drawtext` and `flags` that is there counts.
+Only the first one of `filter_complex` and `vf_drawtext` that is there counts.
 
 <!-- /params -->
+
+`flags` go behind the filter on `ffmpeg`'s command line, so they are options of
+the new file: `-frames:v 1` writes one picture, `-q:v 2` says how good it is. A
+filter in them (`-vf`, `-filter:v`, `-lavfi`, ...) beside `filter_complex` or
+`vf_drawtext` fails the step; one for the sound (`-af`) doesn't. How a
+`filter_complex` scales isn't an option of the new file: `ffmpeg` ignores
+`-sws_flags` there. Say it in the graph: `scale=1280:-1:flags=lanczos`.
 
 What `vf_drawtext` can have:
 

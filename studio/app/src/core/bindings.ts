@@ -1119,6 +1119,29 @@ export type KeptFile = {
 
 export type Key = Key_Serialize | Key_Deserialize;
 
+/**  One of the few that a key's value can be. */
+export type KeyValue = KeyValue_Serialize | KeyValue_Deserialize;
+
+/**  One of the few that a key's value can be. */
+export type KeyValue_Deserialize = {
+	/**  As one writes it in the document. */
+	text: string,
+	/**  What it is for. Most of them don't say it. */
+	about?: string | null,
+	/**  electricity doesn't have this tool. */
+	only_in_cof: boolean,
+};
+
+/**  One of the few that a key's value can be. */
+export type KeyValue_Serialize = {
+	/**  As one writes it in the document. */
+	text: string,
+	/**  What it is for. Most of them don't say it. */
+	about: string | null,
+	/**  electricity doesn't have this tool. */
+	only_in_cof: boolean,
+};
+
 export type Key_Deserialize = {
 	name: string,
 	/**  What it is for. Not every key says it. */
@@ -1126,11 +1149,13 @@ export type Key_Deserialize = {
 	/**  A step or a document isn't complete without it. */
 	required: boolean,
 	/**  The texts that can be its value, if it can only be one of a few. */
-	values: string[],
+	values: KeyValue_Deserialize[],
 	/**  The keys that its value has, or each item of its list: their name in the vocabulary. */
 	keys?: string | null,
 	/**  Whether its value is a list. */
 	list: boolean,
+	/**  What else there is to say of a tool's parameter. */
+	param?: ToolParam_Deserialize | null,
 };
 
 export type Key_Serialize = {
@@ -1140,11 +1165,13 @@ export type Key_Serialize = {
 	/**  A step or a document isn't complete without it. */
 	required: boolean,
 	/**  The texts that can be its value, if it can only be one of a few. */
-	values: string[],
+	values: KeyValue_Serialize[],
 	/**  The keys that its value has, or each item of its list: their name in the vocabulary. */
 	keys: string | null,
 	/**  Whether its value is a list. */
 	list: boolean,
+	/**  What else there is to say of a tool's parameter. */
+	param: ToolParam_Serialize | null,
 };
 
 /**  The latest run of a document. */
@@ -1525,6 +1552,23 @@ export type OwnTheme_Serialize = {
 	has_comments: boolean,
 	/**  Which content the file had. */
 	version: Version,
+};
+
+/**  Another parameter that has one of `values`, or, without values, is there at all. */
+export type ParamCondition = {
+	param: string,
+	values: string[],
+};
+
+/**  Parameters that a step gives one of. */
+export type ParamGroup = {
+	/**  The other ones. */
+	others: string[],
+	/**  The modes that it is so in; empty is all of them. */
+	modes: string[],
+	needed: boolean,
+	/**  Each of them counts when there are more. */
+	all_count: boolean,
 };
 
 export type PassWord = "pass" | "plan";
@@ -2419,6 +2463,7 @@ export type StepDetail_Deserialize = {
 	reply?: Shown | null,
 	/**  The reply is still written, and this is what there is of its end. */
 	is_part: boolean,
+	wait?: Wait | null,
 	reads: ReadValue_Deserialize[],
 	attempts: Attempt_Deserialize[],
 	/**  What a tool was given, as JSON. */
@@ -2452,6 +2497,7 @@ export type StepDetail_Serialize = {
 	reply: Shown | null,
 	/**  The reply is still written, and this is what there is of its end. */
 	is_part: boolean,
+	wait: Wait | null,
 	reads: ReadValue_Serialize[],
 	attempts: Attempt_Serialize[],
 	/**  What a tool was given, as JSON. */
@@ -2491,6 +2537,11 @@ export type StepRow_Deserialize = {
 	usual?: string | null,
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line?: string | null,
+	/**
+	 *  The last sign of the model that it waits for, whose reply comes piece by piece. The page
+	 *  counts from there, and says so after a while.
+	 */
+	silent_since?: number | null,
 	error?: string | null,
 	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
 	is_reused: boolean,
@@ -2526,6 +2577,11 @@ export type StepRow_Serialize = {
 	usual: string | null,
 	/**  While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`. */
 	line: string | null,
+	/**
+	 *  The last sign of the model that it waits for, whose reply comes piece by piece. The page
+	 *  counts from there, and says so after a while.
+	 */
+	silent_since: number | null,
 	error: string | null,
 	/**  It ran in the earlier run that this one goes on in. Its time is the one that it took there. */
 	is_reused: boolean,
@@ -2726,6 +2782,51 @@ export type Themes_Serialize = {
 	problems: ThemeProblem_Serialize[],
 	/**  The folder of the person's own themes, with `~` for the home folder. */
 	folder: string,
+};
+
+/**  What there is to say of a tool's parameter besides what any key has. */
+export type ToolParam = ToolParam_Serialize | ToolParam_Deserialize;
+
+/**  What there is to say of a tool's parameter besides what any key has. */
+export type ToolParam_Deserialize = {
+	/**  What its value can be, in words: `text or list of texts`. */
+	kind: string,
+	/**  What the tool takes without it. */
+	default?: string | null,
+	/**  The same in words, where it isn't one value. */
+	default_about?: string | null,
+	/**  It chooses what the tool does. */
+	is_mode: boolean,
+	/**  The modes that it counts in; empty is all of them. */
+	modes: string[],
+	/**  The modes that it is needed in, for one that isn't `required` in all that it counts in. */
+	needed_in: string[],
+	only_with?: ParamCondition | null,
+	needed_with?: ParamCondition | null,
+	one_of: ParamGroup[],
+	/**  Its value has entries with names of the document's own, and these have the `keys`. */
+	has_own_names: boolean,
+};
+
+/**  What there is to say of a tool's parameter besides what any key has. */
+export type ToolParam_Serialize = {
+	/**  What its value can be, in words: `text or list of texts`. */
+	kind: string,
+	/**  What the tool takes without it. */
+	default: string | null,
+	/**  The same in words, where it isn't one value. */
+	default_about: string | null,
+	/**  It chooses what the tool does. */
+	is_mode: boolean,
+	/**  The modes that it counts in; empty is all of them. */
+	modes: string[],
+	/**  The modes that it is needed in, for one that isn't `required` in all that it counts in. */
+	needed_in: string[],
+	only_with: ParamCondition | null,
+	needed_with: ParamCondition | null,
+	one_of: ParamGroup[],
+	/**  Its value has entries with names of the document's own, and these have the `keys`. */
+	has_own_names: boolean,
 };
 
 /**  osi's Totals line. */
@@ -3120,6 +3221,16 @@ export type Values_Serialize = {
  *  and changed back, is still the same.
  */
 export type Version = string;
+
+/**  The wait for a model that runs. There is something to say of it once it has lasted a while. */
+export type Wait = {
+	/**  The model's last sign, in milliseconds after the run's start. */
+	since: number,
+	/**  The reply comes piece by piece, so that silence says something. */
+	is_streamed: boolean,
+	/**  What the silence can mean, and when the call ends by itself: a sentence each. */
+	about: string[],
+};
 
 /**  What came of a write. */
 export type Written = Written_Serialize | Written_Deserialize;

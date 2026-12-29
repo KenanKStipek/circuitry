@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, Param, ToolParams
 
 PARAMS = ToolParams(
@@ -29,8 +29,8 @@ PARAMS = ToolParams(
     takes=(
         Param("channel", "text", "Which channel: its id, such as `C0123456`. To post, its name (`#general`) is enough.", modes=("post_message", "history"), needed=True),
         Param("text", "text", "The message.", modes=("post_message",), needed=True),
-        Param("thread_ts", "text", "Answers in the thread of the message with this `ts`.", modes=("post_message",), default_about="a new message", leaves_out=True),
-        Param("blocks", "list[mapping]", "The message with a layout, in the form that Slack's Block Kit has for it.", modes=("post_message",), default_about="only `text`", leaves_out=True, any_entries=True),
+        Param("thread_ts", "text", "Answers in the thread of the message with this `ts`.", modes=("post_message",), default_about="a new message"),
+        Param("blocks", "list[mapping]", "The message with a layout, in the form that Slack's Block Kit has for it.", modes=("post_message",), default_about="only `text`", any_entries=True),
         Param("limit", "int", "How many to give at most.", modes=("list_channels", "history"), default_about="100 with `list_channels`, 50 with `history`"),
     ),
     extra="slack",
@@ -79,10 +79,14 @@ class SlackPlugin:
             if not isinstance(text, str):
                 raise ValueError("slack post_message requires params['text'].")
             kwargs: dict[str, Any] = {"channel": channel, "text": text}
-            if isinstance(params.get("thread_ts"), str):
-                kwargs["thread_ts"] = params["thread_ts"]
-            if isinstance(params.get("blocks"), list):
-                kwargs["blocks"] = params["blocks"]
+            thread_ts = _of_kind(params.get("thread_ts"), str, param="slack: params['thread_ts']")
+            if thread_ts is not None:
+                kwargs["thread_ts"] = thread_ts
+            blocks = _of_kind(
+                params.get("blocks"), list, param="slack: params['blocks']", empty_text=True
+            )
+            if blocks is not None:
+                kwargs["blocks"] = blocks
             response = client.chat_postMessage(**kwargs)
             data = dict(response.data) if hasattr(response, "data") else dict(response)
             return ToolResult(
@@ -91,7 +95,7 @@ class SlackPlugin:
             )
 
         if mode == "list_channels":
-            limit = int(params.get("limit") or 100)
+            limit = _as_int(params.get("limit"), param="slack: params['limit']") or 100
             response = client.conversations_list(limit=limit)
             data = dict(response.data) if hasattr(response, "data") else dict(response)
             return ToolResult(
@@ -104,7 +108,7 @@ class SlackPlugin:
             channel = params.get("channel")
             if not isinstance(channel, str) or not channel:
                 raise ValueError("slack history requires params['channel'].")
-            limit = int(params.get("limit") or 50)
+            limit = _as_int(params.get("limit"), param="slack: params['limit']") or 50
             response = client.conversations_history(channel=channel, limit=limit)
             data = dict(response.data) if hasattr(response, "data") else dict(response)
             return ToolResult(

@@ -8,7 +8,7 @@ use crate::openai_compat::{
     OpenAiCompatibleConfig, chat_messages, check_dependencies, request_headers,
     transport_failure_error,
 };
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::temperature::without_refused_temperature;
 use crate::transport::{CurlOutcome, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -17,8 +17,8 @@ use electricity_json::WriteMode;
 use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc, SetTimeout,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 
@@ -552,6 +552,12 @@ pub struct PerplexityAdapter {
     cfg: OpenAiCompatibleConfig,
 }
 
+impl PerplexityAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, self.cfg.streams)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for PerplexityAdapter {
     fn name(&self) -> &str {
@@ -588,7 +594,7 @@ impl Adapter for PerplexityAdapter {
                 }
             })?;
         let headers = request_headers(&api_key, &[]);
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.cfg.streams);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let outcome = if self.cfg.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
@@ -609,6 +615,10 @@ impl Adapter for PerplexityAdapter {
             .default_model
             .explain(result, &self.name, asked_for, &outcome.stdout)
             .map(|result| with_warnings(result, warnings))
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

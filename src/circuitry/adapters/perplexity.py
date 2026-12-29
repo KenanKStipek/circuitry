@@ -30,7 +30,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._openai_compat import OpenAICompatibleConfig, chat_messages, check_dependencies
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
@@ -350,6 +350,10 @@ class PerplexityAdapter:
     api_key_env: str = "PERPLEXITY_API_KEY"
     streams: bool = True
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=self.streams)
+
     def generate(
         self,
         *,
@@ -409,7 +413,7 @@ class PerplexityAdapter:
             )
 
         progress = _StreamProgress(options.on_progress)
-        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
+        limit = self.reply_limit(timeout_seconds)
         try:
             if self.streams:
                 proc = run_curl_streaming(

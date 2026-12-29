@@ -11,6 +11,7 @@ use crate::model::{
 use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
+use crate::silence::ModelWait;
 use crate::transcript::{StepTranscript, ToolCall, TranscriptView, on_one_line};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -1078,6 +1079,10 @@ fn finished_tokens(path: &str, ctx: &TrackCtx<'_>) -> Option<String> {
 fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<String> {
     if !is_live(row.status.kind) {
         return finished_tokens(&row.path, ctx).into_iter().collect();
+    }
+    let wait = node.and_then(ModelWait::of);
+    if let Some(silent) = wait.and_then(|wait| wait.row_text(ctx.now)) {
+        return vec![silent];
     }
     let Some(live) = prompt_live_figures(node, &row.path, ctx.model, ctx.now) else {
         return Vec::new();

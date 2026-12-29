@@ -47,7 +47,7 @@ osi's Tape and Signal have no screens of their own. What they answer is always i
 - **Files:** the folder's documents, prompt files and tests. **Document:** the outline, one row for each step.
 - **Text:** the editor. **Flow, as written:** the drawing of the same text. Selecting a step in the outline, the text or the drawing selects it in all three.
 - **Problems** show under their line while typing, in `cof check`'s words, with a fix where there is a clear one. The top bar counts them. The check of the text in the editor is instant; what needs the disk (documents it uses, prompt files, tools that must be installed) follows within a second.
-- **Completion** knows the document's own names (`prime.patch.value`), and the values of the latest run.
+- **Completion** knows the document's own names (`prime.patch.value`), and the values of the latest run. For a step with a tool it knows the tools, their parameters by `mode`, and the values of these.
 - **Saving** is explicit. Running saves first. A file that changed on disk is reloaded when there are no edits, and otherwise the Studio asks; it never overwrites a change that it hasn't shown.
 - **Step:** what the selected step reads, who reads it, and what it did in the latest run.
 

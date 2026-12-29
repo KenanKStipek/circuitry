@@ -7,7 +7,7 @@ use crate::config::{
     stream_flag,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -16,8 +16,8 @@ use electricity_json::WriteMode;
 use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, ImageInput, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, ImageInput, PyExc, SetTimeout,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::cell::Cell;
@@ -855,6 +855,12 @@ pub struct AnthropicAdapter {
     pub api_key_env: String,
 }
 
+impl AnthropicAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, self.streams)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for AnthropicAdapter {
     fn name(&self) -> &str {
@@ -898,7 +904,7 @@ impl Adapter for AnthropicAdapter {
             })?;
 
         let headers = request_headers(&api_key);
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let (outcome, result) = if self.streams {
             let tokens_sent = Cell::new(None);
             let on_progress = call.on_progress;
@@ -926,6 +932,10 @@ impl Adapter for AnthropicAdapter {
 
     fn distinguishes_thinking(&self) -> bool {
         true
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

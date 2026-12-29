@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult, _as_bool
+from .base import ToolResult, _as_bool, _as_int
 from .tool_params import Mode, Param, ToolParams
 
 PARAMS = ToolParams(
@@ -31,7 +31,7 @@ PARAMS = ToolParams(
         Param("selector", "text", "Which parts, as a CSS selector: `article h1` is each heading in an article.", needed=True),
         Param("attribute", "text", "Which attribute, such as `href`.", modes=("attr",), needed=True),
         Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
-        Param("limit", "int", "How many parts to give at most.", default_about="all of them", text_too=False, leaves_out=True),
+        Param("limit", "int", "How many parts to give at most.", default_about="all of them"),
     ),
     extra="html_extract",
     example="""
@@ -70,8 +70,6 @@ class HtmlExtractPlugin:
         text = params.get("input")
         if not isinstance(text, str):
             raise ValueError("html_extract requires params['input'] as a string.")
-        if _as_bool(params.get("from_path")):
-            text = Path(text).expanduser().read_text(encoding="utf-8")
         selector = params.get("selector")
         if not isinstance(selector, str) or not selector.strip():
             raise ValueError("html_extract requires params['selector'].")
@@ -83,13 +81,15 @@ class HtmlExtractPlugin:
         attribute = params.get("attribute")
         if mode == "attr" and (not isinstance(attribute, str) or not attribute):
             raise ValueError("html_extract: mode=attr requires params['attribute'].")
-        limit = params.get("limit")
+        limit = _as_int(params.get("limit"), param="html_extract: params['limit']")
+        if _as_bool(params.get("from_path")):
+            text = Path(text).expanduser().read_text(encoding="utf-8")
 
         # Prefer lxml; fall back to html.parser when lxml isn't available.
         parser = "lxml" if importlib.util.find_spec("lxml") else "html.parser"
         soup = BeautifulSoup(text, parser)
         nodes: list[Tag] = soup.select(selector)
-        if isinstance(limit, int) and limit > 0:
+        if limit is not None and limit > 0:
             nodes = nodes[:limit]
 
         results: list[Any] = []

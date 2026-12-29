@@ -390,6 +390,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .step-wait {
+    flex: none;
+    margin-top: 6px;
+    font-size: 14.5px;
+    line-height: 23px;
+  }
   .step-error {
     flex: none;
     max-height: 140px;

@@ -310,7 +310,7 @@ class _Step:
             when = param.needed_with
             where = (
                 self._with(when)
-                if when is not None and self._holds(when)
+                if when is not None and self._holds(when) and not param.needed_in(mode.name)
                 else self._in_mode(mode)
                 if param.modes or isinstance(param.needed, tuple)
                 else ""
@@ -363,7 +363,8 @@ class _Step:
         if value is not None and _is_nothing(value) and other.kind != "bool":
             return None
         if not when.values:
-            return self.is_given(when.param)
+            # What the run fills in can turn out to be nothing.
+            return None if self.is_open(value) else self.is_given(when.param)
         if value is None:
             value = None if other.default is NO_DEFAULT else other.default
         if value is None or self.is_open(value):
@@ -451,7 +452,7 @@ class _Step:
             f"{param.name!r} of the tool {self.tool!r} can't be {_shown(value)}{hint} "
             f"It can be {_listed(param.values, 'or')}.",
             "invalid-value",
-            not param.any_value,
+            True,
             param.name,
             entry=entry,
             meant=close,

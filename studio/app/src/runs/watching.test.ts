@@ -14,11 +14,18 @@ afterEach(() => void vi.useRealTimers());
 
 const cores = new WeakMap<object, Core>();
 const standInOf = (watching: object) => cores.get(watching)!;
+/** What a core tells its news to. */
+const listeners = new WeakMap<Core, (news: RunNews) => void>();
 
 async function watch(address = "", core: Partial<Core> = {}) {
   await recordedRuns();
   const failed = vi.fn<(error: unknown) => void>();
-  const all = { ...standInCore(new URLSearchParams(address)), ...core };
+  const standIn = standInCore(new URLSearchParams(address));
+  const onRunNews: Core["onRunNews"] = (hear) => {
+    listeners.set(all, hear);
+    return standIn.onRunNews(hear);
+  };
+  const all: Core = { ...standIn, onRunNews, ...core };
   const watching = createWatching({ core: all, failed });
   await watching.begin();
   const pass = async (milliseconds: number) => {
@@ -89,6 +96,36 @@ it("tells a decision, and not every token", async () => {
   expect(watching.told()).toBe("triage → then · “yes”");
   await pass(10_000);
   expect(watching.told()).toBe("triage → then · “yes”");
+});
+
+it("tells once that a model has been silent, and again of the next silence", async () => {
+  const { watching, pass, start } = await watch("silent=yes");
+  await start();
+  await pass(36_000);
+  const review = () => watching.run()!.steps.find(({ id }) => id === "prime.triage.fix.iter_1.review")!;
+  const since = review().silent_since!;
+  const before = watching.told();
+  await pass(since + 29_000 - 36_000);
+  expect(watching.told()).toBe(before);
+  await pass(2_000);
+  expect(watching.told()).toBe("review: nothing from its model for a while");
+  // It isn't told a second time: what else is told stays.
+  const other = { ...watching.run()!, story: [...watching.run()!.story] };
+  other.story.push({ ...other.story[0]!, id: "later", sign: "decision", text: "something else" });
+  const change = { id: other.run.id, run: null, steps: null, passes: null, decisions: null, written: null, timeline: null };
+  const hear = (news: Partial<RunNews>) => listeners.get(standInOf(watching))!(news as RunNews);
+  hear({ run_change: { ...change, story: { gone: [], put: [{ after: other.story.at(-2)!.id, item: other.story.at(-1)! }] } } });
+  await pass(60_000);
+  expect(watching.told()).toBe("something else");
+  // A word, and then nothing again.
+  const word = { ...review(), silent_since: since + 91_000 };
+  const at = watching.run()!.steps.findIndex(({ id }) => id === word.id);
+  const after = watching.run()!.steps[at - 1]!.id;
+  hear({ run_change: { ...change, story: null, steps: { gone: [], put: [{ after, item: word }] } } });
+  await pass(29_000);
+  expect(watching.told()).toBe("something else");
+  await pass(2_000);
+  expect(watching.told()).toBe("review: nothing from its model for a while");
 });
 
 /** A document with nothing to ask. */

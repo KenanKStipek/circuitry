@@ -39,6 +39,7 @@ pub mod render;
 pub mod runs;
 pub mod screens;
 pub(crate) mod sightings;
+pub mod silence;
 pub mod spending;
 pub mod spending_chart;
 pub mod spending_screen;

@@ -18,7 +18,7 @@ from ..core.output_limit import output_limited_to, step_output_limit
 from ..core.prompt_files import NotFollowed, real_path
 from ..curl_support import curl_failure_message, probe_head, redact_host_url, run_curl
 from ..preflight import CheckResult
-from .base import LIMITED_WRITE_FIX, ToolResult
+from .base import LIMITED_WRITE_FIX, ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
 # ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ def _image_output_writes_locally(image_output: Any) -> bool:
     default (``path``) and anything not statically known (a ``{from:
     ...}`` reference or a template). The match is exact, not
     case-folded: the executor below also compares ``image_output``
-    exactly, so ``BASE64`` writes a file there too."""
+    exactly, and refuses ``BASE64``."""
     return not (isinstance(image_output, str) and image_output in _NON_WRITING_IMAGE_OUTPUTS)
 
 
@@ -167,11 +167,11 @@ PARAMS = ToolParams(
         Param("cfg", "number", "How closely to follow the prompt.", default=7.0),
         Param("sampler_name", "text", "ComfyUI's name for the way to work on the picture.", default="euler", takes_too=("any",)),
         Param("scheduler", "text", "ComfyUI's name for how much to change in each step.", default="normal", takes_too=("any",)),
-        Param("seed", "int", "The same number gives the same picture again.", default_about="a different one each time", text_too=False, leaves_out=True),
+        Param("seed", "int", "The same number gives the same picture again.", default_about="a different one each time"),
         Param("reference_image", "text", "The path of a picture to start from.", default_about="starts from nothing"),
         Param("denoise", "number", "How much to change the `reference_image`: from 0, not at all, to 1, everything.", default_about="1.0, or 0.8 with a `reference_image`"),
         Param("workflow", "mapping", "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.", default_about="one that fits the parameters above", takes_too=("any",)),
-        Param("image_output", "text", "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.", values=IMAGE_OUTPUTS, default_about="the one in your config, else `path`", trusted_only="A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`.", leaves_out=True, any_value=True),
+        Param("image_output", "text", "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.", values=IMAGE_OUTPUTS, default_about="the one in your config, else `path`", trusted_only="A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."),
         Param("image_dir", "text", "The folder to save the picture in, somewhere in the working folder.", default_about="the one in your config, else `./output/images`", trusted_only="A document from a library, and a plan that a model makes during a run, can't set it."),
     ),
     programs=("curl",),
@@ -269,9 +269,9 @@ class ComfyUIPlugin:
         return proc.stdout
 
     def _seed(self, params: dict[str, Any]) -> int:
-        s = params.get("seed")
-        if s is not None and isinstance(s, int) and s >= 0:
-            return s
+        seed = _as_int(params.get("seed"), param="ComfyUIPlugin: params['seed']")
+        if seed is not None and seed >= 0:
+            return seed
         return int(time.time() * 1000) % (2**32)
 
     def _upload_image(self, *, image_path: str, timeout_seconds: int = 30) -> str:
@@ -450,18 +450,31 @@ class ComfyUIPlugin:
                 "or 'default_model' in plugin config."
             )
 
+        # What the picture becomes is looked at before anything is sent.
+        image_output = params.get("image_output") or self.default_image_output or "path"
+        if image_output not in IMAGE_OUTPUTS:
+            where = (
+                "params['image_output']"
+                if params.get("image_output")
+                else "runtime.plugins.comfyui.default_image_output"
+            )
+            raise ValueError(
+                f"ComfyUIPlugin: {where} must be one of {IMAGE_OUTPUTS}, got {image_output!r}."
+            )
+        image_dir = params.get("image_dir") or self.image_dir or "./output/images"
+        _validate_image_dir(image_dir)
+
         base = self.base_url.rstrip("/")
         reference_image: str | None = params.get("reference_image")
         if params.get("workflow"):
             workflow = params["workflow"]
         elif reference_image:
-            uploaded_filename = self._upload_image(image_path=reference_image)
+            # Built first, as it looks at the numbers in *params*.
             workflow = self._build_workflow_img2img(
-                checkpoint=checkpoint,
-                prompt=prompt_text,
-                params=params,
-                uploaded_filename=uploaded_filename,
+                checkpoint=checkpoint, prompt=prompt_text, params=params, uploaded_filename=""
             )
+            uploaded_filename = self._upload_image(image_path=reference_image)
+            workflow["10"]["inputs"]["image"] = uploaded_filename
         else:
             workflow = self._build_workflow(
                 checkpoint=checkpoint, prompt=prompt_text, params=params
@@ -516,26 +529,19 @@ class ComfyUIPlugin:
             })
         )
 
-        # Determine output format
-        image_output = (
-            params.get("image_output")
-            or self.default_image_output
-            or "path"
-        )
         # An image that goes to a file, or is only named, isn't brought back.
         with output_limited_to(step_output_limit() if image_output == "base64" else None):
             image_bytes = self._curl_bytes(
                 url=view_url, timeout_seconds=min(60, timeout_seconds)
             )
 
-        image_dir_raw = params.get("image_dir") or self.image_dir or "./output/images"
-        validated_image_dir = _validate_image_dir(image_dir_raw)
-
         if image_output == "base64":
             value: Any = base64.b64encode(image_bytes).decode()
         elif image_output == "url":
             value = view_url
-        else:  # path (default)
+        else:
+            # Again: a folder on the way can have become a link since.
+            validated_image_dir = _validate_image_dir(image_dir)
             os.makedirs(validated_image_dir, exist_ok=True)
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
             filename = f"comfyui_{timestamp}.png"

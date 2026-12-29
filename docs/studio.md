@@ -6,6 +6,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 
 - [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
 - [The first start](#the-first-start)
+- [Writing a document](#writing-a-document)
 - [Running a document](#running-a-document)
 - [When a run asks you](#when-a-run-asks-you)
 - [Trying one step, and going on from it](#trying-one-step-and-going-on-from-it)
@@ -96,6 +97,24 @@ The Studio looks for `electricity` and says at the end of its line of totals wha
 
 Then open a folder that has Circuitry documents in it, or an empty one, and make a new document from one of the examples.
 
+## Writing a document
+
+While you type, the editor offers what fits at that place, and says beside each what it is for. Enter or Tab takes the selected one, and `esc` closes the list. `Ctrl+Space` opens it where nothing is typed yet.
+
+- **Keys** of the document and of each type of step, and their values where there are only a few.
+- **Paths** in a template or an expression, such as `prime.patch.value`, with what they held in the latest run.
+- **Tools:** at `provider:` all that come with Circuitry, with what each one does. `only in cof` means that `electricity` doesn't have it, so that a document with it needs `cof` to run.
+- **A tool's parameters:** under `params:` those that it needs and doesn't have yet come first, marked `required`, or `required, or …` where one of several is enough. Then come the others of the `mode` that you wrote, or of the one that counts without it. Last are those that wouldn't count here, with the reason: `only in search`, or `not with fields`. Each says what kind of value it takes, what it does, and its default.
+- **A parameter's values,** such as each `mode` with what it does.
+
+`params: {mode: read, path: notes.txt}` in one line works as well as one parameter on each line. The words are those of [Tools and their parameters](tools.md). For a tool of an extension nothing is offered under `params:`.
+
+In a `.json` document, what you take gets quotes around a name or a text, and none around a number, `true` or `false`. A quote that you have typed already isn't doubled.
+
+In YAML, a new line after a key without a value, such as `params:`, begins two columns further in.
+
+A mistake is said under its line, in the words of `cof check`, with a fix where there is a clear one.
+
 ## Running a document
 
 Press **▶ Run**. The Studio saves the document, runs it, and shows each step while it works, what every step wrote, and what the run used. **■ Stop** ends a run, and the earlier ones stay in the list on the **Runs** screen. A run goes on when you close the window; if you quit the Studio, it asks what to do with it.
@@ -135,6 +154,18 @@ A model and its adapter belong together. If the document, your environment or th
 If a document has run only with models on this computer, and the next run would send its prompts somewhere else, the window says so once, with where they go. It opens for that also when there is nothing else to ask.
 
 The **Runs** screen and the first line of the window say which model a run had, or how many different ones.
+
+### When a model says nothing for a while
+
+Some models think for minutes without a sign. After 30 seconds the step says so in the drawing, `nothing for 2m`, and it goes with the next word. The step's own panel counts the seconds, and says:
+
+- what it can mean: `pi` and Claude Code print nothing while a model thinks without showing it, and a model on this computer may still have to be loaded,
+- when the call ends by itself, for example after 5 minutes without any sign of life from the server, or 60 seconds after its start because of the prompt's `timeout_ms`,
+- for `pi`, how to choose a lower thinking level, which answers sooner.
+
+A server can show signs of life while its model says nothing, so a silence can last longer than that.
+
+It isn't an error, and there is nothing to do. If you don't want to wait, press **■ Stop**. When a reply comes in one piece (`runtime.adapters.<name>.stream: false`, or an adapter that doesn't stream), the panel says only when the call ends.
 
 ## When a run asks you
 
