@@ -13,7 +13,7 @@ from ..capability_gate import without_the_users_addresses
 from ..default_models import model_argument
 from ..output import console as _console
 from .answers import parse_boolean_answer
-from .cancellation import copy_signal_outranked_tag
+from .cancellation import copy_signal_outranked_tag, get_token
 from .decision import (
     Decision,
     DecisionDef,
@@ -488,6 +488,8 @@ class ConditionalRuntime:
             )
 
             for idx, effect in enumerate(effects_to_run):
+                # As in a chain: a cancelled run starts no further effect.
+                get_token().check()
                 if idx == saved_next:
                     region.ran()
                 question_only = stop.only_asks(effect)

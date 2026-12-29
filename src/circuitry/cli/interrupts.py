@@ -29,7 +29,8 @@ duration of one run:
     tracked process directly off the raw signal itself, via
     ``signal.set_wakeup_fd`` (#404) — see :class:`_SignalWatcher`'s own
     docstring for why the main-thread handler above cannot be the only
-    thing that does this.
+    thing that does this, and why a branch that asks the token doesn't
+    wait for that thread either (#1152).
   - A first signal's own exception is not always raised the instant the
     handler below runs: while the main thread is inside one of
     ``core.cancellation``'s own ``deferred_signal_region`` scopes (#555
@@ -82,6 +83,7 @@ handling — this module must never install anything on its behalf.
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import sys
 import threading
@@ -271,19 +273,28 @@ class _SignalWatcher:
     ``core.cancellation.CancellationToken.request`` — the thing that
     actually matters for correctness, not the exit-code bookkeeping the
     handler above still owns — does not need to wait for that: this
-    watcher calls it from a dedicated thread blocked in ``os.read()`` on
-    the read end of a pipe registered with ``signal.set_wakeup_fd``.
+    watcher calls it from a dedicated thread that waits for the read end
+    of a pipe registered with ``signal.set_wakeup_fd``.
     Writing to that fd happens inside the signal's own low-level,
     async-signal-safe C trampoline — on whichever thread the signal
     actually reached, with no dependency on the GIL or on any thread's
     own bytecode eval loop for that write alone — so this watcher's
-    ``os.read()`` unblocks the instant the signal is delivered, exactly
+    wait ends the instant the signal is delivered, exactly
     like any other reader of a pipe that just received data, regardless
     of what the main thread (or any other thread) happens to be doing at
     that moment. The watcher thread's own subsequent call to ``request``
     is ordinary Python bytecode, though, and does need the GIL like any
     other thread's — it only ever waits for it, briefly, never for the
     main thread's own handler.
+
+    Until it gets the GIL, though, a branch that has it would go on and
+    start its next step (#1152). So the thread only *waits* for the pipe.
+    What is in it is taken by :meth:`take`, which a branch calls as well,
+    whenever it asks the token
+    (``core.cancellation.CancellationToken.is_set``). Whoever comes first
+    reads the signal and requests the cancellation under one lock: a branch
+    that finds the pipe empty while it holds that lock knows that no other
+    thread has read a signal and not said so yet.
 
     Confirmed with a real test before relying on this (not just
     asyncio's own docs): a plain ``asyncio.run()`` with no signal handler
@@ -301,10 +312,20 @@ class _SignalWatcher:
         self._watched = _watched_signals()
         read_fd, write_fd = os.pipe()
         # `signal.set_wakeup_fd` requires its fd to be non-blocking: the
-        # write it does from inside a signal handler must never block.
+        # write it does from inside a signal handler must never block. Nor
+        # must a branch that only looks whether there is something to read.
         os.set_blocking(write_fd, False)
+        os.set_blocking(read_fd, False)
         self._read_fd = read_fd
         self._write_fd = write_fd
+        #: Held by :meth:`take`. No signal's handler takes it, and neither
+        #: does the main thread while the handlers are installed.
+        self._taking = threading.Lock()
+        # Not `select`, which can't wait for an fd above 1023.
+        self._selector: selectors.BaseSelector = getattr(
+            selectors, "PollSelector", selectors.SelectSelector
+        )()
+        self._selector.register(read_fd, selectors.EVENT_READ)
         self._previous_wakeup_fd = signal.set_wakeup_fd(write_fd)
         self._thread = threading.Thread(
             target=self._run, name="circuitry-signal-watcher", daemon=True
@@ -315,20 +336,36 @@ class _SignalWatcher:
         # own docstring for why a forked child needs to know this.
         global _active_watcher
         _active_watcher = self
+        get_token().take_signals_with(self.take)
+
+    def _wait(self) -> None:
+        """Return once there is something to read, or nothing will come."""
+        self._selector.select()
 
     def _run(self) -> None:
-        while True:
+        self._wait()
+        while self.take():
+            self._wait()
+
+    def take(self) -> bool:
+        """Read the signals that have arrived and request the cancellation
+        for them, without waiting for one. ``False`` once no more can come.
+
+        On any thread but the main one, which a signal's handler could
+        interrupt here (see ``CancellationToken.is_set``).
+        """
+        with self._taking:
             try:
                 data = os.read(self._read_fd, 1024)
+            except BlockingIOError:
+                return True
             except OSError:
-                return
-            if not data:
-                # The write end was closed by close() below -- the pipe
-                # has reached EOF, so this watcher is done.
-                return
+                return False
             for signum in data:
                 if signum in self._watched:
                     get_token().request(signum=signum)
+            # Empty: `close` has closed the write end.
+            return bool(data)
 
     def close(self) -> None:
         """Restore the previous wakeup fd and stop the watcher thread.
@@ -338,25 +375,32 @@ class _SignalWatcher:
         whatever the caller had registered before this watcher existed
         (or nowhere, if it was -1) rather than to an fd this is about to
         close. Closing the write end afterwards is what actually unblocks
-        the watcher thread's own ``os.read()`` -- a closed write end on a
+        the watcher thread's own wait -- a closed write end on a
         pipe delivers EOF to the reader at once, *provided every copy of
         it is closed* -- a forked child inherits its own copy of both
         pipe fds (see ``_reset_signal_state_in_fork_child``), and a pipe
         reports EOF only once every writer has closed its own copy, not
         just this process's.
+
+        A thread that asks the token meanwhile may be in :meth:`take`, or on
+        its way there, so the read end is closed under the same lock and its
+        number forgotten: another file may have that number next.
         """
         global _active_watcher
         signal.set_wakeup_fd(self._previous_wakeup_fd)
         _active_watcher = None
+        get_token().take_signals_with(None)
         os.close(self._write_fd)
         self._thread.join(timeout=5.0)
         if not self._thread.is_alive():
-            os.close(self._read_fd)
+            with self._taking:
+                read_fd, self._read_fd = self._read_fd, -1
+                os.close(read_fd)
         # else: something else still holds a copy of the write end open
         # (ordinarily `_reset_signal_state_in_fork_child` failing to run,
         # or running before this watcher was registered as active) and
-        # the thread is still blocked in `os.read()` on `_read_fd` --
-        # closing it out from under that blocked read is unsafe (another
+        # the thread is still waiting for `_read_fd` --
+        # closing it out from under that wait is unsafe (another
         # thread could reopen the same fd number in between), so this
         # leaves it open rather than risk that; it is reclaimed when the
         # process exits either way.
@@ -395,6 +439,10 @@ def _reset_signal_state_in_fork_child() -> None:
           ``join(timeout=5.0)`` would wait out the full five seconds
           every time.
 
+    A branch could also be in :meth:`_SignalWatcher.take` when another one
+    forks. The child has the lock then as that branch held it, and nobody
+    who gives it back, so its token must not call that any more.
+
     Registered once, at module import time, via
     ``os.register_at_fork(after_in_child=...)`` -- it runs in *every*
     child this process ever forks, armed watcher or not, but is a no-op
@@ -404,6 +452,7 @@ def _reset_signal_state_in_fork_child() -> None:
     if watcher is None:
         return
     signal.set_wakeup_fd(-1)
+    get_token().take_signals_with(None)
     for fd in (watcher._read_fd, watcher._write_fd):
         try:
             os.close(fd)
