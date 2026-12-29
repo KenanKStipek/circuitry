@@ -277,8 +277,7 @@ function Card(props: { id: string; title: string; came: TryReply; view?: TryView
                     class="btn"
                     data-press="off"
                     onClick={() => {
-                      trying.choose(props.id);
-                      void studio.goOnWithReply();
+                      void studio.goOnWithReply(props.id);
                     }}
                   >
                     Go On with This Reply <kbd>g</kbd>

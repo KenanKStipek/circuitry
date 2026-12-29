@@ -1,6 +1,6 @@
-import { defaultKeymap, history, historyKeymap, undo, undoDepth } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, isolateHistory, undo, undoDepth } from "@codemirror/commands";
 import { Chunk } from "@codemirror/merge";
-import { EditorState, RangeSet, StateField, Text, type Extension, type Range } from "@codemirror/state";
+import { EditorState, RangeSet, StateField, Text, Transaction, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration,
   drawSelection,
@@ -16,6 +16,7 @@ import {
 } from "@codemirror/view";
 import { nonce } from "../write/editor";
 import { painting, templates } from "../write/paint";
+import { changeBetween } from "../write/places";
 
 /** A line of the prompt as it ran that isn't there any more. */
 export type RemovedLine = { text: string; number: number; before: number };
@@ -141,10 +142,10 @@ export function promptEditor(parent: HTMLElement, { text, asItRan, first, onText
     onLeave();
     return true;
   };
-  return new EditorView({
+  const view = new EditorView({
     parent,
     state: EditorState.create({
-      doc: text,
+      doc: asItRan,
       extensions: [
         EditorView.cspNonce.of(nonce()),
         EditorState.lineSeparator.of("\n"),
@@ -170,6 +171,13 @@ export function promptEditor(parent: HTMLElement, { text, asItRan, first, onText
       ],
     }),
   });
+  // As a change of its own, so that the prompt as it ran is one step back also in a new editor.
+  if (text !== asItRan)
+    view.dispatch({
+      changes: changeBetween(asItRan, text),
+      annotations: [Transaction.addToHistory.of(true), isolateHistory.of("full")],
+    });
+  return view;
 }
 
 export const undoIn = (view: EditorView) => undo(view);

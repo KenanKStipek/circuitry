@@ -25,11 +25,11 @@ describe("the difference from the prompt as it ran", () => {
 
 describe("the editor of a prompt", () => {
   afterEach(() => document.body.replaceChildren());
-  const open = () => {
+  const AS_IT_RAN = "Ask for one change.\n{{prime.patch.value}}";
+  const open = (text = AS_IT_RAN) => {
     const place = document.body.appendChild(document.createElement("div"));
     const [onText, onUndo, onLeave] = [vi.fn<(text: string) => void>(), vi.fn<(can: boolean) => void>(), vi.fn<() => void>()];
-    const text = "Ask for one change.\n{{prime.patch.value}}";
-    const view = promptEditor(place, { text, asItRan: text, first: 33, onText, onUndo, onLeave });
+    const view = promptEditor(place, { text, asItRan: AS_IT_RAN, first: 33, onText, onUndo, onLeave });
     return { view, place, onText, onUndo, onLeave };
   };
 
@@ -43,6 +43,19 @@ describe("the editor of a prompt", () => {
     expect(onUndo).toHaveBeenLastCalledWith(true);
     undoIn(view);
     expect(place.querySelector(".prompt-removed, .prompt-added")).toBeNull();
+    expect(onUndo).toHaveBeenLastCalledWith(false);
+  });
+
+  it("goes back to the prompt as it ran, also in a new editor", () => {
+    const { view, onText, onUndo } = open("Ask for nothing.");
+    expect(view.state.doc.toString()).toBe("Ask for nothing.");
+    expect(onUndo).toHaveBeenLastCalledWith(true);
+    // What is written now is a step of its own.
+    view.dispatch({ changes: { from: 0, to: 3, insert: "Beg" }, userEvent: "input.type" });
+    undoIn(view);
+    expect(view.state.doc.toString()).toBe("Ask for nothing.");
+    undoIn(view);
+    expect(onText).toHaveBeenLastCalledWith(AS_IT_RAN);
     expect(onUndo).toHaveBeenLastCalledWith(false);
   });
 

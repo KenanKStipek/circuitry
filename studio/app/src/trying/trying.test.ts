@@ -100,7 +100,7 @@ describe("a try", () => {
   it("that failed says why, and has no reply to go on with", async () => {
     const { trying, failed, core, pass } = await open("tries=yes&failed=yes");
     expect(trying.chosenTry()!.status).toBe("failed");
-    expect(await trying.goOnWithReply()).toBeNull();
+    expect(await trying.goOnWithReply(trying.chosen())).toBeNull();
     expect(String(failed.mock.calls[0]![0])).toContain("no reply");
     const news: TryView[] = [];
     await core.onRunNews(({ try: view }) => {
@@ -147,6 +147,43 @@ describe("a try", () => {
   });
 });
 
+describe("a run that goes on", () => {
+  it("has the reply of the try that was pressed, whichever is chosen", async () => {
+    const goOn = vi.fn<Core["goOn"]>(async () => "new");
+    const { trying } = await open("tries=yes", { goOn });
+    const [first, second] = trying.tries();
+    expect(trying.chosen()).toBe(second!.id);
+    expect(await trying.goOnWithReply(first!.id)).toBe("new");
+    expect(goOn.mock.calls[0]![2]).toEqual({ try: first!.id });
+  });
+
+  it("is told of what fits the latest choice, also when an earlier answer comes later", async () => {
+    const said = async (text: string) => before({ notes: [{ key: text, kind: "does", text }], asks: [text] });
+    const [again, own] = [await said("again"), await said("own")];
+    const answers: ((before: BeforeStart) => void)[] = [];
+    const beforeGoOn = vi.fn<Core["beforeGoOn"]>(async () => again);
+    const { trying } = await open("", { beforeGoOn });
+    await trying.askGoOn(RUN, REVIEW, "review", "One change");
+    beforeGoOn.mockImplementation(() => new Promise((answer) => answers.push(answer)));
+    const choices = [trying.chooseValue({ value: "mine" }), trying.chooseValue("nothing"), trying.chooseValue({ value: "mine" })];
+    expect(beforeGoOn.mock.calls.slice(1).map(([, , value]) => value)).toEqual([{ value: "mine" }, "nothing", { value: "mine" }]);
+    answers[2]!(own);
+    answers[1]!(again);
+    answers[0]!(again);
+    await Promise.all(choices);
+    flush();
+    expect(trying.asked()?.before.asks).toEqual(["own"]);
+
+    // Nor does one open the dialog again.
+    const late = trying.chooseValue("nothing");
+    trying.dontStart();
+    answers[3]!(again);
+    await late;
+    flush();
+    expect(trying.asked()).toBeNull();
+  });
+});
+
 describe("a prompt that is kept", () => {
   it("goes into the document at once, or after a yes to what has changed there", async () => {
     const files = [{ path: "issue.yml", text: "new" }];
@@ -168,6 +205,14 @@ describe("a prompt that is kept", () => {
     flush();
     expect(change).toHaveBeenCalledTimes(2);
     expect(trying.keepAsked()).toBeNull();
+  });
+
+  it("says so when its file can't be opened after the yes", async () => {
+    const { trying, change, failed } = await open();
+    const why = new Error("issue.yml isn't there any more");
+    change.mockRejectedValue(why);
+    await trying.keepNow([{ path: "issue.yml", text: "new" }]);
+    expect(failed).toHaveBeenCalledWith(why);
   });
 
   it("says why it can't be", async () => {

@@ -262,10 +262,10 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       const name = value?.names.join(" › ") ?? watching.run()?.steps.find(({ id }) => id === here.row)?.name ?? here.row;
       await trying.askGoOn(here.run, here.row, name, value?.value?.text ?? null);
     },
-    /** Goes on with the reply of the try that is chosen. */
-    async goOnWithReply() {
+    /** Goes on with the reply of a try. */
+    async goOnWithReply(id: string) {
       const step = trying.step()?.step ?? null;
-      await openNew(await trying.goOnWithReply(), step);
+      await openNew(await trying.goOnWithReply(id), step);
     },
     /** Starts what was asked about. Fails with the core's words. */
     async startAskedOver(value?: GoOnWith) {

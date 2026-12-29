@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createSignal, For, onSettled, Show, untrack } from "solid-js";
 import type { GoOnWith, StartNote } from "../core/core";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
@@ -21,9 +21,8 @@ export function TryDialogs() {
         class="run-dialog"
         initialFocus={firstButton}
       >
-        <Show when={trying.asked()} keyed>
-          {(asked) => <StartForm asked={asked} />}
-        </Show>
+        {/* Not keyed: what is typed stays while there is more to say. */}
+        <Show when={trying.asked()}>{(asked) => <StartForm asked={asked()} />}</Show>
       </Dialog>
       <Dialog open={trying.modelsOpen()} onClose={() => trying.closeModels()} title="Add a Model" class="models-dialog">
         <Show when={trying.models()} fallback={<p class="muted">Looking for models …</p>}>
@@ -97,10 +96,15 @@ function StartForm(props: { asked: StartAsked }) {
   const choice = () => (props.asked.what === "choose" ? props.asked : null);
   const [own, setOwn] = createSignal(false);
   const [error, setError] = createSignal<string | null>(() => props.asked.problem);
+  let typed = untrack(() => choice()?.now ?? "");
+  const choose = (isOwn: boolean) => {
+    setOwn(isOwn);
+    void trying.chooseValue(isOwn ? { value: typed } : "nothing");
+  };
   let form!: HTMLFormElement;
   const field = () => form.querySelector<HTMLTextAreaElement>(".start-value");
   const start = async () => {
-    const value: GoOnWith | undefined = choice() ? (own() ? { value: field()!.value } : "nothing") : undefined;
+    const value: GoOnWith | undefined = choice() ? (own() ? { value: typed } : "nothing") : undefined;
     try {
       await studio.startAskedOver(value);
     } catch (problem) {
@@ -137,33 +141,30 @@ function StartForm(props: { asked: StartAsked }) {
       <div class="run-body" role="group" aria-label="Before it starts" tabindex="0">
         <Show when={before().cannot}>{(cannot) => <p class="form-error">{visible(cannot().text)}</p>}</Show>
         <Show when={choice()}>
-          {(choice) => (
-            <>
-              <div class="start-choice" role="group" aria-label="The step">
-                <Button class="btn btn-outline" aria-pressed={own() ? "false" : "true"} onClick={() => void setOwn(false)}>
-                  Run It Again
-                </Button>
-                <Button
-                  class="btn btn-outline"
-                  aria-pressed={own() ? "true" : "false"}
-                  onClick={() => {
-                    setOwn(true);
-                    requestAnimationFrame(() => field()?.focus());
-                  }}
-                >
-                  Give It a Value
-                </Button>
-              </div>
-              <Show when={own()}>
-                <textarea
-                  class="palette-input start-value"
-                  aria-label="Its value"
-                  spellcheck="false"
-                  value={choice().now ?? ""}
-                />
-              </Show>
-            </>
-          )}
+          <div class="start-choice" role="group" aria-label="The step">
+            <Button class="btn btn-outline" aria-pressed={own() ? "false" : "true"} onClick={() => choose(false)}>
+              Run It Again
+            </Button>
+            <Button
+              class="btn btn-outline"
+              aria-pressed={own() ? "true" : "false"}
+              onClick={() => {
+                choose(true);
+                requestAnimationFrame(() => field()?.focus());
+              }}
+            >
+              Give It a Value
+            </Button>
+          </div>
+          <Show when={own()}>
+            <textarea
+              class="palette-input start-value"
+              aria-label="Its value"
+              spellcheck="false"
+              value={typed}
+              onInput={(event) => (typed = event.currentTarget.value)}
+            />
+          </Show>
         </Show>
         <Notes notes={before().notes} />
         <Show when={before().run.unsupported.length > 0}>

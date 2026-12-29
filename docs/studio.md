@@ -120,7 +120,7 @@ A step that didn't do what you want can be tried again without the rest of the d
 
 **`g`, Go On from Here**, on the Flow, starts a new run at the selected step: it runs again, or it gets a value that you write. What came before it is reused and isn't paid again. The earlier run stays as it is. The new one says which run it comes from, and its timeline shows both from the point where they part.
 
-If there is something to know before either starts, the Studio says so and waits for a yes: a command that would run again, something that the earlier run has cleaned up since, a file that can be written over, or a change of the document since that run.
+If there is something to know before either starts, the Studio says so and waits for a yes: something that the earlier run has cleaned up since, a file that can be written over, or a change of the document since that run. Before a try, it also names each command and other tool that would run again. Before a new run it doesn't: everything after the step runs again there, as in any run of the document, also a tool that sends something.
 
 ## `electricity` in a terminal
 

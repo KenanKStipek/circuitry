@@ -1409,6 +1409,12 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         notes,
         [(StartNoteKind::Does, "work does this again: sleep 0")]
     );
+    // In a new run every tool from there on runs again, as `docs/studio.md` says, and none is named.
+    let before = page
+        .runs
+        .before_go_on(&first, "prime.work", &GoOnWith::Nothing)
+        .unwrap();
+    assert_eq!((before.notes, before.cannot), (vec![], None));
     let ids: Vec<_> = (0..4)
         .map(|_| page.try_step(&first, "prime.work", &nothing))
         .collect();

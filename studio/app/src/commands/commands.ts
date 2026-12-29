@@ -205,7 +205,7 @@ export const COMMANDS: Command[] = [
     keyLine: "always",
     waitsForRelease: true,
     when: ({ trying }) => trying.chosenTry()?.status === "done",
-    run: (studio) => void studio.goOnWithReply(),
+    run: (studio) => void studio.goOnWithReply(studio.trying.chosen()),
   },
   {
     id: "try.keep",

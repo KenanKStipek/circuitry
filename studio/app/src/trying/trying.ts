@@ -62,6 +62,9 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   let all: TryView[] = [];
   let text = "";
   let shown = false;
+  let about: StartAsked | null = null;
+  /** Counts the questions, so that an answer that comes late changes no newer one. */
+  let asking = 0;
 
   const [step, setStep] = createSignal<TryStep | null>(null);
   const [tries, setTries] = createSignal<TryView[]>([]);
@@ -75,6 +78,11 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const [clock, setClock] = createSignal(Date.now());
   /** The text for each step, for when one comes back to it. */
   const texts = new Map<string, string>();
+  const ask = (now: StartAsked | null) => {
+    asking++;
+    about = now;
+    setAsked(now);
+  };
   const keyOf = ({ run, step }: { run: string; step: string }) => `${run} ${step}`;
 
   let ticking: ReturnType<typeof setInterval> | undefined;
@@ -129,7 +137,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
 
   const startTry = async (run: string, row: string, wanted: TryWith, before: BeforeStart) => {
     const id = await core.tryStep(run, row, wanted, yesTo(before));
-    setAsked(null);
+    ask(null);
     if (its && keyOf(its) === keyOf({ run, step: row })) {
       // The news of it can come sooner than its id, or later.
       const now = await core.tries(run);
@@ -139,7 +147,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   };
   const goOn = async (run: string, row: string, value: GoOnWith, before: BeforeStart) => {
     const id = await core.goOn(run, row, value, yesTo(before));
-    setAsked(null);
+    ask(null);
     return id;
   };
 
@@ -224,7 +232,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       const wanted = changed(model);
       try {
         const before = await core.beforeTry(run, step, wanted);
-        if (hasToAsk(before)) setAsked({ what: "try", run, step, before, changed: wanted, problem: null });
+        if (hasToAsk(before)) ask({ what: "try", run, step, before, changed: wanted, problem: null });
         else await startTry(run, step, wanted, before);
       } catch (error) {
         failed(error);
@@ -234,20 +242,32 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     async askGoOn(run: string, step: string, name: string, now: string | null) {
       try {
         const before = await core.beforeGoOn(run, step, "nothing");
-        setAsked({ what: "choose", run, step, before, name, now, problem: null });
+        ask({ what: "choose", run, step, before, name, now, problem: null });
       } catch (error) {
         failed(error);
       }
     },
-    /** Goes on with the reply of the chosen try. Answers with the new run, or null if there is something to ask. */
-    async goOnWithReply(): Promise<string | null> {
-      const it = all.find(({ id }) => id === chosen());
+    /** The person chose whether the step runs again or has a value. What there is to say depends on it. */
+    async chooseValue(value: GoOnWith) {
+      const asked = about;
+      if (asked?.what !== "choose") return;
+      const mine = ++asking;
+      try {
+        const before = await core.beforeGoOn(asked.run, asked.step, value);
+        if (mine === asking) ask({ ...asked, before, problem: null });
+      } catch (error) {
+        if (mine === asking) failed(error);
+      }
+    },
+    /** Goes on with the reply of a try. Answers with the new run, or null if there is something to ask. */
+    async goOnWithReply(id: string): Promise<string | null> {
+      const it = all.find((view) => view.id === id);
       if (!it) return null;
       const value: GoOnWith = { try: it.id };
       try {
         const before = await core.beforeGoOn(it.run, it.step, value);
         if (!hasToAsk(before)) return await goOn(it.run, it.step, value, before);
-        setAsked({ what: "go-on", run: it.run, step: it.step, before, value, problem: null });
+        ask({ what: "go-on", run: it.run, step: it.step, before, value, problem: null });
       } catch (error) {
         failed(error);
       }
@@ -258,23 +278,23 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
      * now, that is asked. Answers with the new run, if it is one.
      */
     async startAsked(chosenValue?: GoOnWith): Promise<string | null> {
-      const about = asked();
-      if (!about) return null;
-      const { run, step, before } = about;
-      const value = about.what === "go-on" ? about.value : (chosenValue ?? "nothing");
-      const again = () => (about.what === "try" ? core.beforeTry(run, step, about.changed) : core.beforeGoOn(run, step, value));
+      const asked = about;
+      if (!asked) return null;
+      const { run, step, before } = asked;
+      const value = asked.what === "go-on" ? asked.value : (chosenValue ?? "nothing");
+      const again = () => (asked.what === "try" ? core.beforeTry(run, step, asked.changed) : core.beforeGoOn(run, step, value));
       try {
-        if (about.what !== "try") return await goOn(run, step, value, before);
-        await startTry(run, step, about.changed, before);
+        if (asked.what !== "try") return await goOn(run, step, value, before);
+        await startTry(run, step, asked.changed, before);
         return null;
       } catch (error) {
         const now = await again().catch(() => null);
         if (!now?.asks.some((key) => !before.asks.includes(key))) throw error;
-        setAsked({ ...about, before: now, problem: wordsOf(error) });
+        ask({ ...asked, before: now, problem: wordsOf(error) });
         return null;
       }
     },
-    dontStart: () => setAsked(null),
+    dontStart: () => ask(null),
     stop: (id: string) => core.stopTry(id).catch(failed),
     /** Closes a try, which deletes it. */
     async close(id: string) {
@@ -303,8 +323,12 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     /** The same, after a yes to what was said of it. */
     async keepNow(files: OpenText[]) {
       setKeepAsked(null);
-      await change(files);
-      toast(`Kept in ${visible(files.map(({ path }) => path).join(", "))}. It isn’t saved yet`);
+      try {
+        await change(files);
+        toast(`Kept in ${visible(files.map(({ path }) => path).join(", "))}. It isn’t saved yet`);
+      } catch (error) {
+        failed(error);
+      }
     },
     dontKeep: () => setKeepAsked(null),
   };

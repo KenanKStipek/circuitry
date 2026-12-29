@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -89,4 +89,73 @@ it("stays where it is for a step that can't be tried", async () => {
   const { studio } = await tryIt({ cannot });
   expect(studio.screen()).toBe("flow");
   await screen.findByText(cannot);
+});
+
+/** The dialog before a new run goes on from the review, with what the core says before it. */
+async function goOn(core: Partial<Core>) {
+  const opened = await tryIt({}, core);
+  opened.studio.backFromTrying();
+  await settle();
+  await opened.studio.goOnFromHere();
+  await settle();
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await settle();
+  };
+  return { ...opened, press };
+}
+const changed = { key: "start:2", kind: "changed" as const, text: "issue.yml has changed since this run" };
+const writes = { key: "start:1", kind: "writes-over" as const, text: "review runs again and uses the same name" };
+
+it("keeps the value that was written when there is more to say, and goes on with it after the yes", async () => {
+  const { before_go_on } = await recordedTries();
+  const beforeGoOn = vi.fn(async (): Promise<BeforeStart> => before_go_on);
+  const goOnFrom = vi.fn<Core["goOn"]>(async () => Promise.reject(new Error(changed.text)));
+  const { press } = await goOn({ beforeGoOn, goOn: goOnFrom });
+  await press("Give It a Value");
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Its value" });
+  fireEvent.input(field(), { target: { value: "Approve it." } });
+  // Somebody saves the document while the dialog is open.
+  beforeGoOn.mockResolvedValue({ ...before_go_on, notes: [changed], asks: [changed.key] });
+  await press("Go On");
+  expect(screen.getByRole("dialog").textContent).toContain(`▲ ${changed.text}.`);
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain(changed.text);
+  expect(field().value).toBe("Approve it.");
+  expect(screen.getByRole("button", { name: "Give It a Value" }).getAttribute("aria-pressed")).toBe("true");
+  await press("Allow and Go On");
+  const calls = goOnFrom.mock.calls.map(([, , value, { allow }]) => ({ value, allow }));
+  expect(calls).toEqual([
+    { value: { value: "Approve it." }, allow: [] },
+    { value: { value: "Approve it." }, allow: [changed.key] },
+  ]);
+});
+
+it("says only what is so for the choice, and keeps what was written while one looks at the other", async () => {
+  const { before_go_on } = await recordedTries();
+  const again = { ...before_go_on, notes: [writes], asks: [writes.key] };
+  const { press } = await goOn({ beforeGoOn: async (_run, _step, value) => (value === "nothing" ? again : before_go_on) });
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain(writes.text);
+  await press("Give It a Value");
+  expect(dialog.textContent).not.toContain(writes.text);
+  fireEvent.input(screen.getByRole("textbox", { name: "Its value" }), { target: { value: "Approve it." } });
+  await press("Run It Again");
+  expect(dialog.textContent).toContain(writes.text);
+  await press("Give It a Value");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Its value" }).value).toBe("Approve it.");
+});
+
+it("goes on with the reply whose button is pressed, whichever is chosen", async () => {
+  const goOnFrom = vi.fn<Core["goOn"]>(async () => Promise.reject(new Error("not here")));
+  const standIn = standInCore(new URLSearchParams("tries=yes"));
+  const { studio } = await tryIt(
+    {},
+    { tries: (run) => standIn.tries(run), goOn: goOnFrom, beforeGoOn: async () => (await recordedTries()).before_go_on },
+  );
+  const [first, second] = studio.trying.tries();
+  expect(studio.trying.chosen()).toBe(second!.id);
+  // As a screen reader presses it: with no pointer and no focus.
+  fireEvent.click(screen.getAllByRole("button", { name: /Go On with This Reply/ })[0]!);
+  await settle();
+  expect(goOnFrom.mock.calls[0]![2]).toEqual({ try: first!.id });
 });
