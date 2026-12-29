@@ -448,7 +448,8 @@ class EventLog:
             self._disable("start", exc)
 
     def on_complete(self, path: str, node: dict[str, Any]) -> None:
-        """Write one ``end`` line, plus whatever *node*'s own ``meta``
+        """Write one ``end`` line, after an ``answer`` line if the effect asked
+        a question and has its answer (#1052), plus whatever *node*'s own ``meta``
         added to the run's totals (#855): ``tokens_sent``/
         ``tokens_received``/``tokens_cached_in``/``tokens_cache_write``/
         ``cost_usd``, each present only when ``_effect_totals_fields``
@@ -478,6 +479,20 @@ class EventLog:
                     instance_id = None
                     ms = None
                 meta = node.get("meta") if isinstance(node, dict) else None
+                question = meta.get("question") if isinstance(meta, dict) else None
+                if question:
+                    self._write_line(
+                        {
+                            "v": 1,
+                            "seq": self._take_seq(),
+                            "ts": _now_iso_ms(),
+                            "ev": "answer",
+                            "id": instance_id,
+                            "path": path,
+                            "from": question["from"],
+                            "waited_ms": question["waited_ms"],
+                        }
+                    )
                 error = meta.get("error") if isinstance(meta, dict) else None
                 payload: dict[str, Any] = {
                     "v": 1,

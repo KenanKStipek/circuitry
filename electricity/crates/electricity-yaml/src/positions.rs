@@ -499,7 +499,8 @@ impl<'t> Reader<'t> {
             }
             Event::MappingStart(_, tag) => {
                 let tag = container_tag(tag.as_deref(), scalar::TAG_MAP);
-                let flow = !span.is_empty();
+                // The one pair in `[? a : b]` starts with a sign, but not with this one.
+                let flow = !span.is_empty() && self.text[start..].starts_with('{');
                 let mut pairs = Vec::new();
                 self.open(start, flow, span, depth);
                 while let Some((event, span)) = self.next() {

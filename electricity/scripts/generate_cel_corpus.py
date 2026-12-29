@@ -1230,6 +1230,8 @@ def build_corpus() -> list[dict]:
             "true || state.input.items.exists_one(i, i == state.input.z.y)",
             guard_input,
         ),
+        # `size(null)` is 0.
+        condition("size(state.n) == 0 && state.n.size() == 0", {"n": None}),
     ]
 
     return cases

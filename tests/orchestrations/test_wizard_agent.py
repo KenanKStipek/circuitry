@@ -1127,7 +1127,7 @@ def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
 
 def test_prime_says_what_a_run_cannot_do_yet() -> None:
     section = _prime_section("NOT POSSIBLE YET")
-    assert "asks a person in the middle of a run" in section
+    assert "A run that waits for a person" in section
     assert "Say so in `say`" in section
 
 

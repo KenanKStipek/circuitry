@@ -1,150 +1,150 @@
-{"v":1,"seq":0,"ts":"2026-12-29T06:16:22.506Z","ev":"run_start","run_id":"665ba071-17bc-42d2-9c79-1740e4004d55","orchestration":"orchestration.yml","label":"decompose-keeps-the-best-plan","config":"config.json","engine":"cof 0.4.1","pid":76881}
-{"v":1,"seq":1,"ts":"2026-12-29T06:16:22.508Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-29T06:16:22.511Z","ev":"start","id":1,"path":"prime.kept"}
-{"v":1,"seq":3,"ts":"2026-12-29T06:16:22.739Z","ev":"start","id":2,"path":"prime.kept.plan"}
-{"v":1,"seq":4,"ts":"2026-12-29T06:16:22.816Z","ev":"end","id":2,"path":"prime.kept.plan","ok":true,"ms":77}
-{"v":1,"seq":5,"ts":"2026-12-29T06:16:22.816Z","ev":"start","id":3,"path":"prime.kept.check"}
-{"v":1,"seq":6,"ts":"2026-12-29T06:16:22.822Z","ev":"end","id":3,"path":"prime.kept.check","ok":true,"ms":6}
-{"v":1,"seq":7,"ts":"2026-12-29T06:16:22.822Z","ev":"start","id":4,"path":"prime.kept.fits"}
-{"v":1,"seq":8,"ts":"2026-12-29T06:16:22.823Z","ev":"end","id":4,"path":"prime.kept.fits","ok":true,"ms":1}
-{"v":1,"seq":9,"ts":"2026-12-29T06:16:22.823Z","ev":"start","id":5,"path":"prime.kept.kept"}
-{"v":1,"seq":10,"ts":"2026-12-29T06:16:22.824Z","ev":"end","id":5,"path":"prime.kept.kept","ok":true,"ms":0}
-{"v":1,"seq":11,"ts":"2026-12-29T06:16:22.824Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":12,"ts":"2026-12-29T06:16:22.848Z","ev":"start","id":6,"path":"prime.kept.plan"}
-{"v":1,"seq":13,"ts":"2026-12-29T06:16:22.862Z","ev":"end","id":6,"path":"prime.kept.plan","ok":true,"ms":14}
-{"v":1,"seq":14,"ts":"2026-12-29T06:16:22.862Z","ev":"start","id":7,"path":"prime.kept.check"}
-{"v":1,"seq":15,"ts":"2026-12-29T06:16:22.865Z","ev":"end","id":7,"path":"prime.kept.check","ok":true,"ms":3}
-{"v":1,"seq":16,"ts":"2026-12-29T06:16:22.867Z","ev":"start","id":8,"path":"prime.kept.fits"}
-{"v":1,"seq":17,"ts":"2026-12-29T06:16:22.868Z","ev":"end","id":8,"path":"prime.kept.fits","ok":true,"ms":1}
-{"v":1,"seq":18,"ts":"2026-12-29T06:16:22.868Z","ev":"start","id":9,"path":"prime.kept.kept"}
-{"v":1,"seq":19,"ts":"2026-12-29T06:16:22.868Z","ev":"end","id":9,"path":"prime.kept.kept","ok":true,"ms":0}
-{"v":1,"seq":20,"ts":"2026-12-29T06:16:22.869Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":21,"ts":"2026-12-29T06:16:22.879Z","ev":"start","id":10,"path":"prime.kept.plan"}
-{"v":1,"seq":22,"ts":"2026-12-29T06:16:22.884Z","ev":"end","id":10,"path":"prime.kept.plan","ok":true,"ms":5}
-{"v":1,"seq":23,"ts":"2026-12-29T06:16:22.884Z","ev":"start","id":11,"path":"prime.kept.check"}
-{"v":1,"seq":24,"ts":"2026-12-29T06:16:22.888Z","ev":"end","id":11,"path":"prime.kept.check","ok":true,"ms":4}
-{"v":1,"seq":25,"ts":"2026-12-29T06:16:22.888Z","ev":"start","id":12,"path":"prime.kept.fits"}
-{"v":1,"seq":26,"ts":"2026-12-29T06:16:22.889Z","ev":"end","id":12,"path":"prime.kept.fits","ok":true,"ms":1}
-{"v":1,"seq":27,"ts":"2026-12-29T06:16:22.889Z","ev":"start","id":13,"path":"prime.kept.kept"}
-{"v":1,"seq":28,"ts":"2026-12-29T06:16:22.890Z","ev":"end","id":13,"path":"prime.kept.kept","ok":true,"ms":1}
-{"v":1,"seq":29,"ts":"2026-12-29T06:16:22.891Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":30,"ts":"2026-12-29T06:16:22.896Z","ev":"start","id":14,"path":"prime.kept.plan"}
-{"v":1,"seq":31,"ts":"2026-12-29T06:16:22.898Z","ev":"end","id":14,"path":"prime.kept.plan","ok":true,"ms":2}
-{"v":1,"seq":32,"ts":"2026-12-29T06:16:22.898Z","ev":"start","id":15,"path":"prime.kept.check"}
-{"v":1,"seq":33,"ts":"2026-12-29T06:16:22.899Z","ev":"end","id":15,"path":"prime.kept.check","ok":true,"ms":2}
-{"v":1,"seq":34,"ts":"2026-12-29T06:16:22.900Z","ev":"start","id":16,"path":"prime.kept.fits"}
-{"v":1,"seq":35,"ts":"2026-12-29T06:16:22.901Z","ev":"end","id":16,"path":"prime.kept.fits","ok":true,"ms":1}
-{"v":1,"seq":36,"ts":"2026-12-29T06:16:22.901Z","ev":"start","id":17,"path":"prime.kept.kept"}
-{"v":1,"seq":37,"ts":"2026-12-29T06:16:22.901Z","ev":"end","id":17,"path":"prime.kept.kept","ok":true,"ms":0}
-{"v":1,"seq":38,"ts":"2026-12-29T06:16:22.901Z","ev":"start","id":18,"path":"prime.kept.failed_call"}
-{"v":1,"seq":39,"ts":"2026-12-29T06:16:22.902Z","ev":"end","id":18,"path":"prime.kept.failed_call","ok":true,"ms":0}
-{"v":1,"seq":40,"ts":"2026-12-29T06:16:22.902Z","ev":"decision","path":"prime.kept","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.failed_call.value":[]}}
-{"v":1,"seq":41,"ts":"2026-12-29T06:16:22.902Z","ev":"start","id":19,"path":"prime.kept.check"}
-{"v":1,"seq":42,"ts":"2026-12-29T06:16:22.903Z","ev":"end","id":19,"path":"prime.kept.check","ok":true,"ms":1}
-{"v":1,"seq":43,"ts":"2026-12-29T06:16:22.903Z","ev":"start","id":20,"path":"prime.kept.result_path"}
-{"v":1,"seq":44,"ts":"2026-12-29T06:16:22.903Z","ev":"end","id":20,"path":"prime.kept.result_path","ok":true,"ms":0}
-{"v":1,"seq":45,"ts":"2026-12-29T06:16:22.903Z","ev":"start","id":21,"path":"prime.kept.done"}
-{"v":1,"seq":46,"ts":"2026-12-29T06:16:22.903Z","ev":"end","id":21,"path":"prime.kept.done","ok":true,"ms":0}
-{"v":1,"seq":47,"ts":"2026-12-29T06:16:22.907Z","ev":"start","id":22,"path":"prime.kept.a"}
-{"v":1,"seq":48,"ts":"2026-12-29T06:16:22.932Z","ev":"end","id":22,"path":"prime.kept.a","ok":true,"ms":24}
-{"v":1,"seq":49,"ts":"2026-12-29T06:16:22.932Z","ev":"start","id":23,"path":"prime.kept.b"}
-{"v":1,"seq":50,"ts":"2026-12-29T06:16:22.943Z","ev":"end","id":23,"path":"prime.kept.b","ok":true,"ms":11}
-{"v":1,"seq":51,"ts":"2026-12-29T06:16:22.944Z","ev":"start","id":24,"path":"prime.kept.merge"}
-{"v":1,"seq":52,"ts":"2026-12-29T06:16:22.956Z","ev":"end","id":24,"path":"prime.kept.merge","ok":true,"ms":12}
-{"v":1,"seq":53,"ts":"2026-12-29T06:16:22.956Z","ev":"end","id":1,"path":"prime.kept","ok":true,"ms":445}
-{"v":1,"seq":54,"ts":"2026-12-29T06:16:22.956Z","ev":"start","id":25,"path":"prime.valid_offline"}
-{"v":1,"seq":55,"ts":"2026-12-29T06:16:23.047Z","ev":"start","id":26,"path":"prime.valid_offline.plan"}
-{"v":1,"seq":56,"ts":"2026-12-29T06:16:23.050Z","ev":"end","id":26,"path":"prime.valid_offline.plan","ok":true,"ms":2}
-{"v":1,"seq":57,"ts":"2026-12-29T06:16:23.050Z","ev":"start","id":27,"path":"prime.valid_offline.check"}
-{"v":1,"seq":58,"ts":"2026-12-29T06:16:23.051Z","ev":"end","id":27,"path":"prime.valid_offline.check","ok":true,"ms":2}
-{"v":1,"seq":59,"ts":"2026-12-29T06:16:23.051Z","ev":"start","id":28,"path":"prime.valid_offline.fits"}
-{"v":1,"seq":60,"ts":"2026-12-29T06:16:23.052Z","ev":"end","id":28,"path":"prime.valid_offline.fits","ok":true,"ms":1}
-{"v":1,"seq":61,"ts":"2026-12-29T06:16:23.052Z","ev":"start","id":29,"path":"prime.valid_offline.kept"}
-{"v":1,"seq":62,"ts":"2026-12-29T06:16:23.052Z","ev":"end","id":29,"path":"prime.valid_offline.kept","ok":true,"ms":0}
-{"v":1,"seq":63,"ts":"2026-12-29T06:16:23.053Z","ev":"decision","path":"prime.valid_offline","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":64,"ts":"2026-12-29T06:16:23.058Z","ev":"start","id":30,"path":"prime.valid_offline.plan"}
-{"v":1,"seq":65,"ts":"2026-12-29T06:16:23.060Z","ev":"end","id":30,"path":"prime.valid_offline.plan","ok":false,"ms":1,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"}
-{"v":1,"seq":66,"ts":"2026-12-29T06:16:23.060Z","ev":"start","id":31,"path":"prime.valid_offline.failed_call"}
-{"v":1,"seq":67,"ts":"2026-12-29T06:16:23.061Z","ev":"end","id":31,"path":"prime.valid_offline.failed_call","ok":true,"ms":2}
-{"v":1,"seq":68,"ts":"2026-12-29T06:16:23.062Z","ev":"decision","path":"prime.valid_offline","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.failed_call.value":["The model couldn't be asked for a repair: All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"]}}
-{"v":1,"seq":69,"ts":"2026-12-29T06:16:23.062Z","ev":"start","id":32,"path":"prime.valid_offline.check"}
-{"v":1,"seq":70,"ts":"2026-12-29T06:16:23.063Z","ev":"end","id":32,"path":"prime.valid_offline.check","ok":true,"ms":1}
-{"v":1,"seq":71,"ts":"2026-12-29T06:16:23.063Z","ev":"start","id":33,"path":"prime.valid_offline.result_path"}
-{"v":1,"seq":72,"ts":"2026-12-29T06:16:23.063Z","ev":"end","id":33,"path":"prime.valid_offline.result_path","ok":true,"ms":0}
-{"v":1,"seq":73,"ts":"2026-12-29T06:16:23.063Z","ev":"start","id":34,"path":"prime.valid_offline.done"}
-{"v":1,"seq":74,"ts":"2026-12-29T06:16:23.063Z","ev":"end","id":34,"path":"prime.valid_offline.done","ok":true,"ms":0}
-{"v":1,"seq":75,"ts":"2026-12-29T06:16:23.070Z","ev":"start","id":35,"path":"prime.valid_offline.a"}
-{"v":1,"seq":76,"ts":"2026-12-29T06:16:23.071Z","ev":"end","id":35,"path":"prime.valid_offline.a","ok":true,"ms":1}
-{"v":1,"seq":77,"ts":"2026-12-29T06:16:23.072Z","ev":"start","id":36,"path":"prime.valid_offline.b"}
-{"v":1,"seq":78,"ts":"2026-12-29T06:16:23.074Z","ev":"end","id":36,"path":"prime.valid_offline.b","ok":true,"ms":2}
-{"v":1,"seq":79,"ts":"2026-12-29T06:16:23.074Z","ev":"start","id":37,"path":"prime.valid_offline.merge"}
-{"v":1,"seq":80,"ts":"2026-12-29T06:16:23.086Z","ev":"end","id":37,"path":"prime.valid_offline.merge","ok":true,"ms":12}
-{"v":1,"seq":81,"ts":"2026-12-29T06:16:23.086Z","ev":"end","id":25,"path":"prime.valid_offline","ok":true,"ms":130}
-{"v":1,"seq":82,"ts":"2026-12-29T06:16:23.090Z","ev":"start","id":38,"path":"prime.invalid_offline"}
-{"v":1,"seq":83,"ts":"2026-12-29T06:16:23.151Z","ev":"start","id":39,"path":"prime.invalid_offline.plan"}
-{"v":1,"seq":84,"ts":"2026-12-29T06:16:23.189Z","ev":"end","id":39,"path":"prime.invalid_offline.plan","ok":true,"ms":37}
-{"v":1,"seq":85,"ts":"2026-12-29T06:16:23.189Z","ev":"start","id":40,"path":"prime.invalid_offline.check"}
-{"v":1,"seq":86,"ts":"2026-12-29T06:16:23.190Z","ev":"end","id":40,"path":"prime.invalid_offline.check","ok":true,"ms":1}
-{"v":1,"seq":87,"ts":"2026-12-29T06:16:23.190Z","ev":"start","id":41,"path":"prime.invalid_offline.fits"}
-{"v":1,"seq":88,"ts":"2026-12-29T06:16:23.191Z","ev":"end","id":41,"path":"prime.invalid_offline.fits","ok":true,"ms":1}
-{"v":1,"seq":89,"ts":"2026-12-29T06:16:23.191Z","ev":"start","id":42,"path":"prime.invalid_offline.kept"}
-{"v":1,"seq":90,"ts":"2026-12-29T06:16:23.191Z","ev":"end","id":42,"path":"prime.invalid_offline.kept","ok":true,"ms":0}
-{"v":1,"seq":91,"ts":"2026-12-29T06:16:23.192Z","ev":"decision","path":"prime.invalid_offline","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":92,"ts":"2026-12-29T06:16:23.222Z","ev":"start","id":43,"path":"prime.invalid_offline.plan"}
-{"v":1,"seq":93,"ts":"2026-12-29T06:16:23.237Z","ev":"end","id":43,"path":"prime.invalid_offline.plan","ok":false,"ms":15,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"}
-{"v":1,"seq":94,"ts":"2026-12-29T06:16:23.237Z","ev":"start","id":44,"path":"prime.invalid_offline.failed_call"}
-{"v":1,"seq":95,"ts":"2026-12-29T06:16:23.238Z","ev":"end","id":44,"path":"prime.invalid_offline.failed_call","ok":true,"ms":1}
-{"v":1,"seq":96,"ts":"2026-12-29T06:16:23.239Z","ev":"decision","path":"prime.invalid_offline","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.kept.value.check":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.failed_call.value":["The model couldn't be asked for a repair: All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"]}}
-{"v":1,"seq":97,"ts":"2026-12-29T06:16:23.240Z","ev":"start","id":45,"path":"prime.invalid_offline.check"}
-{"v":1,"seq":98,"ts":"2026-12-29T06:16:23.241Z","ev":"end","id":45,"path":"prime.invalid_offline.check","ok":true,"ms":1}
-{"v":1,"seq":99,"ts":"2026-12-29T06:16:23.241Z","ev":"start","id":46,"path":"prime.invalid_offline.result_path"}
-{"v":1,"seq":100,"ts":"2026-12-29T06:16:23.241Z","ev":"end","id":46,"path":"prime.invalid_offline.result_path","ok":true,"ms":0}
-{"v":1,"seq":101,"ts":"2026-12-29T06:16:23.241Z","ev":"start","id":47,"path":"prime.invalid_offline.done"}
-{"v":1,"seq":102,"ts":"2026-12-29T06:16:23.242Z","ev":"end","id":47,"path":"prime.invalid_offline.done","ok":true,"ms":0}
-{"v":1,"seq":103,"ts":"2026-12-29T06:16:23.245Z","ev":"end","id":38,"path":"prime.invalid_offline","ok":true,"ms":155}
-{"v":1,"seq":104,"ts":"2026-12-29T06:16:23.246Z","ev":"start","id":48,"path":"prime.unknown_tool"}
-{"v":1,"seq":105,"ts":"2026-12-29T06:16:23.316Z","ev":"start","id":49,"path":"prime.unknown_tool.plan"}
-{"v":1,"seq":106,"ts":"2026-12-29T06:16:23.320Z","ev":"end","id":49,"path":"prime.unknown_tool.plan","ok":true,"ms":4}
-{"v":1,"seq":107,"ts":"2026-12-29T06:16:23.320Z","ev":"start","id":50,"path":"prime.unknown_tool.check"}
-{"v":1,"seq":108,"ts":"2026-12-29T06:16:23.326Z","ev":"end","id":50,"path":"prime.unknown_tool.check","ok":true,"ms":6}
-{"v":1,"seq":109,"ts":"2026-12-29T06:16:23.326Z","ev":"start","id":51,"path":"prime.unknown_tool.fits"}
-{"v":1,"seq":110,"ts":"2026-12-29T06:16:23.328Z","ev":"end","id":51,"path":"prime.unknown_tool.fits","ok":true,"ms":2}
-{"v":1,"seq":111,"ts":"2026-12-29T06:16:23.329Z","ev":"start","id":52,"path":"prime.unknown_tool.kept"}
-{"v":1,"seq":112,"ts":"2026-12-29T06:16:23.329Z","ev":"end","id":52,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
-{"v":1,"seq":113,"ts":"2026-12-29T06:16:23.330Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":114,"ts":"2026-12-29T06:16:23.354Z","ev":"start","id":53,"path":"prime.unknown_tool.plan"}
-{"v":1,"seq":115,"ts":"2026-12-29T06:16:23.359Z","ev":"end","id":53,"path":"prime.unknown_tool.plan","ok":true,"ms":5}
-{"v":1,"seq":116,"ts":"2026-12-29T06:16:23.359Z","ev":"start","id":54,"path":"prime.unknown_tool.check"}
-{"v":1,"seq":117,"ts":"2026-12-29T06:16:23.362Z","ev":"end","id":54,"path":"prime.unknown_tool.check","ok":true,"ms":3}
-{"v":1,"seq":118,"ts":"2026-12-29T06:16:23.362Z","ev":"start","id":55,"path":"prime.unknown_tool.fits"}
-{"v":1,"seq":119,"ts":"2026-12-29T06:16:23.362Z","ev":"end","id":55,"path":"prime.unknown_tool.fits","ok":true,"ms":1}
-{"v":1,"seq":120,"ts":"2026-12-29T06:16:23.362Z","ev":"start","id":56,"path":"prime.unknown_tool.kept"}
-{"v":1,"seq":121,"ts":"2026-12-29T06:16:23.363Z","ev":"end","id":56,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
-{"v":1,"seq":122,"ts":"2026-12-29T06:16:23.364Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":123,"ts":"2026-12-29T06:16:23.372Z","ev":"start","id":57,"path":"prime.unknown_tool.plan"}
-{"v":1,"seq":124,"ts":"2026-12-29T06:16:23.376Z","ev":"end","id":57,"path":"prime.unknown_tool.plan","ok":true,"ms":3}
-{"v":1,"seq":125,"ts":"2026-12-29T06:16:23.376Z","ev":"start","id":58,"path":"prime.unknown_tool.check"}
-{"v":1,"seq":126,"ts":"2026-12-29T06:16:23.379Z","ev":"end","id":58,"path":"prime.unknown_tool.check","ok":true,"ms":3}
-{"v":1,"seq":127,"ts":"2026-12-29T06:16:23.379Z","ev":"start","id":59,"path":"prime.unknown_tool.fits"}
-{"v":1,"seq":128,"ts":"2026-12-29T06:16:23.379Z","ev":"end","id":59,"path":"prime.unknown_tool.fits","ok":true,"ms":1}
-{"v":1,"seq":129,"ts":"2026-12-29T06:16:23.379Z","ev":"start","id":60,"path":"prime.unknown_tool.kept"}
-{"v":1,"seq":130,"ts":"2026-12-29T06:16:23.380Z","ev":"end","id":60,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
-{"v":1,"seq":131,"ts":"2026-12-29T06:16:23.381Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":132,"ts":"2026-12-29T06:16:23.409Z","ev":"start","id":61,"path":"prime.unknown_tool.plan"}
-{"v":1,"seq":133,"ts":"2026-12-29T06:16:23.423Z","ev":"end","id":61,"path":"prime.unknown_tool.plan","ok":true,"ms":14}
-{"v":1,"seq":134,"ts":"2026-12-29T06:16:23.423Z","ev":"start","id":62,"path":"prime.unknown_tool.check"}
-{"v":1,"seq":135,"ts":"2026-12-29T06:16:23.427Z","ev":"end","id":62,"path":"prime.unknown_tool.check","ok":true,"ms":4}
-{"v":1,"seq":136,"ts":"2026-12-29T06:16:23.427Z","ev":"start","id":63,"path":"prime.unknown_tool.fits"}
-{"v":1,"seq":137,"ts":"2026-12-29T06:16:23.429Z","ev":"end","id":63,"path":"prime.unknown_tool.fits","ok":true,"ms":2}
-{"v":1,"seq":138,"ts":"2026-12-29T06:16:23.429Z","ev":"start","id":64,"path":"prime.unknown_tool.kept"}
-{"v":1,"seq":139,"ts":"2026-12-29T06:16:23.430Z","ev":"end","id":64,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
-{"v":1,"seq":140,"ts":"2026-12-29T06:16:23.430Z","ev":"start","id":65,"path":"prime.unknown_tool.failed_call"}
-{"v":1,"seq":141,"ts":"2026-12-29T06:16:23.431Z","ev":"end","id":65,"path":"prime.unknown_tool.failed_call","ok":true,"ms":1}
-{"v":1,"seq":142,"ts":"2026-12-29T06:16:23.431Z","ev":"decision","path":"prime.unknown_tool","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: Unknown plugin: 'no_such_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}"},"state.prime.kept.value.check":{"ok":false,"errors":["effects[2]: Unknown plugin: 'no_such_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}"},"state.prime.failed_call.value":[]}}
-{"v":1,"seq":143,"ts":"2026-12-29T06:16:23.432Z","ev":"start","id":66,"path":"prime.unknown_tool.result_path"}
-{"v":1,"seq":144,"ts":"2026-12-29T06:16:23.432Z","ev":"end","id":66,"path":"prime.unknown_tool.result_path","ok":true,"ms":0}
-{"v":1,"seq":145,"ts":"2026-12-29T06:16:23.432Z","ev":"start","id":67,"path":"prime.unknown_tool.done"}
-{"v":1,"seq":146,"ts":"2026-12-29T06:16:23.432Z","ev":"end","id":67,"path":"prime.unknown_tool.done","ok":true,"ms":0}
-{"v":1,"seq":147,"ts":"2026-12-29T06:16:23.437Z","ev":"end","id":48,"path":"prime.unknown_tool","ok":true,"ms":190}
-{"v":1,"seq":148,"ts":"2026-12-29T06:16:23.437Z","ev":"end","id":0,"path":"prime","ok":true,"ms":929}
-{"v":1,"seq":149,"ts":"2026-12-29T06:16:23.437Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T07:39:21.013Z","ev":"run_start","run_id":"7a298b29-4f64-4386-ac56-96b2399a7b1e","orchestration":"orchestration.yml","label":"decompose-keeps-the-best-plan","config":"config.json","engine":"cof 0.4.1","pid":36143}
+{"v":1,"seq":1,"ts":"2026-12-29T07:39:21.024Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T07:39:21.026Z","ev":"start","id":1,"path":"prime.kept"}
+{"v":1,"seq":3,"ts":"2026-12-29T07:39:21.313Z","ev":"start","id":2,"path":"prime.kept.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T07:39:21.339Z","ev":"end","id":2,"path":"prime.kept.plan","ok":true,"ms":26}
+{"v":1,"seq":5,"ts":"2026-12-29T07:39:21.339Z","ev":"start","id":3,"path":"prime.kept.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T07:39:21.346Z","ev":"end","id":3,"path":"prime.kept.check","ok":true,"ms":7}
+{"v":1,"seq":7,"ts":"2026-12-29T07:39:21.347Z","ev":"start","id":4,"path":"prime.kept.fits"}
+{"v":1,"seq":8,"ts":"2026-12-29T07:39:21.349Z","ev":"end","id":4,"path":"prime.kept.fits","ok":true,"ms":2}
+{"v":1,"seq":9,"ts":"2026-12-29T07:39:21.349Z","ev":"start","id":5,"path":"prime.kept.kept"}
+{"v":1,"seq":10,"ts":"2026-12-29T07:39:21.350Z","ev":"end","id":5,"path":"prime.kept.kept","ok":true,"ms":1}
+{"v":1,"seq":11,"ts":"2026-12-29T07:39:21.352Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":12,"ts":"2026-12-29T07:39:21.390Z","ev":"start","id":6,"path":"prime.kept.plan"}
+{"v":1,"seq":13,"ts":"2026-12-29T07:39:21.398Z","ev":"end","id":6,"path":"prime.kept.plan","ok":true,"ms":8}
+{"v":1,"seq":14,"ts":"2026-12-29T07:39:21.398Z","ev":"start","id":7,"path":"prime.kept.check"}
+{"v":1,"seq":15,"ts":"2026-12-29T07:39:21.404Z","ev":"end","id":7,"path":"prime.kept.check","ok":true,"ms":6}
+{"v":1,"seq":16,"ts":"2026-12-29T07:39:21.405Z","ev":"start","id":8,"path":"prime.kept.fits"}
+{"v":1,"seq":17,"ts":"2026-12-29T07:39:21.408Z","ev":"end","id":8,"path":"prime.kept.fits","ok":true,"ms":3}
+{"v":1,"seq":18,"ts":"2026-12-29T07:39:21.408Z","ev":"start","id":9,"path":"prime.kept.kept"}
+{"v":1,"seq":19,"ts":"2026-12-29T07:39:21.410Z","ev":"end","id":9,"path":"prime.kept.kept","ok":true,"ms":1}
+{"v":1,"seq":20,"ts":"2026-12-29T07:39:21.411Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":21,"ts":"2026-12-29T07:39:21.446Z","ev":"start","id":10,"path":"prime.kept.plan"}
+{"v":1,"seq":22,"ts":"2026-12-29T07:39:21.452Z","ev":"end","id":10,"path":"prime.kept.plan","ok":true,"ms":6}
+{"v":1,"seq":23,"ts":"2026-12-29T07:39:21.452Z","ev":"start","id":11,"path":"prime.kept.check"}
+{"v":1,"seq":24,"ts":"2026-12-29T07:39:21.456Z","ev":"end","id":11,"path":"prime.kept.check","ok":true,"ms":3}
+{"v":1,"seq":25,"ts":"2026-12-29T07:39:21.456Z","ev":"start","id":12,"path":"prime.kept.fits"}
+{"v":1,"seq":26,"ts":"2026-12-29T07:39:21.456Z","ev":"end","id":12,"path":"prime.kept.fits","ok":true,"ms":1}
+{"v":1,"seq":27,"ts":"2026-12-29T07:39:21.457Z","ev":"start","id":13,"path":"prime.kept.kept"}
+{"v":1,"seq":28,"ts":"2026-12-29T07:39:21.457Z","ev":"end","id":13,"path":"prime.kept.kept","ok":true,"ms":1}
+{"v":1,"seq":29,"ts":"2026-12-29T07:39:21.458Z","ev":"decision","path":"prime.kept","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":30,"ts":"2026-12-29T07:39:21.463Z","ev":"start","id":14,"path":"prime.kept.plan"}
+{"v":1,"seq":31,"ts":"2026-12-29T07:39:21.506Z","ev":"end","id":14,"path":"prime.kept.plan","ok":true,"ms":43}
+{"v":1,"seq":32,"ts":"2026-12-29T07:39:21.507Z","ev":"start","id":15,"path":"prime.kept.check"}
+{"v":1,"seq":33,"ts":"2026-12-29T07:39:21.530Z","ev":"end","id":15,"path":"prime.kept.check","ok":true,"ms":23}
+{"v":1,"seq":34,"ts":"2026-12-29T07:39:21.530Z","ev":"start","id":16,"path":"prime.kept.fits"}
+{"v":1,"seq":35,"ts":"2026-12-29T07:39:21.531Z","ev":"end","id":16,"path":"prime.kept.fits","ok":true,"ms":1}
+{"v":1,"seq":36,"ts":"2026-12-29T07:39:21.531Z","ev":"start","id":17,"path":"prime.kept.kept"}
+{"v":1,"seq":37,"ts":"2026-12-29T07:39:21.531Z","ev":"end","id":17,"path":"prime.kept.kept","ok":true,"ms":1}
+{"v":1,"seq":38,"ts":"2026-12-29T07:39:21.532Z","ev":"start","id":18,"path":"prime.kept.failed_call"}
+{"v":1,"seq":39,"ts":"2026-12-29T07:39:21.533Z","ev":"end","id":18,"path":"prime.kept.failed_call","ok":true,"ms":2}
+{"v":1,"seq":40,"ts":"2026-12-29T07:39:21.534Z","ev":"decision","path":"prime.kept","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":41,"ts":"2026-12-29T07:39:21.535Z","ev":"start","id":19,"path":"prime.kept.check"}
+{"v":1,"seq":42,"ts":"2026-12-29T07:39:21.535Z","ev":"end","id":19,"path":"prime.kept.check","ok":true,"ms":1}
+{"v":1,"seq":43,"ts":"2026-12-29T07:39:21.536Z","ev":"start","id":20,"path":"prime.kept.result_path"}
+{"v":1,"seq":44,"ts":"2026-12-29T07:39:21.536Z","ev":"end","id":20,"path":"prime.kept.result_path","ok":true,"ms":0}
+{"v":1,"seq":45,"ts":"2026-12-29T07:39:21.536Z","ev":"start","id":21,"path":"prime.kept.done"}
+{"v":1,"seq":46,"ts":"2026-12-29T07:39:21.536Z","ev":"end","id":21,"path":"prime.kept.done","ok":true,"ms":0}
+{"v":1,"seq":47,"ts":"2026-12-29T07:39:21.557Z","ev":"start","id":22,"path":"prime.kept.a"}
+{"v":1,"seq":48,"ts":"2026-12-29T07:39:21.581Z","ev":"end","id":22,"path":"prime.kept.a","ok":true,"ms":24}
+{"v":1,"seq":49,"ts":"2026-12-29T07:39:21.581Z","ev":"start","id":23,"path":"prime.kept.b"}
+{"v":1,"seq":50,"ts":"2026-12-29T07:39:21.591Z","ev":"end","id":23,"path":"prime.kept.b","ok":true,"ms":9}
+{"v":1,"seq":51,"ts":"2026-12-29T07:39:21.592Z","ev":"start","id":24,"path":"prime.kept.merge"}
+{"v":1,"seq":52,"ts":"2026-12-29T07:39:21.596Z","ev":"end","id":24,"path":"prime.kept.merge","ok":true,"ms":4}
+{"v":1,"seq":53,"ts":"2026-12-29T07:39:21.596Z","ev":"end","id":1,"path":"prime.kept","ok":true,"ms":570}
+{"v":1,"seq":54,"ts":"2026-12-29T07:39:21.597Z","ev":"start","id":25,"path":"prime.valid_offline"}
+{"v":1,"seq":55,"ts":"2026-12-29T07:39:21.688Z","ev":"start","id":26,"path":"prime.valid_offline.plan"}
+{"v":1,"seq":56,"ts":"2026-12-29T07:39:21.701Z","ev":"end","id":26,"path":"prime.valid_offline.plan","ok":true,"ms":13}
+{"v":1,"seq":57,"ts":"2026-12-29T07:39:21.701Z","ev":"start","id":27,"path":"prime.valid_offline.check"}
+{"v":1,"seq":58,"ts":"2026-12-29T07:39:21.705Z","ev":"end","id":27,"path":"prime.valid_offline.check","ok":true,"ms":4}
+{"v":1,"seq":59,"ts":"2026-12-29T07:39:21.705Z","ev":"start","id":28,"path":"prime.valid_offline.fits"}
+{"v":1,"seq":60,"ts":"2026-12-29T07:39:21.706Z","ev":"end","id":28,"path":"prime.valid_offline.fits","ok":true,"ms":1}
+{"v":1,"seq":61,"ts":"2026-12-29T07:39:21.706Z","ev":"start","id":29,"path":"prime.valid_offline.kept"}
+{"v":1,"seq":62,"ts":"2026-12-29T07:39:21.706Z","ev":"end","id":29,"path":"prime.valid_offline.kept","ok":true,"ms":0}
+{"v":1,"seq":63,"ts":"2026-12-29T07:39:21.707Z","ev":"decision","path":"prime.valid_offline","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":64,"ts":"2026-12-29T07:39:21.712Z","ev":"start","id":30,"path":"prime.valid_offline.plan"}
+{"v":1,"seq":65,"ts":"2026-12-29T07:39:21.732Z","ev":"end","id":30,"path":"prime.valid_offline.plan","ok":false,"ms":20,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"}
+{"v":1,"seq":66,"ts":"2026-12-29T07:39:21.733Z","ev":"start","id":31,"path":"prime.valid_offline.failed_call"}
+{"v":1,"seq":67,"ts":"2026-12-29T07:39:21.767Z","ev":"end","id":31,"path":"prime.valid_offline.failed_call","ok":true,"ms":35}
+{"v":1,"seq":68,"ts":"2026-12-29T07:39:21.774Z","ev":"decision","path":"prime.valid_offline","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":["effects[2]: 'prime.aa' has no value \u2014 no step has this name."],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge, template: \"Combine {{prime.aa.value}} and {{prime.b.value}}.\"}"},"state.prime.failed_call.value":["The model couldn't be asked for a repair: All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"]}}
+{"v":1,"seq":69,"ts":"2026-12-29T07:39:21.774Z","ev":"start","id":32,"path":"prime.valid_offline.check"}
+{"v":1,"seq":70,"ts":"2026-12-29T07:39:21.792Z","ev":"end","id":32,"path":"prime.valid_offline.check","ok":true,"ms":17}
+{"v":1,"seq":71,"ts":"2026-12-29T07:39:21.792Z","ev":"start","id":33,"path":"prime.valid_offline.result_path"}
+{"v":1,"seq":72,"ts":"2026-12-29T07:39:21.792Z","ev":"end","id":33,"path":"prime.valid_offline.result_path","ok":true,"ms":0}
+{"v":1,"seq":73,"ts":"2026-12-29T07:39:21.792Z","ev":"start","id":34,"path":"prime.valid_offline.done"}
+{"v":1,"seq":74,"ts":"2026-12-29T07:39:21.792Z","ev":"end","id":34,"path":"prime.valid_offline.done","ok":true,"ms":0}
+{"v":1,"seq":75,"ts":"2026-12-29T07:39:21.799Z","ev":"start","id":35,"path":"prime.valid_offline.a"}
+{"v":1,"seq":76,"ts":"2026-12-29T07:39:21.819Z","ev":"end","id":35,"path":"prime.valid_offline.a","ok":true,"ms":21}
+{"v":1,"seq":77,"ts":"2026-12-29T07:39:21.830Z","ev":"start","id":36,"path":"prime.valid_offline.b"}
+{"v":1,"seq":78,"ts":"2026-12-29T07:39:21.833Z","ev":"end","id":36,"path":"prime.valid_offline.b","ok":true,"ms":4}
+{"v":1,"seq":79,"ts":"2026-12-29T07:39:21.842Z","ev":"start","id":37,"path":"prime.valid_offline.merge"}
+{"v":1,"seq":80,"ts":"2026-12-29T07:39:21.854Z","ev":"end","id":37,"path":"prime.valid_offline.merge","ok":true,"ms":12}
+{"v":1,"seq":81,"ts":"2026-12-29T07:39:21.854Z","ev":"end","id":25,"path":"prime.valid_offline","ok":true,"ms":258}
+{"v":1,"seq":82,"ts":"2026-12-29T07:39:21.855Z","ev":"start","id":38,"path":"prime.invalid_offline"}
+{"v":1,"seq":83,"ts":"2026-12-29T07:39:21.964Z","ev":"start","id":39,"path":"prime.invalid_offline.plan"}
+{"v":1,"seq":84,"ts":"2026-12-29T07:39:21.966Z","ev":"end","id":39,"path":"prime.invalid_offline.plan","ok":true,"ms":2}
+{"v":1,"seq":85,"ts":"2026-12-29T07:39:21.967Z","ev":"start","id":40,"path":"prime.invalid_offline.check"}
+{"v":1,"seq":86,"ts":"2026-12-29T07:39:21.975Z","ev":"end","id":40,"path":"prime.invalid_offline.check","ok":true,"ms":8}
+{"v":1,"seq":87,"ts":"2026-12-29T07:39:21.975Z","ev":"start","id":41,"path":"prime.invalid_offline.fits"}
+{"v":1,"seq":88,"ts":"2026-12-29T07:39:21.975Z","ev":"end","id":41,"path":"prime.invalid_offline.fits","ok":true,"ms":1}
+{"v":1,"seq":89,"ts":"2026-12-29T07:39:21.975Z","ev":"start","id":42,"path":"prime.invalid_offline.kept"}
+{"v":1,"seq":90,"ts":"2026-12-29T07:39:21.976Z","ev":"end","id":42,"path":"prime.invalid_offline.kept","ok":true,"ms":1}
+{"v":1,"seq":91,"ts":"2026-12-29T07:39:21.977Z","ev":"decision","path":"prime.invalid_offline","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":92,"ts":"2026-12-29T07:39:21.987Z","ev":"start","id":43,"path":"prime.invalid_offline.plan"}
+{"v":1,"seq":93,"ts":"2026-12-29T07:39:22.009Z","ev":"end","id":43,"path":"prime.invalid_offline.plan","ok":false,"ms":22,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"}
+{"v":1,"seq":94,"ts":"2026-12-29T07:39:22.012Z","ev":"start","id":44,"path":"prime.invalid_offline.failed_call"}
+{"v":1,"seq":95,"ts":"2026-12-29T07:39:22.039Z","ev":"end","id":44,"path":"prime.invalid_offline.failed_call","ok":true,"ms":27}
+{"v":1,"seq":96,"ts":"2026-12-29T07:39:22.049Z","ev":"decision","path":"prime.invalid_offline","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.kept.value.check":{"ok":false,"errors":["effects[2]: value is not valid under any of the given schemas ('template' is a required property)"],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: prompt, name: merge}"},"state.prime.failed_call.value":["The model couldn't be asked for a repair: All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': 'no network', 'tokens_sent': None, 'tokens_received': None}]"]}}
+{"v":1,"seq":97,"ts":"2026-12-29T07:39:22.049Z","ev":"start","id":45,"path":"prime.invalid_offline.check"}
+{"v":1,"seq":98,"ts":"2026-12-29T07:39:22.049Z","ev":"end","id":45,"path":"prime.invalid_offline.check","ok":true,"ms":1}
+{"v":1,"seq":99,"ts":"2026-12-29T07:39:22.050Z","ev":"start","id":46,"path":"prime.invalid_offline.result_path"}
+{"v":1,"seq":100,"ts":"2026-12-29T07:39:22.050Z","ev":"end","id":46,"path":"prime.invalid_offline.result_path","ok":true,"ms":0}
+{"v":1,"seq":101,"ts":"2026-12-29T07:39:22.050Z","ev":"start","id":47,"path":"prime.invalid_offline.done"}
+{"v":1,"seq":102,"ts":"2026-12-29T07:39:22.052Z","ev":"end","id":47,"path":"prime.invalid_offline.done","ok":true,"ms":2}
+{"v":1,"seq":103,"ts":"2026-12-29T07:39:22.061Z","ev":"end","id":38,"path":"prime.invalid_offline","ok":true,"ms":206}
+{"v":1,"seq":104,"ts":"2026-12-29T07:39:22.063Z","ev":"start","id":48,"path":"prime.unknown_tool"}
+{"v":1,"seq":105,"ts":"2026-12-29T07:39:22.212Z","ev":"start","id":49,"path":"prime.unknown_tool.plan"}
+{"v":1,"seq":106,"ts":"2026-12-29T07:39:22.218Z","ev":"end","id":49,"path":"prime.unknown_tool.plan","ok":true,"ms":5}
+{"v":1,"seq":107,"ts":"2026-12-29T07:39:22.218Z","ev":"start","id":50,"path":"prime.unknown_tool.check"}
+{"v":1,"seq":108,"ts":"2026-12-29T07:39:22.223Z","ev":"end","id":50,"path":"prime.unknown_tool.check","ok":true,"ms":5}
+{"v":1,"seq":109,"ts":"2026-12-29T07:39:22.223Z","ev":"start","id":51,"path":"prime.unknown_tool.fits"}
+{"v":1,"seq":110,"ts":"2026-12-29T07:39:22.224Z","ev":"end","id":51,"path":"prime.unknown_tool.fits","ok":true,"ms":1}
+{"v":1,"seq":111,"ts":"2026-12-29T07:39:22.225Z","ev":"start","id":52,"path":"prime.unknown_tool.kept"}
+{"v":1,"seq":112,"ts":"2026-12-29T07:39:22.225Z","ev":"end","id":52,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
+{"v":1,"seq":113,"ts":"2026-12-29T07:39:22.227Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":114,"ts":"2026-12-29T07:39:22.235Z","ev":"start","id":53,"path":"prime.unknown_tool.plan"}
+{"v":1,"seq":115,"ts":"2026-12-29T07:39:22.237Z","ev":"end","id":53,"path":"prime.unknown_tool.plan","ok":true,"ms":2}
+{"v":1,"seq":116,"ts":"2026-12-29T07:39:22.238Z","ev":"start","id":54,"path":"prime.unknown_tool.check"}
+{"v":1,"seq":117,"ts":"2026-12-29T07:39:22.242Z","ev":"end","id":54,"path":"prime.unknown_tool.check","ok":true,"ms":5}
+{"v":1,"seq":118,"ts":"2026-12-29T07:39:22.242Z","ev":"start","id":55,"path":"prime.unknown_tool.fits"}
+{"v":1,"seq":119,"ts":"2026-12-29T07:39:22.244Z","ev":"end","id":55,"path":"prime.unknown_tool.fits","ok":true,"ms":2}
+{"v":1,"seq":120,"ts":"2026-12-29T07:39:22.244Z","ev":"start","id":56,"path":"prime.unknown_tool.kept"}
+{"v":1,"seq":121,"ts":"2026-12-29T07:39:22.246Z","ev":"end","id":56,"path":"prime.unknown_tool.kept","ok":true,"ms":2}
+{"v":1,"seq":122,"ts":"2026-12-29T07:39:22.247Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":123,"ts":"2026-12-29T07:39:22.255Z","ev":"start","id":57,"path":"prime.unknown_tool.plan"}
+{"v":1,"seq":124,"ts":"2026-12-29T07:39:22.257Z","ev":"end","id":57,"path":"prime.unknown_tool.plan","ok":true,"ms":2}
+{"v":1,"seq":125,"ts":"2026-12-29T07:39:22.257Z","ev":"start","id":58,"path":"prime.unknown_tool.check"}
+{"v":1,"seq":126,"ts":"2026-12-29T07:39:22.259Z","ev":"end","id":58,"path":"prime.unknown_tool.check","ok":true,"ms":2}
+{"v":1,"seq":127,"ts":"2026-12-29T07:39:22.259Z","ev":"start","id":59,"path":"prime.unknown_tool.fits"}
+{"v":1,"seq":128,"ts":"2026-12-29T07:39:22.260Z","ev":"end","id":59,"path":"prime.unknown_tool.fits","ok":true,"ms":1}
+{"v":1,"seq":129,"ts":"2026-12-29T07:39:22.260Z","ev":"start","id":60,"path":"prime.unknown_tool.kept"}
+{"v":1,"seq":130,"ts":"2026-12-29T07:39:22.261Z","ev":"end","id":60,"path":"prime.unknown_tool.kept","ok":true,"ms":1}
+{"v":1,"seq":131,"ts":"2026-12-29T07:39:22.262Z","ev":"decision","path":"prime.unknown_tool","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":132,"ts":"2026-12-29T07:39:22.357Z","ev":"start","id":61,"path":"prime.unknown_tool.plan"}
+{"v":1,"seq":133,"ts":"2026-12-29T07:39:22.415Z","ev":"end","id":61,"path":"prime.unknown_tool.plan","ok":true,"ms":58}
+{"v":1,"seq":134,"ts":"2026-12-29T07:39:22.415Z","ev":"start","id":62,"path":"prime.unknown_tool.check"}
+{"v":1,"seq":135,"ts":"2026-12-29T07:39:22.418Z","ev":"end","id":62,"path":"prime.unknown_tool.check","ok":true,"ms":3}
+{"v":1,"seq":136,"ts":"2026-12-29T07:39:22.418Z","ev":"start","id":63,"path":"prime.unknown_tool.fits"}
+{"v":1,"seq":137,"ts":"2026-12-29T07:39:22.420Z","ev":"end","id":63,"path":"prime.unknown_tool.fits","ok":true,"ms":2}
+{"v":1,"seq":138,"ts":"2026-12-29T07:39:22.420Z","ev":"start","id":64,"path":"prime.unknown_tool.kept"}
+{"v":1,"seq":139,"ts":"2026-12-29T07:39:22.422Z","ev":"end","id":64,"path":"prime.unknown_tool.kept","ok":true,"ms":2}
+{"v":1,"seq":140,"ts":"2026-12-29T07:39:22.422Z","ev":"start","id":65,"path":"prime.unknown_tool.failed_call"}
+{"v":1,"seq":141,"ts":"2026-12-29T07:39:22.423Z","ev":"end","id":65,"path":"prime.unknown_tool.failed_call","ok":true,"ms":1}
+{"v":1,"seq":142,"ts":"2026-12-29T07:39:22.424Z","ev":"decision","path":"prime.unknown_tool","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":false,"errors":["effects[2]: Unknown plugin: 'no_such_tool'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}"},"state.prime.kept.value.check":{"ok":false,"errors":["effects[2]: Unknown plugin: 'no_such_tool'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - {type: prompt, name: a, template: \"Chunk A.\"}\n  - {type: prompt, name: b, template: \"Chunk B.\"}\n  - {type: tool, name: merge, provider: no_such_tool, params: {}}"},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":143,"ts":"2026-12-29T07:39:22.424Z","ev":"start","id":66,"path":"prime.unknown_tool.result_path"}
+{"v":1,"seq":144,"ts":"2026-12-29T07:39:22.425Z","ev":"end","id":66,"path":"prime.unknown_tool.result_path","ok":true,"ms":0}
+{"v":1,"seq":145,"ts":"2026-12-29T07:39:22.425Z","ev":"start","id":67,"path":"prime.unknown_tool.done"}
+{"v":1,"seq":146,"ts":"2026-12-29T07:39:22.425Z","ev":"end","id":67,"path":"prime.unknown_tool.done","ok":true,"ms":0}
+{"v":1,"seq":147,"ts":"2026-12-29T07:39:22.444Z","ev":"end","id":48,"path":"prime.unknown_tool","ok":true,"ms":382}
+{"v":1,"seq":148,"ts":"2026-12-29T07:39:22.445Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1421}
+{"v":1,"seq":149,"ts":"2026-12-29T07:39:22.445Z","ev":"run_end","ok":true}

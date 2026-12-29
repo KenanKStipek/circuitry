@@ -7,6 +7,8 @@ mapping and names both lines instead.
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -14,8 +16,10 @@ import yaml
 
 from circuitry.cli.orchestration_loader import load_orchestration_file
 from circuitry.cli.runtime_shim import validate
+from circuitry.core import yaml_load
+from circuitry.core.positions import compose_with_positions
 from circuitry.core.use import _validate_inline_yaml
-from circuitry.core.yaml_load import DuplicateKeyError, load_yaml
+from circuitry.core.yaml_load import DuplicateKeyError, load_yaml, read_yaml
 
 
 def test_duplicate_top_level_key_names_both_lines() -> None:
@@ -190,3 +194,102 @@ def test_inline_child_with_duplicate_key_fails_validation() -> None:
     )
     assert ok is False
     assert "duplicate key 'name' at line 4" in errors[0]
+
+
+# -- a question mark inside {...} and [...] ------------------------------------
+
+#: What PyYAML's own loader refuses, or takes for the sign of a key.
+QUESTION_MARKS: list[tuple[str, object]] = [
+    ("{question: Publish this?, options: [publish, stop]}", {"question": "Publish this?", "options": ["publish", "stop"]}),
+    ("{url: http://x/y?z=1, b: 2}", {"url": "http://x/y?z=1", "b": 2}),
+    ("[really?, ?, a ? b, ?c]", ["really?", "?", "a ? b", "?c"]),
+    ("{what?: 1, a?b: 2}", {"what?": 1, "a?b": 2}),
+    ("{a: b?\n  c, d: [e?]}", {"a": "b? c", "d": ["e?"]}),
+    ("{a: b? # c?\n}", {"a": "b?"}),
+    ("{a: 1?}", {"a": "1?"}),
+]
+
+
+@pytest.mark.parametrize(("text", "value"), QUESTION_MARKS)
+def test_a_question_mark_is_a_character(text: str, value: object) -> None:
+    assert load_yaml(text) == read_yaml(text) == value
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{? a : b}", "[? a : b, c]", "{? a b\n : c}", "? a?\n: b", "a: b?\n", "a:\n  - ?b\n", "{a: 'b?', \"c?\": d}"],
+)
+def test_other_question_marks_are_read_as_before(text: str) -> None:
+    assert load_yaml(text) == yaml.safe_load(text)
+
+
+@pytest.mark.parametrize("text", ['{a: "x"?}', "{a: b? c: d}", "[a?", "{a: b?]"])
+def test_what_is_wrong_beside_a_question_mark_stays_an_error(text: str) -> None:
+    with pytest.raises(yaml.YAMLError):
+        load_yaml(text)
+
+
+def test_a_repeated_key_with_a_question_mark_is_found() -> None:
+    with pytest.raises(DuplicateKeyError, match="duplicate key 'a\\?' at line 1, column 9"):
+        load_yaml("{a?: 1, a?: 2}")
+
+
+def test_the_places_of_a_document_with_question_marks_are_known() -> None:
+    text = "{template: Really? Yes., b: 1}"
+    document = compose_with_positions(text)
+    assert document is not None and document.root is not None
+    (_, template), (_, b) = document.root.pairs
+    assert [text[node.start : node.end] for node in (template, b)] == ["Really? Yes.", "1"]
+
+
+#: What reads YAML in PyYAML, but for what only writes it, its errors and its kinds of nodes and events.
+_READERS = re.compile(r"(safe_|full_|unsafe_)?load(_all)?|parse|scan|compose(_all)?|C?[A-Za-z]*Loader|loader|cyaml")
+
+
+def _reads_yaml_itself(source: str) -> list[int]:
+    """The lines on which *source* reads YAML with PyYAML's own loaders, under whatever name it imports them."""
+    names, lines = set(), []
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {(each.asname or each.name).split(".")[0] for each in node.names if each.name.split(".")[0] == "yaml"}
+            lines += [node.lineno for each in node.names if each.name.startswith("yaml.")]
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "yaml" and not node.level:
+            lines += [node.lineno for each in node.names if each.name == "*" or _READERS.fullmatch(each.name)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in names:
+            lines += [node.lineno] if _READERS.fullmatch(node.attr) else []
+    return sorted(lines)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import yaml\nyaml.safe_load('')",
+        "import yaml as y\ny.compose_all('')",
+        "def f():\n    import yaml as _yaml\n    _yaml.load('', Loader=1)",
+        "from yaml import safe_load as read",
+        "from yaml.loader import SafeLoader",
+        "import yaml.loader",
+        "import yaml\nyaml.loader.SafeLoader('')",
+        "import yaml\nyaml.unsafe_load('')",
+    ],
+)
+def test_a_reader_of_yaml_is_found_under_any_name(source: str) -> None:
+    assert _reads_yaml_itself(source)
+
+
+def test_what_only_writes_yaml_is_no_reader() -> None:
+    source = "import yaml\nfrom yaml import YAMLError\nyaml.safe_dump({})\nyaml.ScalarEvent\nother.load('')"
+    assert not _reads_yaml_itself(source)
+
+
+def test_every_document_is_read_with_the_same_loader() -> None:
+    """A check that can't read what the run can read would let it pass."""
+    source = Path(yaml_load.__file__).parents[1]
+    found = {
+        str(path.relative_to(source)): lines
+        for path in source.rglob("*.py")
+        if path != Path(yaml_load.__file__) and (lines := _reads_yaml_itself(path.read_text(encoding="utf-8")))
+    }
+    assert found == {}

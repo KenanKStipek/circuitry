@@ -384,6 +384,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "electricity-adapters",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-compiler",
  "electricity-config",
@@ -394,6 +395,7 @@ dependencies = [
  "electricity-tools",
  "electricity-value",
  "electricity-vm",
+ "electricity-yaml",
  "futures",
  "indexmap",
  "log",
@@ -420,6 +422,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "electricity-ask"
+version = "0.4.1"
+dependencies = [
+ "chrono",
+ "electricity-cel",
+ "electricity-json",
+ "electricity-value",
 ]
 
 [[package]]
@@ -471,6 +483,7 @@ name = "electricity-compiler"
 version = "0.4.1"
 dependencies = [
  "chrono",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-cel",
  "electricity-config",
@@ -642,6 +655,7 @@ version = "0.4.1"
 dependencies = [
  "async-trait",
  "chrono",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-cel",
  "electricity-compiler",

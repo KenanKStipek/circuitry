@@ -172,8 +172,27 @@ whole rule, which `shell`, `gpg`, `diff_patch` and `pdf_render` follow too.
   gives); it does not read `binary` / `env`. It does take `parse: json`.
 - **`gpg`**, **`diff_patch`**, **`pdf_render`**, **`web_search`**,
   **`weather`** are not `GenericSubprocessTool`-based and are out of
-  scope for this page. Errors, `meta.stderr` and `meta.raw` of a `gpg` step
-  show `***` in place of its `passphrase` (one that came from an input is
-  still in the saved `input`). `gpg` gets it as an
-  argument, though, so while it runs, other users of the computer can see it
-  in the process list.
+  scope for this page, except for `gpg`'s passphrase (below).
+
+## The passphrase of a `gpg` step
+
+`gpg` reads its `passphrase` from a file, never from an argument, since every
+user of the computer can see the arguments of a process. While `gpg` runs, the
+file is in a new temporary folder. Only your user can open the folder and the
+file (modes `0700` and `0600`), and both are removed when `gpg` has ended: after
+a success, a failure, a timeout or a cancelled run, and also when a second
+Ctrl-C ends the run at once. The folder stays behind, in the computer's temporary
+folder, if the run is itself killed (`kill -9`, a power cut), or if a program
+that runs documents in its own process ends without waiting for them, such as
+`cof mcp` after a SIGTERM.
+
+- It needs GnuPG 2.1 or later.
+- The passphrase must be a single line, without a null byte: `gpg` would read
+  only the part before it. The step fails otherwise, and the error doesn't quote
+  the passphrase. If it comes from a file, remove the line break at its end.
+- Errors, `meta.stderr` and `meta.raw` show `***` in place of the passphrase and
+  of the name of its file. A passphrase that came from an input is still in the
+  saved `input`.
+- Don't give it with `cof run -e`: it is then an argument of `cof` itself, which
+  other users can see while the run goes on. Put it in a JSON file that only you
+  can read, and give that with `--state`.

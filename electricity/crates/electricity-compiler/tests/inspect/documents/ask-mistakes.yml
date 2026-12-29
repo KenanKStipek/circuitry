@@ -1,0 +1,22 @@
+effects:
+  - name: go
+    type: tool
+    provider: ask
+    timeout_ms: 5
+    group: gpu
+    params:
+      titel: Hello
+      details: "{{input.x}}"
+      fields:
+        what:
+          options: [yes, no, later]
+          requird: true
+        other:
+          options:
+            - {value: a}
+            - {value: b, lable: B}
+        when:
+          when: "what = 'x'"
+        why:
+          format: password
+          lines: 60

@@ -811,11 +811,13 @@ def test_cancelling_while_waiting_for_readiness_stops_the_started_group(
     ) -> None:
         started_pgids.append(int(record["pgid"]))
         real_save(self, directory, key, record)
+        # From here on, however long the start took: it waits for the port now.
+        if len(started_pgids) == 1:
+            timer.start()
 
     try:
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(ServicePlugin, "_save", _spy_save)
-            timer.start()
             with pytest.raises(RunCancelledBySignal):
                 plugin.execute(
                     params={

@@ -37,6 +37,7 @@ pub const FS_WRITE: &str = "fs-write";
 pub const FS_READ: &str = "fs-read";
 pub const NETWORK: &str = "network";
 pub const ENV: &str = "env";
+pub const ASK: &str = "ask";
 
 /// `plugins/capabilities.py::PLUGIN_CAPABILITIES`, name for name --
 /// unlike `electricity_tools::registry`, this includes every tool
@@ -107,6 +108,7 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("rerank", &[NETWORK]),
     ("pdf_extract", &[FS_READ]),
     ("env_vars", &[ENV]),
+    ("ask", &[ASK]),
 ];
 
 /// `_FROM_PATH_READERS`: tools that read a local file only when their

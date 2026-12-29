@@ -79,6 +79,7 @@ from . import (
     yt_dlp as _yt_dlp_mod,
 )
 from ._subprocess import plugin_binary_override, plugin_env_override
+from .ask import AskPlugin
 from .base import ToolPlugin
 from .base64 import Base64Plugin
 from .cel import CelPlugin
@@ -167,6 +168,11 @@ def _build_http(cfg: dict[str, Any]) -> ToolPlugin:
 def _build_clock(cfg: dict[str, Any]) -> ToolPlugin:
     del cfg
     return ClockPlugin()
+
+
+def _build_ask(cfg: dict[str, Any]) -> ToolPlugin:
+    del cfg
+    return AskPlugin()
 
 
 def _build_cel(cfg: dict[str, Any]) -> ToolPlugin:
@@ -582,6 +588,7 @@ PLUGIN_REGISTRY: dict[str, PluginBuilder] = {
     "http": _build_http,
     # Stdlib-only catalog
     "clock": _build_clock,
+    "ask": _build_ask,
     "cel": _build_cel,
     "math": _build_math,
     "regex": _build_regex,

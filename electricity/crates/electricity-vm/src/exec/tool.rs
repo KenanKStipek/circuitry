@@ -49,6 +49,7 @@
 //!   [`electricity_bytecode::ExpectCondition::Cel`] by the time this
 //!   function sees it.
 
+mod ask;
 mod live;
 
 use crate::adapter::SetTimeout;
@@ -1137,7 +1138,12 @@ pub async fn execute_tool<R: ParamsCtx>(
     let effect_path = frame.effect_path(&op.path);
     let instance = observer.effect_start(&effect_path, label.as_deref());
 
-    let max_attempts = tool.retries.max_attempts.max(1);
+    let is_ask = ask::is_ask(&tool.provider);
+    // A question is asked once: another attempt would take another answer.
+    let max_attempts = match is_ask {
+        true => 1,
+        false => tool.retries.max_attempts.max(1),
+    };
     let base_backoff_ms = tool.retries.backoff_ms;
 
     if let Err(denial) = require_tool(&tool.provider, run_ctx.runtime_config) {
@@ -1221,6 +1227,7 @@ pub async fn execute_tool<R: ParamsCtx>(
         pop_leaf(&meta_node, "status_code");
         pop_leaf(&meta_node, "raw");
         pop_leaf(&meta_node, "expect");
+        pop_leaf(&meta_node, "question");
         pop_leaf(&meta_node, "retries_used");
         pop_leaf(&meta_node, "tokens_sent");
         pop_leaf(&meta_node, "tokens_received");
@@ -1326,6 +1333,10 @@ pub async fn execute_tool<R: ParamsCtx>(
         if let Some(Err(message)) = &agent_prompt_file {
             prompt_file_unread = true;
             failure = Some(electricity_tools::ToolError::message(message.clone()));
+        }
+
+        if let (true, Some(refused)) = (is_ask, ask::refused_of(tool)) {
+            failure = Some(refused);
         }
 
         let render_result = if failure.is_some() {
@@ -1553,24 +1564,31 @@ pub async fn execute_tool<R: ParamsCtx>(
                     }
                     Ok(resolved) => {
                         let group = tool.group.as_deref();
-                        let acquire_future =
-                            run_ctx
-                                .limiter
-                                .acquire_reporting(group, |event| match event {
-                                    crate::limiter::SlotEvent::Waiting(label) => {
-                                        set_leaf(
-                                            store,
-                                            &meta_node,
-                                            "waiting_for",
-                                            Value::Str(label.to_string()),
-                                        );
-                                        observer.write();
-                                    }
-                                    crate::limiter::SlotEvent::Acquired => {
-                                        set_leaf(store, &meta_node, "waiting_for", Value::None);
-                                        observer.write();
-                                    }
-                                });
+                        let acquire_future = async {
+                            // A question takes no place from other steps.
+                            if is_ask {
+                                return Ok(None);
+                            }
+                            let acquired =
+                                run_ctx
+                                    .limiter
+                                    .acquire_reporting(group, |event| match event {
+                                        crate::limiter::SlotEvent::Waiting(label) => {
+                                            set_leaf(
+                                                store,
+                                                &meta_node,
+                                                "waiting_for",
+                                                Value::Str(label.to_string()),
+                                            );
+                                            observer.write();
+                                        }
+                                        crate::limiter::SlotEvent::Acquired => {
+                                            set_leaf(store, &meta_node, "waiting_for", Value::None);
+                                            observer.write();
+                                        }
+                                    });
+                            acquired.await.map(Some)
+                        };
                         // Biased: a free slot must be taken even if the token
                         // is already cancelled, never raced against it -- Python's
                         // own `_acquire_one` (`core/concurrency.py`) takes a free
@@ -1693,7 +1711,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 let dispatch = tokio::select! {
                                     biased;
                                     result = async {
-                                        if is_cel {
+                                        if is_cel || is_ask {
                                             // Its value isn't held to the limit, but a
                                             // setting that is no number fails it too.
                                             electricity_tools::output_limit::resolve_output_limit(
@@ -1702,7 +1720,16 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                 &effective_runtime_config,
                                                 tool.limited,
                                             )
-                                            .and_then(|_| evaluate_cel_tool(&dispatch_value, ctx))
+                                            .and_then(|_| match is_ask {
+                                                false => evaluate_cel_tool(&dispatch_value, ctx),
+                                                true => {
+                                                    let path = effect_path.to_string();
+                                                    let (result, record) =
+                                                        ask::answer(dispatch_value, name, &path, frame)?;
+                                                    set_leaf(store, &meta_node, "question", record);
+                                                    Ok(result)
+                                                }
+                                            })
                                         } else {
                                             run_tool(
                                                 &resolved,
@@ -2341,7 +2368,8 @@ pub async fn execute_tool<R: ParamsCtx>(
             // dispatch call. `write_attempts` above already ran, so this
             // snapshot's own `meta.attempts` carries every attempt's `expect`,
             // retried ones included.
-            if total_tokens_sent.is_some()
+            if is_ask
+                || total_tokens_sent.is_some()
                 || total_tokens_received.is_some()
                 || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
             {
@@ -2433,7 +2461,8 @@ pub async fn execute_tool<R: ParamsCtx>(
         if attempt_index > 0 {
             write_attempts(store, &meta_node, &retry_attempts);
         }
-        if reported_tokens {
+        // The `answer` line of `--events` is made of an `ask` step's `meta`.
+        if reported_tokens || is_ask {
             observer.record_totals(&store.snapshot(&meta_node));
         }
         observer.effect_complete(

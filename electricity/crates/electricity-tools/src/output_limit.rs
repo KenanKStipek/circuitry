@@ -6,7 +6,7 @@
 use crate::{ErrorCause, PyExc, ToolError};
 use electricity_value::{Dict, Value, pycompat::py_strip};
 
-const MAX_OUTPUT_MB: &str = "max_output_mb";
+pub const MAX_OUTPUT_MB: &str = "max_output_mb";
 const DEFAULT_MAX_OUTPUT_MB: i64 = 10;
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 

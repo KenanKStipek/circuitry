@@ -193,8 +193,8 @@ effects:
                      ends — on success, failure or cancellation alike.
         flow:        chain (default, sequential — each effect sees prior outputs)
                      | tree (parallel — all effects see the same input snapshot).
-        version:     OPTIONAL. A free-form version string for this file, e.g. "1.2.0".
-                     The runtime ignores it. Omit it unless the human versions the file.
+        version:     OPTIONAL. The file's own version, e.g. "1.2.0". Omit it unless the
+                     human versions the file.
         adapter:     OPTIONAL. Omit — it comes from the user's config.json.
         model:       OPTIONAL. Omit — it comes from the user's config.json. Write one
                      only when the human names it, e.g. model: claude-sonnet-5-5.
@@ -384,10 +384,10 @@ effects:
           gzip; tar packs and unpacks tar archives; zip packs and unpacks zip archives.
         Code: docker; gh runs gh, GitHub's command line; git; kubectl; linter runs ruff
           or eslint; pytest; ripgrep searches files with rg.
-        Programs, agents and other tools: agent gives a task to pi or Claude Code; mcp
-          calls a tool on an MCP server; python_eval evaluates restricted Python;
-          service starts a background process, and stops it; shell runs one program from
-          a list of allowed ones.
+        Programs, agents and other tools: agent gives a task to pi or Claude Code; ask
+          asks a person, or takes the answer from a file; mcp calls a tool on an MCP
+          server; python_eval evaluates restricted Python; service starts a background
+          process, and stops it; shell runs one program from a list of allowed ones.
         The internet: http sends a request, or downloads a file; playwright drives a
           browser; rss reads an RSS or Atom feed; screenshot takes a picture of a web
           page; weather looks up the weather; web_fetch reads the main text of a web
@@ -475,15 +475,15 @@ effects:
         never the file.
 
         === NOT POSSIBLE YET ===
-        A step that asks a person in the middle of a run. Say so in `say`; don't build
-        around it.
+        A run that waits for a person: `ask` takes only answers given at the start. Say so
+        in `say`; don't build around it.
 
         === COMPOSING PROMPTS ===
         A top-level `prompts:` map declares named text. `{{> name}}` splices in a
         declared prompt, or the text of a `yield`/text `prompt` effect, into a prompt
         template or messages, a declared prompt, a tool's params/prompt, or a use
         effect's inputs/inline — never HTML-escaped. Do not use `{file: <path>}` here:
-        the validate_yaml tool rejects it for a document that has no file of its own.
+        the validate_yaml tool rejects it in a text that is no file yet.
           prompts:
             voice: "Plain, direct sentences."
           effects:

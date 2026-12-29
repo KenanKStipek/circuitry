@@ -6,9 +6,14 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ..saved_state import dumps_saved_state
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ...ask.sources import Answer
+
+_T = TypeVar("_T")
 
 
 def _now_iso() -> str:
@@ -149,17 +154,17 @@ def _prefixed_progress_cb(
     return _forward
 
 
-def _prefixed_open_instance_id_cb(
-    callback: _OpenInstanceQuery | None, prefix: str
-) -> _OpenInstanceQuery | None:
-    """Wrap ``open_instance_id`` the same way :func:`_prefixed_progress_cb`
+def _prefixed_query(
+    callback: Callable[[str], _T] | None, prefix: str
+) -> Callable[[str], _T] | None:
+    """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_prefixed_progress_cb`
     wraps ``progress`` -- a query, not a notification, so this returns the
     parent's own answer for the nested path rather than forwarding void.
     """
     if callback is None or not prefix:
         return callback
 
-    def _query(path: str) -> tuple[int, float] | None:
+    def _query(path: str) -> _T:
         return callback(_under_prefix(prefix, path))
 
     return _query
@@ -266,6 +271,9 @@ class Store:
     #: See ``_OpenInstanceQuery`` above. ``None`` when nothing is wired
     #: (no ``--events``, or a store built without one, e.g. most tests).
     open_instance_id: _OpenInstanceQuery | None = None
+    #: The answer that the run has for the ``ask`` step at a path. ``None`` if it
+    #: has no answers at all.
+    take_answer: Callable[[str], Answer | None] | None = None
     #: Fired by a labelled loop (#861) at the start of every pass, before
     #: that pass's first effect -- ``(path, iteration, label)``, where
     #: ``path`` is the loop's own path (the same fallback :meth:`fire_report`
@@ -404,6 +412,7 @@ class Store:
             progress=self.progress,
             decision=self.decision,
             open_instance_id=self.open_instance_id,
+            take_answer=self.take_answer,
             pass_started=self.pass_started,
             _path_prefix=new_prefix,
             scope_names=(*self.scope_names, path),
@@ -482,9 +491,8 @@ class Store:
                 report=_prefixed_report_cb(self.report, self._path_prefix),
                 progress=_prefixed_progress_cb(self.progress, self._path_prefix),
                 decision=_prefixed_decision_cb(self.decision, self._path_prefix),
-                open_instance_id=_prefixed_open_instance_id_cb(
-                    self.open_instance_id, self._path_prefix
-                ),
+                open_instance_id=_prefixed_query(self.open_instance_id, self._path_prefix),
+                take_answer=_prefixed_query(self.take_answer, self._path_prefix),
                 pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
                 scope_names=self.scope_names,
                 _record_node=self.record_node,
@@ -505,6 +513,10 @@ class Store:
                 "has no further-named path of its own -- use own_path"
             )
         return f"{self._path_prefix}.{name}" if self._path_prefix else name
+
+    def answer_for(self, name: str) -> Answer | None:
+        """The answer that the run has for the ``ask`` step *name* in this store."""
+        return None if self.take_answer is None else self.take_answer(self.effect_path(name))
 
     def fire_effect_start(self, name: str, effect_node: dict[str, Any]) -> None:
         """Notify ``effect_start`` (if set) that *name* is about to dispatch,

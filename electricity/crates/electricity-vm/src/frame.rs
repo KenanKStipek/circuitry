@@ -32,7 +32,8 @@
 //! output byte-identical until a caller actually calls [`Frame::nested`]/
 //! [`Frame::with_pass`].
 
-use crate::StopAfter;
+use crate::{CancellationToken, StopAfter};
+use electricity_ask::Answers;
 use electricity_bytecode::{EffectPath, LoopId};
 use electricity_value::Value;
 use std::cell::RefCell;
@@ -205,6 +206,11 @@ pub struct Frame {
     /// The step that the run ends after (`--until`). None in a `finally:`,
     /// which always runs whole.
     stop_after: Option<Rc<StopAfter>>,
+    /// The answers that the run has for the questions of its `ask` steps.
+    answers: Option<Rc<Answers>>,
+    /// In a `finally:`, the token that a stop of the run sets: what runs there
+    /// gets one of its own, which nothing sets.
+    stopped_by: Option<CancellationToken>,
 }
 
 /// `core/library_ref.py::LibraryPins`: every library entry that a run has used,
@@ -327,6 +333,8 @@ impl Frame {
             in_body: false,
             library_pins: LibraryPins::default(),
             stop_after: None,
+            answers: None,
+            stopped_by: None,
         }
     }
 
@@ -370,6 +378,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -406,6 +416,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -572,6 +584,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -610,6 +624,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -638,6 +654,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -667,6 +685,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -746,6 +766,8 @@ impl Frame {
             in_body: self.in_body,
             library_pins: self.library_pins.clone(),
             stop_after: self.stop_after.clone(),
+            answers: self.answers.clone(),
+            stopped_by: self.stopped_by.clone(),
         }
     }
 
@@ -791,6 +813,27 @@ impl Frame {
             stop_after,
             ..self.clone()
         }
+    }
+
+    /// This frame, for a run that has *answers*.
+    pub(crate) fn answered_by(mut self, answers: Option<Rc<Answers>>) -> Frame {
+        self.answers = answers;
+        self
+    }
+
+    pub(crate) fn answers(&self) -> Option<&Answers> {
+        self.answers.as_deref()
+    }
+
+    /// This frame, for a `finally:` of what *token* stops.
+    pub(crate) fn cleaning_up(mut self, token: &CancellationToken) -> Frame {
+        self.stopped_by.get_or_insert_with(|| token.clone());
+        self
+    }
+
+    /// If this runs in a `finally:` of a run that was stopped.
+    pub(crate) fn cleans_up_after_a_stop(&self) -> bool {
+        self.stopped_by.as_ref().is_some_and(|token| token.is_set())
     }
 
     /// This frame, for the effects of an `if` branch or a loop's body.

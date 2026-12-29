@@ -1342,7 +1342,7 @@ resolved path of that source's own cache directory (#337), or any
 the field's older name) — is gated on an explicit yes before it may `shell`,
 `python_eval`, `fs-write` (write or delete a local path), `fs-read` (read
 one), reach the `network`, or read the process's environment variables
-(`env`), the first time. A path-run document (`cof run ./my.yml`) is never
+(`env`), or `ask` you a question, the first time. A path-run document (`cof run ./my.yml`) is never
 asked about its own effects (see [Host settings versus orchestration documents](./threat-model.md#6-host-settings-versus-orchestration-documents)
 for the parallel rule on host settings), only about what it uses from a
 library: a `use: ref:` child, or a file inside a refreshable source's cache
@@ -1362,6 +1362,7 @@ carries the same classification into the replay (#337). Each provider's capabili
 | `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
 | `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
 | `env` | `env_vars`; a model that is a server's address (below) |
+| `ask` | `ask` |
 
 **What the yes covers.** The document and all that it uses, as it was: its
 prompt files, the files it names by `use: path:`, the library entries it names,
@@ -1648,6 +1649,62 @@ set a literal.
   `timeout_ms`. `meta.raw` is `{expr}`. A finished `cel` step is not
   evaluated again on [`--resume`](#resuming-a-run-cof-run---resume), like any
   other finished effect.
+
+#### `ask`: a question to a person
+
+The value of an `ask` step is a person's answer: to one `question`, or to a form
+with `fields`. You give the answers in a file when you start the run (`cof run
+--answers answers.yml`), or let every question take its `default` (`--no-ask`). A
+run doesn't wait for a person yet: a question with no answer fails its step.
+
+```yaml
+- type: tool
+  name: approve
+  provider: ask
+  params:
+    title: "Release notes for {{input.version}}"
+    details: "{{{prime.draft.value}}}"
+    fields:
+      what:
+        question: What should happen with these notes?
+        options:
+          - {value: publish, label: Publish, description: Uploads the files.}
+          - {value: stop, label: Stop Here}
+        default: stop
+      why:
+        question: "Why not?"
+        required: false
+        when: "what == 'stop'"
+```
+
+| Param | Where | Meaning |
+|-------|-------|---------|
+| `question` or `fields` | the form | One question, whose answer is the value; or 1 to 100 fields by name, whose value is an object with one entry for each. Exactly one of the two |
+| `title`, `details` | the form | One line above it, and a longer text to read |
+| `countdown` | the form | `90s`, `20m`, `2h`, `1d`, or `true` for an hour. Checked, but without effect until questions can wait |
+| `type` | a field | `string`, `integer`, `number`, `boolean`, `array`. Default: the type of the options, else `string` |
+| `options` | a field | A list of values, or of `{value, label, description, preview}`, all of one type. Quote `yes`, `no`, `on` and `off` |
+| `other`, `order` | a field with options | `true` allows an answer of one's own; `true` keeps the order of an `array` |
+| `lines`, `min`, `max`, `format` | a field | The lines of a text; the least and the most of a number or of an `array`; `date`, `time`, `date-time`, `file` or `folder` |
+| `default`, `required` | a field | The answer if nobody gives one; `required: false` allows none (`null` or `[]`) |
+| `when`, `page` | a field in `fields` | CEL over the names of the fields before it: if false, the field is `null`; the page that it is on |
+
+- **Checked before the run.** An unknown key, a default that isn't among the
+  options and the like are errors of `cof check`, each at its line. What a
+  template or a `{from: ...}` gives is checked when the step runs.
+- **Not on the step:** `timeout_ms`, `retries`, `group`, `prompt` and `model`.
+- **The file of `--answers`** has the path of a step and its answer
+  (`prime.approve: {what: publish}`). Without pass numbers a path stands for
+  every pass; a list has one answer for each time that the question is asked.
+- **`--no-ask`** doesn't start a run in which a question has neither a default
+  nor an answer, also in the documents that it uses.
+- **On record:** `meta.question` (`answered_at`, `from`, `waited_ms`) and a line
+  `answer` in [`--events`](#watching-a-run-cof-run---events). Answers are saved
+  with the run, so there is no field for a password.
+- **A plan that a model wrote** may ask only with a literal `allow_tools: [ask]`:
+  see [Generated documents and tools](#generated-documents-and-tools).
+
+See [`ask` tool plugin](./plugins/ask.md) for all of it.
 
 #### Secrets in `http` headers and a subprocess tool's `env`
 
@@ -2371,6 +2428,9 @@ to limits an author-written document isn't:
    effect's own literal `allow_tools:` adds. `allow_tools` must be a literal
    list of plain strings naming known providers; a Mustache template, a
    `{from: ...}` reference, or an unknown name is a `cof check` error.
+   `ask` differs from all other tools: a generated document may ask a person
+   only with `allow_tools: [ask]`, also where the document that generated it
+   asks something itself.
 3. **The allowance is inherited.** Every document nested inside an already
    generated one is generated too, whatever its own `inline:` looks like —
    including a `use: {path: ...}`/`ref:`/`orchestration:` child, which no
@@ -2422,7 +2482,8 @@ the merge step it commonly adds (a `tool` effect combining chunk results)
 needs one of them when the document it serves uses no tool at all:
 `json`, `regex`, `math`, `cel`, `clock`, `base64`, `hex`, `uuid`,
 `validate_yaml`. `csv` and `hash` are deliberately not in that set: both
-support reading an arbitrary local file by path (`from_path`).
+support reading an arbitrary local file by path (`from_path`). It never asks a
+person, whatever the document around it may do.
 
 See [the threat model](./threat-model.md#11-generated-documents) for the
 full rule and why it exists.
@@ -3435,6 +3496,7 @@ instant it starts, from whichever worker thread runs it:
 {"v":1,"seq":20,"ts":"…","ev":"end","id":17,"path":"prime.parts.iter_2.part.first","ok":true,"ms":41230,"tokens_sent":3804,"tokens_received":789,"tokens_cached_in":0,"tokens_cache_write":3790,"cost_usd":0.0}
 {"v":1,"seq":21,"ts":"…","ev":"report","path":"prime.each_tree.iter_0","level":"info","message":"Implementing slice 1","data":{"files":["a.py"]}}
 {"v":1,"seq":30,"ts":"…","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"then","values":{"state.input.n":5}}
+{"v":1,"seq":41,"ts":"…","ev":"answer","id":24,"path":"prime.approve","from":"answers","waited_ms":0}
 {"v":1,"seq":99,"ts":"…","ev":"run_end","ok":false,"error":"Interrupted (Ctrl-C/SIGINT)","signal":"SIGINT"}
 ```
 
@@ -3443,7 +3505,7 @@ instant it starts, from whichever worker thread runs it:
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order. |
 | `ts` | Wall-clock UTC, millisecond precision. |
-| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass`/`reused` existed still reads the rest of the stream fine. |
+| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `answer`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass`/`reused`/`answer` existed still reads the rest of the stream fine. |
 | `reused` | Sent once, right after `run_start`, by a run that starts [from a step of an earlier one](#run-from-a-step). `from` has the `run_id` of that run, the `step`, and the steps whose value was set (`edited`). The other fields say what is reused: `effects`, `ms` (the time that the steps took then), `tokens_sent`, `tokens_received` and, where there are any, `tokens_cached_in`, `tokens_cache_write` and `cost_usd`. No other line tells of the reused steps, and none of this is in the run's own totals. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one. The `--config` file's name (its last path component), the same form `orchestration` already uses -- `--config some/dir/config.json` writes `"config.json"`, never the directory. `null` when the run was given no `--config` (config discovery can merge more than one file, so there is no single path to name). Always present. |
 | `label` | On `run_start`, right after `orchestration`: the run's own label — see [Labelling a Run](#labelling-a-run). On an effect's own `start`, right after `path`: that effect's own `label:` — see [Labelling an effect](#labelling-an-effect). On `pass`: that pass's own label (below). Present only when there is one; absent (never `null`) otherwise. |
@@ -3454,6 +3516,7 @@ instant it starts, from whichever worker thread runs it:
 | `ok` | On `end`: whether the effect's `meta.error` is `null`. On `run_end`: whether the run succeeded. |
 | `error` | Present only when `ok` is false: the first 500 characters of the effect's (or run's) error text, exactly as it appears in state. |
 | `tokens_sent`, `tokens_received`, `tokens_cached_in`, `tokens_cache_write`, `cost_usd` | On `end` only, in this order, right after `ms` (and after `error` on a failed effect): what this one effect added to `runtime.last_run.totals` -- a `prompt`, an `agent` tool, a *named* model-mode or decision-mode `if`/`while`'s own condition call(s), a `tool`'s own *base* call, and a `tool` or `use` effect's own model-mode `expect:` check, summed over every attempt that ran one, retried ones included (see [Every attempt](#every-attempt-metaattempts)), can carry them. An **unnamed** `if`/`while` has no node of its own to carry a line at all, so its condition's tokens are in neither the totals nor any `end` line. A `use` makes no base call of its own, so its line carries these keys only from its own `expect:` check, none at all without one. Any other effect with no adapter call and no `expect:` check of its own (`dynamic`, plain `loop`/`if`) carries none either. Each key is present only when this effect's own `meta` has it, or its `expect:` check's attempts do (`<field>_total` read before the plain field, so a retried or fallen-back-from prompt's one `end` line carries the sum of every attempt) -- zero included, `null` never. For every finished run, the sum of every `end` line's own value for one of these keys equals that key on `runtime.last_run.totals`; for an interrupted run, the lines written so far are the figures so far. |
+| `from`, `waited_ms` | On `answer` only: one line right before the `end` of an [`ask`](#ask-a-question-to-a-person) step that has its answer, with the `id` and the `path` of its `start`. `from` says where the answer came from, `answers` (`--answers`) or `default`, and `waited_ms` how long the question waited. Neither the question nor the answer is in it. |
 | `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |

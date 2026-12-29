@@ -32,6 +32,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..core.yaml_load import read_yaml
 from .theme import BAD_GLYPH, OK_GLYPH
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -444,7 +445,7 @@ def manifest_entry(draft: str, seed: Seed) -> dict[str, Any]:
     import yaml as _yaml
 
     try:
-        parsed = _yaml.safe_load(draft) or {}
+        parsed = read_yaml(draft) or {}
     except _yaml.YAMLError:  # pragma: no cover - a parsed draft got here
         parsed = {}
     if not isinstance(parsed, dict):

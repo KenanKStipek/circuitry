@@ -72,6 +72,7 @@
 //! does.
 
 use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, IdedExpr, ListExpr, operators};
+use cel::common::{types, value::CowVal};
 use cel::parser::{Macro, MacroExprHelper, ParseError};
 use cel::{Context, Env, ExecutionError, FunctionContext, Value};
 
@@ -96,6 +97,16 @@ pub fn is_has_guard(func_name: &str) -> bool {
 /// docs). `existsOne` is not one of them.
 pub fn env() -> Env {
     let mut env = Env::default().with_stdlib();
+    // cel-python's `size(null)` is 0: nothing chosen in a list of a form, or
+    // a field that isn't asked.
+    env.add_overload("size", "size_null", vec![types::NULL_TYPE], |_| {
+        Ok(CowVal::owned(types::CelInt::from(0_i64)))
+    })
+    .expect("id not already declared");
+    env.add_member_overload("size", "null_size", types::NULL_TYPE, vec![], |_| {
+        Ok(CowVal::owned(types::CelInt::from(0_i64)))
+    })
+    .expect("id not already declared");
     env.add_macro(Macro::receiver(operators::ALL, 2, all_macro_expander))
         .expect("name not already declared");
     env.add_macro(Macro::receiver(operators::EXISTS, 2, exists_macro_expander))

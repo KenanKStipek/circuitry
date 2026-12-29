@@ -452,7 +452,9 @@ fn check_generated_tool_ceiling(
 /// The tool-provider ceiling a decomposition plan runs under (#772) --
 /// see [`check_generated_tool_ceiling`]'s own doc comment.
 fn decomposition_allowed_providers(frame: &Frame) -> std::collections::BTreeSet<String> {
-    let enclosing = frame.document_tool_providers().clone();
+    let mut enclosing = frame.document_tool_providers().clone();
+    // The plan never asks a person, also where the document around it may.
+    enclosing.remove(crate::generated_doc::ASK_PROVIDER);
     if frame.document_is_generated() {
         enclosing
     } else {

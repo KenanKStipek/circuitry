@@ -1,0 +1,14 @@
+[package]
+name = "electricity-ask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The form of an ask step, its check and its answers"
+
+[dependencies]
+electricity-cel = { path = "../electricity-cel" }
+electricity-json = { path = "../electricity-json" }
+electricity-value = { path = "../electricity-value" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
