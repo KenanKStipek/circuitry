@@ -111,10 +111,11 @@ subset of the language:
   ([the reference](../docs/orchestration-reference.md#run-as)). The library takes the
   text itself, `RunRequest::text`, which needn't be in a file.
 - **Questions.** `electricity run` takes `--answers <file>` and `--no-ask` for a document's
-  [`ask`](../docs/plugins/ask.md) steps, and else a line of stdin for each, as `cof run` does.
+  [`ask`](../docs/plugins/ask.md) steps, and else a line of stdin for each. After that it asks
+  in its terminal and waits, as `cof run` does. `cof answer` answers its questions, too.
   `electricity <config> <document>` has none of it and takes the defaults. For the library
   they are `RunRequest::answers` and `RunRequest::no_ask`: without the second it reads the
-  stdin of its process.
+  stdin of its process, and shows its questions on that process's terminal.
 - **Checking.** A document and its literal `use` children are checked
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.
@@ -213,7 +214,8 @@ with Unix ones. What is different:
   with the run.
 - **Stopping a run.** Ctrl+C and Ctrl+Break in its console do what Ctrl+C does
   elsewhere: `finally:` runs, the state is saved, and the exit code is 130. The
-  closing of the console counts as a hangup (129). A program can stop a run
+  closing of the console counts as a hangup (129), also while a question waits:
+  Windows ends every program of a console that closes. A program can stop a run
   that has no console by setting the event `Local\circuitry-stop-<pid>`, with the
   `pid` that `run_start` has in `--events`; set again, it ends the run at once.
   Only the same user can. In Rust that is `electricity_platform::stop::request`.

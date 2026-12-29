@@ -1203,6 +1203,34 @@ with and the value that `--tail` prints on a terminal, too. Brackets in such a
 text are only that: they don't start a colour, a link or something to click on.
 JSON, files and what `--tail` gives another program keep the text as it is.
 
+### 18. Questions that wait for a person
+
+An `ask` step waits for an answer that decides how the run goes on: what is
+published, sent or deleted. Any terminal of the same user can give it with
+`cof answer`, so the question and the answer are files.
+
+**Mitigation.** They are in `~/.local/state/circuitry/questions` (or where
+`CIRCUITRY_QUESTIONS_DIR` or `XDG_STATE_HOME` says), a folder with mode 0700 whose
+files have 0600. If it belongs to somebody else or is open to others, the step
+fails and says which `chmod` helps, instead of asking there. Files are opened
+without following links, and what isn't a plain file, is larger than 64 MiB or
+isn't a whole answer is refused with a reason (`ask/folder.py`,
+`electricity-ask/src/folder.rs`). Exactly one answer counts, also if two come in
+the same moment, and `meta.question.from` in the state says where it came from.
+The run checks it against the form with the same code as every other answer. Nothing
+goes over a network. The folder of a run goes with the run. Every program that a
+step starts has `CIRCUITRY_RUN_ID` in its environment, and `cof answer` refuses to
+work there. A question that a model wrote says so.
+
+**What it does not guard.** Other users can neither read nor answer a question. A
+program that runs as the same user can: it can write the file itself, or take
+`CIRCUITRY_RUN_ID` out of its environment, just as it could type into the terminal.
+That goes for the programs of the run as well, a coding agent among them. `from` is
+what the sender says of itself. So a question protects against a mistake, and against
+a model that goes ahead too soon. It isn't a lock against a program that means harm
+and runs with the user's own rights; for that, run the program in a container
+or as another user.
+
 ## What Circuitry does NOT defend against
 
 These are deliberate non-goals. Reports about them will be acknowledged but

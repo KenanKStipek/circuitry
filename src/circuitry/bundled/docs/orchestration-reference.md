@@ -1657,10 +1657,10 @@ set a literal.
 #### `ask`: a question to a person
 
 The value of an `ask` step is a person's answer: to one `question`, or to a form
-with `fields`. You give the answers when you start the run, in a file (`cof run
---answers answers.yml`) or over stdin (`echo publish | cof run release.yml`), or
-let every question take its `default` (`--no-ask`). A run doesn't show a question
-to a person yet: one with no answer fails its step.
+with `fields`. The run shows the question in its terminal and waits, and `cof
+answer` answers it from another one. You can also give the answers when you start the
+run, in a file (`cof run --answers answers.yml`) or over stdin (`echo publish | cof run
+release.yml`), or let every question take its `default` (`--no-ask`).
 
 ```yaml
 - type: tool
@@ -1749,9 +1749,24 @@ An entry of `options` can be a mapping, with:
   in the order in which they happen to ask: use `--answers` there. In a document
   that asks, or whose plans may, the programs that other steps start get an empty
   stdin.
-- **On record:** `meta.question` (`answered_at`, `from`, `waited_ms`) and a line
-  `answer` in [`--events`](#watching-a-run-cof-run---events). Answers are saved
-  with the run, so there is no field for a password.
+- **After these three, a person.** The run waits as long as it takes, or as long as
+  `countdown` says: then the defaults are the answer, and without a whole default the
+  step fails. Whoever types a line stops the clock for 5 minutes. Without a terminal, a
+  line on stderr says what waits. Give a run that nobody watches `--no-ask`,
+  `--answers` or a `countdown`.
+- **While it waits,** other branches go on, and the question takes no place of
+  `runtime.max_concurrency` or a group. Ctrl-C and SIGTERM stop the run at once. A
+  [hangup](#resuming-a-run-cof-run---resume) doesn't: the question stays open for `cof
+  answer`.
+- **Who can answer.** The questions are files in a folder that only you can open:
+  `CIRCUITRY_QUESTIONS_DIR`, else `circuitry/questions` in `XDG_STATE_HOME`, else
+  `~/.local/state/circuitry/questions`. If others can open it, the step fails. A step of
+  a run can't use `cof answer`.
+- **On record:** `meta.question` (`id` and `asked_at` if it waited for a person,
+  `answered_at`, `from`, `waited_ms`), the lines `ask` and `answer` in
+  [`--events`](#watching-a-run-cof-run---events), and `paused_s` in
+  `runtime.last_run.totals`: the seconds in which a question was open and nothing else
+  worked. Answers are saved with the run, so there is no field for a password.
 - **A plan that a model wrote** may ask only with a literal `allow_tools: [ask]`:
   see [Generated documents and tools](#generated-documents-and-tools).
 
@@ -3547,7 +3562,8 @@ instant it starts, from whichever worker thread runs it:
 {"v":1,"seq":20,"ts":"…","ev":"end","id":17,"path":"prime.parts.iter_2.part.first","ok":true,"ms":41230,"tokens_sent":3804,"tokens_received":789,"tokens_cached_in":0,"tokens_cache_write":3790,"cost_usd":0.0}
 {"v":1,"seq":21,"ts":"…","ev":"report","path":"prime.each_tree.iter_0","level":"info","message":"Implementing slice 1","data":{"files":["a.py"]}}
 {"v":1,"seq":30,"ts":"…","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"then","values":{"state.input.n":5}}
-{"v":1,"seq":41,"ts":"…","ev":"answer","id":24,"path":"prime.approve","from":"answers","waited_ms":0}
+{"v":1,"seq":40,"ts":"…","ev":"ask","id":24,"path":"prime.approve","countdown_ms":3600000}
+{"v":1,"seq":41,"ts":"…","ev":"answer","id":24,"path":"prime.approve","from":"terminal","waited_ms":42000}
 {"v":1,"seq":99,"ts":"…","ev":"run_end","ok":false,"error":"Interrupted (Ctrl-C/SIGINT)","signal":"SIGINT"}
 ```
 
@@ -3556,7 +3572,7 @@ instant it starts, from whichever worker thread runs it:
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order. |
 | `ts` | Wall-clock UTC, millisecond precision. |
-| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `answer`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass`/`reused`/`answer` existed still reads the rest of the stream fine. |
+| `ev` | `run_start`, `reused`, `dispatch`, `start`, `pass`, `ask`, `answer`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass`/`reused`/`ask`/`answer` existed still reads the rest of the stream fine. |
 | `reused` | Sent once, right after `run_start`, by a run that starts [from a step of an earlier one](#run-from-a-step). `from` has the `run_id` of that run, the `step`, and the steps whose value was set (`edited`). The other fields say what is reused: `effects`, `ms` (the time that the steps took then), `tokens_sent`, `tokens_received` and, where there are any, `tokens_cached_in`, `tokens_cache_write` and `cost_usd`. No other line tells of the reused steps, and none of this is in the run's own totals. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one. The `--config` file's name (its last path component), the same form `orchestration` already uses -- `--config some/dir/config.json` writes `"config.json"`, never the directory. `null` when the run was given no `--config` (config discovery can merge more than one file, so there is no single path to name). Always present. |
 | `label` | On `run_start`, right after `orchestration`: the run's own label — see [Labelling a Run](#labelling-a-run). On an effect's own `start`, right after `path`: that effect's own `label:` — see [Labelling an effect](#labelling-an-effect). On `pass`: that pass's own label (below). Present only when there is one; absent (never `null`) otherwise. |
@@ -3567,7 +3583,8 @@ instant it starts, from whichever worker thread runs it:
 | `ok` | On `end`: whether the effect's `meta.error` is `null`. On `run_end`: whether the run succeeded. |
 | `error` | Present only when `ok` is false: the first 500 characters of the effect's (or run's) error text, exactly as it appears in state. |
 | `tokens_sent`, `tokens_received`, `tokens_cached_in`, `tokens_cache_write`, `cost_usd` | On `end` only, in this order, right after `ms` (and after `error` on a failed effect): what this one effect added to `runtime.last_run.totals` -- a `prompt`, an `agent` tool, a *named* model-mode or decision-mode `if`/`while`'s own condition call(s), a `tool`'s own *base* call, and a `tool` or `use` effect's own model-mode `expect:` check, summed over every attempt that ran one, retried ones included (see [Every attempt](#every-attempt-metaattempts)), can carry them. An **unnamed** `if`/`while` has no node of its own to carry a line at all, so its condition's tokens are in neither the totals nor any `end` line. A `use` makes no base call of its own, so its line carries these keys only from its own `expect:` check, none at all without one. Any other effect with no adapter call and no `expect:` check of its own (`dynamic`, plain `loop`/`if`) carries none either. Each key is present only when this effect's own `meta` has it, or its `expect:` check's attempts do (`<field>_total` read before the plain field, so a retried or fallen-back-from prompt's one `end` line carries the sum of every attempt) -- zero included, `null` never. For every finished run, the sum of every `end` line's own value for one of these keys equals that key on `runtime.last_run.totals`; for an interrupted run, the lines written so far are the figures so far. |
-| `from`, `waited_ms` | On `answer` only: one line right before the `end` of an [`ask`](#ask-a-question-to-a-person) step that has its answer, with the `id` and the `path` of its `start`. `from` says where the answer came from, `answers` (`--answers`), `stdin` or `default`, and `waited_ms` how long a person was waited for. Neither the question nor the answer is in it. |
+| `countdown_ms` | On `ask` only, and only with a `countdown`: how long the question will wait. The line comes when an [`ask`](#ask-a-question-to-a-person) step begins to wait for a person, with the `id` and the `path` of its `start`. |
+| `from`, `waited_ms` | On `answer`: one line right before the `end` of an `ask` step that has its answer, also with the `id` and the `path` of its `start`. `from` says where the answer came from: `terminal`, `cof answer`, `countdown`, `answers` (`--answers`), `stdin` or `default`. `waited_ms` is how long a person was waited for, and the `end` has it too if it isn't 0. Neither the question nor the answer is in any line. |
 | `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
@@ -3583,6 +3600,9 @@ file (including an unwritable path) is logged once and then ignored — it
 never fails the run, unlike `--live-state`, whose path must be writable up
 front: its first snapshot write happens synchronously, before any effect
 runs, so an unwritable path fails the run at the start.
+
+Every program that a step starts finds the `run_id` in the environment variable
+`CIRCUITRY_RUN_ID`, unless the step's own `env` sets that.
 
 ---
 
@@ -3846,6 +3866,11 @@ ordinary failure is: `--out`, the `--last` stash, and `runtime.persistence`
 resumable through any of the three sources above exactly like a run that
 failed outright (the CLI still exits `130` for Ctrl-C/SIGINT, `143` for
 SIGTERM, or `129` for SIGHUP, not `1`, so a script can tell them apart).
+There is one exception: a SIGHUP that comes while an
+[`ask`](#ask-a-question-to-a-person) step waits for a person doesn't stop the run, and
+no SIGHUP after it does. The run goes on without its terminal, and the question can be
+answered with `cof answer`. (Under Windows, a console that closes ends every program in
+it.)
 If a step ends by itself just as the signal arrives, it depends on the moment
 whether its result is kept or `--resume` runs the step again. So a step that
 must never happen twice, such as a payment, has to check for itself whether it

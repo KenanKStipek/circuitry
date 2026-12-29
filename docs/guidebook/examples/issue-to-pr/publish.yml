@@ -64,7 +64,7 @@ effects:
       {{prime.description.value}}
 
       An agent wrote this change and this text. The tests pass
-      with it. Nobody has read either of them yet.
+      with it. Nobody has reviewed either of them yet.
 
   - type: tool
     name: pull_request

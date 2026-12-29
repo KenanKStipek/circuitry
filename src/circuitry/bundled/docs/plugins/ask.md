@@ -3,10 +3,9 @@
 An `ask` step puts a question into a run, and its value is the answer. A later
 step can go one way or another by it, as with any other value.
 
-**What it can do now.** You give the answers when you start the run, over stdin
-or in a file (`--answers`), or let the questions take their defaults
-(`--no-ask`). A run can't show you a question and wait for you yet: a question
-without an answer fails its step.
+The run shows the question and waits for you. You answer in the terminal in which
+it runs, or from another one with `cof answer`. If you know the answers before,
+give them when you start the run.
 
 ```yaml
 - type: tool
@@ -24,6 +23,7 @@ without an answer fails its step.
 ```
 
 ```bash
+cof run release.yml                           # asks you, and waits
 echo publish | cof run release.yml            # "publish"
 cof run release.yml --no-ask                  # "stop", the default
 cof run release.yml --answers answers.yml     # what the file says
@@ -132,16 +132,13 @@ An entry of `options` can be a mapping, with:
 1. **`--answers FILE`**, in YAML or JSON.
 2. **`--no-ask`**: the defaults.
 3. **stdin**, if it isn't a terminal: each line answers the next question.
-4. Otherwise nobody can answer, and the step fails. Its `on_error` counts.
+4. **You**: the run [waits for your answer](#when-the-run-waits-for-you).
 
 With both options, the file goes first. `cof run`, `cof run-library` and
 `electricity run` have them, and read stdin. Whoever runs a document in another way (the SDK,
 MCP, a web service, `cof tui`, `electricity <config> <document>`) gets the
 defaults, unless the program that starts the run says otherwise
 (`RunRequest(answers=..., no_ask=False)`).
-
-`osi` and Circuitry Studio start a run with neither option for now, so a question
-fails there, even if it has a default.
 
 **The file** has the path of each step, as in `--events`, and its answer:
 
@@ -183,7 +180,7 @@ END
 - **For `question`**, the line is the answer, as it is: `publish`, `12`, or
   `New, Fixed` for a list. **For `fields`**, it is a JSON object, as in the file.
 - **A line that doesn't fit** fails the step. It is used up: the next question
-  gets the next line. After the last line, nobody can answer.
+  gets the next line. After the last line, the run waits for you.
 - **UTF-8**, whatever the terminal is set to, and at most 1 MiB for a line.
 - **Only what is needed is read,** when it is needed. A question waits until its
   line is there, and other branches go on meanwhile. What a run doesn't need stays
@@ -218,21 +215,114 @@ give their answers with `--answers`. `--last` takes the same answers as the last
 run, from the same file; lines of stdin have to be given again. In a `finally:` after Ctrl-C, a question takes its
 default.
 
+## When the run waits for you
+
+In a terminal, the question looks like this:
+
+```
+release.yml asks at prime.approve:
+Release notes for 1.2
+
+- Durations can have two units.
+
+Without an answer, the defaults count in 2h. Each line that you type stops the clock for 5 minutes.
+Ctrl-D puts it off, and Ctrl-C stops the run.
+Answer it from another terminal with: cof answer 1f0c2a9b
+
+What should happen with these notes?
+  1. Publish: Tags the version and uploads the files.
+  2. Change Something: The model writes them again.
+  3. Stop Here: Nothing is published.
+Number or name (Enter: Stop Here):
+```
+
+- **A form is asked field by field.** At its end you see all your answers. Enter
+  sends them, and a number lets you change one.
+- **An option** is chosen by its number or its name. If the options are numbers
+  themselves, they have none. Where an answer of your own is allowed and it is a
+  number, put it in quotes: `"7"`.
+- **`-`** is no answer, where there is a default and none is needed.
+- **`\`** at the end of a line goes on in the next one, for a text with `lines`. A
+  terminal takes some 1,000 to 4,000 characters in one line. `cof answer` and
+  `--answers` take more.
+- **Ctrl-D** (Ctrl-Z and Enter under Windows) puts a question off, and the run goes
+  on waiting. Enter shows it again.
+- **Several questions at the same time** come one after the other, the oldest first.
+- **Other branches go on.** What they print stands above the question, which is then
+  shown again. A question takes no place of `runtime.max_concurrency`.
+- It is written to stderr, also with `--quiet` and `--json`, so `cof run ... > out.json`
+  can ask, too. What is typed before a question is there doesn't count.
+
+**From another terminal,** `cof answer` shows what waits, in runs of `cof` and of
+electricity:
+
+```bash
+cof answer                                    # shows the oldest question, and asks it
+cof answer release publish                    # the answer of a run
+cof answer 1f0c --set what=change --set change=Shorter
+cof answer release '{"what": "stop"}' --step prime.approve --json
+```
+
+The run is named by its id or the beginning of it, its label, its `name` or its
+document. The command says whether the run has taken the answer, and ends with exit
+code 1 if not. The first answer counts, wherever it is from. A file in it is looked
+up from the folder of the run. A step of a run can't answer: there, `cof answer` is
+an error.
+
+**Without a terminal,** for instance in `cron` or in a pipe, a line on stderr says
+that a question waits. The run then waits as long as it takes, so give a run that
+nobody watches `--no-ask`, `--answers` or a `countdown`. `osi` and Circuitry Studio
+don't show a question themselves yet: answer it with `cof answer`.
+
+**`countdown`** limits the wait. When the time is over, the defaults are the answer,
+and what you had typed until then isn't used. If they aren't a whole answer, the step
+fails, and its `on_error` counts. The clock stands still for five minutes after each
+line that you type, here or in `cof answer`, and goes on when you put the question
+off. It also stands still while the computer sleeps.
+
+**If you close the terminal** while a question is open, the run goes on without it,
+and you can answer from another one. If no question is open, the run stops, as it does
+otherwise. Under Windows, a console that closes always ends its programs. Ctrl-C and
+SIGTERM stop a run at any time, and its questions are gone with it.
+
+### Who can answer
+
+While a question waits, it is a file in a folder that only you can open:
+`~/.local/state/circuitry/questions`, or `circuitry/questions` in `XDG_STATE_HOME`, or
+the folder that `CIRCUITRY_QUESTIONS_DIR` names. `cof answer` puts the answer beside
+it. Nothing of it goes over a network, and the folder is empty again when the run
+ends.
+
+Other users of the computer can't read or answer your questions. If the folder is open
+to them, the step fails and says which `chmod` helps. A program that runs as you can
+answer, as it could type for you. So a question protects you from a mistake, and not
+from a program that you have started and that wants to do harm.
+
 ## On record
 
 `meta.question` of the step says when it was answered, and from where:
 
 ```json
-{"answered_at": "2026-12-30T09:12:44.120000+00:00", "from": "answers", "waited_ms": 0}
+{"id": "1f0c2a9b-…/1", "asked_at": "2026-12-30T09:12:02.120000+00:00",
+ "answered_at": "2026-12-30T09:12:44.120000+00:00", "from": "terminal", "waited_ms": 42000}
 ```
 
-`from` is `answers`, `stdin` or `default`. `waited_ms` is how long a person was
-waited for, so it is always 0 for now. `--events` has a line `answer` right before the
-`end` of the step, without the answer itself:
+- **`from`** is `terminal`, `cof answer`, `countdown`, `answers`, `stdin` or `default`.
+- **`waited_ms`** is how long the run waited for a person. It is 0 if it didn't have to,
+  and then there are no `id` and no `asked_at`.
+- **While it waits,** `--live-state` has only `id` and `asked_at` there.
+
+`--events` has a line `ask` when a question begins to wait, and a line `answer` right
+before the `end` of every step that has its answer. The question and the answer
+themselves aren't in it:
 
 ```json
-{"v":1,"seq":12,"ts":"…","ev":"answer","id":7,"path":"prime.approve","from":"answers","waited_ms":0}
+{"v":1,"seq":11,"ts":"…","ev":"ask","id":7,"path":"prime.approve","countdown_ms":7200000}
+{"v":1,"seq":12,"ts":"…","ev":"answer","id":7,"path":"prime.approve","from":"terminal","waited_ms":42000}
 ```
+
+The time in which a question was open and nothing else worked is
+`runtime.last_run.totals.paused_s`, in seconds.
 
 The answer and the form are in the saved state, like the value and the params of every step.
 

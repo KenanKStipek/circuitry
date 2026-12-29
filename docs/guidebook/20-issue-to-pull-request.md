@@ -114,7 +114,7 @@ effects:
       {{prime.description.value}}
 
       An agent wrote this change and this text. The tests pass
-      with it. Nobody has read either of them yet.
+      with it. Nobody has reviewed either of them yet.
 
   - type: tool
     name: pull_request
@@ -135,18 +135,43 @@ effects:
       cwd: {from: input.repo}
 ```
 
-It is a draft, and it says in plain words that nobody has read it.
+It is a draft, and it says in plain words that nobody has reviewed it.
 
-**It publishes only if you say so.** In `agent.yml`, a new input `publish` is `false` if you don't mention it:
+**It publishes only if you say so, and asks you first.** In `agent.yml`, a new input `publish` is `false` if you don't mention it. If it is `true` and the repair works, you see the change before anybody else does:
+
+```yaml
+- type: if
+  name: ready
+  if:
+    mode: cel
+    expr: >-
+      state.input.publish
+      && state.prime.work.repair.value.passed == true
+  then:
+    - type: tool
+      name: go
+      provider: ask
+      params:
+        title: "Issue {{input.number}}: {{{prime.title.value}}}"
+        details: {from: prime.work.repair.value.change}
+        question: Open a pull request with this change?
+        options:
+          - value: open
+            label: Open it as a draft
+          - value: keep
+            label: Not now
+            description: The branch stays on this computer.
+        default: open
+```
+
+The run waits for your answer, in its terminal or from `cof answer` in another one, as in chapter 5. Only "Open it as a draft" goes on:
 
 ```yaml
 - type: if
   name: pull_request
   if:
     mode: cel
-    expr: >-
-      state.input.publish
-      && state.prime.work.repair.value.passed == true
+    expr: "state.prime.ready.go.value == 'open'"
   then:
     - type: use
       name: publish
@@ -162,7 +187,9 @@ It is a draft, and it says in plain words that nobody has read it.
         account: {from: input.account}
 ```
 
-The steps that change something in the world are at the end, in one place, behind one question. If the network fails there, `--resume` goes on from there, and the repair isn't made again.
+The steps that change something in the world are at the end, in one place, behind one question. If the network fails there, `--resume` goes on from there. The repair isn't made again, and you aren't asked again.
+
+At night nobody is there to answer. `--no-ask` takes the `default`, and that is `open`: you have said `publish=true` already, and what comes out is only a draft. A look at the change isn't a review either, so the text of the pull request is the same in both cases.
 
 ## Setting it up
 
@@ -186,7 +213,7 @@ cof run agent.yml --profile laptop --state runs/7.in.json \
 
 ## One run
 
-And this is issue 7 with `publish=true`, from the first step to the last. We didn't want to bother anybody with our example. So there was a repository on our own computer in the place of GitHub, and in the place of `gh` a small script that wrote down what it was told. Everything else was real. The lines are from `--events`, a little shortened:
+And this is issue 7 with `publish=true`, from the first step to the last. We didn't want to bother anybody with our example. So there was a repository on our own computer in the place of GitHub, and in the place of `gh` a small script that wrote down what it was told. Everything else was real. The agent didn't ask first then, so the two steps for that are missing. The lines are from `--events`, a little shortened:
 
 ```
 seconds
@@ -227,7 +254,7 @@ ValueError. A compiled `SEGMENT` pattern is now used for both the
 find-all and the reconstruction check.
 
 An agent wrote this change and this text. The tests pass
-with it. Nobody has read either of them yet.
+with it. Nobody has reviewed either of them yet.
 ```
 
 The title says what is broken, and a maintainer would rather read what is repaired. The text is dry and a bit long. But it is true, and the code does what it says.
@@ -285,7 +312,7 @@ for number in $(jq '.[].number' runs/open.json); do
       }' runs/open.json > "runs/$number.in.json"
   cof run agent.yml "$@" --state "runs/$number.in.json" \
     -e repo=durations -e publish=true \
-    -e target="$target" -e account="$account" \
+    -e target="$target" -e account="$account" --no-ask \
     --out "runs/$number.json" --quiet > "runs/$number.log" 2>&1 ||
     echo "Issue $number failed: see runs/$number.log"
 done
@@ -301,7 +328,7 @@ An issue with a file in `runs` has had its turn. If its run failed, go on with i
 
 ## Where everything comes from
 
-These are 750 lines of YAML in seven documents, and there is hardly a line whose reason you don't know:
+These are 770 lines of YAML in seven documents, and there is hardly a line whose reason you don't know:
 
 | Chapter | In the agent |
 | ------- | --------------------------------------------- |
@@ -337,6 +364,8 @@ Which of the two should you take? If you know the steps, write them down. You ca
 **`cof check` says that `docker` is missing,** or the first run ends in `bench`. The program `docker` has to be there, and it has to be running. The image is built on the computer where the agent runs, not on yours.
 
 **"fatal: '../agent-7' already exists".** A run of this issue was killed, and nobody has cleaned up. `git -C durations worktree remove --force ../agent-7` does it.
+
+**The first run of the night never ends.** It waits for an answer: `night.sh` needs its `--no-ask`. `cof answer` shows what waits.
 
 **The push is refused.** The branch is on GitHub from an earlier run. The agent never overwrites it, since you may have worked on it. If you don't need it any more, delete it there.
 

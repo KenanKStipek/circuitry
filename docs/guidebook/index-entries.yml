@@ -98,6 +98,9 @@
 - term: "`api_key_env`"
   at:
     - [11-configuration, "says in which variable the key is"]
+- term: "`ask` (tool)"
+  at:
+    - [05-tools, "tool puts the question to you"]
 - term: "`assets`"
   at:
     - [02-prompt, "`ref` is the path of a file"]
@@ -236,6 +239,9 @@
   at:
     - [options, "Every"]
     - [15-running, "All commands with all their options"]
+- term: "`cof answer`"
+  at:
+    - [05-tools, "shows in any other one what waits"]
 - term: "`cof check`"
   at:
     - [01-first-run, "`cof run` makes the same check"]
@@ -1049,6 +1055,10 @@
 - term: "`osi`"
   at:
     - [16-watching, "is a program that shows a run in the terminal"]
+- term: "`--no-ask`"
+  at:
+    - [05-tools, "takes the defaults at once"]
+    - [20-issue-to-pull-request, "At night nobody is there to answer"]
 - term: "`--out`"
   at:
     - [15-running, "writes it at the end, also when the run has failed"]
