@@ -13,7 +13,8 @@ subset of the language:
 
 - **CLI and config.** `electricity run` takes `cof run`'s own option names
   (`-e`, `--config`, `--out`, `--live-state`, `--events`,
-  `--allow-capabilities`, `--adapter`, `--label`, `--quiet`), with the same
+  `--allow-capabilities`, `--adapter`, `--label`, `--max-time`,
+  `--max-tokens`, `--max-cost`, `--quiet`), with the same
   config discovery as `cof run` when `--config` is omitted
   (`CIRCUITRY_CONFIG`, a trusted project config in the working directory,
   the global config). The legacy `electricity <config.json>
@@ -149,7 +150,7 @@ subset of the language:
   SurrealDB and JSONL observability plugins, and OpenTelemetry).
 - **CLI.** `electricity run <doc>` accepts cof's own `-e`, `--config`/`-c`,
   `--out`/`-o`, `--live-state`, `--events`, `--allow-capabilities`,
-  `--adapter`, `--label` and `--quiet` -- the same names, meaning and config discovery.
+  `--adapter`, `--label`, `--max-time`, `--max-tokens`, `--max-cost` and `--quiet` -- the same names, meaning and config discovery.
   `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set`,
   `--until` and `--as` are accepted too (with the one narrowing above). Every other `cof run`
   option is engine-specific, not yet accepted: `--profile` (name,

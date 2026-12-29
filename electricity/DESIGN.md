@@ -29,7 +29,8 @@ Decisions" instead of citing an external project file repeatedly:
   engine, with Python kept as the authoring tool.
 - CLI shape: `electricity run <orchestration.yml> [-e key=value]... [--config config.json]
   [--out state.json] [--state <file>] [--resume last] [--force] [--pretty] [--profile <path>]
-  [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]`, cof `run`'s own
+  [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--max-time 30m] [--max-tokens n]
+  [--max-cost dollars] [--quiet]`, cof `run`'s own
   option names and meanings (issue #728) -- `--state`/`--resume`/`--force` are accepted, #727's
   own milestone; `--resume <run-id>` (cof's own persistence-backed mode) is not -- only `--state
   <file>`/`--resume last`. The legacy
@@ -88,7 +89,7 @@ Decisions" instead of citing an external project file repeatedly:
 - Bytecode is an internal implementation step only (§5): YAML/JSON in, results out — no
   user-facing bytecode format, no persisted file, no `electricity compile` subcommand.
 - Process exit codes are `0` (success), `1` (ordinary run failure), `130` (SIGINT), `143`
-  (SIGTERM), `129` (SIGHUP, e.g. the terminal closed), and `2` (a CLI usage error before a run
+  (SIGTERM), `129` (SIGHUP, e.g. the terminal closed), `124` (a limit of the run, #1170), and `2` (a CLI usage error before a run
   starts — §6.9).
 - electricity's v1 CLI has no `--dry-run`, `--validate-only`, or `--verbose` flag; the
   `runtime.last_run` fields of the same names (§6.10) are therefore always written `false`.
@@ -122,7 +123,7 @@ models (or scripted fakes, for conformance testing), produce a final state ident
 **Scope (v1).** A CLI binary (`electricity run [orchestration.yml] [-e key=value]... [--config
 config.json] [--out state.json] [--state <file>] [--resume <id>|last] [--force] [--last] [--pretty]
 [--live-state <path>] [--profile <path>] [--allow-capabilities cap,cap] [--adapter name]
-[--label TEXT] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
+[--label TEXT] [--max-time 30m] [--max-tokens n] [--max-cost dollars] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
 as an alias) plus an embeddable library crate exposing the same run
 semantics to a host Rust program (e.g. an application embedding the engine directly rather than shelling out to the
 binary). Both surfaces share one workspace of language, VM, tool, adapter, and plugin crates.
@@ -1186,6 +1187,7 @@ reference's own message and failure point word for word (the Decisions above).
 |---|---|
 | Run succeeded | `0` |
 | Run failed (ordinary error) | `1` |
+| Stopped by a limit of the run (`runtime.limits`, #1170) | `124` |
 | Interrupted by SIGINT | `130` |
 | Interrupted by SIGTERM | `143` |
 | Interrupted by SIGHUP (the terminal closed), unless SIGHUP was ignored at start (`nohup`) | `129` |
@@ -1193,7 +1195,11 @@ reference's own message and failure point word for word (the Decisions above).
 | `--last` with no previous run at all, or a present-but-unreadable stash (issue #760/#776) — `cof run`'s own `_load_last_run` raises a bare `typer.BadParameter` for either, never caught by `run_cmd` either, the same uncaught-`BadParameter` shape as a malformed `-e` | `2` |
 | Every other pre-run usage problem the reference's own CLI explicitly catches and re-raises as `typer.Exit(code=1)` — a `--resume` safety check failing without `--force`, an orchestration path that doesn't resolve, an unreadable config path, `run`'s own missing-orchestration-positional check (issue #728: not one of the enumerated usage errors either, since the positional stands in for `--last`), `--resume last`'s own refusals and `--last`'s own stashed-secret/unsupported-setting refusals (issue #760) | `1` |
 
-All three interrupted cases still write `--out` exactly like an ordinary failure (runtime-semantics
+A limit is a child of the run's own `CancellationToken` (`CancellationToken::with_limit`), so it stops
+a run the way a signal does. It has no signal number, and a signal that comes as well decides the
+error and the exit code. A timer in `CancellationToken::cancelled` waits for the limit on the time.
+
+All three interrupted cases, and a limit, still write `--out` exactly like an ordinary failure (runtime-semantics
 §6.5, §8.4) — the exit code alone distinguishes them; resumability is identical across all
 of them. `tokio::signal` installs the handlers; cancellation reaches the whole frame tree via
 the top-level `CancellationToken` (§6.5), not a raw process-level abort, so `finally:` regions

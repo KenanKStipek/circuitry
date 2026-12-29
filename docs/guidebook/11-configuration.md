@@ -225,6 +225,8 @@ With this, a document that names another adapter doesn't run. And `cof check tri
 
 At most four prompts and tools work at the same time here. The second line makes a queue for something of which you have only one. A step with `group: gpu` waits until no other step of that group is running.
 
+**How much a run may use.** `runtime.limits` stops every run that takes longer, or uses more tokens or dollars, than you say there. Chapter 15 shows it.
+
 **How much a tool may bring back.** A tool fails if it brings back more than 10 MB (chapter 5). `max_output_mb` is another limit, for all tools or for one:
 
 ```json
