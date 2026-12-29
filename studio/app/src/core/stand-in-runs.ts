@@ -96,7 +96,7 @@ const SETTINGS = [
   },
 ];
 
-/** The recorded run that asks a person. It is in the list once it was started. */
+/** The recorded run that asks a person. The recorded list doesn't have it: it is there once it was started. */
 const ASKS = "release";
 
 /**
@@ -167,7 +167,7 @@ export function standInRuns(
     const recorded = await recordedRuns();
     const wentOn = started.has(WENT_ON) ? (await recordedTries()).line : null;
     const going = [...started.keys()].filter(isGoing);
-    const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id) && id !== ASKS);
+    const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id));
     const lines = going.map((id) => ({
       ...(id === WENT_ON && wentOn ? wentOn : recorded.running),
       id,
