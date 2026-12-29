@@ -1,0 +1,14 @@
+name: c1058-anthropic-max-tokens-mock
+adapter: other_server
+model: m
+runtime:
+  adapters:
+    claude_document: {max_tokens: 3000}
+effects:
+  - {type: prompt, name: default, provider: anthropic, template: "one"}
+  - {type: prompt, name: zero, provider: claude_zero, template: "two"}
+  - {type: prompt, name: config, provider: claude_config, template: "three"}
+  - {type: prompt, name: config_text, provider: claude_text, template: "four"}
+  - {type: prompt, name: document, provider: claude_document, template: "five"}
+  - {type: prompt, name: params, provider: claude_config, template: "six", params: {max_tokens: 100000}}
+  - {type: prompt, name: refused, template: "seven", on_error: continue}
