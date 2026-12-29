@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1179",
+  "description": "What a tool only leaves out doesn't stop a run, nor does a wrong parameter where an on_error, of the step or around it, lets the run go on: the step fails with the tool's own words.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

@@ -1,0 +1,3 @@
+{
+  "error": "prime.planner: generated_exec_failed: use 'iter_0' -> inline: prime.rest.page: 'mode' of the tool 'fs' can't be 'open'. It can be 'read', 'write', 'append', 'list', 'stat', 'exists' or 'delete'.; prime.rest.page: the tool 'fs' needs 'path', a text."
+}

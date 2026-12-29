@@ -2000,7 +2000,8 @@ pub async fn execute_tool<R: ParamsCtx>(
                                             for warning in &param_warnings {
                                                 log::warn!("tool {name_repr}: {warning}");
                                             }
-                                            let warnings = param_warnings.drain(..).map(Value::Str);
+                                            let warnings =
+                                                param_warnings.iter().cloned().map(Value::Str);
                                             let warnings = Value::List(warnings.collect());
                                             set_leaf(store, &meta_node, "warnings", warnings);
                                         }
@@ -2424,6 +2425,7 @@ pub async fn execute_tool<R: ParamsCtx>(
             // snapshot's own `meta.attempts` carries every attempt's `expect`,
             // retried ones included.
             if is_ask
+                || !param_warnings.is_empty()
                 || total_tokens_sent.is_some()
                 || total_tokens_received.is_some()
                 || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
@@ -2516,8 +2518,9 @@ pub async fn execute_tool<R: ParamsCtx>(
         if attempt_index > 0 {
             write_attempts(store, &meta_node, &retry_attempts);
         }
-        // The `answer` line of `--events` is made of an `ask` step's `meta`.
-        if reported_tokens || is_ask {
+        // The `answer` line of `--events` is made of an `ask` step's `meta`, and
+        // the warnings of an `end` line.
+        if reported_tokens || is_ask || !param_warnings.is_empty() {
             observer.record_totals(&store.snapshot(&meta_node));
         }
         observer.effect_complete(

@@ -1,0 +1,21 @@
+name: c1179-params-json
+interface: {inputs: {mode: {type: string, default: open}}}
+effects:
+  - type: tool
+    name: refused
+    provider: fs
+    on_error: continue
+    retries: {max_attempts: 3, backoff_ms: 1}
+    params: {path: a.txt}
+    params_json: '{"mode": "{{input.mode}}", "pages": 1}'
+  - type: tool
+    name: missing
+    provider: hash
+    on_error: continue
+    params: {}
+    params_json: '{"inputt": "a"}'
+  - type: tool
+    name: left_out
+    provider: json
+    params: {old: 1, indent: 2}
+    params_json: '{"input": "[1]", "path": "a", "new": 1}'

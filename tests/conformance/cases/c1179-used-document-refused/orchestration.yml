@@ -1,0 +1,3 @@
+name: c1179-used-document-refused
+effects:
+  - {type: use, name: child, path: child.yml}

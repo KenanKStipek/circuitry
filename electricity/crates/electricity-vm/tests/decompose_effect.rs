@@ -585,7 +585,7 @@ effects:\n\
 \x20\x20- type: tool\n\
 \x20\x20\x20\x20name: a\n\
 \x20\x20\x20\x20provider: mcp\n\
-\x20\x20\x20\x20params: {text: \"hi\"}\n\
+\x20\x20\x20\x20params: {server: own, tool: ask}\n\
 \x20\x20- type: tool\n\
 \x20\x20\x20\x20name: merge\n\
 \x20\x20\x20\x20provider: json\n\

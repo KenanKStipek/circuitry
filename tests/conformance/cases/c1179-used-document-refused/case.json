@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1179",
+  "description": "A document that a step uses is refused before its first step for params that a tool of it refuses.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "error_compare": "exact"
+}

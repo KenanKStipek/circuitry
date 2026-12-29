@@ -259,7 +259,7 @@ async fn an_unsupported_effect_is_refused_with_no_state_written() {
     let doc = write(
         &dir,
         "doc.yml",
-        "effects:\n  - name: ask\n    type: tool\n    provider: mcp\n    params: {text: 'a: 1'}\n",
+        "effects:\n  - name: ask\n    type: tool\n    provider: mcp\n    params: {server: own, tool: ask}\n",
     );
     let req = request(config, doc);
 
@@ -443,7 +443,7 @@ async fn an_unknown_tool_provider_is_refused_before_a_structural_error_elsewhere
     let doc = write(
         &dir,
         "doc.yml",
-        "effects:\n  - name: broken\n    type: tool\n    provider: mcp\n    params: {command: echo}\n",
+        "effects:\n  - name: broken\n    type: tool\n    provider: mcp\n    params: {server: own, tool: ask}\n",
     );
     let req = request(config, doc);
 

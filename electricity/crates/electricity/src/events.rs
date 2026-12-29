@@ -455,6 +455,14 @@ impl EventLog {
             for (key, value) in effect_totals_fields(meta) {
                 payload.insert(Value::Str(key.to_string()), value);
             }
+            // A tool's only (`meta.raw` is what tells one): a prompt's own
+            // `meta.warnings` stay in state.
+            if let (Some(_), Some(warnings)) = (
+                meta.get(&Value::from("raw")),
+                meta.get(&Value::from("warnings")),
+            ) {
+                payload.insert(Value::from("warnings"), warnings.clone());
+            }
         }
         self.write_line("end", Value::Dict(payload));
     }

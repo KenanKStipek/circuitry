@@ -654,7 +654,8 @@ def _mask_profile_schema_validation_lines(
 #: all five, plus `core/compiler.py::unknown_concurrency_group_errors`'s
 #: own `group '<name>' is not defined in runtime.concurrency_groups --
 #: known groups: ...` line (`cli/runtime_shim.py`'s second gate, same
-#: header, no `<location>: ` prefix at all). Reaches only `meta.error`/
+#: header, no `<location>: ` prefix at all), and `core/tool_param_check.py`'s
+#: sentences about a tool step's `params` (#1179). Reaches only `meta.error`/
 #: stderr/`cof check`'s own report (never anything this runtime sends
 #: onward to a model) -- electricity's own schema engine matches `core.
 #: document_check.schema_errors`'s wording and order exactly (issue
@@ -673,6 +674,7 @@ _DOCUMENT_VALIDATION_OWN_LINE_RE = re.compile(
     r"|  - interface\.inputs\.[^\n:]+\.type: .+ is not a recognized type — expected one of .+\."
     r"|  - interface\.inputs\.[^\n:]+\.default: declared type '[^']*' but .+\."
     r"|  - group '[^']*' is not defined in runtime\.concurrency_groups — known groups: .+"
+    r"|  - [^\s:]+(?:: [^\s:]+)?: (?:the tool '[^']+'|'[^']+' of the tool '[^']+') .+"
 )
 
 
