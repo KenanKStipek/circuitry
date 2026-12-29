@@ -1,0 +1,5 @@
+prime.draft.turn.interpret:
+- text: '{"intent": "Save the last commit.", "unknowns": [], "ready_to_draft": true, "reason": "Clear.", "tools": ["nothing", "fs"]}'
+prime.draft.turn.decide.respond:
+- text: '{"say": "It saves the last commit.", "yaml": "effects:\n  - {type: tool, name: last, provider: git, params: {argz: [log, \"-1\"]}}\n  - {type: tool, name: save, provider: fs, params: {mode: write, path: last.txt, content: {from: prime.last.value}}}\n", "done": true}'
+- text: '{"say": "It saves the last commit.", "yaml": "effects:\n  - {type: tool, name: last, provider: git, params: {args: [log, \"-1\"]}}\n  - {type: tool, name: save, provider: fs, params: {mode: write, path: last.txt, content: {from: prime.last.value}}}\n", "done": true}'

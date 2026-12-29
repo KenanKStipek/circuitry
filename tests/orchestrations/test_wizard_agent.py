@@ -32,6 +32,8 @@ from circuitry.core.lint import (
     DEPRECATED_FLOW_ALIASES,
 )
 from circuitry.core.primes import WIZARD_PRIME_V1
+from circuitry.plugins.tool_page import tool_brief
+from circuitry.plugins.tool_params import params_of
 from circuitry.plugins.validate_yaml import ValidateYamlPlugin
 
 WIZARD_PATH = Path("src/circuitry/curation/agents/wizard.yml")
@@ -166,7 +168,7 @@ class ScriptedAdapter:
 
 
 def _interpretation(
-    *, intent: str = "Summarize an article.", ready: bool = True
+    *, intent: str = "Summarize an article.", ready: bool = True, tools: tuple[str, ...] = ()
 ) -> str:
     return json.dumps(
         {
@@ -174,6 +176,7 @@ def _interpretation(
             "unknowns": [],
             "ready_to_draft": ready,
             "reason": "The goal is concrete enough to draft.",
+            "tools": list(tools),
         }
     )
 
@@ -352,6 +355,106 @@ def test_draft_turn_carries_conversation_and_draft_into_the_prompts() -> None:
     assert "[user] It should also translate the summary." in drafted
     assert "[wizard] Into which language?" in drafted
     assert "effects: []" in drafted
+
+
+# ── What the tools take ─────────────────────────────────────────────────────
+
+TOOL_PARAMS_TITLE = "=== THE TOOLS THAT YOU NAMED ==="
+
+SAVES_A_COMMIT = """\
+effects:
+  - type: tool
+    name: last
+    provider: git
+    params: {args: [log, "-1"]}
+  - type: tool
+    name: save
+    provider: fs
+    params: {mode: write, path: last.txt, content: {from: prime.last.value}}
+"""
+
+
+def _tools_described(prompt: str) -> list[str]:
+    """The tools whose parameters *prompt* has, each as its table has them."""
+    if TOOL_PARAMS_TITLE not in prompt:
+        return []
+    section = prompt.split(TOOL_PARAMS_TITLE, 1)[1].split("\n=== ", 1)[0]
+    found = re.findall(r"^(\w+): ", section, re.MULTILINE)
+    for tool in found:
+        assert tool_brief(tool, params_of(tool)) in section
+    return found
+
+
+def test_the_interpreting_step_gets_every_tool_with_its_purpose() -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+
+    _run_turn(adapter)
+
+    (prompt,) = adapter.prompts_matching(INTERPRET_MARKER)
+    purposes = _prime_section("TOOLS BY PURPOSE").split("\n", 1)[1].strip()
+    assert purposes in prompt
+
+
+def test_the_draft_gets_the_params_of_the_tools_that_were_named() -> None:
+    """Of those alone, and none for a name that no tool has."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SAVES_A_COMMIT, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("git", "commits", "fs"))]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["fs", "git"]
+
+
+def test_a_turn_without_tools_has_no_word_of_them() -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+
+    _run_turn(adapter)
+
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert TOOL_PARAMS_TITLE not in prompt
+
+
+@pytest.mark.parametrize("always_draft", [True, False])
+def test_the_tools_of_an_earlier_draft_are_described_too(always_draft: bool) -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Revised.", yaml_text=SAVES_A_COMMIT, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("csv",))]
+
+    _run_turn(adapter, draft=SAVES_A_COMMIT, always_draft=always_draft)
+
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["csv", "fs", "git"]
+
+
+def test_a_wrong_param_is_repaired_with_the_params_of_the_drafts_tools() -> None:
+    """Of the ones that were named, and of those that the draft uses."""
+    wrong = SAVES_A_COMMIT.replace("content:", "text:")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=wrong, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=SAVES_A_COMMIT, done=True)],
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("git",))]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (draft,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(draft) == ["git"]
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert _tools_described(repair) == ["fs", "git"]
+    assert "the tool 'fs' needs 'content', a text, in mode 'write'." in repair
+    out = _turn_output(result)
+    assert out["valid"] is True
+    assert out["warnings"] == []
 
 
 # ── The revision loop ────────────────────────────────────────────────────────
@@ -768,7 +871,7 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
     assert loop["while"]["mode"] == "cel"
     assert loop["max_iterations"] >= 1
     body_names = [e["name"] for e in loop["body"]]
-    assert body_names == ["respond", "check", "kept"]
+    assert body_names == ["wanted", "wanted_params", "respond", "check", "kept"]
 
 
 def test_done_gate_is_deterministic() -> None:

@@ -1,10 +1,12 @@
 """A tool's table (``tool_params``) as others read it: a page in Markdown for
-people, and JSON for programs."""
+people, JSON for programs, and a short text for a model that writes a step."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from .tool_params import KINDS, NO_DEFAULT, OneOf, Param, ToolParams, When
@@ -273,3 +275,56 @@ def tool_markdown(tool: str, table: ToolParams, *, level: int = 1, more: str = "
     parts += entries(table)
     parts.append(f"```yaml\n{table.example.strip()}\n```")
     return "\n\n".join(parts) + "\n"
+
+
+#: A value of an example that is nothing but a reference.
+_REFERENCE = re.compile(r'"\{\{\{([\w.]+)\}\}\}"')
+
+
+def _brief_param(param: Param, table: ToolParams) -> list[str]:
+    kinds = " or ".join(KINDS[kind] for kind in param.kinds)
+    if len(param.values) > 1:
+        kinds = " | ".join(
+            '""' if value == "" else value if isinstance(value, str) else json.dumps(value)
+            for value in param.values
+        )
+    rest = "".join(f"; {fact}" for fact in _brief_facts(param, table))
+    lines = [f"  {param.name}: {kinds}{rest}"]
+    if param.name != table.mode_param or not table.modes:
+        lines[0] += f". {param.about}"
+    if not param.text_too:
+        lines[0] += " Not a text or a template."
+    if param.trusted_only:
+        lines[0] += f" {param.trusted_only}"
+    for key in param.each:
+        lines += [f"  {line}" for line in _brief_param(key, table)]
+    return lines
+
+
+def _brief_facts(param: Param, table: ToolParams) -> Iterable[str]:
+    if param.needed is True:
+        yield "NEEDED"
+    elif param.needed:
+        yield f"NEEDED in {', '.join(param.needed)}"
+    if param.needed_with is not None:
+        yield f"NEEDED {_with(param.needed_with)}"
+    if param.modes and param.modes != param.needed:
+        yield f"only in {', '.join(param.modes)}"
+    if param.only_with is not None:
+        yield f"only {_with(param.only_with)}"
+    if param.default is not NO_DEFAULT or param.default_about:
+        yield f"without it {_without_it(replace(param, needed=False, needed_with=None), ())}"
+
+
+def tool_brief(tool: str, table: ToolParams) -> str:
+    """*table* in few words, for a model that writes a step with *tool*. It can
+    stand in a template: a reference in the example is ``{from: ...}``."""
+    lines = [f"{tool}: {table.about}"]
+    lines += [line for param in table.params for line in _brief_param(param, table)]
+    lines += [f"  {sentence}" for sentence in together(table)]
+    if table.setup:
+        lines.append(f"  {table.setup}")
+    lines.append("  Example:")
+    example = _REFERENCE.sub(r"{from: \1}", table.example.strip())
+    lines += [f"    {line}" for line in example.splitlines()]
+    return "\n".join(lines).replace("`", "") + "\n"

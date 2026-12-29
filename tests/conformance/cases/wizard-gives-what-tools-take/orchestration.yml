@@ -1,0 +1,12 @@
+name: wizard-gives-what-tools-take
+effects:
+  - type: use
+    name: draft
+    ref: agents/wizard
+    inputs: {goal: Save the last commit., always_draft: true}
+    outputs:
+      named: {path: prime.turn.decide.wanted.value}
+      params: {path: prime.turn.decide.wanted_params.value}
+      yaml: {path: prime.turn.decide.check.value.yaml}
+      done: {path: prime.turn.decide.done.value}
+      warnings: {path: prime.turn.decide.check.value.warnings}
