@@ -391,7 +391,7 @@
     },
     "ask": {
       "group": "Programs, agents and other tools",
-      "about": "Asks a person, or takes the answer from a file.",
+      "about": "Asks a question, answered from a file, over stdin or with its default.",
       "electricity": true,
       "setup": "A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
       "params": [

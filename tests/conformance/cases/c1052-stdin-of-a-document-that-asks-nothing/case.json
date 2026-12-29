@@ -1,0 +1,10 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "Without a question, a program still has the stdin of the run.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "stdin": "publish\nstop"
+}

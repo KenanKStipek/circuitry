@@ -950,8 +950,10 @@ than other text of a run, and what they answer can decide what is published or
 deleted. So a generated document may ask only where the author wrote a literal
 `allow_tools: [ask]`: that the author's document asks something itself isn't
 enough, which is where `ask` differs from every other tool. The plan of a
-decomposition never may, also inside a document that may. A text to show loses
-its control characters and those that turn its direction
+decomposition never may, also inside a document that may. In a run that may
+ask, no program that a step starts gets the stdin with the answers (for a
+document that the run itself has written, see `docs/plugins/ask.md`). A text to
+show loses its control characters and those that turn its direction
 (`ask/form.py::one_line`, `several_lines`), so that it can't pass for something
 else on a terminal. The answers are part of the saved state, and so is the file
 of `--answers` as far as it was used: there is no kind of field for a password,

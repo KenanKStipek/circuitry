@@ -1181,6 +1181,7 @@ RUN_EPILOG = """
   cof run ./changed.yml --as ./my-orch.yml
   cof run ./release.yml --answers ./answers.yml
   cof run ./release.yml --no-ask
+  echo publish | cof run ./release.yml
 
 [bold]Resolution order:[/bold] local file path > bundled orchestration name.
 

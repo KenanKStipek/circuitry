@@ -221,13 +221,11 @@ def _run_electricity(
         config_path = case_dir / config_name
     else:
         config_path = DEFAULT_CONFIG_PATH
-    cmd = [
-        str(binary),
-        str(config_path),
-        metadata["orchestration"],
-        "--out",
-        str(out_path),
-    ]
+    document = [str(config_path), metadata["orchestration"]]
+    if metadata.get("stdin") is not None:
+        # Only `run` takes answers from there.
+        document = ["run", metadata["orchestration"], "--config", str(config_path)]
+    cmd = [str(binary), *document, "--out", str(out_path)]
     if pretty:
         cmd.append("--pretty")
     if events_path is not None:
@@ -244,21 +242,23 @@ def _run_electricity(
     cmd += harness.materialize_cli_args(
         metadata.get("cli_args", []), mock_http_port=mock_http_port, case_dir=case_dir
     )
-    proc = subprocess.run(
-        cmd,
-        cwd=case_dir,
-        env=harness._sandboxed_env(
-            case_dir,
-            home_dir,
-            leftover_replies_path=leftover_replies_path,
-            extra_env=harness.materialize_env(metadata.get("env"), mock_http_port=mock_http_port),
-            fake_credentials=metadata.get("fake_credentials"),
-        ),
-        capture_output=True,
-        encoding="utf-8",
-        timeout=metadata.get("timeout_seconds", harness.DEFAULT_TIMEOUT_SECONDS),
-        check=False,
-    )
+    with harness.stdin_of(metadata, out_path.parent) as stdin:
+        proc = subprocess.run(
+            cmd,
+            cwd=case_dir,
+            stdin=stdin,
+            env=harness._sandboxed_env(
+                case_dir,
+                home_dir,
+                leftover_replies_path=leftover_replies_path,
+                extra_env=harness.materialize_env(metadata.get("env"), mock_http_port=mock_http_port),
+                fake_credentials=metadata.get("fake_credentials"),
+            ),
+            capture_output=True,
+            encoding="utf-8",
+            timeout=metadata.get("timeout_seconds", harness.DEFAULT_TIMEOUT_SECONDS),
+            check=False,
+        )
     return harness.CaseResult(proc.returncode, proc.stdout, proc.stderr, out_path)
 
 

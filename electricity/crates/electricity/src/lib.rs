@@ -2528,7 +2528,8 @@ pub async fn run_orchestration_with_config(
     ));
 
     let given = req.answers.clone().unwrap_or_default();
-    let answers = electricity_ask::Answers::new(&given, req.no_ask);
+    let lines = (!req.no_ask).then(questions::stdin_lines).flatten();
+    let answers = electricity_ask::Answers::new(&given, req.no_ask).or_from(lines);
     let saved = req.resume.then(|| store.snapshot(&store.root));
     let asked = questions::Asked {
         loaded: &loaded,
@@ -2538,10 +2539,13 @@ pub async fn run_orchestration_with_config(
         still_runs: &taken,
         saved: saved.as_ref(),
     };
-    match asked.check(&answers) {
-        Ok(warning) => warnings.extend(warning),
+    let may_ask = match asked.check(&answers) {
+        Ok(checked) => {
+            warnings.extend(checked.warning);
+            checked.may_ask
+        }
         Err(problem) => fail!(problem),
-    }
+    };
 
     // Step 14: the adapter build. `cli/runtime_shim.py::run`'s own
     // `_require_resolved_settings`, deferred to this same relative
@@ -2741,7 +2745,7 @@ pub async fn run_orchestration_with_config(
     // bare `rt` runtime rather than `electricity-cli`'s `enable_all`
     // one) would otherwise panic on, for a feature it never asked for.
     let ctx_snapshot = store.snapshot(&store.root);
-    let mut exec_fut = std::pin::pin!(electricity_vm::execute_root_until(
+    let running = electricity_vm::execute_root_until(
         &program,
         &store,
         &ctx_snapshot,
@@ -2751,7 +2755,8 @@ pub async fn run_orchestration_with_config(
         begin.resume,
         begin.stop_after.clone(),
         Some(Rc::new(answers)),
-    ));
+    );
+    let mut exec_fut = std::pin::pin!(electricity_tools::program_stdin::of_a_run(may_ask, running));
     let exec_result = match &live_mirror {
         Some(mirror) => {
             const LIVE_STATE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(50);

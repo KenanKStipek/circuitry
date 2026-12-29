@@ -1,0 +1,20 @@
+name: c1052-stdin-a-line-for-each-question
+effects:
+  - type: loop
+    name: notes
+    min_iterations: 1
+    max_iterations: 5
+    while: {mode: cel, expr: "state.prime.approve.value.what == 'change'"}
+    body:
+      - {type: yield, name: draft, template: "Draft {{iter.count}}: {{prime.notes.prev.approve.value.change}}"}
+      - type: tool
+        name: approve
+        provider: ask
+        params:
+          fields:
+            what: {options: [publish, change, stop]}
+            change: {question: "What should change?", when: "what == 'change'"}
+  - type: tool
+    name: go
+    provider: ask
+    params: {question: "Publish these notes?", options: [publish, stop]}

@@ -44,7 +44,7 @@ _FIELD = (
 
 PARAMS = ToolParams(
     group="Programs, agents and other tools",
-    about="Asks a person, or takes the answer from a file.",
+    about="Asks a question, answered from a file, over stdin or with its default.",
     takes=(
         Param("question", "text", "What to ask. The answer is the value of the step."),
         Param(

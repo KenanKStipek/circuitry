@@ -831,9 +831,9 @@ impl Frame {
         self
     }
 
-    /// If this runs in a `finally:` of a run that was stopped.
-    pub(crate) fn cleans_up_after_a_stop(&self) -> bool {
-        self.stopped_by.as_ref().is_some_and(|token| token.is_set())
+    /// In a `finally:`, the token that says if the run was stopped.
+    pub(crate) fn stopped_by(&self) -> Option<&CancellationToken> {
+        self.stopped_by.as_ref()
     }
 
     /// This frame, for the effects of an `if` branch or a loop's body.

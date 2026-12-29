@@ -734,7 +734,7 @@ It needs `pi` or `claude` on your computer, and you have to be logged in there. 
 
 ### ask
 
-Asks a person, or takes the answer from a file.
+Asks a question, answered from a file, over stdin or with its default.
 
 A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`. Both `cof` and electricity run it. [Its own page](plugins/ask.md) has more.
 
