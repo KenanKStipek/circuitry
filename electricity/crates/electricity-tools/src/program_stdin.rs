@@ -31,3 +31,18 @@ pub(crate) fn program_stdin() -> Stdio {
         _ => Stdio::inherit(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_run_says_nothing_about_another() {
+        let is_empty = || IS_EMPTY.try_with(Cell::get).ok();
+        let inner = of_a_run(false, async { is_empty() });
+        let both = of_a_run(true, async { (inner.await, is_empty()) });
+        assert_eq!(both.await, (Some(false), Some(true)));
+        make_empty();
+        assert_eq!(is_empty(), None);
+    }
+}
