@@ -1550,14 +1550,14 @@ its agent keeps reading `quiet`, never `stopped`.
 **A prompt whose model is silent** (issue #1183). `silence::ModelWait` reads
 it from the prompt's `meta.live`: 30 seconds after `updated_at`, or after
 `started_at` before the first sign, the row reads `nothing for 2m 10s`
-(`track::prompt_doing`) in place of what it was doing, and the pane has the
-sentences: what the silence can mean for this adapter, when the call ends by
-itself (`meta.live.limit`), and for `pi` that a lower thinking level answers
-sooner. The time is osi's own clock against the engine's, so nothing counts
+(`track::prompt_doing`) in place of what it was doing, and the pane and the
+full-screen step have the sentences: what the silence can mean for this
+adapter, when the call ends by itself (`meta.live.limit`), and for `pi` that a
+lower thinking level answers sooner. The time is osi's own clock against the engine's, so nothing counts
 down to the end: a computer that slept would make it wrong. Nothing is said
 while the step waits for its turn (`meta.waiting_for`), when the clock runs
-backwards, or for a step that can't be running. For `streaming: false` only
-the end of the call is said. The Studio uses the same function.
+backwards, or for a step that can't be running. When `meta.live.streaming` is
+`false`, only the end of the call is said. The Studio uses the same function.
 
 A finished agent's own row (`record::result_of`)
 reads its turns, tool calls and files/lines changed from

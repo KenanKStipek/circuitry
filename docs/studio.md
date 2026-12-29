@@ -144,7 +144,7 @@ Some models think for minutes without a sign. After 30 seconds the step says so 
 - when the call ends by itself, for example after 30 minutes without a sign, or 60 seconds after its start because of the prompt's `timeout_ms`,
 - for `pi`, how to choose a lower thinking level, which answers sooner.
 
-It isn't an error, and there is nothing to do. If you don't want to wait, press **■ Stop**. For a prompt with `streaming: false`, whose reply comes in one piece, the panel says only when the call ends.
+It isn't an error, and there is nothing to do. If you don't want to wait, press **■ Stop**. When a reply comes in one piece (`runtime.adapters.<name>.stream: false`, or an adapter that doesn't stream), the panel says only when the call ends.
 
 ## When a run asks you
 

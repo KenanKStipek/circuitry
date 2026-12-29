@@ -422,13 +422,15 @@ latest `progress` line, with no live state to read at all.
 
 When a model has given no sign for 30 seconds, the row says so and counts
 on: `nothing for 2m 10s`, on the Flow and in Runs too. In a narrow list it
-stands in the place of the time. The step's pane says what that can mean:
+stands in the place of the time. The step's pane says what that can mean
+(on the Flow it has few rows: `enter` opens the step, with all of it):
 `pi` and Claude Code print nothing while a model thinks without showing it,
 and a model on this computer may still have to be loaded. It also says when
 the call ends by itself, such as after 30 minutes without a sign, or 60
 seconds after its start because of the prompt's `timeout_ms`. It isn't an
-error, and it goes with the next word. For a prompt whose reply comes in one
-piece (`streaming: false`) only the end of the call is said.
+error, and it goes with the next word. When a reply comes in one piece
+(`runtime.adapters.<name>.stream: false`, or an adapter that doesn't stream)
+only the end of the call is said.
 
 A running agent tool's own row reads its turn, the current tool and its
 context usage: `turn 4 · bash · ctx 41k`. A finished agent's own row

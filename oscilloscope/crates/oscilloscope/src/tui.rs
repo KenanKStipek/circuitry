@@ -3823,13 +3823,7 @@ fn tape_normal_detail_lines_and_end(
         _ => lines.extend(detail_field_lines(&fields, key_width, width, ctx)),
     }
 
-    if let oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } = &step.detail
-        && !wait.is_empty()
-    {
-        lines.push(tape_detail_line(Vec::new(), width));
-        let said = wait_lines(wait, width.saturating_sub(1), ctx.theme).into_iter();
-        lines.extend(said.map(|line| tape_detail_line(line.spans, width)));
-    }
+    lines.extend(detail_wait_lines(&step.detail, width, ctx.theme));
 
     if let oscilloscope_core::screens::FocusDetail::Agent {
         stopped,
@@ -5132,6 +5126,8 @@ fn focused_step_full_lines(
     // rather than each lining up on its own.
     let key_width = detail_key_width_for_step(step);
     lines.extend(detail_field_lines(&top_fields, key_width, width, ctx));
+    // Above the prompt, which can be longer than the screen.
+    lines.extend(detail_wait_lines(&step.detail, width, ctx.theme));
 
     let asked = match &step.detail {
         FocusDetail::Prompt { .. } => step.prompt_sent_full.clone(),
@@ -7630,6 +7626,25 @@ fn wait_lines(wait: &[String], width: usize, theme: &Theme) -> Vec<Line<'static>
     let lines = wait.iter().flat_map(|said| wrap_each_line(said, width));
     lines
         .map(|line| Line::from(Span::styled(line, text)))
+        .collect()
+}
+
+/// [`wait_lines`] below a blank row, for the Tape's pane and the full-screen
+/// step. Empty when there is nothing to say.
+fn detail_wait_lines(
+    detail: &oscilloscope_core::screens::FocusDetail,
+    width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let said = match detail {
+        oscilloscope_core::screens::FocusDetail::Prompt { wait, .. } if !wait.is_empty() => {
+            wait_lines(wait, width.saturating_sub(1), theme)
+        }
+        _ => return Vec::new(),
+    };
+    std::iter::once(Line::default())
+        .chain(said)
+        .map(|line| tape_detail_line(line.spans, width))
         .collect()
 }
 
@@ -16578,6 +16593,44 @@ mod tape_frame_goldens {
     #[test]
     fn flow_silent_80x24_matches_the_frame() {
         assert_lanes_frame("flow--silent--80x24", ("silent", Some(SILENT_STEP)));
+    }
+
+    /// The Flow's pane has room for few of the sentences, or none.
+    #[test]
+    fn enter_on_the_flow_shows_all_there_is_to_say_about_a_silence() {
+        for size in [(80, 24), (120, 30)] {
+            let screen = build_lanes_flow_screen("silent", Some(SILENT_STEP));
+            let level = oscilloscope_core::level::enter_level(
+                &screen.0.unfolded_rows,
+                SILENT_STEP,
+                &lanes_plan_and_history().0,
+            );
+            let rows = drawn_flow_rows_with(screen, size, |app| {
+                app.screen = oscilloscope_core::screens::Screen::Flow;
+                app.follow = false;
+                app.selected_path = Some(SILENT_STEP.to_string());
+                app.flow_has_selection = true;
+                app.flow_enter_target = level;
+                let enter = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter);
+                app.handle_key(enter, &[], &[], true, false, None);
+            });
+            let words = rows.iter().flat_map(|row| row.split_whitespace());
+            let shown = words.filter(|word| *word != "│").collect::<Vec<_>>();
+            let shown = shown.join(" ");
+            for said in [
+                "Nothing has come from the model for 2m 19s.",
+                "pi prints nothing while a model thinks without showing it.",
+                "The call ends by itself after 30 minutes without a sign.",
+                "A lower thinking level answers sooner: `runtime.adapters.pi.thinking`, \
+                 or a level behind the model's name, such as `:low`.",
+            ] {
+                assert!(
+                    shown.contains(said),
+                    "{said:?} at {size:?}:\n{}",
+                    rows.join("\n")
+                );
+            }
+        }
     }
 
     #[test]

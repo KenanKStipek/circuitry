@@ -350,7 +350,7 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `adapter`, `model` | what this attempt is talking to |
 | `started_at`, `updated_at` | ISO timestamps |
 | `streaming` | whether this adapter streams; `false` means only `tokens_sent_estimate` and the clock are live |
-| `limit` | what ends this attempt's call when it takes too long. `{"first_byte_s": 600, "silence_s": 300}`: after so many seconds without a sign from the model, before its first one and after it. `{"whole_s": 60, "set_by": "the prompt's `timeout_ms`"}`: so many seconds after the start, whatever comes; `set_by` names the setting, and is absent when nobody set one. The key is absent for an adapter that doesn't say when it ends a call (`scripted`, `host_claude`, one of your own without `reply_limit`) |
+| `limit` | what ends this attempt's call when it takes too long. `{"first_byte_s": 600, "silence_s": 300}`: after so many seconds in which nothing comes, before the first byte and after it. Anything from the server or the adapter's program counts, a comment or a `ping` too, which `updated_at` doesn't show. `{"whole_s": 60, "set_by": "the prompt's `timeout_ms`"}`: so many seconds after the start, whatever comes; `set_by` names the setting, and is absent when nobody set one. The key is absent for an adapter that doesn't say when it ends a call (`scripted`, `host_claude`, one of your own without `reply_limit`) |
 | `first_token_at` | when the first delta arrived, `null` before it |
 | `tokens_sent` | the provider's own input count once it has reported one (Anthropic reports it at the start), else `null` |
 | `tokens_sent_estimate` | `ceil(prompt_chars / 4)`, the complexity scorer's own estimate, always present |
