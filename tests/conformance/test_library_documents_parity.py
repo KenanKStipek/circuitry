@@ -245,7 +245,7 @@ def test_a_name_in_two_libraries_is_warned_about(world: World) -> None:
         said = world.one(engine, document, "--verbose") if engine == "cof" else world.one(engine, document)
         assert warned in " ".join(said.stderr.split()), (engine, said.stderr)
     # Once for a step, however often that is tried.
-    world.write(world.shelf / "both.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+    world.write(world.shelf / "both.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"input": "{"}})
     again = uses(ref="both", retries={"max_attempts": 3, "backoff_ms": 1}, on_error="continue")
     document = world.write(world.case / "doc.yml", again)
     for engine in ENGINES:
@@ -1384,7 +1384,7 @@ def test_a_tool_with_a_path_through_the_bundled_library_needs_the_same_yes(
 
 def test_a_resumed_run_keeps_what_it_used(world: World) -> None:
     world.write(world.shelf / "first.yml", says("one"))
-    second = world.write(world.shelf / "second.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+    second = world.write(world.shelf / "second.yml", {"type": "tool", "name": "t", "provider": "json", "params": {"input": "{"}})
     document = world.write(world.case / "doc.yml", uses("a", ref="first"), uses("b", ref="second"))
     states = []
     for engine in ENGINES:
@@ -1395,7 +1395,7 @@ def test_a_resumed_run_keeps_what_it_used(world: World) -> None:
         said = world.one(engine, document, "--state", str(saved), "--resume", "state")
         assert said.ok, said.error
         states.append(_untimed(said.state["runtime"]["library_refs"]))
-        world.write(second, {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}})
+        world.write(second, {"type": "tool", "name": "t", "provider": "json", "params": {"input": "{"}})
     assert states[0] == states[1]
     assert [pin["ref"] for pin in states[0]] == ["first", "second"]
 
@@ -1409,7 +1409,7 @@ def _fetched_again(world: World, commit: str) -> None:
 
 @pytest.mark.parametrize("moves", [False, True], ids=["same-commit", "another-commit"])
 def test_a_resumed_run_goes_on_with_the_list_of_nested_documents(world: World, moves: bool) -> None:
-    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"mode": "no"}}
+    fails = {"type": "tool", "name": "t", "provider": "json", "params": {"input": "{"}}
     for name in ("before", "twice"):
         world.write(world.hub / f"{name}.yml", says(name))
         world.write(world.case / f"uses_{name}.yml", uses(ref=f"hub:{name}"))

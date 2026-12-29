@@ -1190,7 +1190,12 @@ class ToolRuntime:
                         raise ValueError(
                             f"Tool effect '{self.defn.name}': " + "; ".join(refused_params)
                         )
-                    param_warnings = [p.sentence for p in problems]
+                    # A check has said it of a name that the document itself has.
+                    param_warnings = [
+                        p.sentence
+                        for p in problems
+                        if p.code != "unknown-key" or p.key not in self.defn.params
+                    ]
 
                 try:
                     output_limit = resolve_output_limit(

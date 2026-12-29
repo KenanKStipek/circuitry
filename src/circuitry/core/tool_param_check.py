@@ -57,7 +57,7 @@ _A_VALUE = {
     "bool": "true or false",
     "list": "a list",
     "mapping": "a mapping",
-    "null": "nothing",
+    "null": "empty",
     "date": "a date",
 }
 
@@ -167,7 +167,11 @@ def param_problems(
     tool = _normalize_name(provider)
     if tool is None or tool not in PLUGIN_REGISTRY or tool in _CHECK_THEMSELVES:
         return []
-    return _Step(tool, params_of(tool), params, set(beside), has_params_json, is_open).problems()
+    try:
+        table = params_of(tool)
+    except ImportError:  # One that somebody else has put into the registry.
+        return []
+    return _Step(tool, table, params, set(beside), has_params_json, is_open).problems()
 
 
 class _Step:

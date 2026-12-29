@@ -41,7 +41,7 @@ def shell(name: str, command: str, argument: str) -> dict[str, Any]:
     return {"type": "tool", "name": name, "provider": "shell", "params": params}
 
 
-FAILS = {"type": "tool", "name": "broken", "provider": "json", "params": {"mode": "nothing"}}
+FAILS = {"type": "tool", "name": "broken", "provider": "json", "params": {"input": "{"}}
 
 
 def document(*effects: Any, **keys: Any) -> dict[str, Any]:

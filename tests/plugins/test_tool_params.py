@@ -49,6 +49,7 @@ from circuitry.ask import form
 from circuitry.ask.sources import Answer
 from circuitry.cli.app import app
 from circuitry.core.compiler import compile_orchestration
+from circuitry.core.tool_param_check import ParamProblem, param_problems
 from circuitry.generated_doc import generated_document_errors
 from circuitry.plugins import cel, embed, rerank
 from circuitry.plugins.factory import PLUGIN_REGISTRY, build_plugin
@@ -303,7 +304,6 @@ TAKES_ANY_VALUE: set[tuple[str, str]] = {
     ("system_info", "sections"),
     ("github", "state"),  # it goes to GitHub, who refuses it
 }
-
 
 class Reached(BaseException):
     """The tool is about to start something that a test can't stand in for."""
@@ -684,6 +684,144 @@ def test_the_list_of_late_refusals_has_none_too_many(tool: str, outside: Outside
     assert did == DONE_BEFORE_THE_REFUSAL[tool]
 
 
+def _said(tool: str, params: dict[str, Any]) -> list[ParamProblem]:
+    """What a check says of a step with these *params*, which are all known."""
+    known = {name: "/a" if value == FOLDER else value for name, value in params.items()}
+    return param_problems(tool, known, is_open=lambda _: False)
+
+
+#: `ask` and `cel` look at their parameters themselves when a document is checked.
+CHECKED_BY_THE_TABLE = [
+    (tool, mode) for tool, mode in TOOLS_AND_MODES if tool.split()[0] not in ("ask", "cel")
+]
+
+
+@pytest.mark.parametrize(("tool", "mode"), CHECKED_BY_THE_TABLE)
+def test_the_check_says_what_the_tool_does_with_a_name_it_doesnt_know(
+    tool: str, mode: str | None, outside: Outside
+) -> None:
+    needed = _needed(tool, mode)
+    assert _said(tool, needed) == []
+    [problem] = _said(tool, needed | {"no_such_name": 1})
+    assert (problem.key, problem.code, problem.is_error) == ("no_such_name", "unknown-key", False)
+    assert _did_its_work(_run(tool, needed | {"no_such_name": 1}, outside))
+    for param in TABLES[tool].takes:
+        if not param.counts_in(mode):
+            [problem] = _said(tool, needed | {param.name: _value(tool, param.modes[0], param)})
+            assert (problem.key, problem.code, problem.is_error) == (param.name, "no-effect", False)
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in CHECKED_BY_THE_TABLE
+        for param in TABLES[tool].takes
+        if param.only_with is not None and param.counts_in(mode)
+    ],
+)
+def test_the_check_says_what_the_tool_does_with_one_that_goes_with_another(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+    when = param.only_with
+    assert when is not None
+    other = TABLES[tool].param(when.param)
+    others: list[Any] = [None]
+    if when.values:
+        others += [not when.values[0]] if other.kind == "bool" else sorted({*other.values} - {*when.values})
+    for value in others:
+        without = _needed(tool, mode) | {when.param: value}
+        for more in TABLES[tool].takes:
+            if more.needed_with is not None and value in more.needed_with.values:
+                without[more.name] = _value(tool, mode, more)
+        given = without | {name: _value(tool, mode, param)}
+        if value is None:
+            del given[when.param], without[when.param]
+        problems = [problem for problem in _said(tool, given) if problem.key == name]
+        if value is None and when.values and other.default in (NO_DEFAULT, *when.values):
+            assert not problems  # The settings, or the default, say which one it is.
+            continue
+        [problem] = problems
+        files = outside.files()
+        outcome = _run(tool, given, outside)
+        outside.put_back(files)
+        if problem.is_error:
+            assert _refused(tool, outcome), value
+        else:
+            assert outcome.seen == _run(tool, without, outside).seen, value
+
+
+#: What the tool refuses for some value that isn't a text, and the check says
+#: nothing about: it depends on the mode, on what is inside, or on a number
+#: being one that the tool can use. This may only get shorter.
+NOT_SAID = {
+    ("agent", "prompt"),
+    ("csv", "input"),
+    ("gpg", "input"),
+    ("http", "body"),
+    ("http", "headers"),
+    ("http", "max_bytes"),
+    ("playwright", "steps"),
+    ("postgres", "statements"),
+    ("python_eval", "inputs"),
+    ("s3", "content"),
+    ("s3", "path"),
+    ("service", "command"),
+    ("service", "grace_ms"),
+    ("service", "ready"),
+    ("service", "ready_timeout_ms"),
+    ("shell", "allowed_commands"),
+    ("systemone", "questions"),
+    ("tar", "sources"),
+    ("web_search", "max_results"),
+    ("webhook", "headers"),
+    ("xml", "namespaces"),
+    ("zip", "sources"),
+}
+
+ANOTHER_KIND = {
+    "text": "zz", "number": 3, "true": True, "list": ["zz"], "numbers": [3],
+    "mappings": [{"zz": "1"}], "mapping": {"zz": "1"},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in CHECKED_BY_THE_TABLE
+        for param in TABLES[tool].params
+        if param.counts_in(mode) and param.kind != "any"
+    ],
+)
+def test_the_check_says_what_the_tool_does_with_a_value_of_another_kind(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+    base = _needed(tool, mode) if name == TABLES[tool].mode_param else _with(tool, mode, param)
+    files = outside.files()
+
+    def run(params: dict[str, Any]) -> Outcome:
+        outcome = _run(tool, params, outside)
+        outside.put_back(files)
+        return outcome
+
+    for what, value in ANOTHER_KIND.items():
+        given = base | {name: value}
+        problems = [problem for problem in _said(tool, given) if problem.key == name]
+        outcome = run(given)
+        if not problems:
+            # A text can be wrong in many ways that only the tool knows of.
+            assert what == "text" or _did_its_work(outcome) or (tool, name) in NOT_SAID, what
+            continue
+        if problems[0].is_error:
+            assert not _did_its_work(outcome), what
+        elif problems[0].code == "wrong-type":
+            left_out = {key: value for key, value in base.items() if key != name}
+            assert outcome.seen == run(left_out).seen, what
+
+
 @pytest.mark.parametrize(("tool", "mode"), TOOLS_AND_MODES)
 def test_a_step_with_what_is_needed_runs(tool: str, mode: str | None, outside: Outside) -> None:
     outcome = _run(tool, _needed(tool, mode), outside)
@@ -710,6 +848,9 @@ def test_without_one_that_is_needed_nothing_happens(
     assert not isinstance(outcome.error, Reached)
     did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
     assert not did, f"refused only after {did}: {outcome.error!r}"
+    if (tool, mode) in CHECKED_BY_THE_TABLE:
+        [problem] = _said(tool, params)
+        assert (problem.is_error, problem.code) == (True, "missing-key")
 
 
 @pytest.mark.parametrize(
@@ -864,6 +1005,7 @@ def test_a_mode_that_isnt_there_is_refused(tool: str, outside: Outside) -> None:
     params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
     outcome = _run(tool, params, outside)
     assert _refused(tool, outcome), (outcome.error, outcome.did)
+    assert [(p.key, p.is_error) for p in _said(tool, params)] == [(table.mode_param, True)]
 
 
 @pytest.mark.parametrize(
@@ -896,8 +1038,15 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
     for value in param.values:
         written = value.upper() if param.any_case else value
         assert _did_its_work(run(written)), written
+    no_such = "no-such-value" if isinstance(value, str) else 99
     if (tool, name) not in TAKES_ANY_VALUE:
-        assert _refused(tool, run("no-such-value" if isinstance(value, str) else 99))
+        assert _refused(tool, run(no_such))
+    assert param.any_value is ((tool, name) in TAKES_ANY_VALUE)
+    if (tool, mode) in CHECKED_BY_THE_TABLE:
+        params = _with(tool, mode, param)
+        params |= {name: [no_such] if param.kind.startswith("list") else no_such}
+        [problem] = [problem for problem in _said(tool, params) if problem.key == name]
+        assert problem.is_error is not param.any_value
 
 
 @pytest.mark.parametrize(
@@ -958,6 +1107,12 @@ def test_two_that_belong_together_do_what_the_table_says(
     assert _did_its_work(one) and _did_its_work(other)
     assert one.seen != other.seen
     outcome = run(both)
+    given = {name: True if TABLES[tool].param(name).kind == "bool" else value for name, value in both.items()}
+    problems = [problem for problem in _said(tool, given) if problem.key in group.names]
+    if tool.split()[0] != "ask":
+        assert [problem.is_error for problem in problems] == {
+            "refused": [True], "first": [False], "all": []
+        }[group.more]
     if group.more == "refused":
         assert _refused(tool, outcome), (outcome.error, outcome.did)
     else:
