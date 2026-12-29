@@ -5,16 +5,6 @@ storage operations within an orchestration.
 Optional dep: ``boto3``. Install with ``pip install circuitry-cof[s3-tool]``.
 
 Auth: standard AWS credentials chain (env, profile, instance role, etc).
-
-Params:
-  - ``mode``: ``"list" | "get" | "put" | "delete"``.
-  - ``bucket`` (required, str).
-  - ``key`` (get / put / delete, str).
-  - ``prefix`` (list, optional, str).
-  - ``content`` (put, str|bytes): payload (mutually exclusive with ``path``).
-  - ``path`` (put / get, str): local file source/destination.
-  - ``content_type`` (put, optional, str).
-  - ``region`` (optional, str): override default region.
 """
 
 from __future__ import annotations
@@ -27,6 +17,7 @@ from typing import Any
 from ..core.output_limit import read_limited
 from ..preflight import CheckResult
 from .base import LIMITED_WRITE_FIX, ToolResult
+from .tool_params import Mode, OneOf, Param, ToolParams
 
 #: Why a limited document may never use ``s3``'s ``get`` mode with a
 #: ``path`` to write locally (#604): the same gap `http`'s `save_to`
@@ -80,6 +71,41 @@ def _client(timeout_seconds: int, region: str | None = None) -> Any:
     if region:
         kwargs["region_name"] = region
     return boto3.client("s3", **kwargs)
+
+
+PARAMS = ToolParams(
+    group="Databases and storage",
+    about="Lists, gets and puts objects in S3.",
+    modes=(
+        Mode("list", "Gives the names and sizes of what is in a bucket, 1000 at most."),
+        Mode("get", "Gives the text of an object, or saves it as a file."),
+        Mode("put", "Stores a text or a file."),
+        Mode("delete", "Deletes an object."),
+    ),
+    default_mode="list",
+    takes=(
+        Param("bucket", "text", "Which bucket.", needed=True),
+        Param("key", "text", "The name of the object, such as `reports/may.pdf`.", modes=("get", "put", "delete"), needed=True),
+        Param("prefix", "text", "Only objects whose name starts like this.", modes=("list",), default_about="all of them"),
+        Param("content", "text", "The text to store.", modes=("put",)),
+        Param("path", "text", "The path of the file to store, or, with `get`, to save the object at.", modes=("get", "put"), default_about="with `get`, the object is the `value`", trusted_only="With `get`, a document from a library, and a plan that a model makes during a run, can't save a file."),
+        Param("content_type", "text", "What kind of object it is, such as `text/html`.", modes=("put",), default_about="S3's own choice"),
+        Param("region", "text", "The AWS region of the bucket, such as `eu-central-1`.", default_about="the one in your AWS settings"),
+    ),
+    one_of=(OneOf(("content", "path"), modes=("put",)),),
+    extra="s3-tool",
+    setup="It logs in as the `aws` command does: with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or with your AWS profile.",
+    example="""
+- type: tool
+  name: store
+  provider: s3
+  params:
+    mode: put
+    bucket: my-reports
+    key: may.txt
+    content: "{{{prime.report.value}}}"
+""",
+)
 
 
 @dataclass(frozen=True)

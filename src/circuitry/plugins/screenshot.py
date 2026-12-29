@@ -7,16 +7,6 @@ Optional dep: ``playwright`` plus a one-time browser install
 A focused subset of the playwright plugin for the common case of "load
 a URL, save a screenshot". For richer browser interaction use the
 ``playwright`` plugin directly.
-
-Params:
-  - ``url`` (required, str).
-  - ``output`` (required, str): destination image path. ``.png`` or
-    ``.jpeg`` extension determines format.
-  - ``full_page`` (optional, bool, default True): scroll the entire
-    page or capture only the viewport.
-  - ``viewport`` (optional, dict): ``{"width": int, "height": int}``.
-  - ``wait_for`` (optional, str): CSS selector to wait for before
-    capturing.
 """
 
 from __future__ import annotations
@@ -29,6 +19,29 @@ from typing import Any
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Takes a picture of a web page.",
+    takes=(
+        Param("url", "text", "The address of the page.", needed=True),
+        Param("output", "text", "The path of the new picture. Its ending, `.png` or `.jpeg`, says what kind.", needed=True),
+        Param("full_page", "bool", "Takes the whole page. With `false`, only what fits in the window.", default=True),
+        Param("viewport", "mapping", "The size of the window, as `width` and `height` in pixels.", default_about="1280 by 720"),
+        Param("wait_for", "text", "Waits until this is on the page before it takes the picture. It is a CSS selector, such as `#chart`.", default_about="doesn't wait"),
+    ),
+    extra="screenshot",
+    setup="Get the browser once with `playwright install chromium`.",
+    example="""
+- type: tool
+  name: picture
+  provider: screenshot
+  params:
+    url: https://example.com
+    output: example.png
+""",
+)
 
 
 @dataclass(frozen=True)

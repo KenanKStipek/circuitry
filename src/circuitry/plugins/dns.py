@@ -2,13 +2,6 @@
 
 Optional dep: ``dnspython``. Install with ``pip install circuitry-cof[dns]``.
 
-Params:
-  - ``domain`` (required): the name to resolve.
-  - ``type`` (optional, default ``"A"``): record type
-    (A, AAAA, MX, TXT, CNAME, NS, SOA, SRV, PTR, CAA).
-  - ``nameservers`` (optional, list[str]): explicit DNS servers to query
-    (e.g. ``["1.1.1.1"]``). Default: system resolver.
-
 Returns ``value`` = list of records as strings (preserving native
 representation: A → IPv4, MX → "10 mail.example.com", etc.).
 
@@ -25,6 +18,26 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
+
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Looks up a name.",
+    takes=(
+        Param("domain", "text", "The name, such as `example.com`. One that isn't there gives an empty list.", needed=True),
+        Param("type", "text", "What to ask for: `A` and `AAAA` are addresses, `MX` the mail servers, `TXT` notes, and there are `CNAME`, `NS`, `SOA`, `SRV`, `PTR` and `CAA`.", default="A"),
+        Param("nameservers", "list[text]", "Who to ask, by their addresses, such as `1.1.1.1`.", default_about="the ones your computer uses"),
+    ),
+    extra="dns",
+    example="""
+- type: tool
+  name: mail_servers
+  provider: dns
+  params:
+    domain: example.com
+    type: MX
+""",
+)
 
 
 @dataclass(frozen=True)

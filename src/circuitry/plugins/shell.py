@@ -6,23 +6,6 @@ characters in args are rejected. The plugin is the safe equivalent of
 ``subprocess.run(["ls", "-la"], check=False)`` — it does NOT support
 pipes, redirection, command substitution, or globbing.
 
-Params:
-  - ``command`` (required, str): the binary name to invoke. Must appear
-    in ``allowed_commands`` (or the per-plugin default allowlist).
-  - ``args`` (optional, list[str]): arguments. Each is passed verbatim;
-    null bytes and ``\\n`` are rejected. Use ``stdin`` for newline-bearing
-    input.
-  - ``allowed_commands`` (optional, list[str]): per-effect override of
-    the default allowlist. Use sparingly; the orchestration author is
-    responsible for any commands they add.
-  - ``cwd`` (optional, str).
-  - ``stdin`` (optional, str).
-  - ``allow_nonzero`` (optional, bool).
-  - ``parse`` (optional, ``"json"``): ``value`` is the parsed JSON of
-    stdout instead of the text; the raw stdout stays on ``meta.stdout``.
-    Empty or invalid stdout fails the effect, a nonzero exit's stdout
-    included under ``allow_nonzero``.
-
 Default allowlist is intentionally tiny and read-only:
 ``("ls", "cat", "head", "tail", "wc", "echo", "pwd", "date")``.
 Anything mutating the filesystem must be added explicitly per-effect.
@@ -52,8 +35,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from ._subprocess import parse_mode, resolve_binary, run_binary
+from ._subprocess import COMMAND_PARAMS, parse_mode, resolve_binary, run_binary
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _DEFAULT_ALLOWED: tuple[str, ...] = (
     "ls", "cat", "head", "tail", "wc", "echo", "pwd", "date",
@@ -69,6 +53,27 @@ def is_bare_command_name(command: str) -> bool:
     never a bare name, so it can never be "in the list" (#772).
     """
     return command.replace("-", "").replace("_", "").isalnum()
+
+
+PARAMS = ToolParams(
+    group="Programs, agents and other tools",
+    about="Runs one program from a list of allowed ones.",
+    takes=(
+        Param("command", "text", "The name of the program, without a path. It has to be in `allowed_commands`.", needed=True),
+        *(param for param in COMMAND_PARAMS if param.name != "args"),
+        Param("args", "list[text]", "What comes after the program, one text for each word. There is no shell, so `|`, `>` and `*` mean nothing special.", default_about="nothing"),
+        Param("allowed_commands", "list[text]", "The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a `{from: ...}` and `params_json` can't set them.", default=_DEFAULT_ALLOWED, trusted_only="A plan that a model makes during a run can only name programs that your config or a `shell` step of your own document allows."),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: lines
+  provider: shell
+  params:
+    command: wc
+    args: ["-l", "notes.txt"]
+""",
+)
 
 
 @dataclass(frozen=True)

@@ -7,15 +7,6 @@ Auth: ``GOOGLE_APPLICATION_CREDENTIALS`` pointing to a service-account
 JSON file with calendar scope (``https://www.googleapis.com/auth/calendar``).
 For domain-wide delegation, the service account must be granted access
 to the calendar.
-
-Params:
-  - ``mode``: ``"list_events" | "create_event" | "delete_event"``.
-  - ``calendar_id`` (optional, default ``"primary"``).
-  - ``time_min`` / ``time_max`` (list_events, ISO 8601 strings).
-  - ``max_results`` (list_events, int, default 50).
-  - ``summary``, ``description``, ``start``, ``end`` (create_event).
-    ``start``/``end`` accept ISO 8601 strings or dicts in Google's format.
-  - ``event_id`` (delete_event).
 """
 
 from __future__ import annotations
@@ -27,6 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/calendar",)
 
@@ -54,6 +46,42 @@ def _to_event_time(value: Any) -> dict[str, Any]:
         "gcalendar: start/end must be a string (ISO 8601) or "
         "dict in Google's event-time format."
     )
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Reads and writes Google Calendar.",
+    modes=(
+        Mode("list_events", "Gives the events of a calendar, the earliest first."),
+        Mode("create_event", "Makes a new event."),
+        Mode("delete_event", "Deletes an event."),
+    ),
+    default_mode="list_events",
+    takes=(
+        Param("calendar_id", "text", "Which calendar. Google shows its id in the calendar's settings.", default="primary"),
+        Param("time_min", "text", "Only events that end after this time, such as `2026-05-01T00:00:00Z`.", modes=("list_events",), default_about="no limit"),
+        Param("time_max", "text", "Only events that start before this time.", modes=("list_events",), default_about="no limit"),
+        Param("max_results", "int", "How many events to give at most.", modes=("list_events",), default=50),
+        Param("summary", "text", "The title of the event.", modes=("create_event",), needed=True),
+        Param("start", "text | mapping", "When it starts, such as `2026-05-01T09:00:00+02:00`. For a whole day, `{date: \"2026-05-01\"}`.", modes=("create_event",), needed=True),
+        Param("end", "text | mapping", "When it ends, written like `start`.", modes=("create_event",), needed=True),
+        Param("description", "text", "More about the event.", modes=("create_event",), default_about="none"),
+        Param("event_id", "text", "Which event to delete: the `id` that `list_events` gives.", modes=("delete_event",), needed=True),
+    ),
+    extra="gcalendar",
+    keys=("GOOGLE_APPLICATION_CREDENTIALS",),
+    setup="The variable has the path of the key file of a Google service account, and the calendar has to be shared with that account.",
+    example="""
+- type: tool
+  name: meeting
+  provider: gcalendar
+  params:
+    mode: create_event
+    summary: Planning
+    start: "2026-05-01T09:00:00+02:00"
+    end: "2026-05-01T10:00:00+02:00"
+""",
+)
 
 
 @dataclass(frozen=True)

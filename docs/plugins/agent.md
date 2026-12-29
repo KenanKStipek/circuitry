@@ -122,24 +122,62 @@ reads the repository's `AGENTS.md` itself, as it does in any session.
 
 ## Params
 
-| Param | Type | Default | Meaning |
-|---|---|---|---|
-| `prompt` | string, or `{file: {from: <state path>}, within: <dir>}` | required | The task. Mustache-rendered, multi-line. Written to a temporary file that pi attaches with `@<file>`, or sent to Claude Code on stdin — never put in the command line. The mapping form reads the task from a file named in state when the effect dispatches; see [A prompt from a file](#a-prompt-from-a-file). |
-| `engine` | `pi` \| `claude_code` | `runtime.plugins.agent.engine`, else `pi` | Which CLI runs the session. |
-| `cwd` | string | the current directory | Where the session runs. |
-| `model` | string | the CLI's default | pi: `provider/id`; Claude Code: a model name or alias. |
-| `thinking` | string | pi's default | pi only: `off`, `minimal`, `low`, `medium`, `high`, ... |
-| `permission_mode` | string | `dontAsk` when `tools` is set; otherwise Claude Code's own default (`auto`) | Claude Code only: `--permission-mode` (`acceptEdits`, `plan`, ...). An explicit value replaces `dontAsk`. |
-| `trust_project_settings` | bool | `false` | Claude Code only. `false` isolates the repository's settings and appends its root `CLAUDE.md`; `true` lets Claude Code load them, MCP servers included, without asking. Also accepts the strings `"true"` and `"false"`, since a template yields strings. See [Repository settings](#repository-settings). |
-| `tools` | list of strings | the engine's default; must not be empty | pi: `--tools` (comma-joined), the only tools the session has. Claude Code: `--tools` with the built-in names in the list, and `--allowedTools` with every entry; `mcp__` entries are not built-in tools, and a list of only those leaves none. Claude Code's built-in names are case-sensitive (`Read`, not `read`). |
-| `exclude_tools` | list of strings | none | pi: `--exclude-tools`; Claude Code: `--disallowedTools`, a hard deny in every permission mode. |
-| `session` | string | a new session | Resume this session id (pi `--session`, Claude Code `--resume`). |
-| `extra_args` | list of strings | none | More CLI flags, passed as they are, after the plugin's own flags, so they can override them. |
-| `env` | mapping | none | Variables added to the session's environment. |
-| `unset_env` | list of strings | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | Variables removed from it; replaces the default list. |
-| `result_file` | string | none | A JSON file the agent must write, relative to `cwd` (an absolute path, or one with `..`, may point anywhere). |
-| `result_schema` | JSON Schema object | none | Validates `result_file`'s contents; needs `result_file`. |
-| `transcript` | string | none | Where the compact transcript (JSONL) is written, relative to `cwd` (an absolute path may point anywhere). The parent directory is created; the file is appended to across the session's turns, including the repair turn, as the session goes. Without it, the transcript goes to a temporary directory nothing removes (see [What lands in state](#what-lands-in-state)). |
+<!-- params: agent -->
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `prompt` | text or mapping | **an error** | The task. It can also be read from a file that a step before has written: `{file: {from: <state path>}, within: <folder>}`. |
+| `engine` | text | the one in your config, else `pi` | Which program does the work. One of `pi` or `claude_code`. |
+| `cwd` | text | the working folder | The folder to work in. |
+| `model` | text | the program's own choice | Which model to use, by the name that the program has for it. |
+| `thinking` | text | pi's own choice | How much pi lets the model think, such as `low` or `high`. Only with `engine: pi`. |
+| `permission_mode` | text | `dontAsk` with `tools`, otherwise Claude Code's own choice | What Claude Code may do without asking, such as `plan` or `acceptEdits`. Only with `engine: claude_code`. |
+| `trust_project_settings` | true or false | `false` | Lets Claude Code use the settings that the project itself brings, which can start programs. Only with `engine: claude_code`. |
+| `tools` | list of texts | all that the program has | The only tools that the agent may use, by the names that the program has for them. |
+| `exclude_tools` | list of texts | none | Tools that the agent may not use. |
+| `session` | text | a new session | Goes on with an earlier session: the `meta.raw.session_id` of its step. |
+| `extra_args` | list of texts | none | More options for the program, as on its command line. |
+| `env` | mapping | none | Environment variables to set for the program. |
+| `unset_env` | list of texts | `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` | Environment variables that the program doesn't get to see. |
+| `result_file` | text | **an error** with `result_schema`, otherwise `value` is the agent's last answer | A JSON file that the agent has to write. What is in it is then the step's `value`. |
+| `result_schema` | mapping | any JSON will do | A JSON Schema, which says what `result_file` has to look like. If it doesn't fit, the agent gets one chance to repair it. |
+| `transcript` | text | a file in a temporary folder | The file to write what the agent did into. |
+
+<!-- /params -->
+
+More about some of them:
+
+- `prompt` is written to a temporary file that pi attaches with `@<file>`, or
+  sent to Claude Code on stdin — never put in the command line. In place of a
+  text it can be `{file: {from: <state path>}, within: <dir>}`: the task is then
+  read from a file named in state when the effect dispatches; see
+  [A prompt from a file](#a-prompt-from-a-file).
+- `engine` is `runtime.plugins.agent.engine` when the step doesn't have it, else `pi`.
+- `model` is `provider/id` for pi, and a model name or alias for Claude Code.
+- `thinking` is `off`, `minimal`, `low`, `medium`, `high`, ...
+- `permission_mode` is Claude Code's `--permission-mode` (`acceptEdits`, `plan`,
+  ...). It is `dontAsk` when `tools` is set, which an explicit value replaces;
+  otherwise Claude Code's own default (`auto`).
+- `trust_project_settings: false` isolates the repository's settings and appends
+  its root `CLAUDE.md`; `true` lets Claude Code load them, MCP servers included,
+  without asking. Also accepts the strings `"true"` and `"false"`, since a
+  template yields strings. See [Repository settings](#repository-settings).
+- `tools` must not be empty. pi: `--tools` (comma-joined), the only tools the
+  session has. Claude Code: `--tools` with the built-in names in the list, and
+  `--allowedTools` with every entry; `mcp__` entries are not built-in tools, and
+  a list of only those leaves none. Claude Code's built-in names are
+  case-sensitive (`Read`, not `read`).
+- `exclude_tools` is `--exclude-tools` for pi, and for Claude Code
+  `--disallowedTools`, a hard deny in every permission mode.
+- `session` resumes the session with this id (pi `--session`, Claude Code `--resume`).
+- `extra_args` go after the plugin's own flags, so they can override them.
+- `unset_env` replaces the default list.
+- `result_file` and `transcript` are relative to `cwd`; an absolute path, or one
+  with `..`, may point anywhere. `transcript` is JSONL: its parent directory is
+  created, and the file is appended to across the session's turns, including the
+  repair turn, as the session goes. Without it, the transcript goes to a
+  temporary directory nothing removes (see
+  [What lands in state](#what-lands-in-state)).
 
 The session's environment is yours, minus the variables that would make the
 CLI think it runs inside a parent pi or Claude Code session (`PI_SESSION_ID`,

@@ -1,15 +1,4 @@
 """Gzip compression tool plugin via stdlib gzip.
-
-Params:
-  - ``mode``: ``"compress" | "decompress"``.
-  - ``input`` (str): when ``from_path`` is False (default), this is the
-    text payload; when True, it's a path to the source file.
-  - ``output`` (optional str): destination path. Required when
-    ``from_path`` is True. Otherwise the result is returned as bytes
-    (b64-encoded, since ToolResult JSON-serialises) on ``value``.
-  - ``from_path`` (bool, default False).
-  - ``encoding`` (str, default ``"utf-8"``): used to decode decompressed
-    bytes back to text when output is in-memory and decompressing.
 """
 
 from __future__ import annotations
@@ -24,6 +13,33 @@ from typing import Any
 from ..core.output_limit import read_limited
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams, When
+
+PARAMS = ToolParams(
+    group="Files and archives",
+    about="Compresses and expands gzip.",
+    modes=(
+        Mode("compress", "Makes something smaller. Without a file, the result is Base64 text."),
+        Mode("decompress", "Brings it back. Without a file, `input` has to be Base64 text."),
+    ),
+    default_mode="compress",
+    takes=(
+        Param("input", "text", "The text, or the path of a file (see `from_path`).", needed=True),
+        Param("from_path", "bool", "`input` is the path of a file, and the result goes to the file `output`.", default=False),
+        Param("output", "text", "The path of the new file.", only_with=When("from_path", (True,)), needed_with=When("from_path", (True,))),
+        Param("encoding", "text", "The character encoding of the plain text.", default="utf-8", only_with=When("from_path", (False,))),
+    ),
+    example="""
+- type: tool
+  name: smaller
+  provider: gzip
+  params:
+    mode: compress
+    from_path: true
+    input: report.txt
+    output: report.txt.gz
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -38,7 +54,7 @@ class GzipPlugin:
     ) -> ToolResult:
         del timeout_seconds
         mode = str(params.get("mode") or "compress").lower()
-        if mode not in ("compress", "decompress"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(f"gzip: unknown mode {mode!r}")
         from_path = _as_bool(params.get("from_path"))
         output_param = params.get("output")

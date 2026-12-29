@@ -12,24 +12,6 @@ never fetched. The settings of the run count, with those in the document's own
 ``runtime:`` over them, as when the document runs: so a ``use`` of an entry that
 no library has is an error.
 
-Params:
-  - ``yaml`` (required, str): the orchestration document to validate. An
-    empty string is reported as invalid (``ok: false``) rather than raising —
-    "the model produced no YAML" is a revisable outcome, not a tool failure.
-  - ``strip_fences`` (optional, bool, default ``True``): strip markdown code
-    fences and stray ``---`` separators before parsing. LLM-authored YAML
-    arrives fenced often enough that the default is lenient; set ``false``
-    to hold the model to a strictly fence-free contract.
-  - ``compile`` (optional, bool, default ``True``): run the compiler after the
-    structural pass (repeated keys, near-miss unknown keys, JSON Schema — the
-    checks ``cof check`` runs) to surface semantic errors the schema cannot
-    express (duplicate sibling names, reserved ``iter_N`` names, unknown
-    effect types).
-  - ``max_errors`` (optional, int, default ``20``): cap on reported errors,
-    and on reported warnings.
-    Schema violations cascade through the ``EffectDef`` if/then chain, and an
-    uncapped list can swamp the revision prompt it is meant to inform.
-
 ``ToolResult.value``::
 
     {"ok": bool, "errors": [str], "warnings": [str], "yaml": str}
@@ -61,6 +43,7 @@ from ..core.document_check import (
 from ..core.yaml_load import load_yaml
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _DEFAULT_MAX_ERRORS = 20
 
@@ -223,6 +206,26 @@ def _capped(sentences: list[str], limit: int, kind: str) -> list[str]:
     if len(sentences) <= limit:
         return sentences
     return [*sentences[:limit], f"... and {len(sentences) - limit} more {kind}(s)."]
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Checks a Circuitry document.",
+    takes=(
+        Param("yaml", "text", "The document.", default_about="an empty document, which has an error"),
+        Param("strip_fences", "bool", "Takes away the marks that a model often puts around YAML (three backticks, and lone `---` lines).", default=True),
+        Param("compile", "bool", "Checks the meaning too, for instance that no two steps have the same name, and not only the form.", default=True),
+        Param("max_errors", "int", "How many errors to give at most, and how many warnings.", default=_DEFAULT_MAX_ERRORS),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: verdict
+  provider: validate_yaml
+  params:
+    yaml: "{{{prime.draft.value}}}"
+""",
+)
 
 
 @dataclass(frozen=True)

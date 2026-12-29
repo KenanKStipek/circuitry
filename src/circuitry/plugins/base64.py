@@ -1,13 +1,4 @@
 """Base64 encode / decode tool plugin via stdlib base64.
-
-Params:
-  - ``mode``: ``"encode" | "decode"``.
-  - ``input`` (str).
-  - ``encoding`` (default ``"utf-8"``): used to interpret encode input
-    and to decode the bytes back to a string after decode.
-  - ``urlsafe`` (bool, default False): use URL-safe alphabet
-    (``-_`` instead of ``+/``) and strip ``=`` padding on encode /
-    add it back on decode.
 """
 
 from __future__ import annotations
@@ -18,6 +9,30 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Encodes and decodes Base64.",
+    modes=(
+        Mode("encode", "Turns text into Base64."),
+        Mode("decode", "Turns Base64 back into text."),
+    ),
+    default_mode="encode",
+    takes=(
+        Param("input", "text", "The text to encode, or the Base64 to decode.", needed=True),
+        Param("encoding", "text", "The character encoding of the plain text.", default="utf-8"),
+        Param("urlsafe", "bool", "Uses `-` and `_` in place of `+` and `/`, and no `=` at the end, so that the result can stand in a web address.", default=False),
+    ),
+    example="""
+- type: tool
+  name: encoded
+  provider: base64
+  params:
+    mode: encode
+    input: "Hello, world"
+""",
+)
 
 
 @dataclass(frozen=True)

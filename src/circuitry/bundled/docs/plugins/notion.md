@@ -21,12 +21,33 @@ doesn't run this plugin; a document with `provider: notion` runs on `cof` only.
 
 ## Modes
 
-| `mode` | Params | `value` |
-| --- | --- | --- |
-| `query_database` (default) | `database_id` or `data_source_id`; optional `filter`, `sorts`, `page_size` (100) | the list of rows, one page of them |
-| `create_page` | `parent_id` (a database's id) or `data_source_id`; `properties` | the new page |
-| `get_page` | `page_id` | the page |
-| `search` | optional `query`, `page_size` (100) | the list of what was found |
+| `mode` | `value` |
+| --- | --- |
+| `query_database` (default) | the list of rows, one page of them |
+| `create_page` | the new page |
+| `get_page` | the page |
+| `search` | the list of what was found |
+
+<!-- params: notion -->
+
+| Parameter | Value | Mode | Without it | What it does |
+| --- | --- | --- | --- | --- |
+| `mode` | text | all | `query_database` | What to do. One of `query_database`, `get_page`, `create_page` or `search`. |
+| `database_id` | text | `query_database` | see below | Which database, by its id: the long number in its address. |
+| `parent_id` | text | `create_page` | see below | Which database to add the row to, by its id. |
+| `data_source_id` | text | `query_database`, `create_page` | see below | Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later. |
+| `page_id` | text | `get_page` | **an error** | Which page, by its id. |
+| `properties` | mapping | `create_page` | **an error** | What to write in each column, in the form that Notion's API has for it. |
+| `query` | text | `search` | everything | What the title has in it. |
+| `filter` | mapping | `query_database` | all of them | Which rows to give, in the form that Notion's API has for it. |
+| `sorts` | list of mappings | `query_database` | Notion's own | In what order, in the form that Notion's API has for it. |
+| `page_size` | whole number | `query_database`, `search` | `100` | How many to give at most; Notion allows 100. |
+
+In `query_database`, `data_source_id` or `database_id` has to be there. The first one that is there counts.
+
+In `create_page`, `data_source_id` or `parent_id` has to be there. The first one that is there counts.
+
+<!-- /params -->
 
 `filter`, `sorts` and `properties` are in Notion's own format.
 

@@ -3,16 +3,6 @@
 Optional dep: ``wikipedia-api``. Install with
 ``pip install circuitry-cof[wikipedia]``.
 
-Params:
-  - ``title`` (required): article title.
-  - ``language`` (optional, default ``"en"``): wiki language code.
-  - ``mode`` (optional, default ``"summary"``):
-    ``"summary"`` returns the short lead summary;
-    ``"text"`` returns the full article plaintext;
-    ``"sections"`` returns a tree of section titles + text.
-  - ``user_agent`` (optional, default identifies circuitry): Wikipedia
-    requires a UA per their API policy.
-
 The effect's ``timeout_seconds`` is forwarded to the underlying ``httpx``
 client as its per-request timeout (its own default is 10s) — it bounds
 each socket operation, not the call as a whole. Retries are disabled
@@ -35,6 +25,7 @@ from typing import Any
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 
 def _walk_sections(sections: Any) -> list[dict[str, Any]]:
@@ -46,6 +37,33 @@ def _walk_sections(sections: Any) -> list[dict[str, Any]]:
         }
         for section in sections or []
     ]
+
+
+_DEFAULT_UA = "circuitry/0.1 (https://github.com/kenankstipek/circuitry)"
+
+PARAMS = ToolParams(
+    group="The internet",
+    about="Reads a Wikipedia article.",
+    modes=(
+        Mode("summary", "Gives the first paragraphs."),
+        Mode("text", "Gives the whole article as text."),
+        Mode("sections", "Gives the article section by section, each with its title."),
+    ),
+    default_mode="summary",
+    takes=(
+        Param("title", "text", "The title of the article. An article that isn't there gives `null`.", needed=True),
+        Param("language", "text", "Which Wikipedia, by the code of its language, such as `de`.", default="en"),
+        Param("user_agent", "text", "What to tell Wikipedia about who asks. Its rules want a name and an address.", default=_DEFAULT_UA),
+    ),
+    extra="wikipedia",
+    example="""
+- type: tool
+  name: about_bees
+  provider: wikipedia
+  params:
+    title: Honey bee
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -71,7 +89,7 @@ class WikipediaPlugin:
             raise ValueError("wikipedia requires params['title'].")
         language = str(params.get("language") or "en")
         mode = str(params.get("mode") or "summary").lower()
-        ua = str(params.get("user_agent") or "circuitry/0.1 (https://github.com/kenankstipek/circuitry)")
+        ua = str(params.get("user_agent") or _DEFAULT_UA)
 
         # Forwarded to the underlying httpx client; wikipedia-api defaults
         # this to 10s on its own, which the effect's budget should control.

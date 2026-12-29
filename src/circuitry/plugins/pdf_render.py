@@ -4,14 +4,6 @@ Renders HTML to PDF via either ``weasyprint`` or ``wkhtmltopdf``,
 whichever is on PATH (preference: weasyprint). Pure-Python pdf engines
 (Reportlab etc) aren't used here — those would be separate plugins
 focused on programmatic PDF construction; this one targets HTML→PDF.
-
-Params:
-  - ``input``: HTML payload (string) when ``from_path`` is False,
-    else a path to an HTML file.
-  - ``output``: required path to write the PDF to.
-  - ``from_path`` (bool, default False).
-  - ``base_url`` (optional): used by weasyprint for relative-asset
-    resolution; ignored by wkhtmltopdf.
 """
 
 from __future__ import annotations
@@ -25,8 +17,31 @@ from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, resolve_binary
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _CANDIDATES = ("weasyprint", "wkhtmltopdf")
+
+
+PARAMS = ToolParams(
+    group="Pictures, sound and documents",
+    about="Makes a PDF of HTML.",
+    takes=(
+        Param("input", "text", "The HTML to make it from, or the path of a file (see `from_path`).", needed=True),
+        Param("output", "text", "The path of the new PDF.", needed=True),
+        Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
+        Param("base_url", "text", "Where the pictures and styles are that the HTML names without an address. `wkhtmltopdf` doesn't use it.", default_about="beside the HTML file"),
+    ),
+    programs=_CANDIDATES,
+    electricity=True,
+    example="""
+- type: tool
+  name: pdf
+  provider: pdf_render
+  params:
+    input: "<h1>The weekly report</h1>"
+    output: report.pdf
+""",
+)
 
 
 @dataclass(frozen=True)

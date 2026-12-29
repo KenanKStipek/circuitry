@@ -3,17 +3,6 @@
 Optional deps: ``beautifulsoup4`` and ``lxml``. Install with
 ``pip install circuitry-cof[html_extract]``.
 
-Params:
-  - ``input``: HTML string (or path when ``from_path`` is True).
-  - ``selector``: CSS selector (e.g. ``"article > h1"``).
-  - ``from_path`` (bool, default False).
-  - ``mode`` (optional, default ``"text"``): ``"text"`` returns the
-    text of each matched node; ``"html"`` returns the inner HTML;
-    ``"attr"`` returns a single attribute (specify ``attribute``).
-  - ``attribute`` (str, required when mode=="attr"): attribute name
-    (e.g. ``"href"``).
-  - ``limit`` (optional, int): cap matched-node count.
-
 Returns ``value`` = list of strings (one per matched node).
 """
 
@@ -26,6 +15,36 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Pictures, sound and documents",
+    about="Picks parts out of HTML.",
+    modes=(
+        Mode("text", "Gives the text of each part."),
+        Mode("html", "Gives the HTML inside of each part."),
+        Mode("attr", "Gives one attribute of each part, such as the address of a link."),
+    ),
+    default_mode="text",
+    takes=(
+        Param("input", "text", "The HTML, or the path of a file (see `from_path`).", needed=True),
+        Param("selector", "text", "Which parts, as a CSS selector: `article h1` is each heading in an article.", needed=True),
+        Param("attribute", "text", "Which attribute, such as `href`.", modes=("attr",), needed=True),
+        Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
+        Param("limit", "int", "How many parts to give at most.", default_about="all of them", text_too=False),
+    ),
+    extra="html_extract",
+    example="""
+- type: tool
+  name: links
+  provider: html_extract
+  params:
+    input: '<a href="/about">About</a>'
+    selector: a
+    mode: attr
+    attribute: href
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -57,7 +76,7 @@ class HtmlExtractPlugin:
         if not isinstance(selector, str) or not selector.strip():
             raise ValueError("html_extract requires params['selector'].")
         mode = str(params.get("mode") or "text").lower()
-        if mode not in ("text", "html", "attr"):
+        if mode not in PARAMS.mode_names:
             raise ValueError(
                 f"html_extract: mode must be text|html|attr, got {mode!r}"
             )

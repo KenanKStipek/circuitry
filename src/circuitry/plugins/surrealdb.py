@@ -13,18 +13,8 @@ Config (``runtime.plugins.surrealdb``):
   - ``namespace`` / ``database``: bound with ``USE`` after signin. Either
     may be overridden per-effect via params.
 
-Params:
-  - ``mode``: ``"query" | "select" | "create" | "upsert" | "delete"``
-    (default ``"query"``).
-  - ``query`` (query): SurrealQL string, which may hold more than one
-    statement; a failing statement raises, whichever one it is.
-  - ``params`` (query, optional): dict of SurrealQL variables.
-  - ``target`` (select): table name, record id, or record range
-    (``"table:1..10"``) (``record`` / ``table`` accepted as aliases).
-  - ``table`` (create) + ``data`` (dict).
-  - ``record`` (upsert) + ``data`` (dict).
-  - ``record`` (delete): record id or record range.
-  - ``namespace`` / ``database`` (optional): override the configured pair.
+A ``query`` may hold more than one statement; a failing statement raises,
+whichever one it is.
 """
 
 from __future__ import annotations
@@ -52,9 +42,9 @@ from ..surrealdb_sdk import (
     run_write,
 )
 from .base import ToolResult
+from .tool_params import Mode, OneOf, Param, ToolParams
 
 DEFAULT_URL = "ws://localhost:8000/rpc"
-MODES = ("query", "select", "create", "upsert", "delete")
 
 _DEFAULT_PORTS = {"ws": 8000, "wss": 443, "http": 8000, "https": 443}
 
@@ -314,6 +304,48 @@ def _timed_out(url: str, exc: BaseException) -> str:
     )
 
 
+PARAMS = ToolParams(
+    group="Databases and storage",
+    about="Queries SurrealDB.",
+    modes=(
+        Mode("query", "Runs statements in SurrealQL."),
+        Mode("select", "Gives a table, one record, or a range of records."),
+        Mode("create", "Adds a record to a table."),
+        Mode("upsert", "Writes a record, whether it is there or not."),
+        Mode("delete", "Deletes a record, or a range of records."),
+    ),
+    default_mode="query",
+    takes=(
+        Param("query", "text", "The statements, in SurrealQL.", modes=("query",), needed=True),
+        Param("params", "mapping", "The values for the variables in the statements (`$name`).", modes=("query",), default_about="none"),
+        Param("target", "text", "What to work on: a table (`person`), a record (`person:ann`), or a range (`person:1..10`).", modes=("select", "create", "upsert", "delete")),
+        Param("table", "text", "The table. Another name for `target`.", modes=("select", "create")),
+        Param("record", "text", "The record. Another name for `target`.", modes=("select", "upsert", "delete")),
+        Param("data", "mapping", "What to write in the record.", modes=("create", "upsert"), needed=True),
+        Param("namespace", "text", "Which namespace.", default_about="the one in your config; without one, it is needed"),
+        Param("database", "text", "Which database.", default_about="the one in your config; without one, it is needed"),
+    ),
+    one_of=(
+        OneOf(("target", "record", "table"), modes=("select",), more="first", same=True),
+        OneOf(("table", "target"), modes=("create",), more="first", same=True),
+        OneOf(("record", "target"), modes=("upsert", "delete"), more="first", same=True),
+    ),
+    extra="surrealdb",
+    keys=("SURREAL_USER", "SURREAL_PASS"),
+    setup="In place of the two you can set `SURREAL_TOKEN`.",
+    example="""
+- type: tool
+  name: adults
+  provider: surrealdb
+  params:
+    query: "SELECT name FROM person WHERE age >= $age"
+    params: {age: 18}
+    namespace: my_app
+    database: my_app
+""",
+)
+
+
 @dataclass(frozen=True)
 class SurrealDBPlugin:
     name: str = "surrealdb"
@@ -335,9 +367,9 @@ class SurrealDBPlugin:
         del timeout_seconds  # the SDK's own request timeout is disabled -- see open_client().
 
         mode = str(params.get("mode") or "query").lower()
-        if mode not in MODES:
+        if mode not in PARAMS.mode_names:
             raise ValueError(
-                f"surrealdb: unknown mode {mode!r}. Expected one of: {', '.join(MODES)}."
+                f"surrealdb: unknown mode {mode!r}. Expected one of: {', '.join(PARAMS.mode_names)}."
             )
 
         call = _build_call(mode, params)

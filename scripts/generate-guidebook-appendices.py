@@ -7,9 +7,10 @@ wizard is told of the tools.
 
 `docs/guidebook/options.md` has every command of `cof` with its options, from
 the command line's own definitions. `docs/guidebook/catalog.md` has every tool,
-adapter and runtime plugin, from their registries. What a tool or a service is
-for is written here, in a few words; one that is in a registry and not in these
-tables is an error, and the other way round.
+adapter and runtime plugin, from their registries. What a tool is for comes from
+its own table (``circuitry.plugins.tool_params``). What an adapter or a runtime
+plugin is for is written here, in a few words; one that is in a registry and not
+in these tables is an error, and the other way round.
 
 The rules of the wizard (`WIZARD_PRIME_V1` in `src/circuitry/core/primes.py`) have
 the same words for each tool. They are written there from here, and the whole text
@@ -35,108 +36,7 @@ from circuitry.adapters.factory import ADAPTER_REGISTRY  # noqa: E402
 from circuitry.cli import man_pages  # noqa: E402
 from circuitry.default_models import CHOOSES_ITS_OWN_MODEL, DEFAULT_MODELS  # noqa: E402
 from circuitry.plugins.capabilities import CAPABILITIES, capabilities_of  # noqa: E402
-from circuitry.plugins.factory import PLUGIN_REGISTRY  # noqa: E402
-
-TOOLS: dict[str, dict[str, str]] = {
-    "Values and text": {
-        "awk": "runs an `awk` program over text",
-        "base64": "encodes and decodes Base64",
-        "cel": "computes a value with a CEL expression",
-        "clock": "tells the time",
-        "diff_patch": "compares two texts, or applies a patch",
-        "hash": "computes a checksum",
-        "hex": "encodes and decodes hexadecimal",
-        "json": "reads, writes and picks from JSON",
-        "math": "works out an arithmetic expression",
-        "regex": "searches or replaces with a regular expression",
-        "sed": "runs a `sed` script over text",
-        "uuid": "makes a unique identifier",
-        "validate_yaml": "checks a Circuitry document",
-    },
-    "Files and archives": {
-        "7z": "packs and unpacks 7-Zip archives",
-        "csv": "reads and writes CSV",
-        "fs": "reads, writes, lists and deletes files",
-        "gzip": "compresses and expands gzip",
-        "tar": "packs and unpacks tar archives",
-        "zip": "packs and unpacks zip archives",
-    },
-    "Code": {
-        "docker": "runs `docker`",
-        "gh": "runs `gh`, GitHub's command line",
-        "git": "runs `git`",
-        "kubectl": "runs `kubectl`",
-        "linter": "runs `ruff` or `eslint`",
-        "pytest": "runs `pytest`",
-        "ripgrep": "searches files with `rg`",
-    },
-    "Programs, agents and other tools": {
-        "agent": "gives a task to pi or Claude Code",
-        "ask": "asks a question, answered from a file, over stdin or with its default",
-        "mcp": "calls a tool on an MCP server",
-        "python_eval": "evaluates restricted Python",
-        "service": "starts a background process, and stops it",
-        "shell": "runs one program from a list of allowed ones",
-    },
-    "The internet": {
-        "http": "sends a request, or downloads a file",
-        "playwright": "drives a browser",
-        "rss": "reads an RSS or Atom feed",
-        "screenshot": "takes a picture of a web page",
-        "weather": "looks up the weather",
-        "web_fetch": "reads the main text of a web page",
-        "web_search": "searches the web",
-        "webhook": "posts to a webhook",
-        "wikipedia": "reads a Wikipedia article",
-        "yt_dlp": "downloads video and audio with `yt-dlp`",
-    },
-    "Messages and services": {
-        "discord": "posts to Discord",
-        "email_smtp": "sends an email",
-        "gcalendar": "reads and writes Google Calendar",
-        "gdrive": "reads and writes Google Drive",
-        "github": "uses GitHub's API",
-        "jira": "reads and writes Jira",
-        "linear": "reads and writes Linear",
-        "notion": "reads and writes Notion",
-        "slack": "posts to Slack",
-    },
-    "Databases and storage": {
-        "postgres": "runs SQL on Postgres",
-        "s3": "lists, gets and puts objects in S3",
-        "surrealdb": "queries SurrealDB",
-    },
-    "Pictures, sound and documents": {
-        "comfyui": "makes a picture with ComfyUI",
-        "exiftool": "reads and writes metadata of media files",
-        "ffmpeg": "converts video and audio",
-        "html_extract": "picks parts out of HTML",
-        "imagemagick": "edits pictures, and makes one of a PDF's page",
-        "mediainfo": "describes a media file",
-        "ocr": "reads the text in a picture",
-        "pandoc": "converts documents",
-        "pdf_extract": "reads the text of a PDF",
-        "pdf_render": "makes a PDF of HTML",
-        "xml": "reads and queries XML",
-    },
-    "Meaning and decisions": {
-        "embed": "turns text into vectors",
-        "rerank": "orders texts by how well they answer",
-        "systemone": "makes a typed decision about a piece of state",
-        "vector_search": "searches by meaning",
-    },
-    "This computer and the network": {
-        "dns": "looks up a name",
-        "env_vars": "reads environment variables",
-        "gpg": "encrypts, decrypts, signs and verifies",
-        "ping": "checks whether a host answers",
-        "port_check": "checks whether a port is open",
-        "process_list": "lists the running processes",
-        "system_info": "describes the machine",
-        "traceroute": "shows the way to a host",
-        "whois": "looks up who owns a domain",
-    },
-}
+from circuitry.plugins.tool_params import ToolParams, tools_by_group  # noqa: E402
 
 ADAPTERS: dict[str, dict[str, str]] = {
     "On your computer": {
@@ -211,7 +111,7 @@ Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --ex
 
 TOOLS_INTRO = """## Tools
 
-A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#when-you-are-asked) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [The reference](../orchestration-reference.md#tool) has the parameters.
+A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows how. The last column is what using the tool can do on your computer, which a document that isn't your own has to ask for: [Trust](12-trust.md#when-you-are-asked) explains it. An empty cell means that the tool needs no permission. A few tools need more for some of their parameters, for instance `fs-read` to read a file. [Tools and their parameters](../tools.md) has what each one takes.
 
 """
 
@@ -288,8 +188,12 @@ def _same_names(kind: str, described: set[str], known: set[str]) -> None:
         )
 
 
+def _purpose(table: ToolParams) -> str:
+    """What the tool does, to go on a line behind its name."""
+    return table.about[0].lower() + table.about[1:].removesuffix(".")
+
+
 def catalog() -> str:
-    _same_names("tools", {n for g in TOOLS.values() for n in g}, set(PLUGIN_REGISTRY))
     _same_names(
         "adapters", {n for g in ADAPTERS.values() for n in g}, set(ADAPTER_REGISTRY)
     )
@@ -303,11 +207,11 @@ def catalog() -> str:
     )
 
     out = [GENERATED, CATALOG_INTRO, TOOLS_INTRO]
-    for group, tools in TOOLS.items():
+    for group, tools in tools_by_group().items():
         rows = []
-        for name, purpose in tools.items():
+        for name, table in tools.items():
             needs = [c for c in CAPABILITIES if c in capabilities_of(name)]
-            rows.append((f"`{name}`", purpose, ", ".join(f"`{c}`" for c in needs)))
+            rows.append((f"`{name}`", _purpose(table), ", ".join(f"`{c}`" for c in needs)))
         out.append(
             f"### {group}\n\n{_table(('Tool', 'What it does', 'Needs'), rows)}\n"
         )
@@ -393,10 +297,11 @@ def tools_by_purpose() -> str:
     """The table of tools as the wizard's rules have it: a paragraph for each
     group. Of a program that goes by its own name, that name says enough."""
     paragraphs = []
-    for group, tools in TOOLS.items():
+    for group, tools in tools_by_group().items():
+        purposes = {name: _purpose(table) for name, table in tools.items()}
         phrases = [
             name if purpose == f"runs `{name}`" else f"{name} {purpose}"
-            for name, purpose in tools.items()
+            for name, purpose in purposes.items()
         ]
         text = f"{group}: {'; '.join(phrases)}.".replace("`", "")
         paragraphs.append(
