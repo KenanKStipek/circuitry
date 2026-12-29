@@ -31,6 +31,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from .cancellation import get_token
 from .store import Store
 
 _PATH_PREFIX: ContextVar[str] = ContextVar("circuitry_effect_path_prefix", default="")
@@ -103,7 +104,10 @@ def model_call(store: Store, name: str | None) -> Iterator[None]:
     :func:`current_call_path` is set for the duration of that one call and
     reset immediately after, never leaking into an unrelated effect's
     dispatch on the same thread.
+
+    A cancelled run asks no model: this raises before the call then.
     """
+    get_token().check()
     token = _CALL_PATH.set(call_path(store, name))
     try:
         yield
