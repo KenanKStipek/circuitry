@@ -2108,9 +2108,16 @@ The list is a record, and nothing reads it to choose a commit. A `ref` always re
 
 A run that is resumed goes on with the saved list, so the documents of finished steps stay on it. If a `ref` that it uses is at another commit by now, both entries are in the list, and the run warns once: ``use 'hub:utilities/critique': it is at commit def4567 now; the run that is being resumed used abc1234.``
 
-**Unfetched sources fail early:**
+**A `ref` that can't be found fails early:**
 
-A `ref:` pointing at a source whose cache has never been populated fails at **validate / preflight** time — never mid-run — with the command that fixes it:
+`cof check` reports a `ref:` that no configured source has, and a run refuses it in its preflight, before the first step, in the words that the step itself would have:
+
+```
+library_ref:utilities/nothere: not ready — Use effect 'a': ref 'utilities/nothere' did not
+resolve in any configured library source (curation). Run `cof list` to see available entries.
+```
+
+So does a `ref:` pointing at a source whose cache has never been populated, with the command that fixes it:
 
 ```
 library_ref:hub:utilities/critique: not ready — use ref 'hub:utilities/critique' cannot be
@@ -2118,7 +2125,13 @@ resolved: Library source 'hub' (owner/name@main) has not been fetched yet — ru
 `cof library refresh hub`. Run `cof library refresh hub` before this orchestration runs.
 ```
 
-The check follows the static `use` graph, so a ref reached transitively through other orchestrations is caught just as early. Genuinely unknown refs (a typo, an entry that no source carries) are not a preflight failure — they surface as the `use` effect's own error at run time.
+The check follows the static `use` graph, so a ref in a document that this one uses, by `path` or `ref`, is caught just as early. It asks the sources that the run would ask, those that your document sets itself (`runtime.library.sources`) included, and downloads nothing. `cof run --skip-preflight` and `cof check --skip-preflight` skip it.
+
+- **An `on_error` that absorbs the failure** makes a `ref:` that no source has a warning: the effect's own (`skip` or `continue`), that of a `dynamic` or `loop` around it, or that of the `use` that leads to its document. A source that was never fetched is refused all the same.
+- **Left to the run** are a name with a Mustache tag in it, and what the text of an `inline:` child names, by `ref` or by `path`.
+- **Not looked up** is a `use` that the run doesn't take: one that a profile switches off (`enabled: false`), or that a run with `--from` reuses. A run with `--resume` looks up all of them, those of finished steps too.
+
+A document that an earlier step of the same run writes into a library isn't there yet when the check looks. Name it by `path`, which a run looks for when the step's turn comes (`cof check` says that it isn't found until it is there), or use `cof run --skip-preflight`.
 
 #### Inputs by reference
 

@@ -821,21 +821,181 @@ def test_a_bundled_orchestration_with_a_tool_that_electricity_lacks(world: World
 # ── refusals ──
 
 
-def test_a_name_that_no_library_has(world: World) -> None:
-    said = world.run(says("before", "first"), uses(ref="nowhere"))
-    assert said.error.endswith(
-        "Use effect 'u': ref 'nowhere' did not resolve in any configured library source "
-        "(shelf, hub, curation). Run `cof list` to see available entries."
+def no_such(ref: str, *, step: str = "u", libraries: str = " (shelf, hub, curation)") -> str:
+    return (
+        f"Use effect '{step}': ref '{ref}' did not resolve in any configured library source{libraries}. "
+        "Run `cof list` to see available entries."
     )
-    assert "first" in said.state["prime"]
-    said = world.run(uses(orchestration="nowhere"))
-    assert "orchestration 'nowhere' not found" in said.error
+
+
+def refused(*missing: tuple[str, str]) -> str:
+    """What a run says of a *missing* (ref, sentence) before its first step."""
+    told = "; ".join(f"library_ref:{ref}: not ready — {why}" for ref, why in missing)
+    return f"Preflight failed: {told}. Re-run with --skip-preflight to bypass."
+
+
+FIRST = says("before", "first")
+ALWAYS = {"mode": "cel", "expr": "true"}
+
+
+def test_a_name_that_no_library_has(world: World) -> None:
+    said = world.run(FIRST, uses(ref="nowhere"), uses("v", ref="hub:gone"))
+    assert said.error == refused(
+        ("nowhere", no_such("nowhere")), ("hub:gone", no_such("hub:gone", step="v"))
+    )
+    assert "prime" not in said.state and "library_refs" not in said.state["runtime"]
+    said = world.run(FIRST, uses(orchestration="nowhere"))
+    assert "orchestration 'nowhere' not found" in said.error and "first" in said.state["prime"]
     # A `ref:` is no path, whole or not, to a file that is there.
     world.write(world.case / "my_own.yml", says("x"))
     for name in (world.case / "my_own", "../case/my_own", "./my_own"):
-        assert "did not resolve" in world.run(uses(ref=str(name))).error, name
-    absorbed = world.run(uses(ref="nowhere", on_error="continue"), says("after", "last"))
-    assert absorbed.ok
+        assert world.run(uses(ref=str(name))).error == refused((str(name), no_such(str(name))))
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        lambda use: {**use, "on_error": "skip"},
+        lambda use: {"type": "dynamic", "name": "group", "on_error": "continue", "effects": [use]},
+        lambda use: {"type": "loop", "name": "group", "while": ALWAYS, "max_iterations": 1, "on_error": "break", "body": [use]},
+        lambda use: uses("group", path="inner.yml", on_error="continue"),
+    ],
+    ids=["its own", "a group's", "a loop's", "that of the document's own use"],
+)
+def test_a_missing_name_that_an_on_error_absorbs_is_a_warning(world: World, around: Any) -> None:
+    """The step's own words: what it has when its turn comes is the same."""
+    world.write(world.case / "inner.yml", uses(ref="nowhere"))
+    document = world.write(world.case / "doc.yml", around(uses(ref="nowhere")), says("after", "last"))
+    for engine in ENGINES:
+        said = world.one(engine, document)
+        assert said.ok, said.error
+        assert f"Warning: {no_such('nowhere')}" in said.stderr, engine
+        assert no_such("nowhere") in json.dumps(said.state["prime"], ensure_ascii=False)
+        assert "library_refs" not in said.state["runtime"]
+    # Somewhere else, nothing absorbs it.
+    outside = {"type": "dynamic", "name": "outside", "effects": [uses(ref="nowhere")]}
+    said = world.run(around(uses(ref="nowhere")), outside)
+    assert said.error == refused(("nowhere", no_such("nowhere")))
+
+
+def test_a_missing_name_in_a_document_that_this_one_uses(world: World) -> None:
+    """As deep as a run goes. Which libraries there are is not for a library's
+    document to know."""
+    world.write(world.case / "one.yml", uses(path="deeper/two.yml"))
+    world.write(world.case / "deeper/two.yml", uses("deep", ref="nowhere"))
+    said = world.run(FIRST, uses(path="one.yml"))
+    assert said.error == refused(("nowhere", no_such("nowhere", step="deep")))
+    assert "prime" not in said.state
+
+    world.write(world.shelf / "entry.yml", uses(ref="hub:other"))
+    world.write(world.hub / "other.yml", uses(path="part.yml"))
+    world.write(world.hub / "part.yml", uses("deep", ref="gone"))
+    said = world.run(FIRST, uses(ref="entry"))
+    assert said.error == refused(("gone", no_such("gone", step="deep", libraries="")))
+    assert "prime" not in said.state
+
+
+def test_a_name_that_only_the_run_can_look_up(world: World) -> None:
+    """One with a template in it, and one in the text of an `inline:` child."""
+    said = world.run(FIRST, uses(ref="tools/{{input.x}}"), args=("-e", "x=y"))
+    assert said.error.endswith(no_such("tools/{{input.x}}")) and "first" in said.state["prime"]
+    text = json.dumps({"effects": [uses("inner", ref="nowhere")]})
+    said = world.run(FIRST, uses(inline=text))
+    assert said.error.endswith(no_such("nowhere", step="inner")) and "first" in said.state["prime"]
+    # Also where a library was never fetched: which one it is in, only the run can say.
+    world.sources.append({"type": "github", "name": "never", "repo": "owner/never", "ref": "v2"})
+    for name in ("{{input.x}}", "never:{{input.x}}"):
+        said = world.run(FIRST, uses(ref=name), args=("-e", "x=y"))
+        assert "Preflight failed" not in said.error and "first" in said.state["prime"], name
+        assert "`cof library refresh never`" in said.error, name
+        assert world.run(uses(ref=name, on_error="skip"), FIRST, args=("-e", "x=y")).ok, name
+
+
+def test_a_resumed_run_looks_up_the_names_of_finished_steps_too(world: World) -> None:
+    """What the reference says of it."""
+    gone = world.write(world.shelf / "gone.yml", says("x"))
+    fails = {"type": "use", "name": "bad", "path": "not_there.yml"}
+    document = world.write(world.case / "doc.yml", uses(ref="gone"), fails)
+    saved = {}
+    for engine in ENGINES:
+        said = world.one(engine, document)
+        assert said.state["prime"]["u"]["meta"]["error"] is None and "not_there" in said.error
+        saved[engine] = world.case / f"{engine}-saved.json"
+        (world.case / f"{engine}.json").rename(saved[engine])
+    gone.unlink()
+    for engine in ENGINES:
+        said = world.one(engine, document, "--state", str(saved[engine]), "--resume", "last")
+        assert said.error == refused(("gone", no_such("gone"))), engine
+
+
+def test_a_missing_name_in_the_libraries_that_the_document_names(world: World) -> None:
+    other = world.case.parent / "other"
+    world.write(other / "mine.yml", says("mine"))
+    library = {"library": {"sources": [{"type": "folder", "name": "other", "path": str(other)}]}}
+    assert world.run(uses(ref="mine"), uses("v", ref="other:mine"), runtime=library).ok
+    said = world.run(FIRST, uses(ref="utilities/critique"), runtime=library)
+    why = no_such("utilities/critique", libraries=" (other)")
+    assert said.error == refused(("utilities/critique", why)) and "prime" not in said.state
+    library["library"]["sources"].append({"type": "github", "name": "own", "repo": "owner/own"})
+    said = world.run(FIRST, uses(ref="own:thing"), runtime=library)
+    assert "Preflight failed" in said.error and "`cof library refresh own`" in said.error
+    assert "prime" not in said.state
+
+
+def test_a_missing_name_that_a_profile_switches_off_is_not_looked_up(world: World) -> None:
+    never = {"type": "github", "name": "never", "repo": "owner/never", "ref": "v2"}
+    world.sources.append(never)
+    profile = world.case / "off.yml"
+
+    def run() -> list[Said]:
+        document = world.write(world.case / "doc.yml", *steps)
+        named = {"cof": str(profile.with_suffix("")), "electricity": str(profile)}
+        return [world.one(engine, document, "--profile", named[engine]) for engine in ENGINES]
+
+    group = {"type": "dynamic", "name": "group", "effects": [uses("in_it", ref="never:thing")]}
+    branch = {"type": "if", "if": ALWAYS, "then": [uses("in_branch", ref="shelf:gone")]}
+    steps = FIRST, uses(ref="shelf:nowhere"), group, branch
+    off = {"u": {"enabled": False}, "group": {"enabled": False}, "in_branch": {"enabled": False}}
+    profile.write_text(json.dumps({"effects": off}), encoding="utf-8")
+    for said in run():
+        assert said.ok, said.error
+        assert said.state["prime"]["u"]["meta"]["disabled"] is True
+    for path, name in (("u", "shelf:nowhere"), ("group", "never:thing"), ("in_branch", "shelf:gone")):
+        others = {key: value for key, value in off.items() if key != path}
+        profile.write_text(json.dumps({"effects": others}), encoding="utf-8")
+        for said in run():
+            assert said.error.startswith(f"Preflight failed: library_ref:{name}: "), said.error
+
+
+def test_a_missing_name_that_a_run_from_a_later_step_reuses_is_not_looked_up(world: World) -> None:
+    gone = world.write(world.shelf / "gone.yml", says("x"))
+    document = world.write(world.case / "doc.yml", uses(ref="gone"), says("after", "last"))
+    for engine in ENGINES:
+        assert world.one(engine, document).ok
+        saved = world.case / f"{engine}-saved.json"
+        (world.case / f"{engine}.json").rename(saved)
+        text = gone.read_text(encoding="utf-8")
+        gone.unlink()
+        said = world.one(engine, document, "--state", str(saved), "--from", "prime.last")
+        assert said.ok, (engine, said.error)
+        said = world.one(engine, document, "--state", str(saved), "--from", "prime.u")
+        assert no_such("gone") in said.error and "Preflight failed" in said.error
+        gone.write_text(text, encoding="utf-8")
+
+
+def test_a_library_whose_folder_is_gone_has_nothing(world: World) -> None:
+    world.write(world.shelf / "here.yml", says("x"))
+    assert world.run(uses(ref="shelf:here")).ok
+    world.shelf.rename(world.shelf.with_name("moved"))
+    said = world.run(FIRST, uses(ref="shelf:here"))
+    assert said.error == refused(("shelf:here", no_such("shelf:here"))) and "prime" not in said.state
+
+
+def test_what_the_first_library_with_that_name_has_is_what_is_looked_at(world: World) -> None:
+    world.write(world.shelf / "both.yml", says("x"))
+    world.write(world.hub / "both.yml", uses(ref="gone"))
+    assert world.run(uses(ref="both")).ok
+    assert "library_ref:gone" in world.run(uses(ref="hub:both")).error
 
 
 def test_a_repository_that_was_never_fetched(world: World) -> None:

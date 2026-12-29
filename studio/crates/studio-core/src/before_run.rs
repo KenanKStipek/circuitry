@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::pipeline::prepare_text;
-use electricity_compiler::use_children::{iter_use_children, reached_by, unfetched_refs};
+use electricity_compiler::use_children::{check_use_refs, iter_use_children, reached_by};
 use electricity_compiler::{DocumentText, Entry};
 use electricity_compiler::{file_cache, load_document};
 use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
@@ -123,7 +123,6 @@ pub struct Needed {
     not_found: BTreeSet<String>,
     /// The sentences of electricity, by the name of the document.
     not_fetched: BTreeMap<String, String>,
-    must_fetch: bool,
     not_read: Vec<String>,
     settings: Vec<Setting>,
     /// Of the person's own documents.
@@ -248,11 +247,12 @@ impl Needed {
         let unfetched = |runtime| {
             let came_in =
                 (text.is_none() && is_cached(path, runtime)).then(|| library_root(path, runtime));
-            unfetched_refs(&document, Some(entry), came_in.as_deref(), runtime)
+            let problems = check_use_refs(&document, Some(entry), came_in.as_deref(), runtime)?;
+            let unfetched = problems.into_iter().filter(|it| it.needs_fetch);
+            Ok::<_, String>(unfetched.map(|it| (it.reference, it.message)).collect())
         };
-        needed.not_fetched.extend(unfetched(runtime)?);
-        needed.must_fetch = !needed.not_fetched.is_empty();
         if text.is_none() && is_cached(path, runtime) {
+            needed.not_fetched = unfetched(runtime)?;
             let name = file_name(path);
             let at = (path, computer.places.home.as_path());
             let library = LibraryDocument::of(&name, at, &document, runtime, true)?;
@@ -265,10 +265,10 @@ impl Needed {
         }
         // Only of the document that is run: no engine reads the settings of one that it uses.
         needed.add_settings(&document, &config)?;
-        // The document can name libraries of its own, and there the engine starts all the same.
+        // The document can name libraries of its own.
         let runtime = consent_runtime(&document, runtime);
         let runtime = runtime.as_ref();
-        needed.not_fetched.extend(unfetched(runtime)?);
+        needed.not_fetched = unfetched(runtime)?;
         needed.read(&document, "");
         let reached = reached_by(&document, path, runtime);
         let mut names = BTreeMap::new();
@@ -347,7 +347,7 @@ impl Needed {
 
     /// Why no engine starts it, if none does.
     pub fn must_fetch(&self) -> bool {
-        self.must_fetch
+        !self.not_fetched.is_empty()
     }
 
     pub fn not_fetched(&self) -> Vec<String> {

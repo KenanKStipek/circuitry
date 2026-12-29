@@ -35,6 +35,9 @@ class CheckResult:
     ok: bool
     missing: list[str] = field(default_factory=list)
     message: str | None = None
+    #: Whether the run goes on without it, which makes a failure a warning.
+    #: Only for what an ``on_error`` was already looked at for.
+    is_absorbed: bool = False
 
 
 def call_check(instance: Any) -> CheckResult:

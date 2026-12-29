@@ -254,6 +254,42 @@ pub fn apply_effect_overrides(
     Ok(())
 }
 
+/// `core/disabled.py::without_disabled`: *document* without the effects that a
+/// profile's *effects* switch off (`enabled: false`), by their paths there.
+pub fn without_disabled(document: &Value, effects: Option<&IndexMap<String, Dict>>) -> Value {
+    let is_off = |path: &str| {
+        let own = effects.and_then(|effects| effects.get(path));
+        own.and_then(|own| dict_get(own, "enabled")) == Some(&Value::Bool(false))
+    };
+    without_steps(document, "", &is_off)
+}
+
+fn without_steps(container: &Value, path: &str, is_off: &impl Fn(&str) -> bool) -> Value {
+    let Some(mut out) = container.as_dict().cloned() else {
+        return container.clone();
+    };
+    for field in ["effects", "steps", "then", "else", "body", "finally"] {
+        let Some(Value::List(children)) = dict_get(&out, field) else {
+            continue;
+        };
+        let left = children.iter().filter_map(|child| {
+            let name = child.as_dict().and_then(|child| dict_get(child, "name"));
+            let name = name.and_then(Value::as_str).unwrap_or_default();
+            if electricity_value::pycompat::py_strip(name).is_empty() {
+                return Some(without_steps(child, path, is_off));
+            }
+            let own_path = match path {
+                "" => name.to_string(),
+                _ => format!("{path}.{name}"),
+            };
+            (!is_off(&own_path)).then(|| without_steps(child, &own_path, is_off))
+        });
+        let left = Value::List(left.collect());
+        out.insert(Value::Str(field.to_string()), left);
+    }
+    Value::Dict(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
