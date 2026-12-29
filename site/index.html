@@ -7,12 +7,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Circuitry: systems that steer themselves</title>
 <meta name="description" content="Circuitry lets you model cybernetic systems, where language models change the control flow while the system runs. You write YAML and set the limits. Free and open source.">
-<link rel="canonical" href="https://kenankstipek.github.io/circuitry/">
+<link rel="canonical" href="https://circuitry.studio/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Circuitry: systems that steer themselves">
 <meta property="og:description" content="Language models that change the control flow while it runs, inside limits you set, with every decision on the record.">
-<meta property="og:url" content="https://kenankstipek.github.io/circuitry/">
-<meta property="og:image" content="https://kenankstipek.github.io/circuitry/social.png">
+<meta property="og:url" content="https://circuitry.studio/">
+<meta property="og:image" content="https://circuitry.studio/social.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Circuitry, Cybernetic Orchestration Framework">
@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="ground.js" defer></script>
 <script src="loop.js" defer></script>
+<script src="download.js" defer></script>
 <script src="page.js" defer></script>
 </head>
 <body>
@@ -33,7 +34,7 @@
 <div class="wrap">
   <header class="top">
     <a href="./"><img class="lockup" src="art/lockup.svg" alt="Circuitry" width="165" height="43"></a>
-    <nav aria-label="Main"><a href="#studio">Studio</a><a href="#guidebook">Guidebook</a><a href="https://github.com/KenanKStipek/circuitry">GitHub</a></nav>
+    <nav aria-label="Main"><a class="on-page" href="#studio">Studio</a><a class="on-page" href="#guidebook">Guidebook</a><a href="https://github.com/KenanKStipek/circuitry">GitHub</a><a class="to-download" href="#download">Download</a></nav>
   </header>
 
   <main id="main">
@@ -41,8 +42,22 @@
       <div>
         <h1>Systems that <em>steer themselves.</em></h1>
         <p class="lead">Circuitry lets you model cybernetic systems, where language models change the control flow while the system runs. You set the limits, and every decision goes on the record.</p>
-        <div class="install"><code id="install">curl -fsSL https://kenankstipek.github.io/<wbr>circuitry/install.sh | sh</code><button type="button" hidden>Copy</button></div>
-        <p class="small">Free and open source. Needs Python 3.10 or newer.</p>
+        <div class="start">
+        <div class="download" id="download">
+          <details name="download"><summary><svg class="down" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v8.6M4.2 6.6 8 10.4l3.8-3.8M2 14.2h12"/></svg><span>Download</span><svg class="more" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></summary>
+          <ul>
+            <li data-system="macos"><a href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-macos.dmg"><b>macOS</b><small>13 or later, Apple silicon and Intel</small><i>.dmg</i></a></li>
+            <li data-system="windows"><a href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-x86_64.exe"><b>Windows</b><small>10 or later</small><i>.exe</i></a><a class="arm" href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-windows-aarch64.exe" aria-label="Windows, for Arm processors">Arm</a></li>
+            <li data-system="linux" data-distro="debian ubuntu mint"><a href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.deb"><b>Debian, Ubuntu</b><small>and what is built on them</small><i>.deb</i></a><a class="arm" href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.deb" aria-label="Debian, Ubuntu, for Arm processors">Arm</a></li>
+            <li data-system="linux" data-distro="fedora suse red"><a href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.rpm"><b>Fedora, openSUSE</b><small>and others with RPM</small><i>.rpm</i></a><a class="arm" href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.rpm" aria-label="Fedora, openSUSE, for Arm processors">Arm</a></li>
+            <li data-system="linux"><a href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-x86_64.AppImage"><b>Any other Linux</b><small>nothing to install</small><i>AppImage</i></a><a class="arm" href="https://github.com/KenanKStipek/circuitry/releases/latest/download/circuitry-studio-linux-aarch64.AppImage" aria-label="Any other Linux, for Arm processors">Arm</a></li>
+            <li class="rest"><a href="https://github.com/KenanKStipek/circuitry/releases">All files, also <b>electricity</b> and <b>osi</b> for the terminal</a></li>
+          </ul></details>
+        </div>
+        <p class="small" id="about-it"><span>Circuitry Studio, for macOS, Windows and Linux.</span> <a href="https://github.com/KenanKStipek/circuitry/blob/main/docs/studio.md#installing-it">Not signed yet: how to open it</a></p>
+        </div>
+        <div class="install"><code id="install">curl -fsSL https://circuitry.studio/<wbr>install.sh | sh</code><button type="button" hidden>Copy</button></div>
+        <p class="small">Free and open source. In a terminal it needs Python 3.10 or newer.</p>
       </div>
       <svg class="loop" viewBox="82 150 348 212" role="img" aria-label="A loop that acts, senses, decides and steers, and calms a noisy signal">
         <path d="M256 172 A84 84 0 1 1 199.79 193.58" fill="none" stroke="#ffa94d" stroke-width="24" stroke-linecap="round"/>
@@ -55,7 +70,7 @@
     </section>
 
     <figure id="video">
-      <a class="film" href="circuitry-in-90-seconds.mp4"><img src="art/poster.webp" alt="" width="1600" height="900"><span class="play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" fill="currentColor"/></svg>Watch the video, 90 seconds</span></a>
+      <a class="film" href="circuitry-in-90-seconds.mp4" data-tall="circuitry-in-90-seconds-vertical.mp4"><picture><source media="(max-width: 40rem) and (orientation: portrait)" srcset="art/poster-vertical.webp" width="900" height="1600"><img src="art/poster.webp" alt="" width="1600" height="900"></picture><span class="play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" fill="currentColor"/></svg>Watch the video, 90 seconds</span></a>
     </figure>
 
     <section>

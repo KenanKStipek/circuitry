@@ -8,7 +8,7 @@
 <p align="center"><strong>Systems that steer themselves.</strong></p>
 
 <p align="center">
-  <a href="https://kenankstipek.github.io/circuitry/">Home page</a> ·
+  <a href="https://circuitry.studio/">Home page</a> ·
   <a href="docs/guidebook/README.md">Guidebook</a> ·
   <a href="docs/studio.md">Studio</a> ·
   <a href="docs/index.md">Documentation</a> ·
@@ -29,7 +29,7 @@ The model can decide what happens next: which branch to take, whether to try aga
 
 ![Circuitry Studio after a run: the document as a drawing, and beside it the decision of a loop, with what the model read in each of three passes and what it answered](site/art/studio.webp)
 
-This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** starts with a first run and covers everything in twenty chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub). The [home page](https://kenankstipek.github.io/circuitry/) has a video of 90 seconds.
+This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** starts with a first run and covers everything in twenty chapters, also as a [PDF](docs/guidebook/circuitry-guidebook.pdf) and an [EPUB](docs/guidebook/circuitry-guidebook.epub). The [home page](https://circuitry.studio/) has a video of 90 seconds.
 
 ## Install and run
 
@@ -38,7 +38,7 @@ This page is the short tour. The **[Guidebook](docs/guidebook/README.md)** start
 It needs Python 3.10 or newer.
 
 ```bash
-curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh
+curl -fsSL https://circuitry.studio/install.sh | sh
 cof setup                           # find a local model (Ollama by default) and write config
 cof run learn/hello -e name=World   # run a bundled example
 cof list                            # the bundled library: learn, utilities, patterns, recipes, agents

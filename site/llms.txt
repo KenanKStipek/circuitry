@@ -2,7 +2,7 @@
 
 > Circuitry (`cof`, the Cybernetic Orchestration Framework) runs YAML documents that call language models and tools. The models steer: an `if` picks the path, a `loop` decides when the work is good enough, a `reflector` writes the next steps while the system runs. The author sets the limits, every plan is checked before it runs, and every decision is on the record. Free and open source (MIT), Python 3.10 or newer, local models or hosted ones.
 
-Install: `curl -fsSL https://kenankstipek.github.io/circuitry/install.sh | sh`, then `cof setup`, then `cof run learn/hello -e name=World`.
+Install: `curl -fsSL https://circuitry.studio/install.sh | sh`, then `cof setup`, then `cof run learn/hello -e name=World`.
 
 Before you write a document, read the orchestration reference. Check every document with `cof check <file>`; it names what is wrong.
 

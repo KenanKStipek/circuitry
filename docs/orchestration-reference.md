@@ -3819,17 +3819,15 @@ running until the server responds or its own timeout, regardless of the
 signal), the `service` tool's own `start`/`stop` calls (a service is
 meant to outlive the run, so cancelling the run must not orphan a
 half-started or half-stopped one), and any plain Python-level step that
-never polls back in. Cancellation itself — the flag every other step's
-own check/poll sees, and the kill of every tracked process — is set
-directly off the raw signal, on whichever thread the OS happens to
-deliver it to, not only once this process's own main thread next gets
-around to running the signal's Python-level handler: a dedicated
-watcher thread reacts to the signal itself (via `signal.set_wakeup_fd`),
-so a branch still running at the moment of the signal can no longer
-reach its own next step first just because the main thread was slow to
-notice — only a step the kill genuinely cannot reach (the three kinds
-listed above) can still run past the signal, exactly as described
-above. The main-thread handler keeps deciding exit codes and the
+never polls back in. A signal counts from the moment it arrives, for a
+branch too, however busy the computer is: no step of it, no attempt, no pass
+and no question to a model starts after that, except in a `finally:`. (On
+Windows, what starts before `cof`'s main thread gets its turn still starts. On
+Linux, a step can still start in the instant in which another CPU is taking
+the signal in, which is rare.)
+Only a step the kill genuinely cannot reach (the three kinds listed above)
+can still run past the signal, exactly as described above.
+The main-thread handler keeps deciding exit codes and the
 second-signal behaviour below. A killed
 child is sent SIGKILL directly, not the SIGINT/SIGTERM the signal itself
 carried, so a tool with its own graceful-shutdown handling (`ffmpeg`
