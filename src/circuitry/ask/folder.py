@@ -310,10 +310,10 @@ class QuestionsOfRun:
         lock, self._lock = self._lock, None
         if folder is None:
             return
-        is_to_be_read = any(child.is_dir() for child in _children(folder))
+        # In this order: whoever has read it removes it, and then looks for the lock.
         if lock is not None:
             lock.release()
-        if not is_to_be_read:
+        if not any(child.is_dir() for child in _children(folder)):
             shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -533,8 +533,10 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         is_open = (question.folder / "question.json").exists()
         refused = _read(question.folder / "refused.json")
         if isinstance(refused, dict) and sent.is_in(refused):
-            if not was_there:
-                shutil.rmtree(run.folder, ignore_errors=True)
+            if not is_open:
+                shutil.rmtree(question.folder, ignore_errors=True)
+                if not run.is_there():
+                    shutil.rmtree(run.folder, ignore_errors=True)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())
         if not is_waiting:

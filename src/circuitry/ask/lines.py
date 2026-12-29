@@ -21,7 +21,7 @@ from ..core.cancellation import deferred_signal_region, get_token
 MAX_LINE_BYTES = 1024 * 1024
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 #: How often a question that waits looks for a stop.
-_POLL_SECONDS = 0.1
+_POLL_SECONDS = 0.01
 
 #: A line, None at the end of the stream, or why there is no line.
 _Line = str | None | ValueError
@@ -54,8 +54,11 @@ class Lines:
             if token.is_set():
                 return None
             try:
-                line = mine.get(timeout=_POLL_SECONDS)
+                line = mine.get_nowait()
             except Empty:
+                # Not `get(timeout=...)`: if a signal comes while it waits, and its
+                # handler takes longer than what is left, it waits for ever.
+                time.sleep(_POLL_SECONDS)
                 continue
             if isinstance(line, ValueError):
                 raise line

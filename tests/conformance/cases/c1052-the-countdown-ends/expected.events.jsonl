@@ -1,0 +1,10 @@
+{"v":1,"seq":0,"ts":"2026-12-29T07:27:30.453Z","ev":"run_start","run_id":"02c251bd-471f-48f5-ae12-96d995c94704","orchestration":"orchestration.yml","label":"c1052-the-countdown-ends","config":null,"engine":"cof 0.4.1","pid":7170}
+{"v":1,"seq":1,"ts":"2026-12-29T07:27:30.455Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T07:27:30.456Z","ev":"start","id":1,"path":"prime.go"}
+{"v":1,"seq":3,"ts":"2026-12-29T07:27:30.463Z","ev":"ask","id":1,"path":"prime.go","countdown_ms":1000}
+{"v":1,"seq":4,"ts":"2026-12-29T07:27:31.499Z","ev":"answer","id":1,"path":"prime.go","from":"countdown","waited_ms":1042}
+{"v":1,"seq":5,"ts":"2026-12-29T07:27:31.499Z","ev":"end","id":1,"path":"prime.go","ok":true,"ms":1043,"waited_ms":1042}
+{"v":1,"seq":6,"ts":"2026-12-29T07:27:31.499Z","ev":"start","id":2,"path":"prime.after"}
+{"v":1,"seq":7,"ts":"2026-12-29T07:27:31.499Z","ev":"end","id":2,"path":"prime.after","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-29T07:27:31.499Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1044}
+{"v":1,"seq":9,"ts":"2026-12-29T07:27:31.500Z","ev":"run_end","ok":true}

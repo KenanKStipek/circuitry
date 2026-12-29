@@ -3010,6 +3010,10 @@ impl RunObserver for ChildObserver<'_> {
     // already-namespaced path and the parent's own instance id (both
     // passed through unchanged, same reasoning as `dispatch`/`report`
     // above) -- no rewriting needed, just forwarding.
+    fn ask(&self, path: &EffectPath, instance: InstanceId, countdown_ms: Option<u64>) {
+        self.parent.ask(path, instance, countdown_ms);
+    }
+
     fn progress(&self, path: &EffectPath, instance: InstanceId, attempt: u32, data: &ProgressData) {
         self.parent.progress(path, instance, attempt, data);
     }

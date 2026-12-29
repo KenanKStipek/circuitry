@@ -24,6 +24,7 @@ from .test_ask_parity import (
     ITEMS,
     NOTES,
     OF_ANOTHER,
+    SOON_NOTHING,
     WITH_DEFAULT,
     Engines,
     Files,
@@ -72,17 +73,17 @@ RUNS: dict[str, tuple[Files, bytes, Sequence[str]]] = {
     "with what Windows adds": (
         {"doc.yml": document(ANY_TEXT, {**ANY_TEXT, "name": "again"})}, b"\xef\xbb\xbfK\xc3\xbcrzer\r\n\xe2\x82\xac\r\n", (),
     ),
-    "nothing but a byte order mark": ({"doc.yml": document(GO)}, b"\xef\xbb\xbf", ()),
+    "nothing but a byte order mark": ({"doc.yml": document(SOON_NOTHING)}, b"\xef\xbb\xbf", ()),
     "a byte order mark in the second line": (
         {"doc.yml": document(ANY_TEXT, {**ANY_TEXT, "name": "again"})}, b"a\n\xef\xbb\xbfb\n", (),
     ),
     "other line breaks in a line": ({"doc.yml": document(ANY_TEXT)}, b"a\rb\x0bc\x0cd\xe2\x80\xa8e\x00f\r\r\n", ()),
-    "nothing at all": ({"doc.yml": document(GO)}, b"", ()),
+    "nothing at all": ({"doc.yml": document(SOON_NOTHING)}, b"", ()),
     "an empty line": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"\nstop\n", ()),
     "an empty line where nothing may be chosen": (
         {"doc.yml": document(ask(question="Which?", required=False))}, b"\n", (),
     ),
-    "one line less than questions": ({"doc.yml": document(GO, goes_on(AGAIN))}, b"stop\n", ()),
+    "one line less than questions": ({"doc.yml": document(GO, goes_on({**SOON_NOTHING, "name": "again"}))}, b"stop\n", ()),
     "a line that is no answer": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"maybe\nstop\n", ()),
     "a line that isn't UTF-8": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"\xff\xfe\nstop\n", ()),
     "a line of a mebibyte": ({"doc.yml": document(ANY_TEXT)}, b"x" * MIB + b"\nstop\n", ()),
@@ -163,7 +164,8 @@ RUNS: dict[str, tuple[Files, bytes, Sequence[str]]] = {
 }  # fmt: skip
 
 
-NOBODY = "nobody can answer this question: give the answer with --answers or as a line on stdin, "
+#: After the last line a person is asked, here with a countdown.
+NOBODY = "the countdown is over, and the defaults are no answer: needs an answer"
 REFUSED = "the line on stdin can't be taken: "
 
 #: The values of steps, or how their errors begin.
@@ -399,7 +401,7 @@ def test_a_stop_while_a_finally_waits_takes_the_default(
 def test_nothing_is_read_from_a_terminal(
     tmp_path: Path, electricity_binary: Path, engine: str  # noqa: F811
 ) -> None:
-    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(GO)})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(SOON_NOTHING)})
     controls, terminal = os.openpty()
     try:
         os.write(controls, b"stop\n")
@@ -411,7 +413,7 @@ def test_nothing_is_read_from_a_terminal(
 
 
 def test_a_closed_stdin_has_no_answers(tmp_path: Path, electricity_binary: Path) -> None:  # noqa: F811
-    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(READS, GO)})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(READS, SOON_NOTHING)})
     programs = {"cof": [sys.executable, "-m", "circuitry.cli.app"], "electricity": [str(electricity_binary)]}
     for engine, program in programs.items():
         ended = subprocess.run(

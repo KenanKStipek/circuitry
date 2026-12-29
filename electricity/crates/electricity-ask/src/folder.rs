@@ -367,9 +367,9 @@ impl QuestionsOfRun {
 impl Drop for QuestionsOfRun {
     fn drop(&mut self) {
         if let Some((folder, lock)) = self.made.take() {
-            let is_to_be_read = children(&folder).iter().any(|child| child.is_dir());
+            // In this order: whoever has read it removes it, and then looks for the lock.
             drop(lock);
-            if !is_to_be_read {
+            if !children(&folder).iter().any(|child| child.is_dir()) {
                 remove_folder(&folder);
             }
         }
@@ -725,8 +725,11 @@ pub fn send(
         let is_waiting = is_in("answer.json").is_some();
         let is_open = question.folder.join("question.json").exists();
         if let Some(refused) = is_in("refused.json") {
-            if !was_there {
-                remove_folder(&run.folder);
+            if !is_open {
+                remove_folder(&question.folder);
+                if !run.is_there() {
+                    remove_folder(&run.folder);
+                }
             }
             let errors = get(&refused, "errors").and_then(Value::as_list);
             let errors = errors.unwrap_or_default().iter();

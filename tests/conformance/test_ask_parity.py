@@ -34,6 +34,9 @@ def ask(name: str = "go", *, then: Mapping[str, Any] | None = None, **params: An
 
 GO = ask()
 WITH_DEFAULT = ask(question="Publish?", options=["publish", "stop"], default="stop")
+#: Those that wait for a person, but not for long.
+SOON = ask(question="Publish?", options=["publish", "stop"], default="stop", countdown="1s")
+SOON_NOTHING = ask(question="Publish?", options=["publish", "stop"], countdown="1s")
 
 
 def shell(name: str, command: str, argument: str) -> dict[str, Any]:
@@ -141,9 +144,14 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
         {"prime.again": "publish"},
         ["--no-ask"],
     ),
-    "nobody can answer": ({"doc.yml": document(WITH_DEFAULT)}, None, ()),
-    "nobody can answer, and the run goes on": (
-        {"doc.yml": document({**GO, "on_error": "continue"})}, None, (),
+    "the countdown ends": ({"doc.yml": document(SOON)}, None, ()),
+    "the countdown ends without a default": (
+        {"doc.yml": document({**SOON_NOTHING, "on_error": "continue"}, X)}, None, (),
+    ),
+    "the countdown ends at the same time": (
+        {"doc.yml": document({"type": "dynamic", "name": "both", "flow": "tree", "effects": [SOON, {**SOON, "name": "too"}]})},
+        None,
+        (),
     ),
     "no default": ({"doc.yml": document(GO)}, None, ["--no-ask"]),
     "fields without a default": (
@@ -255,7 +263,7 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
         (),
     ),
     "in the finally of a run that failed, without an answer": (
-        {"doc.yml": document(FAILS, **{"finally": [{**WITH_DEFAULT, "name": "clean"}]})}, None, (),
+        {"doc.yml": document(FAILS, **{"finally": [{**SOON, "name": "clean"}]})}, None, (),
     ),
     "an answer that passes its expect": (
         {"doc.yml": document({**GO, "expect": EXPECTS})}, {"prime.go": "publish"}, (),
@@ -318,7 +326,7 @@ class Engines:
     def __init__(self, folder: Path, binary: Path, files: Files) -> None:
         self.folder = folder
         self.binary = binary
-        (folder / "home").mkdir()
+        (folder / "home").mkdir(exist_ok=True)
         for name, content in {"config.json": {}, **files}.items():
             text = content if isinstance(content, str) else yaml.safe_dump(content, sort_keys=False)
             if name.endswith(".json"):

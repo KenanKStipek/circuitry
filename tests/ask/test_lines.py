@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import signal
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Any
 
 import pytest
@@ -74,6 +77,33 @@ def test_a_stop_ends_the_wait(silent: Lines) -> None:
         silent.next()
     with get_token().cleanup():
         assert silent.next() is None
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs the timer of a Unix")
+def test_a_signal_whose_handler_takes_its_time_ends_the_wait() -> None:
+    """A wait with a time limit is one without if its handler takes longer than that."""
+    given: SimpleQueue[bytes] = SimpleQueue()
+    lines = Lines(given.get)
+
+    def stops(*_: object) -> None:
+        time.sleep(0.2)
+        get_token().request()
+
+    before = signal.signal(signal.SIGALRM, stops)
+    too_late = threading.Timer(10, given.put, [b""])
+    too_late.start()
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.23)
+        with get_token().cleanup():
+            started = time.monotonic()
+            assert lines.next() is None
+        assert time.monotonic() - started < 5
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+        too_late.cancel()
+        given.put(b"")
+        get_token().reset()
 
 
 def test_what_the_system_says_of_a_stream_that_cannot_be_read() -> None:
