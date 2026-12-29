@@ -227,7 +227,7 @@ The first sentence is wrong. Our program can't read a duration with two units. T
         - "--pretty=format:%h %ad %s%n%b"
 ```
 
-It fetches the messages of the commits, and not what they have changed. All that the model got to see was "Test durations with two units", and that sounds like something new. You have seen this before, in chapter 1: look first at what the model really got. So take what you get as a draft. Read every step, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
+It fetches the messages of the commits, and not what they have changed. All that the model got to see was "Parse durations" and "Test durations with two units", and the second one sounds like something new. You have seen this before, in chapter 1: look first at what the model really got. So take what you get as a draft. Read every step, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
 
 If you can't say in one sentence what you want, use the other command. `cof wizard` is a conversation. The model can ask you something before it writes, and you answer until it is done:
 
