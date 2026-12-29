@@ -81,6 +81,14 @@ pub fn answered_from(from: &str) -> String {
     }
 }
 
+/// `in the terminal after 3m12s`, once it has an answer.
+pub fn answered_text(question: StepQuestion) -> Option<String> {
+    let from = question.from().map(answered_from)?;
+    let after = question.waited_ms().map(|ms| ms as f64 / 1000.0);
+    let after = after.map(|waited| format!(" after {}", format_duration(waited)));
+    Some(format!("{from}{}", after.unwrap_or_default()))
+}
+
 /// Where the step *path* is, in words: `notes › pass 1 › approve`.
 pub fn place(path: &str) -> String {
     let path = path.strip_prefix("prime.").unwrap_or(path);
@@ -117,13 +125,10 @@ impl SelectedQuestion {
         let question = StepQuestion::of(meta)?;
         let open = waits.of(path);
         let form = open.and_then(|open| open.form.clone());
-        let after = question.waited_ms().map(|ms| ms as f64 / 1000.0);
-        let after = after.map(|waited| format!(" after {}", format_duration(waited)));
-        let from = question.from().map(answered_from);
         Some(SelectedQuestion {
             form: form.or_else(|| OpenQuestion::in_state(path, meta)),
             waits_s: open.map(|open| open.waited_s),
-            answered: from.map(|from| format!("{from}{}", after.unwrap_or_default())),
+            answered: answered_text(question),
             command: open.and(run_id).map(answer_command),
         })
     }
@@ -314,6 +319,76 @@ impl Paused {
     }
 }
 
+/// The time of a run, or of a step, in seconds since the run's start: it stands still while it
+/// only waits for a person.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnTime {
+    /// From and to, by the clock. The last can have no end.
+    pauses: Vec<(f64, f64)>,
+}
+
+/// A wait that a run's own time has no room for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wait {
+    /// When it began, in the run's own time.
+    pub at_s: f64,
+    pub waited_s: f64,
+}
+
+impl OwnTime {
+    pub fn new(paused: &Paused, run_start_ts: &str) -> Self {
+        let Some(start) = parse_instant(run_start_ts).map(|at| at.timestamp_micros()) else {
+            return OwnTime::default();
+        };
+        let since_start = |ms: u64| (ms as f64 * 1000.0 - start as f64) / 1e6;
+        let spans = paused.spans.iter();
+        let pauses = spans.map(|(from, to)| (since_start(*from), to.map_or(f64::MAX, since_start)));
+        OwnTime {
+            pauses: pauses.collect(),
+        }
+    }
+
+    /// What it shows at *clock_s* after the run's start.
+    pub fn at(&self, clock_s: f64) -> f64 {
+        let pauses = self.pauses.iter();
+        let paused = pauses.map(|(from, to)| (to.min(clock_s) - from).max(0.0));
+        clock_s - paused.sum::<f64>()
+    }
+
+    /// The parts of *from* to *to*, by the clock, in which it went on.
+    pub fn going(&self, from: f64, to: f64) -> Vec<(f64, f64)> {
+        let mut parts = Vec::new();
+        let mut at = from;
+        for (begins, ends) in &self.pauses {
+            if *ends <= at || *begins >= to {
+                continue;
+            }
+            parts.push((at, begins.max(at)));
+            at = *ends;
+        }
+        if at <= to {
+            parts.push((at, to));
+        }
+        parts
+    }
+
+    /// The waits before *until*, by the clock.
+    pub fn waits(&self, until: f64) -> Vec<Wait> {
+        let begun = self.pauses.iter().filter(|(from, _)| *from < until);
+        let waits = begun.map(|(from, to)| Wait {
+            at_s: self.at(*from),
+            waited_s: to.min(until) - from,
+        });
+        waits.collect()
+    }
+}
+
+/// The time since a run's start by the clock, *own_s* into its own time.
+pub fn by_the_clock(waits: &[Wait], own_s: f64) -> f64 {
+    let before = waits.iter().filter(|wait| wait.at_s <= own_s);
+    own_s + before.map(|wait| wait.waited_s).sum::<f64>()
+}
+
 /// The time that *asked* covers and *worked* doesn't.
 fn only_asked(mut asked: Vec<Span>, mut worked: Vec<Span>) -> Paused {
     const NOW: u64 = u64::MAX;
@@ -385,6 +460,25 @@ mod tests {
         assert_eq!(of(&[(10, None)], &[(20, None)]), paused(&[over(10, 20)]));
         let since = paused(&[over(10, 20), (25, None)]);
         assert_eq!(of(&[(10, None)], &[over(20, 25)]), since);
+    }
+
+    #[test]
+    fn a_runs_own_time_stands_while_it_waits() {
+        let start = "1970-01-01T00:00:01.000Z";
+        let own = OwnTime::new(&paused(&[(11_000, Some(71_000)), (91_000, None)]), start);
+        for (clock_s, shown) in [(5.0, 5.0), (10.0, 10.0), (40.0, 10.0), (75.0, 15.0)] {
+            assert_eq!(own.at(clock_s), shown);
+        }
+        assert_eq!(own.at(500.0), 30.0);
+        assert_eq!(own.going(5.0, 75.0), [(5.0, 10.0), (70.0, 75.0)]);
+        assert_eq!(own.going(20.0, 50.0), [(20.0, 20.0)]);
+        assert_eq!(own.going(80.0, 85.0), [(80.0, 85.0)]);
+        let waits = own.waits(100.0);
+        let wait = |at_s, waited_s| Wait { at_s, waited_s };
+        assert_eq!(waits, [wait(10.0, 60.0), wait(30.0, 10.0)]);
+        assert_eq!(by_the_clock(&waits, 15.0), 75.0);
+        assert_eq!(by_the_clock(&waits, 30.0), 100.0);
+        assert_eq!(OwnTime::default().at(3.5), 3.5);
     }
 
     #[test]

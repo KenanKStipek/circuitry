@@ -170,13 +170,17 @@ pub fn header_line(
         RunStatus::Cancelled => ("cancelled", HeaderRole::Status),
         RunStatus::Aborted => ("aborted", HeaderRole::Status),
     };
-    let elapsed_text = crate::format::format_duration(header.elapsed_s);
+    let waits = &header.waits;
+    // How long it has waited, while it does nothing else.
+    let elapsed_s = waits.paused_now_s.unwrap_or(header.elapsed_s);
+    let elapsed_text = crate::format::format_duration(elapsed_s);
     let clock_text = format_clock_time(now, zone).unwrap_or_default();
     // Issue #649: the whole-run ETA from history, once there are
     // enough runs, in place of the innermost loop's own.
     // Nobody knows when a person answers.
-    let eta_text = if !header.waits.open.is_empty() {
-        None
+    let eta_text = if !waits.open.is_empty() {
+        let run_id = header.run_id.as_deref();
+        run_id.map(crate::questions::answer_command)
     } else if let Some(hhmmss) = header
         .history_eta_ts
         .as_deref()
@@ -1370,6 +1374,8 @@ pub struct TapeEndedDetail {
     pub usual_total_tokens: Option<u64>,
     pub usual_dev_pct: Option<f64>,
     pub usual_total_s: Option<f64>,
+    /// How long it only waited for a person: not in `duration_s`.
+    pub paused_s: f64,
     pub effects_done: u64,
     pub effects_planned: Option<u64>,
     /// `gate → then`, the first decision taken.
@@ -2377,6 +2383,7 @@ fn build_tape_ended_detail(
         usual_total_tokens,
         usual_dev_pct,
         usual_total_s: header.history_usual_total_s,
+        paused_s: header.waits.paused_s,
         effects_done: header.effects_done,
         effects_planned: header.effects_planned,
         decision_text,

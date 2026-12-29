@@ -1780,7 +1780,7 @@ fn do_run(args: RunArgs) -> ExitCode {
 
     let mut live_poller = LiveStatePoller::new(spec.live_state_path());
     let mut events_tailer = EventsTailer::new(spec.events_path());
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let label_hint = spec
         .label
@@ -1953,6 +1953,12 @@ fn finish_run(
     code
 }
 
+fn new_differ() -> Differ {
+    let mut differ = Differ::new();
+    differ.set_questions(QuestionsFolder::of_the_user());
+    differ
+}
+
 /// How often the TUI redraws at most (DESIGN.md §6.3: "Redraws are
 /// capped (for example 10 per second) and happen only when something
 /// changed").
@@ -2023,6 +2029,8 @@ fn push_story_line(
             | LogKind::Decision
             | LogKind::Report
             | LogKind::Failure
+            | LogKind::Question
+            | LogKind::Answer
     ) {
         return;
     }
@@ -2881,7 +2889,7 @@ fn run_tui(
 ) -> ExitCode {
     let mut live_poller = LiveStatePoller::new(spec.live_state_path());
     let mut events_tailer = EventsTailer::new(spec.events_path());
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     // Issue #752: `--label`'s own cleaned value shows from this
     // run's very first frame, as a fallback below `run_start` and
@@ -4240,7 +4248,7 @@ fn observe_tick_watch(
         history.write(model.run_start_engine(), backfill_source, model, &plan.tree);
         history.start_new_run();
         *model = RunModel::new();
-        *differ = Differ::new();
+        *differ = new_differ();
     }
     if switched || plan.is_of_another_run(current_run_id.as_deref()) {
         plan.start_over(current_run_id.as_deref());
@@ -4742,7 +4750,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 
     let mut live_poller = LiveStatePoller::new(&live_state_path);
     let mut events_tailer = EventsTailer::new(run_dir.join("events.jsonl"));
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let mut signals = SignalWatcher::new().ok();
     let mut watch_plan = watch_plan;
@@ -4851,7 +4859,7 @@ fn run_tui_watch(
 ) -> WatchOutcome {
     let mut live_poller = LiveStatePoller::new(&live_state_path);
     let mut events_tailer = EventsTailer::new(run_dir.join("events.jsonl"));
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let mut clock = Clock::new();
     let mut log_lines: Vec<String> = Vec::new();

@@ -7,7 +7,7 @@ use crate::hangers::Hanger;
 use crate::level::is_under;
 use crate::model::{
     AgentLive, AgentLiveCurrentTool, NodeMeta, StatusKind, agent_quiet_text, prompt_live_figures,
-    subtree_span_s,
+    subtree_span,
 };
 use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
@@ -286,10 +286,13 @@ pub(crate) fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
     if is_ahead(row.status.kind) {
         return None;
     }
+    let worked = ctx.model.asked_and_worked();
     if row.duration_s.is_some() || !is_live(row.status.kind) {
-        return row
-            .duration_s
-            .or_else(|| subtree_span_s(&row.path, ctx.flat));
+        let of_its_steps = || {
+            let (from, to) = subtree_span(&row.path, ctx.flat)?;
+            worked.worked_s(&row.path, from, to)
+        };
+        return row.duration_s.or_else(of_its_steps);
     }
     // A pass has no node of its own: it started with its first step.
     let under = format!("{}.", row.path);
@@ -299,7 +302,7 @@ pub(crate) fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
         .take_while(|(path, _)| path.starts_with(&under))
         .filter_map(|(_, node)| node.created_at.as_deref())
         .min()?;
-    crate::observe::duration_seconds(first, ctx.now)
+    worked.worked_s(&row.path, first, ctx.now)
 }
 
 pub(crate) fn is_leaf(row: &Row) -> bool {

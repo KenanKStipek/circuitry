@@ -131,7 +131,7 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 /// The folder of questions, for whoever only shows them: nothing in it is written or
 /// removed.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct QuestionsFolder {
     /// `None` if there is none for this user.
     place: Option<PathBuf>,

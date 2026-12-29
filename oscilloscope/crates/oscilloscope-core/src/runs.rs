@@ -193,7 +193,8 @@ pub fn build_block(
     let start_s = header.run_start_ts.as_deref().and_then(epoch_s);
     let clock = start_s.map(|start_s| {
         let usual = &header.history_phases;
-        RunClock::new(start_s, ended_s, &track, timeline, usual, input)
+        let paused = &header.waits.paused;
+        RunClock::new(start_s, ended_s, &track, timeline, usual, input, paused)
     });
     RunBlock {
         key: identity.key,

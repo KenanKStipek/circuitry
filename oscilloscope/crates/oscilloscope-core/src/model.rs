@@ -962,25 +962,26 @@ pub fn subtree_cached_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>) -> O
     any.then_some(total)
 }
 
-/// How long the steps of `path`'s own subtree took together, in
-/// seconds: from the first of them to start to the last of them to
-/// end (issue #944) -- for a loop pass, whose own node carries no
+/// When the first step of `path`'s own subtree started, and when the
+/// last of them ended (issue #944) -- for a loop pass, whose own node carries no
 /// times. `None` when none of them has finished.
-pub fn subtree_span_s(path: &str, flat: &BTreeMap<String, NodeMeta>) -> Option<f64> {
-    let instant = |ts: &Option<String>| {
-        ts.as_deref()
-            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+pub fn subtree_span<'a>(
+    path: &str,
+    flat: &'a BTreeMap<String, NodeMeta>,
+) -> Option<(&'a str, &'a str)> {
+    let at = |ts: &'a Option<String>| {
+        let ts = ts.as_deref()?;
+        Some((chrono::DateTime::parse_from_rfc3339(ts).ok()?, ts))
     };
     let first_start = subtree_entries(path, flat)
-        .filter_map(|(_, node)| instant(&node.created_at))
+        .filter_map(|(_, node)| at(&node.created_at))
         .min()?;
     let last_end = subtree_entries(path, flat)
-        .filter_map(|(_, node)| instant(&node.completed_at))
+        .filter_map(|(_, node)| at(&node.completed_at))
         .max()?;
-    let micros = (last_end - first_start).num_microseconds()?;
     // A step skipped ahead of the first one to start has an end and no
     // start; alone it measures nothing.
-    (micros >= 0).then_some(micros as f64 / 1_000_000.0)
+    (last_end.0 >= first_start.0).then_some((first_start.1, last_end.1))
 }
 
 /// The token bar's "what's in flight" line (DESIGN.md §6.3, issues
@@ -6776,7 +6777,11 @@ effects:
     /// steps': the first start to the last end, whatever order they
     /// ran in and however deep they sit.
     #[test]
-    fn subtree_span_s_reads_the_first_start_to_the_last_end() {
+    fn a_pass_goes_from_the_first_start_to_the_last_end() {
+        let subtree_span_s = |path, flat| {
+            let (from, to) = subtree_span(path, flat)?;
+            duration_seconds(from, to)
+        };
         let step = |start: Option<&str>, end: Option<&str>| json!({"value": null, "meta": {"created_at": start, "completed_at": end}});
         let state = json!({"prime": {"fan": {
             "iter_0": {

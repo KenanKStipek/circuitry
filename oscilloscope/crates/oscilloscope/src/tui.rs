@@ -4203,6 +4203,11 @@ fn tape_ended_detail_lines(
             ],
         ),
     ];
+    if detail.paused_s >= 1.0 {
+        let waited = oscilloscope_core::format::format_duration(detail.paused_s);
+        let waited = Span::styled(format!("{waited} for you"), default);
+        fields.insert(1, ("Waited", vec![waited]));
+    }
     let mut usual_spans = Vec::new();
     match (detail.usual_total_tokens, detail.usual_dev_pct) {
         (Some(tokens), Some(dev)) => {
@@ -4917,10 +4922,12 @@ fn draw_signal_pane(
         .title(tape_block_title(&title, border, ctx));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let length_s = screen.spending.length_s;
+    let clock_s =
+        |at_s: f64| oscilloscope_core::questions::by_the_clock(&screen.spending.waits, at_s);
+    let length_s = clock_s(screen.spending.length_s);
     let clock_at = |at_s: f64| {
         let now = chrono::DateTime::parse_from_rfc3339(&screen.now_ts).ok();
-        let before = chrono::Duration::milliseconds(((length_s - at_s) * 1e3) as i64);
+        let before = chrono::Duration::milliseconds(((length_s - clock_s(at_s)) * 1e3) as i64);
         let at = now.and_then(|now| now.checked_sub_signed(before));
         at.and_then(|at| oscilloscope_core::format::format_clock_time(&at.to_rfc3339(), ctx.zone))
             .unwrap_or_default()
@@ -15841,6 +15848,7 @@ mod tape_frame_goldens {
             tokens_received: 0,
             usual_total_tokens: None,
             usual_dev_pct: None,
+            paused_s: 0.0,
             usual_total_s: None,
             effects_done: 0,
             effects_planned: None,

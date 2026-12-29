@@ -11,6 +11,7 @@ use oscilloscope_core::hangers::Hanger;
 use oscilloscope_core::level::is_under;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
+use oscilloscope_core::questions::Wait;
 use oscilloscope_core::rail::{EdgeStyle, edge_style};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::timeline::{
@@ -56,7 +57,7 @@ fn pad_to(spans: &mut Spans, to: usize) {
     }
 }
 
-fn head_spans(scale: Scale, room: usize, styles: &Styles, theme: &Theme) -> Spans {
+fn head_spans(scale: Scale, waits: &[Wait], room: usize, styles: &Styles, theme: &Theme) -> Spans {
     let warning = Style::default().fg(theme.warning);
     let per_cell = scale.per_cell_s;
     let per_cell = if per_cell < 0.1 {
@@ -65,7 +66,12 @@ fn head_spans(scale: Scale, room: usize, styles: &Styles, theme: &Theme) -> Span
         format_duration(per_cell)
     };
     let short = format!("{per_cell} per column");
-    let whole: Spans = vec![
+    let waited = waited_text(waits).map(|waited| {
+        let mark = (format!("{WAIT_MARK} "), styles.secondary);
+        vec![mark, (format!("{waited}   "), styles.muted)]
+    });
+    let waited = waited.unwrap_or_default();
+    let mut whole: Spans = vec![
         blank(3),
         (
             format!("calls share a row where they fit · {short}   "),
@@ -78,18 +84,33 @@ fn head_spans(scale: Scale, room: usize, styles: &Styles, theme: &Theme) -> Span
         ("▲ ".to_string(), warning),
         ("warned".to_string(), styles.muted),
     ];
-    [
-        whole.clone(),
-        whole[..2].to_vec(),
-        vec![blank(3), (short, styles.muted)],
-    ]
-    .into_iter()
-    .find(|spans| spans_width(spans) <= room)
-    .unwrap_or_default()
+    let mut some = whole[..2].to_vec();
+    let mut least = vec![blank(3), (format!("{short}   "), styles.muted)];
+    some.extend(waited.clone());
+    least.extend(waited.clone());
+    whole.splice(2..2, waited);
+    [whole, some, least, vec![blank(3), (short, styles.muted)]]
+        .into_iter()
+        .find(|spans| spans_width(spans) <= room)
+        .unwrap_or_default()
 }
 
-/// The ticks' times over the ticks.
-fn axis_rows(scale: Scale, names: usize, styles: &Styles) -> [Spans; 2] {
+/// Where the run waited for a person: its own time stood there.
+pub const WAIT_MARK: char = '?';
+
+/// The waits that are long enough to have a mark.
+pub fn marked_waits(waits: &[Wait]) -> impl Iterator<Item = &Wait> {
+    waits.iter().filter(|wait| wait.waited_s >= 1.0)
+}
+
+/// `waited 3m12s for you`
+pub fn waited_text(waits: &[Wait]) -> Option<String> {
+    let waited_s: f64 = marked_waits(waits).map(|wait| wait.waited_s).sum();
+    (waited_s > 0.0).then(|| format!("waited {} for you", format_duration(waited_s)))
+}
+
+/// The ticks' times over the ticks, with a mark for each wait.
+fn axis_rows(scale: Scale, waits: &[Wait], names: usize, styles: &Styles) -> [Spans; 2] {
     let ticks = scale.ticks();
     let mut times: Spans = Vec::new();
     for &(cell, at) in &ticks {
@@ -107,10 +128,18 @@ fn axis_rows(scale: Scale, names: usize, styles: &Styles) -> [Spans; 2] {
     for (cell, _) in ticks {
         axis[cell] = '┬';
     }
-    [
-        times,
-        vec![blank(names), (axis.into_iter().collect(), styles.dim)],
-    ]
+    for wait in marked_waits(waits) {
+        axis[scale.cell(wait.at_s)] = WAIT_MARK;
+    }
+    let mut line = vec![blank(names)];
+    for part in axis.chunk_by(|a, b| (*a == WAIT_MARK) == (*b == WAIT_MARK)) {
+        let style = match part[0] {
+            WAIT_MARK => styles.secondary,
+            _ => styles.dim,
+        };
+        line.push((part.iter().collect(), style));
+    }
+    [times, line]
 }
 
 /// `✗ coverage failed  ◆ clean_first → else  +1 routine`.
@@ -319,16 +348,23 @@ fn call_label(
             .into_iter()
             .map(|s| (s.content.into_owned(), s.style)),
     );
-    let time = format_duration(call.span.end_s - call.span.start_s);
+    let time = call_time(call);
     out.push((format!(" {time}"), styles.muted));
     pad_to(&mut out, names);
     (out, cut)
 }
 
+fn call_time(call: &TimelineCall) -> String {
+    match call.status {
+        StatusKind::Asks => "waits".to_string(),
+        _ => format_duration(call.span.end_s - call.span.start_s),
+    }
+}
+
 /// A bar's text when `━ … ━` around it fits: the call's name and time,
 /// else the last part of its name.
 fn bar_text(call: &TimelineCall, cells: usize) -> Option<String> {
-    let time = format_duration(call.span.end_s - call.span.start_s);
+    let time = call_time(call);
     let step = call.name.rsplit(" › ").next().unwrap_or_default();
     let last_part = step.rsplit('/').next().unwrap_or_default();
     [format!("{} {time}", call.name), last_part.to_string()]
@@ -338,7 +374,7 @@ fn bar_text(call: &TimelineCall, cells: usize) -> Option<String> {
 
 fn bar_style(status: StatusKind, styles: &Styles, theme: &Theme) -> Style {
     match edge_style(status) {
-        EdgeStyle::Live => styles.accent,
+        EdgeStyle::Live => styles.live(status),
         _ => Style::default().fg(tape_glyph_style(RowKind::Unknown, status, theme)
             .fg
             .unwrap_or(theme.text)),
@@ -439,6 +475,7 @@ pub fn draw_timeline(
     let mut first = breadcrumb;
     let head = head_spans(
         scale,
+        &timeline.waits,
         (width + 1).saturating_sub(crumb_width),
         &styles,
         theme,
@@ -453,7 +490,7 @@ pub fn draw_timeline(
         out.extend(window(spans, 0, width).spans);
         Line::from(out)
     };
-    lines.extend(axis_rows(scale, names, &styles).map(line));
+    lines.extend(axis_rows(scale, &timeline.waits, names, &styles).map(line));
 
     let room = height.saturating_sub(HEAD_ROWS);
     let from = first_phase(timeline, view, room);
@@ -548,6 +585,7 @@ mod tests {
             status: StatusKind::Done,
             time_s: Some(end_s - start_s),
             span: Some(Time { start_s, end_s }),
+            clock_span: None,
             hangers: [].into(),
             marks: Vec::new(),
             at_once: 1,

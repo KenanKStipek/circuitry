@@ -793,6 +793,7 @@ fn state_row_dim(
     event_duration_s: Option<f64>,
     run_end_ts: Option<&str>,
     now: &str,
+    took: &dyn Fn(&str, &str) -> Option<f64>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(model) = matches!(kind, RowKind::Prompt | RowKind::Reflector)
@@ -815,17 +816,16 @@ fn state_row_dim(
     // shows no duration at all.
     match (&node.created_at, &node.completed_at) {
         (Some(created), Some(completed)) => {
-            if let Some(secs) = duration_seconds(created, completed) {
+            if let Some(secs) = took(created, completed) {
                 parts.push(crate::format::format_duration(secs));
             }
         }
         (Some(created), None) => {
             let is_running = status_kind.may_be_running();
             let secs = if is_running {
-                duration_seconds(created, now)
+                took(created, now)
             } else {
-                event_duration_s
-                    .or_else(|| run_end_ts.and_then(|end| duration_seconds(created, end)))
+                event_duration_s.or_else(|| run_end_ts.and_then(|end| took(created, end)))
             };
             if let Some(secs) = secs {
                 parts.push(crate::format::format_duration(secs));
@@ -973,6 +973,12 @@ fn flatten_state_tree(
         let tokens = (sent > 0 || received > 0).then_some((sent, received));
         let has_children = !node.children.is_empty();
         let kind = row_kind_for_with_has_children(&full_path, plan, flat, has_children);
+        // An open question has nothing but the time it has waited.
+        let is_open = (model.questions()).any(|q| q.path == full_path && q.over_at.is_none());
+        let took = |from: &str, to: &str| match is_open {
+            true => duration_seconds(from, to),
+            false => model.asked_and_worked().worked_s(&full_path, from, to),
+        };
         let dim = node.own.and_then(|n| {
             state_row_dim(
                 n,
@@ -981,6 +987,7 @@ fn flatten_state_tree(
                 model.event_duration_s(&full_path),
                 run_end_ts,
                 now,
+                &took,
             )
         });
         out.push(StateRow {

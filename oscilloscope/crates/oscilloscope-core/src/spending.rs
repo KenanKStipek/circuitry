@@ -13,6 +13,7 @@ use crate::model::{NodeMeta, RunModel, StatusKind, StepInterval};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
 use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
+use crate::questions::{OwnTime, Wait};
 use crate::render::{Header, Row, RowKind, row_kind_for};
 use crate::spending_chart::Window;
 use crate::track::{OpenRow, is_live};
@@ -311,7 +312,10 @@ pub struct Ahead {
 /// The Signal's figures as of what osi last saw of the run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Spending {
+    /// In the run's own time, as everything here: it stands while the
+    /// run only waits for a person.
     pub length_s: f64,
+    pub waits: Vec<Wait>,
     pub ended: bool,
     pub spans: Vec<InputSpan>,
     /// The running prompts: their input isn't known before the reply.
@@ -974,9 +978,10 @@ impl SpendingSource<'_> {
             Some(end_ts) => completed_at().unwrap_or(end_ts),
             None => self.now,
         };
-        let length_s = duration_seconds(run_start_ts, until)
+        let clock_length_s = duration_seconds(run_start_ts, until)
             .unwrap_or(0.0)
             .max(0.0);
+        let own = OwnTime::new(&self.model.asked_and_worked().paused(), run_start_ts);
         let calls = self.calls(run_start_ts);
         let is_undrawn =
             |c: &&Call| c.running && matches!(c.kind, CallKind::Prompt | CallKind::Decision);
@@ -1027,7 +1032,9 @@ impl SpendingSource<'_> {
                 LedgerPhase {
                     doing,
                     state,
-                    span_s: self.phase_span(&path, state, run_start_ts, length_s),
+                    span_s: self
+                        .phase_span(&path, state, run_start_ts, clock_length_s)
+                        .map(|(from, to)| (own.at(from), own.at(to))),
                     usual: header
                         .history_phases
                         .iter()
@@ -1051,10 +1058,16 @@ impl SpendingSource<'_> {
                 .iter()
                 .filter(move |c| c.kind != CallKind::Tool && (c.kind == CallKind::Agent) == agent)
         };
+        let own_span = |span: InputSpan| InputSpan {
+            start_s: own.at(span.start_s),
+            end_s: own.at(span.end_s),
+            ..span
+        };
         Spending {
-            length_s,
+            length_s: own.at(clock_length_s),
+            waits: own.waits(clock_length_s),
             ended,
-            spans: drawn_input(&calls),
+            spans: drawn_input(&calls).into_iter().map(own_span).collect(),
             undrawn_prompts: calls.iter().filter(is_undrawn).count() as u64,
             agents: Spend::of(is(true)),
             prompts: Spend::of(is(false)),

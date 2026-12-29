@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use crate::biggest_calls_view::draw_calls;
+use crate::flow_timeline::{WAIT_MARK, marked_waits, waited_text};
 use crate::theme::Theme;
 use crate::tui::{tape_deviation_style, tape_glyph, tape_glyph_style};
 use oscilloscope_core::format::{
     format_cost, format_duration, format_share_pct, format_tokens, format_tokens_arrow,
     format_usual_deviation,
 };
+use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, truncate_display_width};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::spending::{
@@ -96,6 +98,8 @@ pub struct Styles {
     pub(crate) bold: Style,
     pub(crate) border: Style,
     pub(crate) accent: Style,
+    /// Of what waits for a person.
+    pub(crate) secondary: Style,
     pub(crate) bar: Style,
     pub(crate) selected: Style,
 }
@@ -110,6 +114,7 @@ impl Styles {
             bold: fg(theme.text).add_modifier(Modifier::BOLD),
             border: fg(border),
             accent: fg(theme.accent_primary).add_modifier(Modifier::BOLD),
+            secondary: fg(theme.accent_secondary).add_modifier(Modifier::BOLD),
             bar: fg(theme.accent_primary),
             selected: Style::default().bg(theme.selection_bg),
         }
@@ -537,6 +542,17 @@ fn draw_chart(
         }
         tick_s += step_s;
     }
+    // The run's own time stood there, and nothing was sent.
+    for wait in marked_waits(&spending.waits) {
+        let x = window.x(wait.at_s).max(-1.0);
+        if wait.at_s >= window.start_s() && x < f64::from(width) {
+            let x = left + x as u16;
+            for y in 1..axis_y {
+                canvas.put(x, y, "┊", styles.secondary);
+            }
+            canvas.put(x, axis_y, &WAIT_MARK.to_string(), styles.secondary);
+        }
+    }
     if is_now_shown {
         for y in 1..=axis_y {
             canvas.put(canvas.end() - 1, y, "┃", styles.accent);
@@ -603,6 +619,14 @@ fn draw_chart(
         forms.push(vec![muted(name), per_minute(rate)]);
         beside.push(forms);
         groups.push(beside.len());
+    }
+    if let Some(waited) = waited_text(&spending.waits) {
+        let mark = (format!("{WAIT_MARK} "), styles.secondary);
+        let short = waited.trim_end_matches(" for you");
+        beside.push(vec![
+            vec![mark.clone(), muted(&waited)],
+            vec![mark, muted(short)],
+        ]);
     }
     if spending.undrawn_prompts > 0 {
         let n = spending.undrawn_prompts;
@@ -676,7 +700,9 @@ fn draw_phases_below_axis(
         } else {
             Style::default()
         };
-        let (line, named) = if is_running {
+        let (line, named) = if phase.row.status == StatusKind::Asks {
+            (styles.secondary, styles.secondary)
+        } else if is_running {
             (styles.accent, styles.accent)
         } else {
             (styles.muted, styles.bold)
@@ -895,9 +921,14 @@ impl<'a> Ledger<'a> {
                 };
                 let styles = self.styles;
                 let x = canvas.put(4, y, "╚═ ", styles.border);
-                canvas.put(x, y, &format!("● {}", row.name), styles.accent);
+                let style = match row.status {
+                    StatusKind::Asks => styles.secondary,
+                    _ => styles.accent,
+                };
+                let glyph = tape_glyph(RowKind::Unknown, row.status);
+                canvas.put(x, y, &format!("{glyph} {}", row.name), style);
                 if let Doing::Call(kind, parts) = &row.doing {
-                    let mut x = canvas.put(self.calls_x, y, kind, styles.accent);
+                    let mut x = canvas.put(self.calls_x, y, kind, style);
                     for part in parts {
                         x = canvas.put(x, y, " · ", styles.dim);
                         let is_turn = part.starts_with("turn ");

@@ -1327,6 +1327,15 @@ fn totals_spans(view: &View, screen: &RunsScreen) -> Spans {
         }
         [first, ..] => end("first ends", first),
     }
+    let waited = blocks().map(|run| match run.header.waits.open.first() {
+        Some(oldest) if run.is_only_asking => oldest.waited_s,
+        _ => run.header.waits.paused_s,
+    });
+    let waited: f64 = waited.sum();
+    if waited >= 1.0 && !compact {
+        out.push(("  waited ".to_string(), styles.muted));
+        out.push((format::format_duration(waited), styles.text));
+    }
     let costs: Vec<_> = blocks().filter_map(|run| run.header.cost).collect();
     out.push(("  Cost ".to_string(), styles.muted));
     if costs.is_empty() {

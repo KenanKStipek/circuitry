@@ -161,7 +161,11 @@ pub fn draw(
         now,
     };
     let canvas = &mut Canvas { buffer, area };
-    clock.draw_head(canvas);
+    let waited = |run: &&RunBlock| {
+        let mut clocks = run.clock.iter();
+        clocks.any(|of_run| clock.waits(of_run).next().is_some())
+    };
+    clock.draw_head(canvas, runs.iter().any(waited));
     let lanes: Vec<LaneRows> = runs
         .iter()
         .map(|run| LaneRows {
@@ -248,7 +252,7 @@ impl Clock<'_> {
         }
     }
 
-    fn draw_head(&self, canvas: &mut Canvas) {
+    fn draw_head(&self, canvas: &mut Canvas, waited: bool) {
         let styles = &self.view.styles;
         let (muted, dim) = (styles.muted, styles.dim);
         let item = |text: &str, style: Style| (text.to_string(), style);
@@ -274,6 +278,14 @@ impl Clock<'_> {
                 item("new  ░ read again from cache", muted),
             ],
         ];
+        let mut parts = Vec::from(parts);
+        if waited {
+            let what = vec![
+                item("  ···· ", styles.secondary),
+                item("waited for you", muted),
+            ];
+            parts.insert(2, what);
+        }
         for part in parts {
             if 1 + spans_width(&row) + spans_width(&part) >= self.view.width {
                 break;
@@ -432,6 +444,16 @@ impl Clock<'_> {
         self.put(canvas, from, y, &text, style);
     }
 
+    /// The cells of a run's waits, each up to the one it goes on in.
+    fn waits(&self, clock: &RunClock) -> impl Iterator<Item = (i64, i64)> {
+        let now_s = epoch_s(self.view.now).unwrap_or(0.0);
+        let waits = clock.waits.iter().map(move |(from, to)| {
+            let to = to.unwrap_or(now_s);
+            (self.grid.cell(*from), self.grid.cell(to))
+        });
+        waits.filter(|(from, to)| from < to)
+    }
+
     fn failed(&self) -> Style {
         self.view.state_style(RunState::Failed).1
     }
@@ -443,13 +465,18 @@ impl Clock<'_> {
         let live = is_live(phase.status) && self.now.is_some();
         let (line, name_style) = match phase.ran_until_s {
             None => (styles.dim, styles.muted),
-            Some(_) if live => (styles.accent, styles.accent),
+            Some(_) if live => {
+                let style = styles.live(phase.status);
+                (style, style)
+            }
             Some(_) if failed => (self.failed(), bold(self.failed())),
             Some(_) => (styles.muted, bold(styles.text)),
         };
         let Piece { from, to, .. } = *piece;
         let now = self.now.filter(|now| (from..=to).contains(now));
+        let waited: Vec<(i64, i64)> = self.waits(clock).collect();
         for cell in from..=to {
+            let waited = waited.iter().any(|(from, to)| (*from..*to).contains(&cell));
             let ahead = phase.ran_until_s.is_none() || (live && now.is_some_and(|now| cell > now));
             let style = if ahead { styles.dim } else { line };
             let (glyph, style) = match cell {
@@ -458,6 +485,7 @@ impl Clock<'_> {
                 _ if from == to && now.is_none() => ("│", style),
                 _ if cell == from => ("├", style),
                 _ if cell == to => ("┤", style),
+                _ if waited => ("·", styles.secondary),
                 _ if ahead => ("╌", style),
                 _ => ("─", style),
             };
@@ -720,6 +748,7 @@ mod tests {
                     ran_until_s: Some(START_S + if running { 1.0 } else { ended_s }),
                     end_s: START_S + ended_s,
                 }],
+                waits: Vec::new(),
                 input: Vec::new(),
             }),
         }
