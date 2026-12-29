@@ -19,6 +19,7 @@ from .decision import (
     DecisionDef,
     ask_decision,
     decision_meta,
+    forget_question,
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
@@ -205,13 +206,13 @@ class ConditionalRuntime:
                 # Its steps run anew. If the question fails now, a later resume
                 # must not take this branch, and what is in it, for this run's.
                 meta["branch"] = None
-            # Nor is what an earlier question took spent again if this one is
-            # interrupted.
-            for spent in ("tokens_sent", "tokens_received"):
-                if spent in meta:
-                    meta[spent] = None
-            for spent in ("tokens_cached_in", "tokens_cache_write"):
-                meta.pop(spent, None)
+            # `cof run --from` a step in here goes on after the decision. A condition
+            # of another kind than the recorded one has no answer of its own then.
+            forget_question(
+                meta,
+                keeps_answer=isinstance(self.resume, Cursor)
+                and meta.get("mode") == self.defn.condition.mode,
+            )
             meta["created_at"] = _now_iso()
             # Clear a previous call's own completed_at/error before this one
             # runs — this node is reused across a --state/persistence

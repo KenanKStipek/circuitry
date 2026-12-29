@@ -267,6 +267,8 @@ pub(crate) async fn execute_loop(
         write_loop_meta_start(
             store,
             &meta,
+            spec,
+            resume.placed().is_some(),
             max_iterations,
             min_iterations,
             op.labels.as_ref(),
@@ -357,13 +359,15 @@ pub(crate) async fn execute_loop(
     // to keep.
     if let Some(placed) = &placed {
         if let Some(meta) = meta.as_ref() {
+            // A `flow: tree` loop counts them anew when its passes come together.
+            // They are here in case it ends before that.
+            kept_passes = pass_numbers(store, meta, "completed_passes");
             kept_failed = pass_numbers(store, meta, "failed_passes");
         }
         if !tree {
             resume_from = placed.pass;
             resume_pass = Some(placed.pass);
-            if let (Some(meta), Some(node)) = (&meta, &node) {
-                kept_passes = pass_numbers(store, meta, "completed_passes");
+            if let Some(node) = &node {
                 if let Some(last) = kept_passes.last() {
                     if let Ok(Some(last)) = store.child(node, &key(&format!("iter_{last}"))) {
                         resume_prev_writes =
@@ -444,9 +448,7 @@ pub(crate) async fn execute_loop(
     }
     state.completed_indices = kept_passes;
     state.passes_before = passes_before;
-    if !tree {
-        state.failed_passes = std::mem::take(&mut kept_failed);
-    }
+    state.failed_passes = kept_failed.clone();
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
@@ -551,14 +553,8 @@ pub(crate) async fn execute_loop(
         store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
 
         write_passes(store, meta, "completed_passes", &state.completed_indices);
-        // `core/loop.py`: the success path pops `failed_passes` when
-        // empty; the `except` path only ever sets it (never pops),
-        // so a reused node's stale `failed_passes` from an earlier run
-        // survives a `LoopBoundsError` under `fail`.
         if state.failed_passes.is_empty() {
-            if error_text.is_none() {
-                meta.borrow_mut().shift_remove(&key("failed_passes"));
-            }
+            super::pop_leaf(meta, "failed_passes");
         } else {
             write_passes(store, meta, "failed_passes", &state.failed_passes);
         }
@@ -646,6 +642,8 @@ fn build_termination(state: &RunState, error_text: Option<&str>) -> Value {
 fn write_loop_meta_start(
     store: &Store,
     meta: &NodeRef,
+    spec: &LoopSpec,
+    is_placed: bool,
     max_iterations: Option<u32>,
     min_iterations: u32,
     labels: Option<&Value>,
@@ -655,6 +653,8 @@ fn write_loop_meta_start(
     store.set_leaf(meta, key("error"), Value::None);
     if let Some(m) = max_iterations {
         store.set_leaf(meta, key("max_iterations"), Value::from(i64::from(m)));
+    } else {
+        super::pop_leaf(meta, "max_iterations");
     }
     store.set_leaf(
         meta,
@@ -662,23 +662,17 @@ fn write_loop_meta_start(
         Value::from(i64::from(min_iterations)),
     );
     store.set_leaf(meta, key("labels"), normalize_labels(labels));
-    // What an earlier call's questions took isn't spent again, also when
-    // this one ends before it asks its own.
-    for spent in [
-        "tokens_sent",
-        "tokens_received",
-        "tokens_sent_total",
-        "tokens_received_total",
-    ] {
-        if store.peek(meta, &key(spent)).is_some() {
-            store.set_leaf(meta, key(spent), Value::None);
-        }
-    }
-    for cached in ["tokens_cached_in", "tokens_cache_write"] {
-        super::pop_leaf(meta, cached);
-        super::pop_leaf(meta, &format!("{cached}_total"));
-    }
     super::pop_leaf(meta, "each_in_error");
+    super::condition_model::forget_question(meta, false);
+    super::pop_leaf(meta, "threshold");
+    if matches!(spec, LoopSpec::While(_)) {
+        super::pop_leaf(meta, "each_in_path");
+        super::pop_leaf(meta, "each_as");
+    }
+    if !is_placed {
+        // A pass that `--resume` keeps has not failed.
+        super::pop_leaf(meta, "failed_passes");
+    }
 }
 
 fn write_loop_mode(store: &Store, meta: &NodeRef, spec: &LoopSpec) {
@@ -2083,6 +2077,11 @@ async fn run_each_tree<'a>(
     store.merge(write_parent, branches).map_err(store_err)?;
     observer.write();
 
+    state.iterations_effects.clear();
+    state.completed_indices.clear();
+    state.failed_passes.clear();
+    state.iteration_count = 0;
+    state.last_completed = None;
     for idx in 0..total {
         if let Some(record) = results.get(&idx) {
             state.iterations_effects.push(record.clone());

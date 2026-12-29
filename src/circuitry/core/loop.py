@@ -34,6 +34,7 @@ from .decision import (
     DecisionDef,
     ask_decision,
     decision_meta,
+    forget_question,
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
@@ -448,30 +449,34 @@ class LoopRuntime:
             meta["error"] = None
             if self.defn.max_iterations is not None:
                 meta["max_iterations"] = self.defn.max_iterations
+            else:
+                meta.pop("max_iterations", None)
             meta["min_iterations"] = self.defn.min_iterations
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
-            # What an earlier call's questions took isn't spent again, also when this
-            # one ends before it asks its own.
-            for spent in ("tokens_sent", "tokens_received", "tokens_sent_total", "tokens_received_total"):
-                if spent in meta:
-                    meta[spent] = None
-            for cached in ("tokens_cached_in", "tokens_cache_write"):
-                meta.pop(cached, None)
-                meta.pop(f"{cached}_total", None)
             meta.pop("each_in_error", None)
+            forget_question(meta)
+            meta.pop("threshold", None)
+            if self.defn.while_def is not None:
+                meta.pop("each_in_path", None)
+                meta.pop("each_as", None)
+            if not placed:
+                # A pass that `--resume` keeps has not failed.
+                meta.pop("failed_passes", None)
             iterations_effects: list[dict[str, Any]] = []
 
             if placed:
                 if self.defn.while_def is not None or self.defn.flow == "chain":
                     resume_from = resume_pass = placed.level["pass"]
-                    completed_indices.extend(meta.get("completed_passes") or [])
-                    failed_passes.extend(meta.get("failed_passes") or [])
-                    iteration_count = len(completed_indices)
-                    if completed_indices:
-                        last_completed = completed_indices[-1]
-                        prev_writes = _local_writes_state(
-                            node[f"iter_{last_completed}"], frozenset(), self._body_names()
-                        )
+                # A `flow: tree` loop counts them anew when its passes come together.
+                # They are here in case it ends before that.
+                completed_indices.extend(meta.get("completed_passes") or [])
+                failed_passes.extend(meta.get("failed_passes") or [])
+                iteration_count = len(completed_indices)
+                if completed_indices:
+                    last_completed = completed_indices[-1]
+                    prev_writes = _local_writes_state(
+                        node[f"iter_{last_completed}"], frozenset(), self._body_names()
+                    )
             elif self.resume and (
                 self.defn.while_def is not None
                 or (self.defn.each_def is not None and self.defn.flow == "chain")
@@ -943,6 +948,10 @@ class LoopRuntime:
                         store.on_write(store.root_state)
 
                     # Assemble results in original order
+                    iterations_effects.clear()
+                    completed_indices.clear()
+                    failed_passes.clear()
+                    iteration_count, last_completed = 0, None
                     for idx in range(total):
                         if idx in results:
                             iterations_effects.append(results[idx])
