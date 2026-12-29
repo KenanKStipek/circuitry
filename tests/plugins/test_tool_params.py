@@ -1,0 +1,711 @@
+"""Each tool against its table, ``PARAMS`` (``circuitry.plugins.tool_params``).
+
+The tools run with what stands around them made up: the programs, the
+services, the libraries. For each mode, from the table alone: a step with only
+what the mode needs runs; without one of those it is refused before anything
+happened; and each parameter that counts in the mode is one that the code asks
+for. (The other way round, a parameter that a tool asks for and its table
+doesn't have, fails in every test of this folder: ``conftest.py``.)
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import io
+import itertools
+import json
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import uuid
+import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from email.message import Message
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import mcp.types  # noqa: F401 - before the programs are made up
+import pytest
+from noted_params_support import NotedParams
+
+from circuitry.plugins import embed, rerank
+from circuitry.plugins.factory import PLUGIN_REGISTRY, build_plugin
+from circuitry.plugins.tool_params import NO_DEFAULT, Param, ToolParams, params_of
+
+TABLES: dict[str, ToolParams] = {tool: params_of(tool) for tool in sorted(PLUGIN_REGISTRY)}
+
+#: Each tool with each of its modes, or with none.
+TOOLS_AND_MODES = [
+    (tool, mode) for tool, table in TABLES.items() for mode in (table.mode_names or (None,))
+]
+
+#: The libraries that the tools import, all of them made up here.
+LIBRARIES = (
+    "atlassian",
+    "boto3",
+    "botocore",
+    "botocore.config",
+    "chromadb",
+    "discord",
+    "dns",
+    "dns.resolver",
+    "feedparser",
+    "github",
+    "google",
+    "google.oauth2",
+    "googleapiclient",
+    "googleapiclient.discovery",
+    "googleapiclient.http",
+    "notion_client",
+    "pdfplumber",
+    "playwright",
+    "playwright.sync_api",
+    "psutil",
+    "psycopg",
+    "psycopg.rows",
+    "psycopg.types.json",
+    "requests",
+    "requests.exceptions",
+    "sentence_transformers",
+    "slack_sdk",
+    "surrealdb",
+    "surrealdb.errors",
+    "trafilatura",
+    "whois",
+    "wikipediaapi",
+)
+
+#: What makes a client, or says who one is: it reaches nothing.
+CLIENTS = {
+    "Auth.Token",
+    "Client",
+    "Config",
+    "service_account.Credentials.from_service_account_file",
+    "Github",
+    "Jira",
+    "WebClient",
+    "build",
+    "client",
+}
+
+KEYS = {
+    "ANTHROPIC_API_KEY": "key",
+    "BRAVE_API_KEY": "key",
+    "GITHUB_TOKEN": "key",
+    "GOOGLE_APPLICATION_CREDENTIALS": "key.json",
+    "JIRA_TOKEN": "key",
+    "JIRA_URL": "https://example.com",
+    "JIRA_USER": "ada",
+    "LINEAR_API_KEY": "key",
+    "NOTION_TOKEN": "key",
+    "SLACK_BOT_TOKEN": "key",
+    "SURREAL_TOKEN": "key",
+}
+
+#: Stands for the folder that the test runs in, as an absolute path.
+FOLDER = "<folder>"
+
+#: A value for a parameter, where the one of its kind (:func:`_value`) isn't
+#: one that the tool can work with; ``"<tool> <mode>"`` goes before the tool.
+VALUES: dict[str, dict[str, Any]] = {
+    "agent": {"cwd": ".", "tools": ["read"], "env": {"A": "1"}, "result_schema": {"type": "object"}},
+    "base64": {"input": "aGk=", "encoding": "ascii"},
+    "cel": {"expr": "{'n': 1}", "schema": {"type": "object"}},
+    "comfyui": {"model": "a.safetensors", "workflow": {"1": {}}, "reference_image": "a.png", "image_dir": "made"},
+    "clock": {"timezone": "Europe/Berlin"},
+    "csv": {"input": "a,b\n1,2", "delimiter": ";"},
+    "csv write": {"input": [["1", "2"]]},
+    "diff_patch": {"patch": "--- a/notes.txt", "target": "."},
+    "ffmpeg": {"input": "notes.txt", "vf_drawtext": {"text": "hi"}},
+    "fs": {"path": "notes.txt", "encoding": "ascii"},
+    "fs list": {"path": "folder"},
+    "gcalendar": {"start": "2026-01-01T10:00:00Z", "end": "2026-01-01T11:00:00Z"},
+    "gdrive": {"path": "notes.txt"},
+    "github": {"repo": "ada/notes"},
+    "gpg": {"signature": "notes.txt"},
+    "gzip": {"output": "notes.new", "encoding": "ascii"},
+    "gzip decompress": {"input": base64.b64encode(gzip.compress(b"hi")).decode()},
+    "hash": {"encoding": "ascii"},
+    "hex": {"input": "6869", "encoding": "ascii", "separator": ":"},
+    "http": {"url": "https://example.com", "save_to": "made.bin", "within": FOLDER, "redirects": "never", "max_bytes": 1000},
+    "json": {"input": '{"a": 1}', "path": "a"},
+    "linear": {"query": "{ viewer { id } }"},
+    "math": {"expression": "1 + 1"},
+    "mcp": {"server": "own"},
+    "pdf_render": {"base_url": "."},
+    "playwright": {"steps": [{"action": "click", "selector": "a"}]},
+    "port_check": {"port": 1},
+    "postgres": {"sql": "select 1", "statements": [{"sql": "select 1"}]},
+    "python_eval": {"code": "1 + 1", "inputs": {"n": 1}},
+    "regex": {"pattern": "a", "flags": ["ASCII"]},
+    "service": {"cwd": ".", "command": ["sleep", "1"], "ports": [1], "ready": 1},
+    "shell": {"command": "ls", "allowed_commands": ["ls"]},
+    "surrealdb": {"target": "note:1", "record": "note:1", "table": "note"},
+    "systemone": {
+        "questions": {"good": {"type": "noul", "instructions": "Is it good?"}},
+        "state_file": "state.json",
+        "within": FOLDER,
+    },
+    "tar": {"archive": "old.tar", "sources": ["notes.txt"], "destination": "folder"},
+    "uuid": {"version": 4, "namespace": "dns"},
+    "validate_yaml": {"yaml": "effects: []"},
+    "web_search": {"base_url": "https://example.com"},
+    "xml": {"input": "<a><b/></a>", "xpath": "//b", "namespaces": {"n": "urn:n"}},
+    "zip": {"archive": "old.zip", "sources": ["notes.txt"], "destination": "folder"},
+}
+
+SAME_NAME_TWICE = """
+effects:
+  - {name: a, type: tool, provider: clock}
+  - {name: a, type: tool, provider: clock}
+"""
+
+#: What else a parameter needs beside it to work, or to make a difference.
+BESIDE: dict[tuple[str, str], dict[str, Any]] = {
+    ("base64", "encoding"): {"input": "w6k=", "encoding": "utf-16"},
+    ("csv", "from_path"): {"input": "notes.txt"},
+    ("diff_patch", "from_label"): {"to": "another text"},
+    ("diff_patch", "to_label"): {"to": "another text"},
+    ("diff_patch", "from_path"): {"from": "notes.txt"},
+    ("diff_patch", "to_path"): {"to": "notes.txt"},
+    ("email_smtp", "password"): {"username": "ada"},
+    ("email_smtp", "username"): {"password": "secret"},
+    ("fs", "create_dirs"): {"path": "a/new/one.txt"},
+    ("fs", "recursive"): {"path": "folder"},
+    ("gpg", "from_path"): {"input": "notes.txt"},
+    ("gzip", "from_path"): {"input": "notes.gz"},
+    ("gzip", "output"): {"input": "notes.gz"},
+    ("hash", "from_path"): {"input": "notes.txt"},
+    ("html_extract", "from_path"): {"input": "page.html", "selector": "p"},
+    ("html_extract", "limit"): {"input": "<p>1</p><p>2</p>", "selector": "p"},
+    ("http", "overwrite"): {"save_to": "notes.txt"},
+    ("json", "indent"): {"input": {"a": 1}},
+    ("pdf_render", "from_path"): {"input": "page.html"},
+    ("python_eval", "inputs"): {"code": "n"},
+    ("regex", "count"): {"input": "a a"},
+    ("rerank", "top_k"): {"candidates": ["a", "b"]},
+    ("s3", "path"): {"path": "notes.txt"},
+    ("service", "shell"): {"command": "sleep 1"},
+    ("validate_yaml", "max_errors"): {"yaml": "effects: [{}, {}]"},
+    ("validate_yaml", "strip_fences"): {"yaml": f"```yaml\n{SAME_NAME_TWICE}\n```"},
+    ("xml", "from_path"): {"input": "page.html"},
+    ("xml", "namespaces"): {"xpath": "//n:b"},
+}
+
+#: What ``runtime.plugins.<tool>`` has to say for the tool to run at all.
+CONFIG: dict[str, dict[str, Any]] = {
+    "comfyui": {"base_url": "http://127.0.0.1:1", "default_model": "a.safetensors"},
+    "mcp": {"servers": {"own": {"command": "own"}}},
+    "surrealdb": {"url": "ws://127.0.0.1:1", "namespace": "a", "database": "b"},
+    "systemone": {"base_url": "http://127.0.0.1:1"},
+}
+
+
+#: What each of these has done when it refuses a step without a parameter that
+#: it needs. It is to be nothing, so this may only get shorter.
+DONE_BEFORE_THE_REFUSAL: dict[str, set[str]] = {
+    "github": {"github.Github().get_repo"},
+    "vector_search": {
+        "chromadb.PersistentClient",
+        "chromadb.PersistentClient().get_or_create_collection",
+        ".chromadb",
+    },
+}
+
+
+#: Read before the tool looks at its mode, and then not used in every one.
+READ_IN_EVERY_MODE: dict[str, set[str]] = {
+    "fs": {"encoding"},
+    "gpg": {"armor", "output"},
+    "html_extract": {"attribute"},
+    "mcp": {"arguments", "fail_on_error", "parse", "tool"},
+}
+
+
+class Reached(BaseException):
+    """The tool is about to start something that a test can't stand in for."""
+
+
+@dataclass
+class Outside:
+    """What the tools reach, and whether one did."""
+
+    folder: Path
+    #: Where the tools make their temporary files.
+    temp: Path
+    touched: list[str] = field(default_factory=list)
+    #: What it was given there.
+    given: list[Any] = field(default_factory=list)
+    #: The program ends with an error, the server answers with one.
+    fails: bool = False
+    libraries: dict[str, MagicMock] = field(default_factory=dict)
+
+    def touch(self, what: str, *given: Any) -> None:
+        self.touched.append(what)
+        self.given.append((what, *given))
+
+    def library(self, name: str) -> MagicMock:
+        """A library that notes each call of it."""
+        return self.libraries.setdefault(name, MagicMock(name=name))
+
+    def files(self) -> dict[str, bytes | None]:
+        return {
+            str(path.relative_to(self.folder)): path.read_bytes() if path.is_file() else None
+            for path in self.folder.rglob("*")
+        }
+
+    def start_over(self) -> None:
+        """Forgets what was called, not what the libraries answer."""
+        self.touched.clear()
+        self.given.clear()
+        for library in self.libraries.values():
+            library.reset_mock()
+        self.libraries["psycopg"].connect.return_value.read_only = None
+        self.libraries["dns.resolver"].Resolver.return_value.nameservers = None
+
+    def put_back(self, files: dict[str, bytes | None]) -> None:
+        for name in sorted(self.files().keys() - files.keys(), reverse=True):
+            path = self.folder / name
+            path.rmdir() if path.is_dir() else path.unlink()
+        for name, content in files.items():
+            path = self.folder / name
+            if content is None:
+                path.mkdir(exist_ok=True)
+            elif not path.exists() or path.read_bytes() != content:
+                path.write_bytes(content)
+
+    def was_reached(self) -> list[str]:
+        return self.touched + [
+            f"{name}.{call[0]}"
+            for name, library in self.libraries.items()
+            for call in library.mock_calls
+            if call[0] not in CLIENTS
+        ]
+
+
+class OneMoment(datetime):
+    @classmethod
+    def now(cls, tz: Any = None) -> OneMoment:
+        return cls(2026, 1, 2, 3, 4, 5, tzinfo=tz)
+
+
+@pytest.fixture
+def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
+    folder = tmp_path / "folder of the run"
+    folder.mkdir()
+    world = Outside(folder, tmp_path / "temp")
+    for name in LIBRARIES:
+        monkeypatch.setitem(sys.modules, name, world.library(name))
+        package, _, module = name.rpartition(".")
+        if package in world.libraries:
+            setattr(world.libraries[package], module, world.library(name))
+    requests: Any = sys.modules["requests"]
+    for failure in ("RequestException", "HTTPError", "Timeout", "ConnectionError"):
+        for module in (requests, requests.exceptions, sys.modules["requests.exceptions"]):
+            setattr(module, failure, type(failure, (Exception,), {}))
+    answer = MagicMock(status_code=200, text="{}", headers={}, content=b"{}")
+    answer.json.return_value = {"data": {}}
+
+    class Session:
+        def __enter__(self) -> Session:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def request(self, *args: Any, **options: Any) -> Any:
+            world.touch("a request", args, options)
+            answer.status_code = 500 if world.fails else 200
+            return answer
+
+        get = post = request
+
+    requests.Session = Session
+    requests.post = Session().post
+    feed: Any = sys.modules["feedparser"]
+    feed.parse.return_value.entries = [{"title": "a"}, {"title": "b"}]
+    browser: Any = sys.modules["playwright.sync_api"]
+    browser.TimeoutError = browser.Error = type("Error", (Exception,), {})
+    opened = browser.sync_playwright.return_value.__enter__.return_value
+    page = opened.chromium.launch().new_context().new_page()
+    page.url = "https://example.com"
+    page.inner_text.return_value = page.content.return_value = "hi"
+    sys.modules["surrealdb.errors"].TransportTimeoutError = type("E", (Exception,), {})  # type: ignore[attr-defined]
+    surreal: Any = sys.modules["surrealdb"]
+    for database in (surreal.Surreal.return_value, surreal.Surreal.return_value.__enter__.return_value):
+        database.query_raw.return_value = {"result": []}
+    drive: Any = sys.modules["googleapiclient.http"]
+    drive.MediaIoBaseDownload.return_value.next_chunk.return_value = (None, True)
+    bucket: Any = sys.modules["boto3"]
+    bucket.client.return_value.get_object.return_value = {"Body": io.BytesIO(b"hi")}
+    for name, value in KEYS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(tempfile, "tempdir", str(world.temp))
+    # What is another one each time, so that two runs can be compared.
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
+    monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=4, version=4))
+    monkeypatch.setattr("circuitry.plugins.clock.datetime", OneMoment)
+    monkeypatch.setattr(
+        sys.modules["psutil"],
+        "process_iter",
+        lambda *_, **__: [
+            SimpleNamespace(info={"pid": pid, "name": name, "cpu_percent": 1.0, "memory_percent": 1.0})
+            for pid, name in ((1, "b"), (2, "a"))
+        ],
+    )
+    Path("notes.txt").write_text("a,b\n1,2\n", encoding="utf-8")
+    Path("page.html").write_text("<p>hi</p>", encoding="utf-8")
+    Path("state.json").write_text("{}", encoding="utf-8")
+    Path("a.png").write_bytes(b"picture")
+    Path("notes.gz").write_bytes(gzip.compress(b"hi"))
+    Path("folder").mkdir()
+    with tarfile.open("old.tar", "w") as tar:
+        tar.add("notes.txt")
+    with zipfile.ZipFile("old.zip", "w") as archive:
+        archive.write("notes.txt")
+
+    def program(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        files = [path.read_bytes() for path in world.temp.rglob("*") if path.is_file()]
+        world.touch(command[0], command, options, files)
+        return subprocess.CompletedProcess(command, int(world.fails), stdout="{}", stderr="")
+
+    for module in ("_subprocess", "diff_patch", "ffmpeg", "gpg", "pdf_render"):
+        monkeypatch.setattr(f"circuitry.plugins.{module}.run_tracked", program)
+    monkeypatch.setattr("circuitry.plugins._subprocess.shutil.which", lambda name: f"/bin/{name}")
+
+    def curl(*, url: str, text: bool = True, **options: Any) -> subprocess.CompletedProcess[Any]:
+        world.touch(url, options)
+        picture = {"images": [{"filename": "a.png", "subfolder": "", "type": "output"}]}
+        reply: Any = {
+            "results": [],
+            "web": {"results": []},
+            "prompt_id": "1",
+            "name": "a.png",
+            "1": {"outputs": {"9": picture}, "status": {"completed": True}},
+        }
+        body = json.dumps(reply)
+        return subprocess.CompletedProcess(["curl"], 0, body if text else body.encode(), "")
+
+    for module in ("comfyui", "weather", "web_search"):
+        monkeypatch.setattr(f"circuitry.plugins.{module}.run_curl", curl)
+
+    def open_address(_: Any, request: Any, *__: Any, **options: Any) -> Any:
+        world.touch(request.full_url, request.get_method(), request.data, request.headers, options)
+        reply = MagicMock(status=200, headers={"Content-Type": "application/json"})
+        reply.read.side_effect = [b'{"answers": {"good": {"probabilities": {"true": 1.0}}}}', b""]
+        reply.__enter__.return_value = reply
+        if world.fails:
+            raise urllib.error.HTTPError(request.full_url, 500, "no", Message(), io.BytesIO(b"no"))
+        return reply
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_address)
+
+    def start(*args: Any, **options: Any) -> Any:
+        world.touch("a program of its own", args, options)
+        raise Reached
+
+    monkeypatch.setattr("circuitry.plugins.service.subprocess.Popen", start)
+    monkeypatch.setattr("circuitry.plugins.agent.run_agent_session", start)
+
+    @asynccontextmanager
+    async def session(*_: Any) -> AsyncIterator[Any]:
+        result = SimpleNamespace(structured_content=None, is_error=world.fails, content=[])
+        listed = SimpleNamespace(tools=[], next_cursor=None)
+
+        async def call_tool(*args: Any) -> Any:
+            world.touch("an MCP server", args)
+            return result
+
+        yield SimpleNamespace(call_tool=call_tool, list_tools=AsyncMock(return_value=listed))
+
+    monkeypatch.setattr("circuitry.plugins.mcp_client.McpPlugin._open_session", session)
+    monkeypatch.setattr("circuitry.plugins.email_smtp.smtplib", world.library("smtplib"))
+    monkeypatch.setattr("circuitry.plugins.port_check.socket", world.library("socket"))
+    return world
+
+
+def _value(tool: str, mode: str | None, param: Param) -> Any:
+    """Something that *param* can be."""
+    for values in (VALUES.get(f"{tool} {mode}", {}), VALUES.get(tool, {})):
+        if param.name in values:
+            return values[param.name]
+    if param.values:
+        return [param.values[0]] if param.kind.startswith("list") else param.values[0]
+    if param.name == "cwd":
+        return FOLDER
+    return {
+        "text": "text",
+        "int": 1,
+        "number": 1.5,
+        "bool": True,
+        "ms": 100,
+        "mapping": {"a": "1"},
+        "list": [["a"]],
+        "list[text]": ["text"],
+        "list[int]": [1],
+        "list[number]": [1.5],
+        "list[mapping]": [{"a": "1"}],
+        "any": "text",
+    }[param.kinds[0]]
+
+
+def _needed(tool: str, mode: str | None) -> dict[str, Any]:
+    """A step with nothing but what *tool* needs in *mode*."""
+    table = TABLES[tool]
+    params = {table.mode_param: mode} if mode is not None else {}
+    params |= {p.name: _value(tool, mode, p) for p in table.takes if p.needed_in(mode)}
+    for group in table.one_of:
+        if group.needed and group.counts_in(mode) and not set(group.names) & set(params):
+            params[group.names[0]] = _value(tool, mode, table.param(group.names[0]))
+    return params
+
+
+def _with(tool: str, mode: str | None, param: Param) -> dict[str, Any]:
+    """The same with *param* too, and with what it only counts with."""
+    table = TABLES[tool]
+    params = _needed(tool, mode)
+    for group in table.one_of:
+        if param.name in group.names and group.counts_in(mode):
+            for other in group.names:
+                params.pop(other, None)
+    params[param.name] = _value(tool, mode, param)
+    for other in table.takes:
+        when = other.needed_with
+        if when and when.param in params and (not when.values or params[when.param] in when.values):
+            params.setdefault(other.name, _value(tool, mode, other))
+    if param.only_with is not None:
+        when = param.only_with
+        for group in table.one_of:
+            if when.param in group.names:
+                for other_name in group.names:
+                    params.pop(other_name, None)
+        params[when.param] = when.values[0] if when.values else _value(tool, mode, table.param(when.param))
+        for other in table.takes:
+            if other.needed_with is not None and other.needed_with.param == when.param:
+                params.setdefault(other.name, _value(tool, mode, other))
+    return params | BESIDE.get((tool, param.name), {})
+
+
+@dataclass(frozen=True)
+class Outcome:
+    #: ``None`` when the tool did its work.
+    error: BaseException | None
+    #: What it reached outside, and the files that aren't as they were.
+    did: list[str]
+    read: set[str]
+    #: All that can be seen of it, to compare two.
+    seen: str
+
+
+def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
+    plugin: Any = build_plugin(plugin_name=tool, runtime={"plugins": {tool: CONFIG.get(tool, {})}})
+    read: set[str] = set()
+    params = {
+        name: str(outside.folder) if value == FOLDER else value for name, value in params.items()
+    }
+    before = outside.files()
+    error: BaseException | None = None
+    result: Any = None
+    outside.start_over()
+    random.seed(1)
+    shutil.rmtree(outside.temp, ignore_errors=True)
+    outside.temp.mkdir()
+    tempfile._name_sequence = map(str, itertools.count())  # type: ignore[attr-defined]
+    for models in (embed._MODEL_CACHE, rerank._MODEL_CACHE):
+        models.clear()
+    try:
+        if tool == "cel":
+            result = plugin.evaluate(params=NotedParams(params, read), ctx={"state": {}})
+        else:
+            result = plugin.execute(params=NotedParams(params, read), timeout_seconds=5)
+    except (Exception, Reached) as exc:
+        error = exc
+    after = outside.files()
+    changed = [name for name in before.keys() | after.keys() if before.get(name, 0) != after.get(name, 0)]
+    calls = [library.mock_calls for library in outside.libraries.values()]
+    calls.append(outside.libraries["psycopg"].connect.return_value.read_only)
+    calls.append(outside.libraries["dns.resolver"].Resolver.return_value.nameservers)
+    written = [(name, after.get(name)) for name in sorted(changed)]
+    seen = re.sub(r"id='\d+'|0x[0-9a-f]+", "", repr((result, error, outside.given, calls, written)))
+    return Outcome(error, outside.was_reached() + sorted(changed), read, seen)
+
+
+@pytest.mark.parametrize("tool", DONE_BEFORE_THE_REFUSAL)
+def test_the_list_of_late_refusals_has_none_too_many(tool: str, outside: Outside) -> None:
+    table = TABLES[tool]
+    did: set[str] = set()
+    for mode in table.mode_names:
+        for names in _needed_ones(tool, mode):
+            params = {k: v for k, v in _needed(tool, mode).items() if k not in names}
+            did |= set(_run(tool, params, outside).did)
+    assert did == DONE_BEFORE_THE_REFUSAL[tool]
+
+
+@pytest.mark.parametrize(("tool", "mode"), TOOLS_AND_MODES)
+def test_a_step_with_what_is_needed_runs(tool: str, mode: str | None, outside: Outside) -> None:
+    outcome = _run(tool, _needed(tool, mode), outside)
+    assert outcome.error is None or isinstance(outcome.error, Reached), repr(outcome.error)
+
+
+def _needed_ones(tool: str, mode: str | None) -> list[tuple[str, ...]]:
+    table = TABLES[tool]
+    single = [(p.name,) for p in table.params if p.needed_in(mode)]
+    groups = [group.names for group in table.one_of if group.needed and group.counts_in(mode)]
+    return single + groups
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "names"),
+    [(tool, mode, names) for tool, mode in TOOLS_AND_MODES for names in _needed_ones(tool, mode)],
+)
+def test_without_one_that_is_needed_nothing_happens(
+    tool: str, mode: str | None, names: tuple[str, ...], outside: Outside
+) -> None:
+    params = {name: value for name, value in _needed(tool, mode).items() if name not in names}
+    outcome = _run(tool, params, outside)
+    assert outcome.error is not None, "it isn't needed: the step ran without it"
+    assert not isinstance(outcome.error, Reached)
+    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
+    assert not did, f"refused only after {did}: {outcome.error!r}"
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in TOOLS_AND_MODES
+        for param in TABLES[tool].params
+        if param.counts_in(mode)
+    ],
+)
+def test_the_code_asks_for_each_parameter(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+    params = _needed(tool, mode) if name == TABLES[tool].mode_param else _with(tool, mode, param)
+    outcome = _run(tool, params, outside)
+    assert outcome.error is None or isinstance(outcome.error, Reached), repr(outcome.error)
+    assert name in outcome.read
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode"), [(tool, mode) for tool, mode in TOOLS_AND_MODES if mode is not None]
+)
+def test_a_parameter_of_another_mode_isnt_asked_for(
+    tool: str, mode: str, outside: Outside
+) -> None:
+    others = {p.name for p in TABLES[tool].params if not p.counts_in(mode)}
+    outcome = _run(tool, _needed(tool, mode), outside)
+    assert not (outcome.read & others) - READ_IN_EVERY_MODE.get(tool, set())
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in TOOLS_AND_MODES
+        for param in TABLES[tool].params
+        if param.counts_in(mode) and param.default is not NO_DEFAULT
+    ],
+)
+def test_a_default_does_what_leaving_it_out_does(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    table = TABLES[tool]
+    param = table.param(name)
+    if name == table.mode_param:
+        mode = table.default_mode
+    default = list(param.default) if isinstance(param.default, tuple) else param.default
+    given = _with(tool, mode, param) | {name: default}
+    left_out = {key: value for key, value in given.items() if key != name}
+    files = outside.files()
+    with_it = _run(tool, given, outside)
+    outside.put_back(files)
+    without = _run(tool, left_out, outside)
+    assert without.seen == with_it.seen
+
+
+#: What only shows in the work of a program or a service that these tests don't
+#: have; the tool's own tests have it. This may only get shorter.
+NOT_SEEN_HERE = {
+    ("http", "redirects"),
+    ("service", "grace_ms"),
+    ("service", "ready_timeout_ms"),
+}
+
+#: A step in which the parameter makes a difference, where it doesn't in the
+#: one with what is needed.
+IN_WHICH_IT_SHOWS: dict[tuple[str, str], dict[str, Any]] = {
+    ("cel", "strict"): {"expr": "state.nothing"},
+    ("gpg", "input"): {"input": "the text"},
+    ("http", "within"): {"save_to": "../made.bin"},
+    ("validate_yaml", "compile"): {"yaml": SAME_NAME_TWICE},
+}
+
+#: Another value than the default, where the one from ``VALUES`` is the same.
+OTHERS: dict[tuple[str, str], Any] = {
+    ("agent", "engine"): "claude_code",
+    ("cel", "schema"): {"type": "string"},
+    ("comfyui", "image_output"): "base64",
+    ("comfyui", "model"): "b.safetensors",
+    ("http", "max_bytes"): 1,
+    ("http", "parse"): "text",
+    ("service", "cwd"): "folder",
+    ("shell", "allowed_commands"): ["cat"],
+    ("uuid", "count"): 2,
+    ("validate_yaml", "max_errors"): 1,
+    ("web_search", "engine"): "tavily",
+}
+
+
+def _another(tool: str, mode: str | None, param: Param) -> Any:
+    """A value for *param* that isn't its default."""
+    if (tool, param.name) in OTHERS:
+        return OTHERS[tool, param.name]
+    if param.name == "encoding":
+        return "utf-16"
+    if param.default is True:
+        return False
+    others = [value for value in param.values if value != param.default]
+    if others and not param.kind.startswith("list"):
+        return others[0]
+    return _value(tool, mode, param)
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in TOOLS_AND_MODES
+        for param in TABLES[tool].takes
+        if param.counts_in(mode) and not param.needed_in(mode)
+        if (tool, param.name) not in NOT_SEEN_HERE
+    ],
+)
+def test_a_parameter_changes_what_the_tool_does(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+    given = _with(tool, mode, param) | IN_WHICH_IT_SHOWS.get((tool, name), {})
+    given[name] = _another(tool, mode, param)
+    left_out = {key: value for key, value in given.items() if key != name}
+    outside.fails = name in ("allow_nonzero", "fail_on_error", "retries")
+    files = outside.files()
+    with_it = _run(tool, given, outside)
+    outside.put_back(files)
+    without = _run(tool, left_out, outside)
+    assert without.seen != with_it.seen
