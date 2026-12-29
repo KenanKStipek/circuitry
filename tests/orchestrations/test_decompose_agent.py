@@ -1023,6 +1023,12 @@ def test_result_path_is_a_constant_not_a_model_call() -> None:
     assert json.loads(effect["params"]["input"]) == MERGE_PATH
 
 
+def test_prime_forbids_a_question_to_a_person() -> None:
+    """A prompt that is split up may never ask, so the planner mustn't write it."""
+    assert "ASKING A PERSON" in WIZARD_PRIME_V1
+    assert "No `ask` step" in DECOMPOSE_PRIME_V1
+
+
 def test_the_merge_path_is_spelled_the_same_everywhere() -> None:
     """The file header, the prime, and the constant effect all name one path."""
     text = DECOMPOSE_PATH.read_text(encoding="utf-8")

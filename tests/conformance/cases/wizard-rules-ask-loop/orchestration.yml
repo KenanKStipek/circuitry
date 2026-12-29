@@ -1,0 +1,33 @@
+name: wizard-rules-ask-loop
+interface: {inputs: {topic: {type: string}}}
+effects:
+  - type: loop
+    name: review
+    min_iterations: 1
+    max_iterations: 50
+    while: {mode: cel, expr: "state.prime.answer.value.what == 'change'"}
+    body:
+      - type: prompt
+        name: draft
+        template: |
+          Write a post about {{{input.topic}}}. Return ONLY the post.
+          {{#prime.review.prev}}
+          Your last version: {{{prime.review.prev.draft.value}}}
+          Change this in it: {{{prime.review.prev.answer.value.change}}}
+          {{/prime.review.prev}}
+      - type: tool
+        name: answer
+        provider: ask
+        params:
+          title: Is this post good?
+          details: {from: prime.draft.value}
+          fields:
+            what:
+              options:
+                - {value: good, label: Go On}
+                - {value: change, label: Change Something}
+              default: good
+            change: {question: "What should change?", lines: 10, when: "what == 'change'"}
+  - type: yield
+    name: post
+    template: "{{{prime.review.last.draft.value}}}"
