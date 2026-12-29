@@ -18,6 +18,8 @@ import json as _json
 import os
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -727,6 +729,47 @@ def test_gpg_refuses_a_passphrase_that_cannot_be_written(monkeypatch: pytest.Mon
 def test_gpg_unknown_mode_raises() -> None:
     with pytest.raises(ValueError, match="mode must be one of"):
         GpgPlugin().execute(params={"mode": "explode", "input": "x"})
+
+
+@pytest.fixture
+def real_gpg_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """The address of a new key, in a key ring of its own."""
+    # A short path: the sockets of gpg's agent are in it.
+    home = tempfile.mkdtemp(prefix="gpg-", dir="/tmp")
+    monkeypatch.setenv("GNUPGHOME", home)
+    address = "ada@example.com"
+    make = ["gpg", "--batch", "--passphrase", "", "--quick-gen-key", address, "default", "default"]
+    try:
+        subprocess.run(make, check=True, capture_output=True, timeout=120)
+        yield address
+    finally:
+        subprocess.run(["gpgconf", "--kill", "all"], check=False, capture_output=True, timeout=60)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None or os.name == "nt", reason="requires gpg")
+def test_a_real_gpg_writes_the_file_that_the_value_names(
+    real_gpg_key: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "note.txt"
+    source.write_text("hello", encoding="utf-8")
+    step = {"input": str(source), "from_path": True}
+
+    def run(**params: Any) -> Any:
+        return GpgPlugin().execute(params=step | params, timeout_seconds=60).value
+
+    locked = run(recipient=real_gpg_key)
+    assert run(mode="decrypt", input=locked) == "hello"
+    with pytest.raises(ValueError, match="already there"):
+        run(mode="sign")
+    signature = run(mode="sign", armor=False, detached=True)
+    assert run(mode="verify", signature=signature) is True
+    # The one that has the text inside, on its own.
+    signed = run(mode="sign", armor=False)
+    assert run(mode="verify", signature=signed, input=None) is True
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "note.txt", "note.txt.asc", "note.txt.sig", "note.txt.gpg",
+    }  # fmt: skip
 
 
 # ---------------------------------------------------------------------------

@@ -32,5 +32,6 @@ pub mod runs;
 pub mod settings;
 pub mod shell;
 pub mod themes;
+mod tool_vocabulary;
 mod trash;
 pub mod vocabulary;

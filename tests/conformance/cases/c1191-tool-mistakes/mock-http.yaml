@@ -1,0 +1,14 @@
+- request:
+    method: GET
+    path: /answer
+  response:
+    status: 200
+    headers: {Content-Type: application/json}
+    body: '{"a": 1}'
+- request:
+    method: GET
+    path: /answer
+  response:
+    status: 200
+    headers: {Content-Type: application/json}
+    body: '{"a": 1}'

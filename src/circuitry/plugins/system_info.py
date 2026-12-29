@@ -24,7 +24,7 @@ PARAMS = ToolParams(
     group="This computer and the network",
     about="Describes the machine.",
     takes=(
-        Param("sections", "list[text]", "What to tell about. What kind of system it is, is always there.", values=_DEFAULT_SECTIONS, default=_DEFAULT_SECTIONS, any_value=True),
+        Param("sections", "list[text]", "What to tell about. What kind of system it is, is always there.", values=_DEFAULT_SECTIONS, default=_DEFAULT_SECTIONS),
     ),
     extra="psutil",
     example="""
@@ -61,6 +61,11 @@ class SystemInfoPlugin:
             section_set = set(_DEFAULT_SECTIONS)
         elif isinstance(sections, list) and all(isinstance(s, str) for s in sections):
             section_set = set(sections)
+            if unknown := sorted(section_set.difference(_DEFAULT_SECTIONS)):
+                raise ValueError(
+                    f"system_info: params['sections'] can only have {_DEFAULT_SECTIONS}, "
+                    f"got {', '.join(map(repr, unknown))}."
+                )
         else:
             raise ValueError(
                 "system_info: params['sections'] must be a list of strings."

@@ -6,6 +6,7 @@ It is a preview, and it is being built: [its own README](../studio/README.md) sa
 
 - [Installing it](#installing-it): [macOS](#macos) · [Windows](#windows) · [Linux](#linux)
 - [The first start](#the-first-start)
+- [Writing a document](#writing-a-document)
 - [Running a document](#running-a-document)
 - [When a run asks you](#when-a-run-asks-you)
 - [Trying one step, and going on from it](#trying-one-step-and-going-on-from-it)
@@ -95,6 +96,24 @@ The Studio looks for `electricity` and says at the end of its line of totals wha
 - **There is a newer one:** it stays, and the Studio uses it.
 
 Then open a folder that has Circuitry documents in it, or an empty one, and make a new document from one of the examples.
+
+## Writing a document
+
+While you type, the editor offers what fits at that place, and says beside each what it is for. Enter or Tab takes the selected one, and `esc` closes the list. `Ctrl+Space` opens it where nothing is typed yet.
+
+- **Keys** of the document and of each type of step, and their values where there are only a few.
+- **Paths** in a template or an expression, such as `prime.patch.value`, with what they held in the latest run.
+- **Tools:** at `provider:` all that come with Circuitry, with what each one does. `only in cof` means that `electricity` doesn't have it, so that a document with it needs `cof` to run.
+- **A tool's parameters:** under `params:` those that it needs and doesn't have yet come first, marked `required`, or `required, or …` where one of several is enough. Then come the others of the `mode` that you wrote, or of the one that counts without it. Last are those that wouldn't count here, with the reason: `only in search`, or `not with fields`. Each says what kind of value it takes, what it does, and its default.
+- **A parameter's values,** such as each `mode` with what it does.
+
+`params: {mode: read, path: notes.txt}` in one line works as well as one parameter on each line. The words are those of [Tools and their parameters](tools.md). For a tool of an extension nothing is offered under `params:`.
+
+In a `.json` document, what you take gets quotes around a name or a text, and none around a number, `true` or `false`. A quote that you have typed already isn't doubled.
+
+In YAML, a new line after a key without a value, such as `params:`, begins two columns further in.
+
+A mistake is said under its line, in the words of `cof check`, with a fix where there is a clear one.
 
 ## Running a document
 

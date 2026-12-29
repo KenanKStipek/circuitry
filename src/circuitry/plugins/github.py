@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, Param, ToolParams
 
 
@@ -44,6 +44,8 @@ def _pr_to_dict(pr: Any) -> dict[str, Any]:
     }
 
 
+_STATES = ("open", "closed", "all")
+
 PARAMS = ToolParams(
     group="Messages and services",
     about="Uses GitHub's API.",
@@ -57,11 +59,11 @@ PARAMS = ToolParams(
     default_mode="get_repo",
     takes=(
         Param("repo", "text", "The repository, as `owner/name`.", needed=True),
-        Param("state", "text", "Which ones to give.", modes=("list_issues", "list_pulls"), values=("open", "closed", "all"), default="open", takes_too=("any",), any_value=True),
+        Param("state", "text", "Which ones to give.", modes=("list_issues", "list_pulls"), values=_STATES, any_case=True, default="open"),
         Param("limit", "int", "How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer.", modes=("list_issues", "list_pulls"), default=50),
         Param("title", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
         Param("body", "text", "The text of the new issue, in Markdown.", modes=("create_issue",), default="", takes_too=("any",)),
-        Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none", takes_too=("text", "mapping"), any_entries=True),
+        Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none", any_entries=True),
         Param("number", "int", "The number of the pull request.", modes=("get_pull",), needed=True),
     ),
     extra="github",
@@ -77,6 +79,34 @@ PARAMS = ToolParams(
     limit: 10
 """,
 )
+
+
+def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
+    """What *mode* asks GitHub for, all of it looked at before the first request."""
+    if mode not in PARAMS.mode_names:
+        raise ValueError(f"github: unknown mode {mode!r}")
+    if mode in ("list_issues", "list_pulls"):
+        given = params.get("state") or "open"
+        state = given.strip().lower() if isinstance(given, str) else given
+        if state not in _STATES:
+            raise ValueError(f"github: params['state'] must be one of {_STATES}, got {given!r}.")
+        limit = _as_int(params.get("limit"), param="github: params['limit']")
+        return {"state": state, "limit": limit or 50}
+    if mode == "create_issue":
+        title = params.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("github create_issue requires params['title'].")
+        body = str(params.get("body") or "")
+        labels = _of_kind(
+            params.get("labels"), list, param="github: params['labels']", empty_text=True
+        )
+        return {"title": title, "body": body, "labels": labels or []}
+    if mode == "get_pull":
+        number = _as_int(params.get("number"), param="github: params['number']")
+        if number is None or number <= 0:
+            raise ValueError("github get_pull requires params['number'].")
+        return {"number": number}
+    return {}
 
 
 @dataclass(frozen=True)
@@ -95,6 +125,7 @@ class GitHubPlugin:
         if not isinstance(repo_slug, str) or "/" not in repo_slug:
             raise ValueError("github requires params['repo'] as 'owner/name'.")
         mode = str(params.get("mode") or "get_repo").lower()
+        request = _request(mode, params)
 
         try:
             from github import Github  # type: ignore[import-not-found]
@@ -120,30 +151,15 @@ class GitHubPlugin:
                 "url": repo.html_url,
             }
         elif mode == "list_issues":
-            state = str(params.get("state") or "open")
-            limit = int(params.get("limit") or 50)
-            issues = list(repo.get_issues(state=state)[:limit])
+            issues = list(repo.get_issues(state=request["state"])[: request["limit"]])
             value = [_issue_to_dict(i) for i in issues if not getattr(i, "pull_request", None)]
         elif mode == "create_issue":
-            title = params.get("title")
-            if not isinstance(title, str) or not title.strip():
-                raise ValueError("github create_issue requires params['title'].")
-            body = str(params.get("body") or "")
-            labels = params.get("labels") or []
-            issue = repo.create_issue(title=title, body=body, labels=list(labels))
-            value = _issue_to_dict(issue)
+            value = _issue_to_dict(repo.create_issue(**request))
         elif mode == "list_pulls":
-            state = str(params.get("state") or "open")
-            limit = int(params.get("limit") or 50)
-            prs = list(repo.get_pulls(state=state)[:limit])
+            prs = list(repo.get_pulls(state=request["state"])[: request["limit"]])
             value = [_pr_to_dict(p) for p in prs]
-        elif mode == "get_pull":
-            number = int(params.get("number") or 0)
-            if number <= 0:
-                raise ValueError("github get_pull requires params['number'].")
-            value = _pr_to_dict(repo.get_pull(number))
         else:
-            raise ValueError(f"github: unknown mode {mode!r}")
+            value = _pr_to_dict(repo.get_pull(request["number"]))
 
         return ToolResult(
             value=value, raw={"repo": repo_slug, "mode": mode},

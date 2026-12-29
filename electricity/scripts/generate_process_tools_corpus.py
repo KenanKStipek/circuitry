@@ -55,6 +55,7 @@ from circuitry.plugins.ffmpeg import (
     _check_filter_safe,
     _check_safe,
     _escape_drawtext_text,
+    _own_filter,
 )
 from circuitry.plugins.shell import ShellPlugin
 from circuitry.subprocess_live import _TailBuffer
@@ -190,6 +191,16 @@ def _check_filter_safe_cases() -> list[dict[str, Any]]:
             error = str(exc)
         cases.append({"value": value, "expected_error": error})
     return cases
+
+
+def _own_filter_cases() -> list[dict[str, Any]]:
+    options = [
+        *("-vf", "-filter", "-filter:v", "-filter:v:0", "-filter:0", "-filter_script:v"),
+        *("-filter_complex", "-filter_complex_script", "-lavfi", "-/filter_complex", "-/vf"),
+        *("-af", "-filter:a", "-filter:a:0", "-filter_threads", "vf", "-", "", "--vf", "é"),
+    ]
+    cases = [["-frames:v", "1", option, "scale=2"] for option in options]
+    return [{"args": args, "expected": _own_filter(args)} for args in cases]
 
 
 #: Every case here must fail *before* `ShellPlugin.execute` ever resolves
@@ -442,6 +453,7 @@ def build_tools_corpus() -> dict[str, Any]:
         "drawtext_filter_cases": _drawtext_filter_cases(),
         "check_safe_cases": _check_safe_cases(),
         "check_filter_safe_cases": _check_filter_safe_cases(),
+        "own_filter_cases": _own_filter_cases(),
         "shell_validation_cases": _shell_validation_cases(),
         "str_conversion_cases": _str_conversion_cases(),
         "plugin_env_override_cases": _plugin_env_override_cases(),

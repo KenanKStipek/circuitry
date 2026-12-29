@@ -269,24 +269,6 @@ CONFIG: dict[str, dict[str, Any]] = {
 }
 
 
-#: What each of these has done when it refuses a step without a parameter that
-#: it needs, or with a mode that isn't there. It is to be nothing, so this may only get shorter.
-DONE_BEFORE_THE_REFUSAL: dict[str, set[str]] = {
-    "github": {"github.Github().get_repo"},
-    "wikipedia": {
-        "wikipediaapi.Wikipedia",
-        "wikipediaapi.Wikipedia().page",
-        "wikipediaapi.Wikipedia().page().exists",
-        "wikipediaapi.Wikipedia().page().exists().__bool__",
-    },
-    "vector_search": {
-        "chromadb.PersistentClient",
-        "chromadb.PersistentClient().get_or_create_collection",
-        ".chromadb",
-    },
-}
-
-
 #: Read before the tool looks at its mode, and then not used in every one.
 READ_IN_EVERY_MODE: dict[str, set[str]] = {
     "fs": {"encoding"},
@@ -295,15 +277,6 @@ READ_IN_EVERY_MODE: dict[str, set[str]] = {
     "mcp": {"arguments", "fail_on_error", "parse", "tool"},
 }
 
-
-#: Any value is taken without a word: what isn't in the table is left out, or
-#: works like the default. A mistake of the tool, so this may only get shorter.
-TAKES_ANY_VALUE: set[tuple[str, str]] = {
-    ("comfyui", "image_output"),
-    ("http", "parse"),
-    ("system_info", "sections"),
-    ("github", "state"),  # it goes to GitHub, who refuses it
-}
 
 class Reached(BaseException):
     """The tool is about to start something that a test can't stand in for."""
@@ -565,11 +538,18 @@ def _value(tool: str, mode: str | None, param: Param) -> Any:
     }[param.kinds[0]]
 
 
+def _is_needed(table: ToolParams, param: Param, mode: str | None) -> bool:
+    """Whether a step in *mode* with nothing else needs *param*."""
+    when = param.needed_with
+    by_default = when is not None and table.param(when.param).default in when.values
+    return param.needed_in(mode) or by_default
+
+
 def _needed(tool: str, mode: str | None) -> dict[str, Any]:
     """A step with nothing but what *tool* needs in *mode*."""
     table = TABLES[tool]
     params = {table.mode_param: mode} if mode is not None else {}
-    params |= {p.name: _value(tool, mode, p) for p in table.takes if p.needed_in(mode)}
+    params |= {p.name: _value(tool, mode, p) for p in table.takes if _is_needed(table, p, mode)}
     for group in table.one_of:
         if group.needed and group.counts_in(mode) and not set(group.names) & set(params):
             params[group.names[0]] = _value(tool, mode, table.param(group.names[0]))
@@ -675,19 +655,6 @@ def test_a_run_finds_a_parameter_that_the_table_lacks(
         _run("clock", {}, outside)
 
 
-@pytest.mark.parametrize("tool", DONE_BEFORE_THE_REFUSAL)
-def test_the_list_of_late_refusals_has_none_too_many(tool: str, outside: Outside) -> None:
-    table = TABLES[tool]
-    did: set[str] = set()
-    for mode in table.mode_names:
-        for names in _needed_ones(tool, mode):
-            params = {k: v for k, v in _needed(tool, mode).items() if k not in names}
-            did |= set(_run(tool, params, outside).did)
-    params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
-    did |= set(_run(tool, params, outside).did)
-    assert did == DONE_BEFORE_THE_REFUSAL[tool]
-
-
 def _said(tool: str, params: dict[str, Any]) -> list[ParamProblem]:
     """What a check says of a step with these *params*, which are all known."""
     known = {name: "/a" if value == FOLDER else value for name, value in params.items()}
@@ -751,7 +718,7 @@ def test_the_check_says_what_the_tool_does_with_one_that_goes_with_another(
         outcome = _run(tool, given, outside)
         outside.put_back(files)
         if problem.is_error:
-            assert _refused(tool, outcome), value
+            assert _refused(outcome), value
         else:
             assert outcome.seen == _run(tool, without, outside).seen, value
 
@@ -837,7 +804,7 @@ def test_a_step_with_what_is_needed_runs(tool: str, mode: str | None, outside: O
 
 def _needed_ones(tool: str, mode: str | None) -> list[tuple[str, ...]]:
     table = TABLES[tool]
-    single = [(p.name,) for p in table.params if p.needed_in(mode)]
+    single = [(p.name,) for p in table.params if _is_needed(table, p, mode)]
     groups = [group.names for group in table.one_of if group.needed and group.counts_in(mode)]
     return single + groups
 
@@ -853,8 +820,7 @@ def test_without_one_that_is_needed_nothing_happens(
     outcome = _run(tool, params, outside)
     assert outcome.error is not None, "it isn't needed: the step ran without it"
     assert not isinstance(outcome.error, Reached)
-    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
-    assert not did, f"refused only after {did}: {outcome.error!r}"
+    assert not outcome.did, f"refused only after {outcome.did}: {outcome.error!r}"
     if (tool, mode) in CHECKED_BY_THE_TABLE:
         [problem] = _said(tool, params)
         assert (problem.is_error, problem.code) == (True, "missing-key")
@@ -928,7 +894,6 @@ NOT_SEEN_HERE = {
 #: one with what is needed.
 IN_WHICH_IT_SHOWS: dict[tuple[str, str], dict[str, Any]] = {
     ("cel", "strict"): {"expr": "state.nothing"},
-    ("gpg", "input"): {"input": "the text"},
     ("http", "within"): {"save_to": "../made.bin"},
     ("validate_yaml", "compile"): {"yaml": SAME_NAME_TWICE},
 }
@@ -971,7 +936,7 @@ def _another(tool: str, mode: str | None, param: Param) -> Any:
         (tool, mode, param.name)
         for tool, mode in TOOLS_AND_MODES
         for param in TABLES[tool].takes
-        if param.counts_in(mode) and not param.needed_in(mode)
+        if param.counts_in(mode) and not _is_needed(TABLES[tool], param, mode)
         if (tool, param.name) not in NOT_SEEN_HERE
     ],
 )
@@ -994,10 +959,9 @@ def _did_its_work(outcome: Outcome) -> bool:
     return outcome.error is None or isinstance(outcome.error, Reached)
 
 
-def _refused(tool: str, outcome: Outcome) -> bool:
+def _refused(outcome: Outcome) -> bool:
     """The tool said no before it did anything."""
-    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
-    return not _did_its_work(outcome) and not did
+    return not _did_its_work(outcome) and not outcome.did
 
 
 @pytest.mark.parametrize(("tool", "mode"), [(t, m) for t, m in TOOLS_AND_MODES if m is not None])
@@ -1011,7 +975,7 @@ def test_a_mode_that_isnt_there_is_refused(tool: str, outside: Outside) -> None:
     table = TABLES[tool]
     params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
     outcome = _run(tool, params, outside)
-    assert _refused(tool, outcome), (outcome.error, outcome.did)
+    assert _refused(outcome), (outcome.error, outcome.did)
     assert [(p.key, p.is_error) for p in _said(tool, params)] == [(table.mode_param, True)]
 
 
@@ -1046,14 +1010,12 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         written = value.upper() if param.any_case else value
         assert _did_its_work(run(written)), written
     no_such = "no-such-value" if isinstance(value, str) else 99
-    if (tool, name) not in TAKES_ANY_VALUE:
-        assert _refused(tool, run(no_such))
-    assert param.any_value is ((tool, name) in TAKES_ANY_VALUE)
+    assert _refused(run(no_such))
     if (tool, mode) in CHECKED_BY_THE_TABLE:
         params = _with(tool, mode, param)
         params |= {name: [no_such] if param.kind.startswith("list") else no_such}
         [problem] = [problem for problem in _said(tool, params) if problem.key == name]
-        assert problem.is_error is not param.any_value
+        assert problem.is_error
 
 
 @pytest.mark.parametrize(
@@ -1121,7 +1083,7 @@ def test_two_that_belong_together_do_what_the_table_says(
             "refused": [True], "first": [False], "all": []
         }[group.more]
     if group.more == "refused":
-        assert _refused(tool, outcome), (outcome.error, outcome.did)
+        assert _refused(outcome), (outcome.error, outcome.did)
     else:
         assert _did_its_work(outcome), outcome.error
         assert outcome.seen != other.seen
@@ -1382,3 +1344,265 @@ def test_ask_says_that_an_order_needs_options(tool: str, outside: Outside) -> No
     assert _run(tool, params | {"options": ["a", "b"]}, outside).error is None
     refused = _run(tool, {k: v for k, v in params.items() if k != "options"}, outside)
     assert "is only for 'type: array' with 'options'" in str(refused.error)
+
+
+#: Steps with a mistake that a check can't see, or that only the run fills in,
+#: and what the tool says to it.
+MISTAKES: list[tuple[str, dict[str, Any], str]] = [
+    ("comfyui", {"prompt": "a", "image_output": "file"}, r"params\['image_output'\] must be one of .*'file'"),
+    ("comfyui", {"prompt": "a", "image_dir": "../made"}, "outside the allowed base"),
+    ("comfyui", {"prompt": "a", "image_dir": "../made", "image_output": "base64"}, "outside the allowed"),
+    ("comfyui", {"prompt": "a", "seed": "many"}, r"params\['seed'\] must be a whole number, got 'many'"),
+    ("comfyui", {"prompt": "a", "seed": "many", "reference_image": "a.png"}, "must be a whole number"),
+    ("comfyui", {"prompt": "a", "steps": "many", "reference_image": "a.png"}, "'many'"),
+    ("email_smtp", {"username": "ada"}, r"params\['username'\] needs params\['password'\]"),
+    ("email_smtp", {"username": "ada", "password": ""}, r"params\['username'\] needs params\['password'\]"),
+    ("ffmpeg", {"filter_complex": "null", "flags": "-an -vf null"}, r"filter of its own, '-vf', beside params\['filter_complex'\]"),
+    ("ffmpeg", {"vf_drawtext": {"text": "a"}, "flags": "-lavfi null"}, r"'-lavfi', beside params\['vf_drawtext'\]"),
+    ("ffmpeg", {"vf_drawtext": "hi"}, r"params\['vf_drawtext'\] must be a mapping, got str\. A template .* passes a mapping"),
+    ("ffmpeg", {"filter_complex": "null", "vf_drawtext": ["hi"]}, r"params\['vf_drawtext'\] must be a mapping, got list"),
+    ("gdrive", {"mode": "list", "query": ["report"]}, r"params\['query'\] must be a text, got list\.$"),
+    ("gdrive", {"mode": "upload", "path": "notes.txt", "parent_id": 12}, r"params\['parent_id'\] must be a text, got int\. Put it in quotes"),
+    ("github", {"mode": "create_issue", "title": "a", "labels": "bug"}, r"params\['labels'\] must be a list, got str\. A template"),
+    ("github", {"mode": "create_issue", "title": "a", "labels": {"bug": 1}}, r"params\['labels'\] must be a list, got dict"),
+    ("github", {"mode": "create_issue", "title": " "}, r"requires params\['title'\]"),
+    ("github", {"mode": "get_pull", "number": 0}, r"requires params\['number'\]"),
+    ("github", {"mode": "get_pull", "number": "many"}, r"params\['number'\] must be a whole number"),
+    ("github", {"mode": "list_issues", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("github", {"mode": "list_pulls", "state": "merged"}, r"params\['state'\] must be one of .*'merged'"),
+    ("gpg", {"recipient": "ada"}, r"gpg encrypt: params\['input'\] required"),
+    ("gpg", {"recipient": "ada", "inptu": "a"}, r"gpg encrypt: params\['input'\] required"),
+    ("gpg", {"mode": "decrypt"}, r"gpg decrypt: params\['input'\] required"),
+    ("gpg", {"mode": "sign", "input": None}, r"gpg sign: params\['input'\] required"),
+    ("gpg", {"mode": "verify", "signature": "a"}, r"gpg verify: params\['input'\] required"),
+    ("gpg", {"mode": "sign", "input": "a", "signer": 0x12345678}, r"params\['signer'\] must be a text, got int\. Put the key's id in quotes\."),
+    ("gpg", {"mode": "sign", "input": "a", "signer": ["ada"]}, r"params\['signer'\] must be a text, got list\.$"),
+    ("gpg", {"mode": "decrypt", "input": "a", "output": 2026}, r"params\['output'\] must be a text, got int\. Put it in quotes\."),
+    ("gpg", {"mode": "sign", "input": "a", "from_path": True, "output": False}, r"params\['output'\] must be a text, got bool"),
+    ("html_extract", {"input": "<a>", "selector": "a", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("http", {"parse": "yaml"}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 'yaml'"),
+    ("http", {"parse": 5}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 5"),
+    ("http", {"params": "id=5"}, r"params\['params'\] must be a mapping, got str"),
+    ("http", {"method": "DELETE", "params": [["id", 5]]}, r"params\['params'\] must be a mapping, got list"),
+    ("linear", {"mode": "list_issues", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("linear", {"mode": "list_issues", "team": 7}, r"params\['team'\] must be a text, got int"),
+    ("linear", {"mode": "list_issues", "state": ["Done"]}, r"params\['state'\] must be a text, got list"),
+    ("playwright", {"mode": "steps"}, "a list with at least one step"),
+    ("playwright", {"mode": "steps", "steps": []}, "a list with at least one step"),
+    ("playwright", {"mode": "steps", "steps": "click"}, "a list with at least one step"),
+    ("playwright", {"mode": "steps", "steps": [{"action": "click", "selector": "a"}, "b"]}, r"steps\[1\] must be a dict"),
+    ("playwright", {"mode": "steps", "steps": [{"action": "clik", "selector": "a"}]}, "unknown action 'clik'"),
+    ("playwright", {"mode": "steps", "steps": [{"action": "click"}]}, "requires 'selector'"),
+    ("process_list", {"limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("rerank", {"top_k": "many"}, r"params\['top_k'\] must be a whole number"),
+    ("rerank", {"candidates": [], "top_k": "many"}, r"params\['top_k'\] must be a whole number"),
+    ("rss", {"limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("rss", {"limit": "1.5"}, r"params\['limit'\] must be a whole number"),
+    ("slack", {"mode": "history", "channel": "a", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("slack", {"channel": "a", "text": "b", "thread_ts": 1700000000.123400}, r"params\['thread_ts'\] must be a text, got float\. Put it in quotes"),
+    ("slack", {"channel": "a", "text": "b", "blocks": "[]"}, r"params\['blocks'\] must be a list, got str"),
+    ("system_info", {"sections": ["cpu", "memry"]}, r"params\['sections'\] can only have .*'memry'"),
+    ("vector_search", {"mode": "add", "documents": ["a", "b"], "ids": ["1"]}, r"params\['ids'\] needs one entry for each of the 2 documents, got 1"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "ids": []}, "got 0"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "metadatas": [{}, {}]}, "'metadatas'"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "embeddings": [[1], [2]]}, "'embeddings'"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "ids": '["1"]'}, r"params\['ids'\] must be a list, got str\. A template"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "ids": ""}, r"params\['ids'\] must be a list, got str"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "embeddings": "[[1]]"}, r"params\['embeddings'\] must be a list, got str"),
+    ("vector_search", {"mode": "add", "documents": ["a"], "metadatas": {"year": 2026}}, r"params\['metadatas'\] must be a list, got dict"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": '["1"]', "where": {"year": 2026}}, r"params\['ids_to_delete'\] must be a list, got str\. A template"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": "", "where": {"year": 2026}}, r"params\['ids_to_delete'\] must be a list, got str"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": ["1"], "where": "year"}, r"delete: params\['where'\] must be a mapping, got str\. .* passes a mapping"),
+    ("vector_search", {"mode": "delete", "ids_to_delete": ["1"], "where": []}, r"params\['where'\] must be a mapping, got list"),
+    ("vector_search", {"mode": "query", "query_text": "a", "where": "year"}, r"query: params\['where'\] must be a mapping, got str"),
+    ("vector_search", {"mode": "query", "query_embedding": [1], "where": ""}, r"params\['where'\] must be a mapping, got str"),
+    ("vector_search", {"mode": "query"}, r"provide params\['query_text'\]"),
+    ("vector_search", {"mode": "query", "query_text": "a", "top_k": "many"}, r"params\['top_k'\] must be"),
+    ("vector_search", {"mode": "delete"}, r"provide params\['ids_to_delete'\]"),
+    ("vector_search", {"mode": "ad"}, "unknown mode 'ad'"),
+    ("wikipedia", {"mode": "sumary"}, "unknown mode 'sumary'"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("tool", "mistake", "said"), MISTAKES)
+def test_a_mistake_is_refused_before_anything_is_done(
+    tool: str, mistake: dict[str, Any], said: str, outside: Outside
+) -> None:
+    table = TABLES[tool]
+    needed = {} if table.modes else _needed(tool, None)
+    needed |= {p.name: _value(tool, None, p) for p in table.takes if p.needed is True and not p.modes}
+    outcome = _run(tool, needed | mistake, outside)
+    assert isinstance(outcome.error, ValueError)
+    assert re.search(said, str(outcome.error)), outcome.error
+    assert not outcome.did
+
+
+@pytest.mark.parametrize(
+    ("tool", "params", "name"),
+    [
+        ("html_extract", {"input": "<p>1</p><p>2</p>", "selector": "p"}, "limit"),
+        ("process_list", {}, "limit"),
+        ("rerank", {"query": "a", "candidates": ["a", "b"]}, "top_k"),
+        ("rss", {"url": "feed.xml"}, "limit"),
+    ],
+)
+def test_a_limit_from_a_template_counts(
+    tool: str, params: dict[str, Any], name: str, outside: Outside
+) -> None:
+    def how_many(limit: Any) -> int:
+        plugin = build_plugin(plugin_name=tool, runtime={})
+        return len(plugin.execute(params=params | {name: limit}, timeout_seconds=5).value)
+
+    assert [how_many(limit) for limit in ("1", " 1\n", 1, 2)] == [1, 1, 1, 2]
+    # What a template gives that has nothing to fill in.
+    assert [how_many(limit) for limit in ("", None, "0", 0)] == [2, 2, 2, 2]
+
+
+def test_a_seed_from_a_template_counts(outside: Outside) -> None:
+    def sent(**given: Any) -> Any:
+        outcome = _run("comfyui", _needed("comfyui", None) | given, outside)
+        assert outcome.error is None
+        body = next(call[1]["data"] for call in outside.given if call[0].endswith("/prompt"))
+        return json.loads(body)["prompt"]["3"]["inputs"]["seed"]
+
+    assert [sent(seed=seed) for seed in ("7", 7, "0", 0)] == [7, 7, 0, 0]
+    assert sent(seed="") == sent()
+
+
+def test_comfyui_refuses_a_setting_that_doesnt_exist(outside: Outside) -> None:
+    plugin = build_plugin(
+        plugin_name="comfyui",
+        runtime={"plugins": {"comfyui": CONFIG["comfyui"] | {"default_image_output": "file"}}},
+    )
+    with pytest.raises(ValueError, match=r"runtime\.plugins\.comfyui\.default_image_output must be"):
+        plugin.execute(params={"prompt": "a"})
+    assert not outside.touched
+
+
+def test_comfyui_sends_a_reference_image_under_the_name_it_got(outside: Outside) -> None:
+    params = _needed("comfyui", None) | {"reference_image": "a.png"}
+    assert _run("comfyui", params, outside).error is None
+    body = next(call[1]["data"] for call in outside.given if call[0].endswith("/prompt"))
+    assert json.loads(body)["prompt"]["10"]["inputs"]["image"] == "a.png"
+
+
+@pytest.mark.parametrize("parse", [None, "", " ", "AUTO", " json\n"])
+def test_http_takes_a_parse_that_a_template_leaves_empty(parse: Any, outside: Outside) -> None:
+    # The server says that its answer is JSON.
+    params = _needed("http", None) | {"parse": parse}
+    result = build_plugin(plugin_name="http", runtime={}).execute(params=params, timeout_seconds=5)
+    assert isinstance(result.value, dict)
+
+
+@pytest.mark.parametrize("nothing", [None, "", [], {}])
+def test_http_takes_params_that_a_template_leaves_empty(nothing: Any, outside: Outside) -> None:
+    needed = _needed("http", None)
+    assert _run("http", needed | {"params": nothing}, outside).error is None
+    assert outside.given[0][0] == needed["url"]
+
+
+#: What each did before with an empty text, as a template can give it.
+EMPTY_TEXTS = [
+    ("ffmpeg", {}, "vf_drawtext", None),
+    ("gdrive", {"mode": "list"}, "query", "'q': ''|q=''"),
+    ("gdrive", {"mode": "upload", "path": "notes.txt"}, "parent_id", "'parents': \\[''\\]"),
+    ("github", {"mode": "create_issue", "title": "a"}, "labels", None),
+    ("gpg", {"mode": "sign", "input": "a"}, "signer", None),
+    ("gpg", {"mode": "decrypt", "input": "a"}, "output", None),
+    ("linear", {"mode": "list_issues"}, "team", "'team': {'key': {'eq': ''}}"),
+    ("linear", {"mode": "list_issues"}, "state", "'state': {'name': {'eq': ''}}"),
+    ("slack", {"channel": "a", "text": "b"}, "thread_ts", "thread_ts=''"),
+    ("slack", {"channel": "a", "text": "b"}, "blocks", None),
+]
+
+
+@pytest.mark.parametrize(("tool", "params", "name", "sent"), EMPTY_TEXTS)
+def test_an_empty_text_stays_what_it_was(
+    tool: str, params: dict[str, Any], name: str, sent: str | None, outside: Outside
+) -> None:
+    needed = _needed(tool, None) if not TABLES[tool].modes else {}
+    needed |= {"repo": "ada/notes"} if tool == "github" else {}
+    without, null, empty = (
+        _run(tool, needed | params | given, outside) for given in ({}, {name: None}, {name: ""})
+    )
+    assert without.error is null.error is empty.error is None
+    assert without.seen == null.seen
+    if sent is None:
+        assert empty.seen == without.seen
+    else:
+        assert re.search(sent, empty.seen) and not re.search(sent, without.seen)
+
+
+def test_vector_search_deletes_only_what_both_match(outside: Outside) -> None:
+    delete = {"mode": "delete", "collection": "a"}
+    ids, where = {"ids_to_delete": [7]}, {"where": {"year": 2026}}
+    for given, expected in (
+        (ids | where, {"ids": ["7"], "where": {"year": 2026}}),
+        (ids | {"where": None}, {"ids": ["7"]}),
+        (where | {"ids_to_delete": None}, where),
+    ):
+        assert _run("vector_search", delete | given, outside).error is None
+        collection = outside.library("chromadb").PersistentClient().get_or_create_collection()
+        collection.delete.assert_called_once_with(**expected)
+
+
+def test_vector_search_takes_the_vector_of_one_document(outside: Outside) -> None:
+    add = {"mode": "add", "collection": "a", "documents": ["a"], "ids": [7]}
+    for embeddings in ([0.5, 1.5], [[0.5, 1.5]]):
+        assert _run("vector_search", add | {"embeddings": embeddings}, outside).error is None
+        collection = outside.library("chromadb").PersistentClient().get_or_create_collection()
+        collection.add.assert_called_once_with(
+            documents=["a"], ids=["7"], embeddings=[[0.5, 1.5]]
+        )
+
+
+@pytest.mark.parametrize("given", [{}, {"username": "", "password": ""}, {"username": None}])
+def test_an_email_without_a_username_is_sent_without_a_login(
+    given: dict[str, Any], outside: Outside
+) -> None:
+    assert _run("email_smtp", _needed("email_smtp", None) | given, outside).error is None
+    server = outside.library("smtplib").SMTP.return_value.__enter__.return_value
+    server.sendmail.assert_called_once()
+    server.login.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("params", "beside"),
+    [
+        ({"recipient": "ada"}, "notes.txt.asc"),
+        ({"recipient": "ada", "armor": False}, "notes.txt.gpg"),
+        ({"mode": "sign"}, "notes.txt.asc"),
+        ({"mode": "sign", "armor": "false"}, "notes.txt.gpg"),
+        ({"mode": "sign", "detached": True}, "notes.txt.asc"),
+        ({"mode": "sign", "detached": True, "armor": False}, "notes.txt.sig"),
+    ],
+)
+def test_gpg_says_where_the_file_beside_the_input_is_and_replaces_none(
+    params: dict[str, Any], beside: str, outside: Outside
+) -> None:
+    gpg = build_plugin(plugin_name="gpg", runtime={})
+    params = params | {"input": "notes.txt", "from_path": True}
+    assert gpg.execute(params=params, timeout_seconds=5).value == beside
+    [(_, command, *_)] = outside.given
+    assert command[-3:] == ["--output", beside, "notes.txt"]
+
+    outside.start_over()
+    Path(beside).write_text("an earlier one", encoding="utf-8")
+    with pytest.raises(ValueError, match=re.escape(f"would replace {beside!r}")):
+        gpg.execute(params=params, timeout_seconds=5)
+    assert not outside.touched
+    # Whoever names the file knows that it is there.
+    assert gpg.execute(params=params | {"output": beside}, timeout_seconds=5).value == beside
+
+
+def test_gpg_takes_an_empty_text_that_is_written(outside: Outside) -> None:
+    assert _run("gpg", {"recipient": "ada", "input": ""}, outside).error is None
+    [(_, _, options, _)] = outside.given
+    assert options["input"] == ""
+
+
+def test_gpg_verifies_a_file_that_has_the_signed_text_inside(outside: Outside) -> None:
+    params = {"mode": "verify", "signature": "notes.txt", "from_path": True}
+    assert _run("gpg", params, outside).error is None
+    [(_, command, *_)] = outside.given
+    assert command[-2:] == ["--verify", "notes.txt"]

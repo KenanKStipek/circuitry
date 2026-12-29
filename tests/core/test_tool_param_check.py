@@ -61,7 +61,12 @@ def said(tool: str, params: dict[Any, Any], **more: Any) -> list[str]:
             ["error: the tool 's3' needs 'content' or 'path' in mode 'put'."],
         ),
         ("html_extract", {"input": "a", "selector": "b", "limit": "many"},
-         ["warning: 'limit' of the tool 'html_extract' has to be a whole number, not a text: it is ignored."]),
+         ["error: 'limit' of the tool 'html_extract' has to be a whole number, not a text."]),
+        ("dns", {"domain": "a", "nameservers": "9.9.9.9"},
+         ["warning: 'nameservers' of the tool 'dns' has to be a list of texts, not a text: it is ignored."]),
+        ("gpg", {"recipient": "a"}, ["error: the tool 'gpg' needs 'input', a text, in mode 'encrypt'."]),
+        ("gpg", {"mode": "verify", "signature": "a"},
+         ["error: the tool 'gpg' needs 'input', a text, when 'from_path' is false."]),
         ("html_extract", {"input": "a", "selector": ["b"]},
          ["error: 'selector' of the tool 'html_extract' has to be a text, not a list."]),
         ("agent", {"prompt": "a", "extra_args": ["-n", 5]},
@@ -81,8 +86,8 @@ def test_each_document_has_the_problems_that_it_is_there_for() -> None:
         return {finding.path.partition(".")[0] for finding in findings}
 
     refused = tool_param_findings(load_yaml(steps(REFUSED)))
-    # With `json: false`, `weather` has only one of the two; a limit is only left out.
-    without = {REFUSED.index(step) for step in REFUSED if "json: false" in step[1] or step[0] in ("rss", "systemone")}
+    # With `json: false`, `weather` has only one of the two.
+    without = {REFUSED.index(step) for step in REFUSED if "json: false" in step[1] or step[0] == "systemone"}
     assert places(refused.errors) == {f"effects[{i}]" for i in range(len(REFUSED)) if i not in without}
     left_out = tool_param_findings(load_yaml(steps(LEFT_OUT)))
     assert not left_out.errors
@@ -103,6 +108,15 @@ def test_nothing_is_said_of_what_the_run_fills_in() -> None:
     assert said("own_tool", {"a": 1}) == []
     # They look at their parameters themselves.
     assert said("cel", {}) == said("ask", {}) == []
+
+
+def test_nothing_is_said_of_what_goes_with_a_value_that_the_run_fills_in() -> None:
+    email = {"host": "a", "from_addr": "b", "to": "c", "body": "d"}
+    needs = "error: the tool 'email_smtp' needs 'password', a text, with 'username'."
+    assert said("email_smtp", email | {"username": "ada"}) == [needs]
+    # Without a name, the email is sent without a login.
+    for username in ("{{input.user}}", {"from": "input.user", "default": None}):
+        assert said("email_smtp", email | {"username": username}) == []
 
 
 def test_a_sentence_never_shows_a_secret() -> None:

@@ -73,7 +73,22 @@ def _gpg_calls() -> list[tuple[dict[str, Any], str]]:
         {"recipient": 5, "input": "x"},
         {"recipient": "", "input": "x"},
         {"recipient": "a@x", "input": 5},
+        {"mode": None, "recipient": "stdin@x", "input": ""},
+        {"recipient": "a@x", "input": None},
+        {"mode": "decrypt"},
+        {"mode": "sign", "output": "a.sig"},
         {"recipient": "a@x", "from_path": True},
+        {"recipient": "a@x", "from_path": True, "input": "b//c.txt"},
+        {"recipient": "a@x", "from_path": True, "input": "b.txt", "armor": False},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt"},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "armor": False},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "output": 7},
+        {"recipient": "a@x", "from_path": True, "input": "<root>/there.txt", "output": "o.asc"},
+        {"mode": "sign", "from_path": True, "input": "<root>/there.txt"},
+        {"mode": "sign", "from_path": True, "input": "b.txt", "armor": False},
+        {"mode": "sign", "from_path": True, "input": "b.txt", "armor": False, "detached": True},
+        {"mode": "sign", "from_path": True, "input": "<root>/there.txt", "detached": True},
+        {"mode": "decrypt", "from_path": True, "input": "<root>/there.txt"},
         {"recipient": "a@x", "from_path": "yes", "input": "~/plain.txt", **key},
         {"recipient": "a\u0000b", "input": "x"},
         {"recipient": "fail@x", "input": "x", **key},
@@ -89,11 +104,21 @@ def _gpg_calls() -> list[tuple[dict[str, Any], str]]:
         {"mode": "decrypt", "input": "x", "passphrase": "PLACEHOLDER\u0000TWO"},
         {"mode": "sign", "input": "x", "signer": "stdin@x", "detached": "true", **key},
         {"mode": "sign", "input": "x", "signer": 5, "detached": 0},
+        {"mode": "sign", "input": "x", "signer": 0},
+        {"mode": "sign", "input": "x", "signer": ["a@x"]},
+        {"mode": "sign", "input": "x", "signer": ""},
+        {"mode": "sign", "input": "x", "signer": None},
+        {"mode": "sign", "input": "x", "signer": 1.5, "output": 7},
+        {"mode": "sign", "output": 7},
+        {"mode": "decrypt", "input": "x", "output": False},
+        {"mode": "decrypt", "input": "x", "output": {"a": "b"}},
+        {"mode": "decrypt", "input": "x", "output": ""},
         {"mode": "sign", "input": "", "from_path": True},
         {"mode": "verify", "input": "x"},
         {"mode": "verify", "signature": "SIG", "input": "text\n", **key},
         {"mode": "verify", "signature": "SIG", "input": 5},
         {"mode": "verify", "signature": "SIG"},
+        {"mode": "verify", "signature": "SIG", "input": "x", "output": 7, "signer": 7},
         {"mode": "verify", "signature": "~/a.sig", "input": "b//c/./d.txt", "from_path": True},
         {"mode": "verify", "signature": "a.sig", "from_path": True, "output": "fail", **key},
         {"mode": "verify", "signature": "a.sig", "from_path": True, "output": "slow"},
@@ -213,6 +238,7 @@ def build_corpus() -> dict[str, Any]:
     calls += [("pdf_render", *call) for call in _pdf_calls()]
     calls += [("diff_patch", *call) for call in _diff_patch_calls()]
     files = {"lines.txt": b"b\r\nc\rd\n".hex(), "latin.txt": b"caf\xe9\n".hex()}
+    files["there.txt.asc"] = b"an earlier one".hex()
     cases = []
     with tempfile.TemporaryDirectory() as root:
         for folder, names in FOLDERS.items():

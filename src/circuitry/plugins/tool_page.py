@@ -41,8 +41,6 @@ def _param_json(param: Param) -> dict[str, Any]:
     if param.values:
         shown["values"] = _plain(param.values)
         shown["any_case"] = param.any_case
-    if param.any_value:
-        shown["any_value"] = True
     if not param.text_too:
         shown["text_too"] = False
     if param.also_takes:
