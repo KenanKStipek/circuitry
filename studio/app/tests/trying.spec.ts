@@ -54,7 +54,8 @@ test("a step is tried with the keys alone, and one goes on with the reply", asyn
   await expect(card(page, "As It Ran")).toBeFocused();
   await page.keyboard.press("m");
   const models = page.getByRole("dialog", { name: "Add a Model" });
-  await expect(models.getByRole("button", { name: /molmo3:8b, on this/ })).toBeFocused();
+  await expect(models.getByRole("combobox", { name: /Find a model/ })).toBeFocused();
+  await expect(models.getByRole("option", { selected: true })).toContainText("molmo3:8b");
   await page.keyboard.press("Enter");
   const tried = card(page, "Your Prompt");
   await expect(tried).toContainText("ollama / molmo3:8b, on this Mac");

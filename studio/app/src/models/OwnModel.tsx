@@ -39,7 +39,7 @@ export function OwnModel() {
     list()?.adapters.find((adapter) => adapter.provider === provider)?.word ?? provider;
   return (
     <Pane title="Model" about="For the Studio’s Runs">
-      <section class="model-line own" aria-label="The Studio’s own model">
+      <div class="model-line own">
         <div class="model-said">
           <Show
             when={own()}
@@ -78,7 +78,7 @@ export function OwnModel() {
         >
           {isChoosing() ? "Close the List" : "Change…"}
         </Button>
-      </section>
+      </div>
       <Show when={isChoosing()}>
         <ModelList load={load} current={own()} otherwise={OTHERWISE} onChoose={choose} onClose={close} />
       </Show>

@@ -33,7 +33,7 @@
     margin-top: 14px;
   }
   .models .models-list {
-    max-height: clamp(150px, 100vh - 440px, 300px);
+    max-height: clamp(130px, 100vh - 470px, 300px);
     overflow-y: auto;
     margin-top: 8px;
   }

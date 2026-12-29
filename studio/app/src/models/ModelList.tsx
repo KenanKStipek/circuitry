@@ -175,7 +175,15 @@ export function ModelList(props: ModelListProps) {
             <For each={[null, ...LEVELS]}>
               {(its) => (
                 <label class="level">
-                  <input type="radio" name="thinking" class="sr-only" checked={level() === its} onChange={() => setLevel(its)} />
+                  <input
+                    type="radio"
+                    name="thinking"
+                    class="sr-only"
+                    // Said here, so that Tab goes there on macOS too.
+                    tabindex="0"
+                    checked={level() === its}
+                    onChange={() => setLevel(its)}
+                  />
                   {its ?? "As in pi’s Settings"}
                 </label>
               )}
