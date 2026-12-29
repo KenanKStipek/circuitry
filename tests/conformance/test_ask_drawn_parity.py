@@ -1,0 +1,431 @@
+"""The form that is drawn in the terminal of a run, on both engines (#1052).
+
+Each run is a program on a terminal of its own, with a size. What stands there is what a
+person would see (:class:`~.screen.Screen`), and every wait has a deadline. The form
+itself is compared key by key in ``tests/ask/drawn.json``; this is about the terminal
+around it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import signal
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from circuitry.ask.folder import waiting_runs
+
+from .on_terminal import OnTerminal
+from .test_ask_parity import (
+    GO,
+    NOTES,
+    X,
+    ask,
+    assert_same,
+    document,
+    electricity_binary,  # noqa: F401  (the fixture)
+    shell,
+)
+from .test_ask_stdin_parity import node_at, wait_until
+from .test_ask_terminal_parity import (  # noqa: F401  (the fixtures)
+    Start,
+    Typing,
+    _answer,
+    questions,
+    start,
+)
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="it needs the terminals of a Unix")
+
+SIZE = (80, 24)
+WAITS = "? Waits for You"
+STOPS = "ctrl+c Stop the Run"
+ENTER, ESCAPE, TAB, CTRL_C = "\r", "\x1b", "\t", "\x03"
+TWO = {"a": {"question": "A?"}, "b": {"question": "B?"}}
+
+
+def pasted(text: str) -> str:
+    return f"\x1b[200~{text}\x1b[201~"
+
+
+def seen(run: Typing | OnTerminal) -> str:
+    """What stands there, but for times and ids."""
+    terminal = run if isinstance(run, OnTerminal) else run.terminal
+    text = re.sub(r"cof answer [0-9a-f]{8}", "cof answer RUNRUNRU", str(terminal.now))
+    text = re.sub(r"\b[0-9]:[0-9]{2}:[0-9]{2}\b", "H:MM:SS", text)
+    return re.sub(r"· [0-9]+s( *)", "· 0s ", text)
+
+
+def is_left_alone(terminal: OnTerminal, before: list[object]) -> None:
+    """No form is there, and the terminal is as it was before one was."""
+    now = terminal.now
+    assert now is not None
+    assert WAITS not in str(now) and STOPS not in str(now), str(now)
+    assert terminal.settings() == before
+    assert (now.region, now.shows_cursor, now.wraps, now.takes_pastes) == ((0, now.lines - 1), True, True, False)
+
+
+def test_the_loop_of_the_notes_looks_the_same_on_both(start: Start) -> None:  # noqa: F811
+    told, looks = [], []
+    for run in start({"doc.yml": NOTES}, size=SIZE):
+        look = []
+
+        def shows(*texts: str, run: Typing = run, look: list[str] = look) -> None:
+            run.terminal.shows(*texts, STOPS)
+            look.append(seen(run))
+
+        shows("What should happen?", "1. Publish")
+        run.type("2")
+        shows("What should change?")
+        run.type("Kürzer 📝")
+        shows("Kürzer 📝")
+        run.type(ENTER)
+        shows("What should happen?", "Draft : Kürzer 📝")
+        run.type(f"1{ENTER}")
+        told.append(run.ends())
+        look.append(seen(run))
+        looks.append(look)
+        assert run.terminal.now is not None
+        assert run.terminal.now.bells == 2
+    assert_same(*told)
+    assert told[0]["code"] == 0
+    assert node_at(told[0], "done")["value"] == "Draft : Kürzer 📝"
+    question = node_at(told[0], "notes.iter_0.approve")["meta"]["question"]
+    assert (question["from"], question["waited_ms"] > 0) == ("terminal", True)
+    for cof, electricity in zip(*looks, strict=True):
+        assert cof == electricity
+    assert looks[0][-1].splitlines()[:2] == [
+        "? approve → what: Change Something; change: Kürzer 📝",
+        "? approve → what: Publish",
+    ]
+
+
+def test_what_others_write_stands_above_the_form(start: Start) -> None:  # noqa: F811
+    says = {"type": "report", "name": "says", "message": "half way"}
+    works = {"type": "dynamic", "name": "works", "effects": [shell("a", "sleep", "1"), says]}
+    tree = {"type": "dynamic", "name": "both", "flow": "tree", "effects": [ask(fields=TWO), works]}
+    for run in start({"doc.yml": document(tree)}, all_of_it=True, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        run.type("typed")
+        run.terminal.shows("half way", "typed", STOPS)
+        for number in range(30):
+            run.terminal.write_from_elsewhere(f"line {number}\n")
+        text = run.terminal.shows("line 29", "typed", STOPS)
+        assert text.index("line 29") < text.index("A?") and text.count(WAITS) == 1
+        run.type(f" on{TAB}b{ENTER}")
+        assert run.terminal.ends() == 0
+        assert run.terminal.now is not None
+        everything = run.terminal.now.everything
+        lines = [f"line {number}" for number in range(30)]
+        assert [line for line in everything.splitlines() if line.startswith("line ")] == lines
+        assert "? go → a: typed on; b: b\n" in everything
+        assert WAITS not in everything
+
+
+def test_a_window_can_change_while_somebody_types(start: Start) -> None:  # noqa: F811
+    looks = []
+    for run in start({"doc.yml": NOTES}, size=(100, 40)):
+        run.terminal.shows("What should happen?", STOPS)
+        run.type("2")
+        run.terminal.shows("What should change?", STOPS)
+        run.type("a long text that doesn't fit into a line of a small window any more")
+        run.terminal.shows("any more", STOPS)
+        look = []
+        for size, last in [((44, 14), "enter "), ((20, 6), WAITS), ((120, 30), STOPS), ((60, 16), "enter ")]:
+            run.terminal.resize(size)
+            run.terminal.shows(WAITS, last)
+            look.append(seen(run))
+            assert look[-1].count(WAITS) == 1
+        looks.append(look)
+        run.type(f"!{ENTER}")
+        run.terminal.shows("Draft : a long text", WAITS)
+        run.type(f"3{ENTER}")
+        told = run.ends()
+        assert node_at(told, "done")["value"].endswith("small window any more!")
+    assert looks[0] == looks[1]
+
+
+def test_a_question_is_put_off_and_keeps_what_was_typed(start: Start) -> None:  # noqa: F811
+    looks = []
+    for run in start({"doc.yml": document(ask(fields=TWO, countdown="2h"))}, size=SIZE):
+        before = run.terminal.settings()
+        run.terminal.shows("A?", "2:00:00", STOPS)
+        assert run.terminal.settings() != before
+        run.type("typed")
+        run.terminal.shows("typed", "the countdown stands still")
+        assert run.terminal.now is not None and run.terminal.now.takes_pastes
+        run.type(ESCAPE)
+        run.terminal.shows("? go waits for you", "enter Answer", without=WAITS)
+        look = [seen(run)]
+        is_left_alone(run.terminal, before)
+        [waiting] = waiting_runs()
+        assert not (waiting.questions[0].folder / "hold.json").exists()
+        run.type("\n")
+        run.terminal.shows("typed", STOPS)
+        run.type(f"{TAB}b{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == {"a": "typed", "b": "b"}
+        look.append(seen(run))
+        is_left_alone(run.terminal, before)
+        looks.append(look)
+    assert looks[0] == looks[1]
+
+
+def test_the_next_question_comes_when_one_is_put_off(start: Start) -> None:  # noqa: F811
+    tree = {"type": "dynamic", "name": "both", "flow": "tree", "effects": [ask("a", question="A?"), ask("b", question="B?")]}
+    for run in start({"doc.yml": document(tree)}, size=SIZE):
+        first = "A?" if "A?" in run.terminal.shows("Waits", STOPS) else "B?"
+        second = "B?" if first == "A?" else "A?"
+        wait_until(lambda: len(waiting_runs()[0].questions) == 2, run.terminal.process, "both ask")
+        run.type(ESCAPE)
+        run.terminal.shows(second, STOPS)
+        run.type(f"2nd{ENTER}")
+        run.terminal.shows("→ 2nd", without=WAITS)
+        run.type("\n")
+        run.terminal.shows(first, STOPS)
+        run.type(f"1st{ENTER}")
+        told = run.ends()
+        names = {first[0].lower(): "1st", second[0].lower(): "2nd"}
+        assert {name: node_at(told, f"both.{name}")["value"] for name in names} == names
+
+
+def test_an_answer_from_elsewhere_ends_the_form(start: Start) -> None:  # noqa: F811
+    looks = []
+    for run in start({"doc.yml": document(GO, ask("next", question="And now?"))}, size=SIZE):
+        run.terminal.shows("Publish?", STOPS)
+        _answer("stop")
+        run.terminal.shows("And now?", STOPS, without="Publish?")
+        run.type(f"go on{ENTER}")
+        assert node_at(run.ends(), "next")["value"] == "go on"
+        looks.append(seen(run))
+    assert looks[0] == looks[1]
+    assert looks[0].splitlines()[:2] == ["? go → stop  from cof answer", "? next → go on"]
+
+
+def test_a_text_can_have_any_length(start: Start) -> None:  # noqa: F811
+    """A terminal that gives whole lines takes 1,024 bytes of one on macOS."""
+    text = "\n".join(f"line {number} " + "x" * 200 for number in range(200))
+    told = []
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        run.type(pasted(text))
+        run.terminal.shows("line 199")
+        run.type(ENTER)
+        told.append(run.ends())
+    assert_same(*told)
+    assert node_at(told[0], "go")["value"] == text
+
+
+def test_what_is_typed_before_the_question_does_not_answer_it(start: Start) -> None:  # noqa: F811
+    for run in start({"doc.yml": document(shell("works", "sleep", "1"), GO)}, size=SIZE):
+        wait_until(lambda: "prime.works" in run.events("start"), run.terminal.process, "it works")  # noqa: B023
+        run.type("1\r1\r")
+        run.terminal.shows("Publish?", STOPS)
+        time.sleep(0.5)
+        assert waiting_runs()[0].questions, run.engine
+        run.type(f"2{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == "stop"
+
+
+def test_the_countdown_stands_with_every_key(start: Start) -> None:  # noqa: F811
+    field = {"question": "A?", "default": "x"}
+    told, looks = [], []
+    for run in start({"doc.yml": document(ask(fields={"a": field}, countdown="3s"))}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        run.type("y")
+        time.sleep(4)
+        assert waiting_runs()[0].questions, run.engine
+        run.type(ESCAPE)
+        told.append(run.ends())
+        looks.append(seen(run))
+    assert_same(*told)
+    assert node_at(told[0], "go")["value"] == {"a": "x"}
+    assert node_at(told[0], "go")["meta"]["question"]["from"] == "countdown"
+    assert looks[0] == looks[1]
+
+
+LIMITED = {"runtime": {"limits": {"time": "3s"}}}
+AT_ONCE = {"type": "dynamic", "name": "both", "flow": "tree"}
+SOON = ask(question="Publish?", options=["publish", "stop"], default="stop", countdown="2s")
+
+
+def _signal(*sent: signal.Signals) -> Callable[[Typing], None]:
+    def do(run: Typing) -> None:
+        for each in sent:
+            run.terminal.process.send_signal(each)
+
+    return do
+
+
+ENDS: dict[str, tuple[dict[str, Any], Callable[[Typing], None], int]] = {
+    "an answer": (document(GO, X), lambda run: run.type(f"1{ENTER}"), 0),
+    "ctrl-c": (document(GO, X), lambda run: run.type(CTRL_C), 130),
+    "ctrl-c twice": (document(GO, X), lambda run: run.type(CTRL_C * 2), 130),
+    "a request to end": (document(GO, X), _signal(signal.SIGTERM), 143),
+    "two requests to end": (document(GO, X), _signal(signal.SIGTERM, signal.SIGTERM), 143),
+    "a hangup sent to the program": (
+        document(GO, X),
+        lambda run: (_signal(signal.SIGHUP)(run), time.sleep(0.5), _answer("stop"), None)[-1],
+        0,
+    ),
+    "a step that fails": (
+        document(ask(question="Publish?", countdown="2s")),
+        lambda run: None,
+        1,
+    ),
+    "the limit of the run": (
+        document({**AT_ONCE, "effects": [GO, shell("a", "sleep", "60")]}, **LIMITED),
+        lambda run: None,
+        124,
+    ),
+    "the end of the countdown": (document(SOON, X), lambda run: None, 0),
+}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_the_terminal_is_as_it_was_whatever_ends_the_form(
+    start: Start,  # noqa: F811
+    questions: Path,  # noqa: F811
+    name: str,
+) -> None:
+    doc, do, code = ENDS[name]
+    for run in start({"doc.yml": doc}, size=SIZE):
+        before = run.terminal.settings()
+        run.terminal.shows("Publish?", STOPS)
+        assert run.terminal.settings() != before
+        do(run)
+        assert run.terminal.ends() == code, run.engine
+        is_left_alone(run.terminal, before)
+        if name in ("ctrl-c twice", "two requests to end"):
+            # The second one ends the program at once, and leaves the folder of the run.
+            shutil.rmtree(questions, ignore_errors=True)
+
+
+def test_ctrl_z_stops_the_program_and_the_form_comes_back(start: Start) -> None:  # noqa: F811
+    for run in start({"doc.yml": document(ask(question="A?"))}, size=SIZE, has_shell=True):
+        before = run.terminal.settings()
+        run.terminal.shows("A?", STOPS)
+        run.type("typed")
+        run.terminal.shows("typed")
+        for count in (1, 2):
+            run.type("\x1a")
+            run.terminal.see("[stopped]", count=count)
+            is_left_alone(run.terminal, before)
+            run.type("fg\n")
+            run.terminal.shows("typed", STOPS)
+        run.type(ENTER)
+        assert run.terminal.ends() == 0
+        is_left_alone(run.terminal, before)
+
+
+def test_a_program_in_the_background_leaves_the_terminal_alone(start: Start) -> None:  # noqa: F811
+    """Else the system stops it, and it never takes the answer from elsewhere."""
+    for run in start({"doc.yml": document(ask(question="A?"))}, size=SIZE, has_shell=True):
+        before = run.terminal.settings()
+        run.terminal.shows("A?", STOPS)
+        run.type("\x1a")
+        run.terminal.see("[stopped]")
+        run.type("bg\n")
+        time.sleep(0.5)
+        _answer("from elsewhere")
+        run.terminal.shows("? go → from elsewhere  from cof answer", without=WAITS)
+        run.type("fg\n")
+        assert run.terminal.ends() == 0
+        is_left_alone(run.terminal, before)
+
+
+def editor(folder: Path, script: str) -> str:
+    file = folder / "edit.sh"
+    file.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    file.chmod(0o755)
+    return str(file)
+
+
+def test_a_text_can_be_written_in_an_editor(start: Start, tmp_path: Path) -> None:  # noqa: F811
+    edits = editor(tmp_path, "stty -a > modes\nprintf 'from the editor\\nof more lines' >> \"$1\"")
+    told = []
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, VISUAL=edits, EDITOR="nope"):
+        run.terminal.shows("A?", "ctrl+g", STOPS)
+        run.type("typed, and ")
+        run.terminal.shows("typed, and")
+        run.type("\x07")
+        run.terminal.shows("typed, and from the editor", "of more lines", STOPS)
+        assert re.search(r"[ ;]icanon", (tmp_path / "modes").read_text(encoding="utf-8"))
+        run.type(ENTER)
+        told.append(run.ends())
+    assert_same(*told)
+    assert node_at(told[0], "go")["value"] == "typed, and from the editor\nof more lines"
+
+
+def test_an_editor_that_is_not_there(start: Start) -> None:  # noqa: F811
+    looks = []
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR="no-such-editor -x"):
+        run.terminal.shows("A?", STOPS)
+        run.type("\x07")
+        run.terminal.shows("The editor 'no-such-editor -x' can't be opened", STOPS)
+        looks.append(seen(run))
+        run.type(f"x{ENTER}")
+        assert run.terminal.ends() == 0
+    assert looks[0] == looks[1]
+
+
+@pytest.mark.parametrize("how", ["an answer from elsewhere", "a request to end"])
+def test_an_editor_ends_with_its_question(start: Start, tmp_path: Path, how: str) -> None:  # noqa: F811
+    edits = editor(tmp_path, "stty raw -echo\nprintf '\\033[2;5r'\ntouch opened\nexec sleep 50")
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR=edits):
+        (tmp_path / "opened").unlink(missing_ok=True)
+        before = run.terminal.settings()
+        run.terminal.shows("A?", STOPS)
+        run.type("\x07")
+        wait_until((tmp_path / "opened").exists, run.terminal.process, "it is in the editor")
+        if how == "a request to end":
+            run.terminal.process.send_signal(signal.SIGTERM)
+        else:
+            _answer("x")
+        assert run.terminal.ends() == (143 if how == "a request to end" else 0), run.engine
+        is_left_alone(run.terminal, before)
+
+
+@pytest.mark.parametrize(
+    ("size", "environ"),
+    [((59, 16), {}), ((60, 15), {}), (SIZE, {"TERM": "dumb"}), (SIZE, {"CIRCUITRY_FORMS": "plain"})],
+)
+def test_the_plain_form_asks_where_none_can_be_drawn(
+    start: Start,  # noqa: F811
+    size: tuple[int, int],
+    environ: dict[str, str],
+) -> None:
+    for run in start({"doc.yml": document(GO)}, size=size, **environ):
+        before = run.terminal.settings()
+        run.terminal.see("Publish?\n  1. publish\n  2. stop\nNumber or name: ")
+        assert run.terminal.settings() == before
+        run.type("1\n")
+        assert run.terminal.ends() == 0
+
+
+def test_colors_are_those_that_the_terminal_has(start: Start) -> None:  # noqa: F811
+    for environ, expected in (({}, "\x1b[1;34menter"), ({"NO_COLOR": "1"}, "\x1b[1menter")):
+        for run in start({"doc.yml": document(GO)}, size=SIZE, **environ):
+            run.terminal.shows("Publish?", STOPS)
+            run.terminal.gets(expected)
+            run.type(f"1{ENTER}")
+            assert run.terminal.ends() == 0
+    for run in start({"doc.yml": document(GO)}, size=SIZE, COLORTERM="truecolor"):
+        run.terminal.shows("Publish?", STOPS)
+        run.terminal.gets("\x1b]11;?")
+        run.type("\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+        run.terminal.gets("\x1b[1;38;2;30;102;245menter")
+        run.type(f"1{ENTER}")
+        assert run.terminal.ends() == 0
+
+
+def cof_answer(folder: Path) -> OnTerminal:
+    env = {**os.environ, "HOME": str(folder / "home"), "TERM": "xterm"}
+    env.pop("CIRCUITRY_RUN_ID", None)
+    return OnTerminal([sys.executable, "-m", "circuitry.cli.app", "answer"], cwd=folder, env=env, size=SIZE)

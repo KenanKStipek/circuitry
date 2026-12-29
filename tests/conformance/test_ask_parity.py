@@ -22,7 +22,7 @@ import yaml
 from . import harness
 from .normalize import assert_events_equal, normalize
 
-ENGINES = ("cof", "electricity")
+ENGINES = tuple(os.environ.get("ONLY", "cof electricity").split())
 
 Files = dict[str, Any]
 

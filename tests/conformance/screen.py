@@ -22,6 +22,8 @@ class Screen:
         self.region = 0, lines - 1
         self.wraps = True
         self.shows_cursor = True
+        #: Whether it marks what is pasted.
+        self.takes_pastes = False
         self.bells = 0
         self._left = ""
 
@@ -114,6 +116,8 @@ class Screen:
                 self.wraps = final == "h"
             elif params == "?25":
                 self.shows_cursor = final == "h"
+            elif params == "?2004":
+                self.takes_pastes = final == "h"
             return
         numbers = [int(each) if each else 0 for each in params.split(";")]
         count = max(1, numbers[0])

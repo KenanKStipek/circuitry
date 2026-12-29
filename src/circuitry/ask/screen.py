@@ -139,7 +139,7 @@ class Screen:
                 if key is not None:
                     now[6][key] = bytes([off & 0xFF])
             self._before = self._last_before = before
-            termios.tcsetattr(self._typed, termios.TCSADRAIN, now)
+            termios.tcsetattr(self._typed, termios.TCSANOW, now)
         except termios.error as exc:
             self._before = None
             raise OSError(*exc.args) from exc
@@ -188,7 +188,7 @@ class Screen:
         with contextlib.suppress(OSError):
             self._write("\x1b[?2004l\x1b7\x1b[r\x1b8\x1b[J\x1b[?25h")
         with contextlib.suppress(termios.error):
-            termios.tcsetattr(self._typed, termios.TCSADRAIN, before)
+            termios.tcsetattr(self._typed, termios.TCSANOW, before)
 
     def lose(self) -> None:
         """Another program has the terminal now, with settings of its own."""
@@ -202,7 +202,7 @@ class Screen:
             with contextlib.suppress(OSError):
                 self._write("\x1b[?1049l\x1b[r\x1b[?25h\n")
             with contextlib.suppress(termios.error):
-                termios.tcsetattr(self._typed, termios.TCSADRAIN, self._last_before)
+                termios.tcsetattr(self._typed, termios.TCSANOW, self._last_before)
 
     def put_back_at_the_end(self) -> None:
         """This program ends, and nothing is drawn any more."""
