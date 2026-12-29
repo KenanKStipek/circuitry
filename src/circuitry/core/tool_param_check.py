@@ -7,7 +7,7 @@ on working. A value that is filled in when the step runs is *open*: nothing is
 said about it, nor about what depends on it.
 
 electricity's ``tool_param_check`` says the same in the same words
-(``electricity/scripts/generate_tool_param_corpus.py``).
+(``electricity/scripts/generate_problem_corpus.py``).
 """
 
 from __future__ import annotations

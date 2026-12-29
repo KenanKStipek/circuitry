@@ -216,7 +216,7 @@
   {
     "name": "tool_happy_path",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params:\n      cmd: 'echo {{input.name}}'\n      allowed_commands: ['echo']\n    retries:\n      max_attempts: 3\n      backoff_ms: 500\n    expect: 'value.ok == true'\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params:\n      command: 'echo {{input.name}}'\n      allowed_commands: ['echo']\n    retries:\n      max_attempts: 3\n      backoff_ms: 500\n    expect: 'value.ok == true'\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -237,7 +237,7 @@
           "name": "fetch",
           "provider": "shell",
           "params": {
-            "cmd": "echo {{input.name}}",
+            "command": "echo {{input.name}}",
             "allowed_commands": [
               "echo"
             ]
@@ -280,7 +280,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "2a14a93c940b3b02781fc1a48b5693c366be4fbfb28e48ed7ef1e8e16d9419ba",
+    "digest": "124bb7db751eaef9d8b578677d259701ce3da04669222a77c5205cb550588588",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -289,7 +289,7 @@
   {
     "name": "tool_from_reference_param",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params:\n      count: {from: 'input.n', default: 1}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params:\n      command: {from: 'input.command', default: ls}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -310,9 +310,9 @@
           "name": "fetch",
           "provider": "shell",
           "params": {
-            "count": {
-              "from": "input.n",
-              "default": 1
+            "command": {
+              "from": "input.command",
+              "default": "ls"
             }
           },
           "params_json": null,
@@ -346,7 +346,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "1adf8da3a69dd7dbcb8f365d832d5608b6d7c910f76290be7d5411b95798a6e7",
+    "digest": "948bab14431963ad9f67a65dcab828f1e7efae85a2a643a24fa7c9f73d11e0ea",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -355,7 +355,7 @@
   {
     "name": "tool_params_bool_key",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: json\n    params:\n      yes: 1\n      mode: parse\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: json\n    params:\n      yes: 1\n      mode: parse\n      input: x\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -366,7 +366,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: the tool 'json' has no parameter True: it is ignored. In mode 'parse' it takes 'mode' and 'input'."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -377,7 +379,8 @@
           "provider": "json",
           "params": {
             "true": 1,
-            "mode": "parse"
+            "mode": "parse",
+            "input": "x"
           },
           "params_json": null,
           "prompt": null,
@@ -410,7 +413,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "b700ea22cc890df408a8d5e02e422c1839112a2b4ac0eb974f3655cbdbf01733",
+    "digest": "30cafb36ea67740dd74d91581a4b97652aa7d55c124901b26dedf3f8af068592",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -419,7 +422,7 @@
   {
     "name": "tool_params_int_key",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: json\n    params:\n      1: one\n      '2': two\n      mode: parse\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: fetch\n    provider: json\n    params:\n      1: one\n      '2': two\n      mode: parse\n      input: x\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -430,7 +433,10 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: the tool 'json' has no parameter 1: it is ignored. In mode 'parse' it takes 'mode' and 'input'.",
+        "effects[0]: the tool 'json' has no parameter '2': it is ignored. In mode 'parse' it takes 'mode' and 'input'."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -442,7 +448,8 @@
           "params": {
             "1": "one",
             "2": "two",
-            "mode": "parse"
+            "mode": "parse",
+            "input": "x"
           },
           "params_json": null,
           "prompt": null,
@@ -475,7 +482,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "a2dd4581c282724472310c9ce56d2a1d5f9355916b48be72fa83840b52e8c0f4",
+    "digest": "f32f3b6ab1f90c167e869c8484103f670b414cd4cfbf38aaac239edf9096894d",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -3697,7 +3704,7 @@
   {
     "name": "expect_model_template_keeps_trailing_newline",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    expect:\n      mode: model\n      template: |\n        Is it ok?\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    expect:\n      mode: model\n      template: |\n        Is it ok?\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -3717,7 +3724,9 @@
         {
           "name": "x",
           "provider": "shell",
-          "params": {},
+          "params": {
+            "command": "ls"
+          },
           "params_json": null,
           "prompt": null,
           "model": null,
@@ -3753,7 +3762,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "3989c787081fa8220873952c69dc482c29c8e86eb63b2f07a0900832996abe50",
+    "digest": "b7fd8eda3f63c6b2911b9ef63317f66b4cbeed21f9634045cc7ec70f5482a3c5",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -4290,7 +4299,7 @@
   {
     "name": "bare_input_ref_shadowed_by_effect_in_scope",
     "files": {
-      "doc.yml": "interface:\n  inputs:\n    x: {type: string}\neffects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {cmd: 'echo hi'}\n  - type: tool\n    name: reader\n    provider: shell\n    params:\n      cmd: 'echo {{x.value}}'\n"
+      "doc.yml": "interface:\n  inputs:\n    x: {type: string}\neffects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: 'echo hi'}\n  - type: tool\n    name: reader\n    provider: shell\n    params:\n      command: 'echo {{x.value}}'\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -4311,7 +4320,7 @@
           "name": "x",
           "provider": "shell",
           "params": {
-            "cmd": "echo hi"
+            "command": "echo hi"
           },
           "params_json": null,
           "prompt": null,
@@ -4332,7 +4341,7 @@
           "name": "reader",
           "provider": "shell",
           "params": {
-            "cmd": "echo {{x.value}}"
+            "command": "echo {{x.value}}"
           },
           "params_json": null,
           "prompt": null,
@@ -4366,7 +4375,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "47ef1bad6f0ff8bb246a37e45384aec6868a5a3eae9e754b807b669c6bf3fb2f",
+    "digest": "164a2426a34e6d760f83a16a820dcb4f69083833d24c8e50a70c7c0ccd489db3",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -4375,7 +4384,7 @@
   {
     "name": "bare_input_ref_shadowed_by_effect_in_unnamed_if",
     "files": {
-      "doc.yml": "interface:\n  inputs:\n    x: {type: string}\neffects:\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n      - type: tool\n        name: x\n        provider: shell\n        params: {cmd: 'echo hi'}\n  - type: tool\n    name: reader\n    provider: shell\n    params:\n      cmd: 'echo {{x.value}}'\n"
+      "doc.yml": "interface:\n  inputs:\n    x: {type: string}\neffects:\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n      - type: tool\n        name: x\n        provider: shell\n        params: {command: 'echo hi'}\n  - type: tool\n    name: reader\n    provider: shell\n    params:\n      command: 'echo {{x.value}}'\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -4406,7 +4415,7 @@
               "name": "x",
               "provider": "shell",
               "params": {
-                "cmd": "echo hi"
+                "command": "echo hi"
               },
               "params_json": null,
               "prompt": null,
@@ -4435,7 +4444,7 @@
           "name": "reader",
           "provider": "shell",
           "params": {
-            "cmd": "echo {{x.value}}"
+            "command": "echo {{x.value}}"
           },
           "params_json": null,
           "prompt": null,
@@ -4469,7 +4478,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "f67fc6392ffe43ffe0f752293f1e7af10b0f0962bf053b1087c4369b04f53d6d",
+    "digest": "475a684f2dd6a28f968f5f43ad987cc587995707c44c3f26f792e73ef96a73f5",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -4758,7 +4767,7 @@
   {
     "name": "tool_timeout_ms_zero_is_kept_not_absent",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: 0\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: 0\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -4778,7 +4787,9 @@
         {
           "name": "x",
           "provider": "shell",
-          "params": {},
+          "params": {
+            "command": "ls"
+          },
           "params_json": null,
           "prompt": null,
           "model": null,
@@ -4810,7 +4821,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "5256c01edc9f37cbd268870259b195817b7507a319a409aefe4e0c8535276b50",
+    "digest": "e6bd84d40de6c2713327d1e81a70c20471528199a335553f3b1c96cb586f50cf",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -4949,7 +4960,7 @@
   {
     "name": "tool_timeout_ms_from_state",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: prime.spec.value.ms}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: prime.spec.value.ms}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -4971,7 +4982,9 @@
         {
           "name": "x",
           "provider": "shell",
-          "params": {},
+          "params": {
+            "command": "ls"
+          },
           "params_json": null,
           "prompt": null,
           "model": null,
@@ -5006,7 +5019,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "cc2f6ad15e20031af38a12e84efec6592e98078a16eb47f4382821daebd49702",
+    "digest": "35342294eddde82c1ba3e3b9980b353512498e960d276b468419e59d9fb38033",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -5015,7 +5028,7 @@
   {
     "name": "tool_timeout_ms_from_state_trims_the_path_and_keeps_the_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: '  input.ms  ', default: 3600000}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: '  input.ms  ', default: 3600000}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5035,7 +5048,9 @@
         {
           "name": "x",
           "provider": "shell",
-          "params": {},
+          "params": {
+            "command": "ls"
+          },
           "params_json": null,
           "prompt": null,
           "model": null,
@@ -5070,7 +5085,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "f8fa66125f1fd21d9359e10b69da9648f323b22a4825de113880aaf1df75f3b9",
+    "digest": "b362e2b4f539674446e96d84bbbdea8f07b296f93fa05c7f932948b3fe6e7459",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -5079,7 +5094,7 @@
   {
     "name": "tool_timeout_ms_from_a_loop_binding",
     "files": {
-      "doc.yml": "effects:\n  - type: loop\n    name: each_job\n    each: {in: input.jobs, as: job}\n    body:\n    - type: tool\n      name: x\n      provider: shell\n      timeout_ms: {from: job.ms, default: 5}\n"
+      "doc.yml": "effects:\n  - type: loop\n    name: each_job\n    each: {in: input.jobs, as: job}\n    body:\n    - type: tool\n      name: x\n      provider: shell\n      params: {command: ls}\n      timeout_ms: {from: job.ms, default: 5}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5102,7 +5117,9 @@
             {
               "name": "x",
               "provider": "shell",
-              "params": {},
+              "params": {
+                "command": "ls"
+              },
               "params_json": null,
               "prompt": null,
               "model": null,
@@ -5155,7 +5172,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "ecbdcefcd844c421fc8d404528ccc11198c6a69668cfd998d4389c76b2bd561d",
+    "digest": "844254cdaf065e273e8dd30dd24b67c0d52b425f4ba921a4aaa8658c92de6d87",
     "comparison": {
       "validate_errors": [],
       "run_error": null
@@ -5164,7 +5181,7 @@
   {
     "name": "tool_timeout_ms_a_path_without_a_root",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: ms}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: ms}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5182,7 +5199,7 @@
     "run_error": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' timeout_ms at 'prime.effects[0]': 'ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
-    "digest": "e90e730e2e5c874647724b463266ca0fee902698270f46ad9dc7bc7747b31d42",
+    "digest": "a96cb037fbff9f7b2174e56f43d313d8070c32a57f44b385e594a46211fa1276",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5193,7 +5210,7 @@
   {
     "name": "tool_timeout_ms_a_state_prefixed_path",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: state.input.ms}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: state.input.ms}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5211,7 +5228,7 @@
     "run_error": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.ms' instead of 'state.input.ms'.",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' timeout_ms at 'prime.effects[0]': 'state.' is a CEL-only binding; outside CEL, paths are root-relative. Write 'input.ms' instead of 'state.input.ms'.",
-    "digest": "5ca96f6f4476886e9789cd3e27b12495d0e9b39ef9f19c64e72e013f76e580ec",
+    "digest": "982710d6d9395253193e28391077fb77d04371afd3463416311a2254f6bab442",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5222,7 +5239,7 @@
   {
     "name": "tool_timeout_ms_an_empty_path",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: ''}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: ''}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5240,7 +5257,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.from: '' should be non-empty",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' timeout_ms at 'prime.effects[0]': '{from: ...}' needs a non-empty path.",
-    "digest": "58950133807c5a465d7590073143e8671e2c7ac4118d992b6760c24df64f7124",
+    "digest": "3a2417dbc6ba757389f2e25d797f04875d36456c86f74ad8e817be419a2eb356",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5251,7 +5268,7 @@
   {
     "name": "tool_timeout_ms_a_non_string_path",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: 5}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: 5}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5269,7 +5286,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.from: 5 is not of type 'string'",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'from' must be a path string, got 5.",
-    "digest": "e0549166b7841a42dca7dea377d75af101b569041d226fce62de6fc0e2c6e12d",
+    "digest": "3dc12b093beee6d532cd135813dcecc5ccec5e686c46d9657b759194f82e0068",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5280,7 +5297,7 @@
   {
     "name": "tool_timeout_ms_no_from",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {default: 5}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {default: 5}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5298,7 +5315,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms: 'from' is a required property",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' must be an integer, or {from: <path>, default: <positive integer>}; got keys ['default'].",
-    "digest": "3063eb8bd24fb233da64c37bbb1be7fa1e3e540e80fbd947cf2b851550326515",
+    "digest": "091a89fb05c1d10c2fd5a70120db2937aaf7d1ed3d742f40c78869d8620ac2db",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5309,7 +5326,7 @@
   {
     "name": "tool_timeout_ms_an_extra_key",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, other: 1}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, other: 1}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5327,7 +5344,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms: Additional properties are not allowed ('other' was unexpected)",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' must be an integer, or {from: <path>, default: <positive integer>}; got keys ['from', 'other'].",
-    "digest": "4f54728f7de5d636b9c2053678e0f779f95be215fc03a89abb5a47c03bd64bbe",
+    "digest": "e693f2b204c846564bbb72255bce42c332ac050912b1ab93a7cc8319d6388b8e",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5338,7 +5355,7 @@
   {
     "name": "tool_timeout_ms_a_string_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: '5000'}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: '5000'}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5356,7 +5373,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: '5000' is not of type 'integer'",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got '5000'.",
-    "digest": "5d100b2decf54c3cc1dc5f92116f3ce68380ee007f204080b33ecb5c763972bd",
+    "digest": "f63143f19a611b30964bafaf8ade0c68516e54b2a950e2bc6462c877b72eafa0",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5367,7 +5384,7 @@
   {
     "name": "tool_timeout_ms_a_float_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: 1.5}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: 1.5}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5385,7 +5402,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: 1.5 is not of type 'integer'",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got 1.5.",
-    "digest": "a471761db4305008c9507207b266873d2acb67025379234703fcb3139fb06a24",
+    "digest": "84309f5881f95455cbce55b655e18cb8af8517ba0c1f3cece080d4d6d212aa53",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5396,7 +5413,7 @@
   {
     "name": "tool_timeout_ms_a_zero_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: 0}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: 0}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5414,7 +5431,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: 0 is less than the minimum of 1",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got 0.",
-    "digest": "b8b1956403000b8466440a2394efffeae5f83bf9246e4e492c24da9267c16176",
+    "digest": "a727d29cdd6a1d88f6af4698634678c5364753ecd8e2ef134dec1081d182b587",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5425,7 +5442,7 @@
   {
     "name": "tool_timeout_ms_a_negative_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: -3}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: -3}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5443,7 +5460,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: -3 is less than the minimum of 1",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got -3.",
-    "digest": "4182605afd4af748fbfa9ff6fa586a66138fc71c63339f22414b2ed05b1c9436",
+    "digest": "4006c4b9466db65e0502c1204cbfc746559a49b4db7efa3cea3056dac4ed19b1",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5454,7 +5471,7 @@
   {
     "name": "tool_timeout_ms_a_bool_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: true}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: true}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5472,7 +5489,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: True is not of type 'integer'",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got True.",
-    "digest": "bb93c32911938e3df114bebf6f79214a48db84cfdcbf999f58c9d4ce050e178f",
+    "digest": "937e4b014cb9b9685e11d7de7443a621ec2bc6d63590c7c3b603cc25a2a4155c",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5483,7 +5500,7 @@
   {
     "name": "tool_timeout_ms_a_null_default",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: input.ms, default: null}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: input.ms, default: null}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5501,7 +5518,7 @@
     "run_error": "Orchestration validation failed:\n  - effects[0].timeout_ms.default: None is not of type 'integer'",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' at 'prime.effects[0]': 'timeout_ms' 'default' must be a positive integer, got None.",
-    "digest": "fc32b62dc261beb2ef98b46c4eab930c27de4d08e104b260c567513746fe776e",
+    "digest": "41456ff0cd8713c31039c07f22fc81663a3cc999eaab4ee762e9560e3b91e258",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -5512,7 +5529,7 @@
   {
     "name": "tool_timeout_ms_binding_outside_its_loop",
     "files": {
-      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    timeout_ms: {from: job.ms}\n"
+      "doc.yml": "effects:\n  - type: tool\n    name: x\n    provider: shell\n    params: {command: ls}\n    timeout_ms: {from: job.ms}\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -5530,7 +5547,7 @@
     "run_error": "Tool effect 'x' timeout_ms at 'prime.effects[0]': 'job.ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.job.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
     "definition": null,
     "definition_error": "ValueError: Tool effect 'x' timeout_ms at 'prime.effects[0]': 'job.ms' is not rooted at a state namespace or an enclosing loop binding (loop bindings in scope: none here). Write 'input.job.ms' for caller-supplied values or 'prime.<effect>.value' for effect outputs.",
-    "digest": "5e3e04c922dfc65e5d2444c12169a3bc4440488d0fc12168a8fc2a4e9ea9ce94",
+    "digest": "8c73ddb64d244667f846e6856de50402b33ae67b51adef1187f07085b5e50e8f",
     "comparison": {
       "validate_errors": [
         "exact"
@@ -7729,7 +7746,9 @@
     "validate": {
       "ok": true,
       "errors": [],
-      "warnings": []
+      "warnings": [
+        "effects[0]: the tool 'json' has no parameter 'prompt': it is ignored. In mode 'stringify' it takes 'mode', 'input' and 'indent'."
+      ]
     },
     "run_error": null,
     "definition": {
@@ -8644,7 +8663,7 @@
   {
     "name": "concurrency_group_references_everywhere_an_effect_can_set_one",
     "files": {
-      "doc.yml": "runtime:\n  concurrency_groups:\n    io: 2\neffects:\n  - type: tool\n    name: fetch\n    provider: shell\n    group: io\n  - type: loop\n    name: it\n    each: {in: input.items}\n    body:\n      - type: prompt\n        name: ask\n        template: x\n        group: llm\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n      - type: prompt\n        name: ask2\n        template: x\n        group: \"it's\"\n  - type: reflector\n    name: think\n    effects:\n      - type: prompt\n        name: propose_steps\n        template: x\n        group: llm\nfinally:\n  - type: prompt\n    name: cleanup\n    template: x\n    group: llm\n"
+      "doc.yml": "runtime:\n  concurrency_groups:\n    io: 2\neffects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params: {command: ls}\n    group: io\n  - type: loop\n    name: it\n    each: {in: input.items}\n    body:\n      - type: prompt\n        name: ask\n        template: x\n        group: llm\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n      - type: prompt\n        name: ask2\n        template: x\n        group: \"it's\"\n  - type: reflector\n    name: think\n    effects:\n      - type: prompt\n        name: propose_steps\n        template: x\n        group: llm\nfinally:\n  - type: prompt\n    name: cleanup\n    template: x\n    group: llm\n"
     },
     "entry": "doc.yml",
     "options": {
@@ -8669,7 +8688,9 @@
         {
           "name": "fetch",
           "provider": "shell",
-          "params": {},
+          "params": {
+            "command": "ls"
+          },
           "params_json": null,
           "prompt": null,
           "model": null,
@@ -8874,7 +8895,7 @@
       "label": null
     },
     "definition_error": null,
-    "digest": "42c1668dc5eabb8d303581c5a97abf9bbdcb13fa6fa292f7f73c17e3417d4271",
+    "digest": "6ff05e4f98a03acd1726fff5a1ad46ef40ca06725f5f62150efad1df0594db43",
     "comparison": {
       "validate_errors": [
         "exact",

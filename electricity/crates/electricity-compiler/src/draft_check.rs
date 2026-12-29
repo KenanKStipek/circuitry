@@ -8,6 +8,7 @@ use crate::finding::{Code, Finding, messages};
 use crate::use_children::missing_refs;
 use crate::{
     DocumentOrigin, compile_document, compose, library, lint, pipeline, provider_names, structural,
+    tool_param_check,
 };
 use electricity_value::Value;
 
@@ -68,6 +69,11 @@ fn errors_of(
         let siblings = compose::tree_sibling_warnings(document, &origin, &program.prompts);
         warnings.extend(messages(siblings));
         compiled = Some(program);
+    }
+    let params = tool_param_check::tool_param_findings(document, &|_| false);
+    warnings.extend(messages(params.warnings));
+    if !params.errors.is_empty() {
+        return messages(params.errors);
     }
 
     // The settings that the document would run with: its own over the run's.

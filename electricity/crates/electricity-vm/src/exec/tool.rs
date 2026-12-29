@@ -60,6 +60,7 @@ use crate::params::{
 use crate::store::Slot;
 use crate::{CancellationToken, Frame, RunContext, RunObserver, VmError};
 use electricity_bytecode::{ExpectCondition, OnError, Op, ParamNode, ToolOp};
+use electricity_compiler::tool_param_check::{Given, ParamProblem, param_problems};
 use electricity_tools::{ToolCall, ToolRegistry, ToolResult};
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
@@ -827,6 +828,37 @@ fn render_tool_call<R: ParamsCtx>(
     Ok(rendered)
 }
 
+/// What the tool would refuse of *rendered*, or what it leaves out of it: only
+/// for a step with `params_json`, as a check has looked at the others.
+fn check_rendered_params(
+    tool: &ToolOp,
+    name: &str,
+    rendered: &Value,
+) -> Result<Vec<String>, String> {
+    let given = Given {
+        is_rendered: true,
+        ..Given::default()
+    };
+    let none = Dict::new();
+    let problems = param_problems(&tool.provider, rendered.as_dict().unwrap_or(&none), &given);
+    let (refused, left_out): (Vec<_>, Vec<_>) = problems.into_iter().partition(|it| it.is_error);
+    if !refused.is_empty() {
+        let refused: Vec<String> = refused.into_iter().map(|it| it.sentence).collect();
+        return Err(format!("Tool effect '{name}': {}", refused.join("; ")));
+    }
+    // A check has said it of a name that the document itself has.
+    let own = tool_params_map(&tool.params);
+    let is_news = |problem: &ParamProblem| {
+        !(problem.is_unknown_name()
+            && problem
+                .key
+                .as_ref()
+                .is_some_and(|key| own.contains_key(key)))
+    };
+    let news = left_out.into_iter().filter(is_news);
+    Ok(news.map(|problem| problem.sentence).collect())
+}
+
 /// The `cel` tool's own dispatch (#723): `plugins/cel.py::CelPlugin.
 /// evaluate`, called by `core/tool.py::ToolRuntime.execute` directly
 /// (`isinstance(plugin, CelPlugin)`) instead of through `plugin.execute`
@@ -1325,6 +1357,7 @@ pub async fn execute_tool<R: ParamsCtx>(
         // is never retried either -- a retry would see the same
         // provider and the same rendered params.
         let mut dispatch_refused = false;
+        let mut param_warnings: Vec<String> = Vec::new();
         if is_agent_provider && attempt_index == 0 {
             if let Some(source) = &tool.prompt_file {
                 agent_prompt_file = Some(resolve_agent_prompt_file(source, ctx, name));
@@ -1494,6 +1527,17 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 secret_unresolved = true;
                                 failure = Some(err);
                             }
+                        }
+                    }
+                }
+
+                // What `params_json` brings is known only now (#1179).
+                if let (None, Some(_)) = (&failure, &tool.params_json) {
+                    match check_rendered_params(tool, name, &dispatch_value) {
+                        Ok(warnings) => param_warnings = warnings,
+                        Err(message) => {
+                            dispatch_refused = true;
+                            failure = Some(electricity_tools::ToolError::message(message));
                         }
                     }
                 }
@@ -1951,6 +1995,15 @@ pub async fn execute_tool<R: ParamsCtx>(
                                             set_leaf(store, &meta_node, "binary", binary);
                                         }
                                         set_leaf(store, &meta_node, "raw", capped_raw(result.raw));
+                                        if !param_warnings.is_empty() {
+                                            let name_repr = Value::Str(name.to_string()).py_repr();
+                                            for warning in &param_warnings {
+                                                log::warn!("tool {name_repr}: {warning}");
+                                            }
+                                            let warnings = param_warnings.drain(..).map(Value::Str);
+                                            let warnings = Value::List(warnings.collect());
+                                            set_leaf(store, &meta_node, "warnings", warnings);
+                                        }
                                         // Issue #724: spent whether this attempt
                                         // succeeds or not -- an earlier, failed
                                         // attempt's usage still counts toward this

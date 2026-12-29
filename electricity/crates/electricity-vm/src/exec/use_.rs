@@ -1823,6 +1823,23 @@ async fn attempt_once<R: ParamsCtx>(
         );
 
     let child_program = loaded.program.map_err(not_retried)?;
+    // After the compiler, as some tools have sentences of their own there, and
+    // before the first step (#1179).
+    if matches!(
+        use_op.source,
+        UseSource::Inline(_) | UseSource::InlineDocument(_)
+    ) {
+        let wrong = electricity_compiler::tool_param_check::tool_param_errors(&loaded.document);
+        if !wrong.is_empty() {
+            return Err(not_retried(wrong.join("; ")));
+        }
+    } else {
+        let wrong =
+            electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document, None);
+        if !wrong.is_empty() {
+            return Err(not_retried(validation_failed_text(&loaded.label, &wrong)));
+        }
+    }
     // A step of this run can have written it.
     if electricity_compiler::questions::asks_itself(&loaded.document) {
         electricity_tools::program_stdin::make_empty();
