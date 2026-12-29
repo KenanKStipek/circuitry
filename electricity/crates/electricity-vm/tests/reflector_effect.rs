@@ -18,8 +18,9 @@ use electricity_vm::adapter::{
     Adapter, AdapterError, AdapterRegistry, CallContext, CheckResult, GenerateOptions,
     GenerateResult, PyExc,
 };
+use electricity_vm::observer::InstanceId;
 use electricity_vm::retry::RetryInfo;
-use electricity_vm::{CancellationToken, Limiter, Store, VmError};
+use electricity_vm::{CancellationToken, Limiter, RunObserver, Store, VmError};
 use indexmap::IndexMap;
 use std::rc::Rc;
 use support::{Event, RecordingObserver, chain_dynamic, json_registry, program, run_ctx};
@@ -164,6 +165,15 @@ fn reflector_leaf(
         max_effects,
         plan_prompt(plan_from_step),
     )
+}
+
+fn with_repairs(mut op: Op, max_repairs: u32) -> Op {
+    if let NodeKind::Leaf(leaf) = &mut op.kind {
+        if let LeafKind::Reflector(reflector) = leaf.as_mut() {
+            reflector.max_repairs = max_repairs;
+        }
+    }
+    op
 }
 
 /// A reflector leaf's own literal `allow_tools:` (#772), set after the
@@ -733,6 +743,145 @@ async fn cancellation_during_the_planner_leaves_no_record() {
             .any(|e| matches!(e, Event::Complete(p, None) if p == "prime.plan_it")),
         "effect_complete must still fire, balanced, for the reflector's own start"
     );
+}
+
+/// The signal comes at the *nth* time that *event* happens.
+struct SignalAt<'a> {
+    inner: RecordingObserver,
+    token: &'a CancellationToken,
+    event: Event,
+    nth: usize,
+}
+
+impl SignalAt<'_> {
+    fn look(&self) {
+        let events = self.inner.events();
+        let times = events.iter().filter(|event| **event == self.event).count();
+        if times == self.nth && events.last() == Some(&self.event) {
+            self.token.request(2);
+        }
+    }
+}
+
+impl RunObserver for SignalAt<'_> {
+    fn effect_start(&self, path: &EffectPath, label: Option<&str>) -> InstanceId {
+        let instance = self.inner.effect_start(path, label);
+        self.look();
+        instance
+    }
+
+    fn effect_complete(
+        &self,
+        path: &EffectPath,
+        instance: InstanceId,
+        error: Option<&str>,
+        completed_at_is_truthy: bool,
+    ) {
+        self.inner
+            .effect_complete(path, instance, error, completed_at_is_truthy);
+        self.look();
+    }
+}
+
+/// Runs a reflector whose plans are all refused, with a signal at the *nth* time that
+/// *event* happens. Gives the reflector's node, and how often the planner was asked.
+async fn signalled_between_repairs(event: Event, nth: usize) -> (Value, usize) {
+    let refused = "effects: [{type: tool, name: look, provider: telescope}]";
+    let leaf = reflector_leaf(
+        "plan_it",
+        "propose_steps",
+        2,
+        "generated",
+        true,
+        "plan it",
+        8,
+    );
+    let store = Store::new();
+    let token = CancellationToken::new();
+    let registry = json_registry();
+    let limiter = Limiter::new();
+    let mut ctx = run_ctx(&registry, &limiter);
+    let adapters = registry_with_scripted();
+    ctx.default_adapter = Rc::new(FakeAdapter::new("scripted", vec![refused; 8]));
+    ctx.adapters = &adapters;
+    ctx.model = "m";
+    ctx.supported = electricity_bytecode::Supported::current(&[]);
+    let root = chain_dynamic(
+        root_path(),
+        "prime",
+        OnError::Fail,
+        vec![with_repairs(leaf, 3)],
+    );
+    let observer = SignalAt {
+        inner: RecordingObserver::new(),
+        token: &token,
+        event,
+        nth,
+    };
+    let result = electricity_vm::execute_root(
+        &program(root),
+        &store,
+        &Value::None,
+        &ctx,
+        &observer,
+        &token,
+        electricity_vm::Resume::No,
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), VmError::Cancelled);
+
+    let events = observer.inner.events();
+    let asked = Event::Start("prime.plan_it.inner.propose_steps".to_string());
+    let snapshot = store.snapshot(&store.root);
+    let prime = as_dict(get(as_dict(&snapshot), "prime").unwrap());
+    (
+        get(prime, "plan_it").unwrap().clone(),
+        events.iter().filter(|event| **event == asked).count(),
+    )
+}
+
+/// The one record of a planning that a signal ended: how many plans were refused.
+/// The reflector and its planning have no value.
+fn repairs_when_the_signal_came(reflector: &Value) -> usize {
+    let reflector = as_dict(reflector);
+    assert_eq!(get(reflector, "value"), Some(&Value::None));
+    let meta = as_dict(get(reflector, "meta").unwrap());
+    let [record] = get(meta, "iterations").unwrap().as_list().unwrap() else {
+        panic!("one record for one planning: {meta:?}");
+    };
+    let record = as_dict(record);
+    assert_eq!(get(record, "error"), Some(&Value::None));
+    get(record, "repairs").unwrap().as_list().unwrap().len()
+}
+
+#[tokio::test]
+async fn a_signal_between_two_repairs_asks_nobody_again() {
+    // The second plan has just been refused.
+    let error = "Unknown plugin: 'telescope'";
+    let (_, observer, result) = run_reflector(
+        reflector_leaf("plan_it", "propose_steps", 1, "generated", true, "", 8),
+        vec!["effects: [{type: tool, name: look, provider: telescope}]"; 8],
+    )
+    .await;
+    assert!(result.unwrap_err().to_string().contains(error));
+    let refused = observer
+        .events()
+        .into_iter()
+        .find(|event| {
+            matches!(event, Event::Complete(path, Some(_)) if path == "prime.plan_it.generated.iter_0")
+        })
+        .expect("a refused plan ends with its error");
+    let (reflector, asked) = signalled_between_repairs(refused, 2).await;
+    assert_eq!(asked, 2);
+    assert_eq!(repairs_when_the_signal_came(&reflector), 2);
+}
+
+#[tokio::test]
+async fn a_signal_while_a_repair_is_asked_for_ends_the_run() {
+    let question = Event::Start("prime.plan_it.inner.propose_steps".to_string());
+    let (reflector, asked) = signalled_between_repairs(question, 3).await;
+    assert_eq!(asked, 3);
+    assert_eq!(repairs_when_the_signal_came(&reflector), 2);
 }
 
 #[tokio::test]
