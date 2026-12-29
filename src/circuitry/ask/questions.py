@@ -1,0 +1,222 @@
+"""What a document will ask, as far as it is known before it runs.
+
+A run that takes the defaults of its questions doesn't start if one has none,
+and an answer for a step that isn't there is an error, both before the first
+step has done anything. electricity has a port in
+``electricity-compiler/src/questions.rs``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from ..core.cycle_check import (
+    _ABSORBING_ON_ERROR,
+    _child_lists,
+    _parse_inline,
+    _start,
+    _text_in,
+    follow_use,
+    load_orch,
+)
+from ..core.document_text import Document
+from ..core.library_ref import build_registry
+from ..core.resume import effect_completed_ok
+from .form import _did_you_mean
+from .sources import ANY_PASS, Answers, _parts_after
+from .step import is_ask, written_form
+
+_ABSORBING = {**_ABSORBING_ON_ERROR, "tool": frozenset({"skip", "continue"})}
+#: How many questions a message names.
+_NAMED_QUESTIONS = 10
+
+
+@dataclass(frozen=True)
+class Question:
+    #: The path of its step, with ``ANY_PASS`` for the passes of a loop.
+    path: tuple[str, ...]
+    #: Its fields that surely have no default.
+    without_default: tuple[str, ...]
+    is_single: bool
+    #: Whether an ``on_error`` takes its failure.
+    is_absorbed: bool
+
+    @property
+    def shown(self) -> str:
+        return ".".join(part for part in self.path if part != ANY_PASS)
+
+
+@dataclass
+class Questions:
+    asked: list[Question] = field(default_factory=list)
+    #: The steps whose own steps are only known when they run.
+    unknown: list[tuple[str, ...]] = field(default_factory=list)
+
+
+class _Walk:
+    def __init__(self, runtime: dict[str, Any] | None, providers: Mapping[str, str]) -> None:
+        self._runtime = runtime
+        self._registry = build_registry(runtime)
+        self._providers = providers
+        #: What each file asks, by it and the folder it came in, from its own root.
+        self._read: dict[tuple[Path, Path | None], Questions] = {}
+
+    def document(
+        self, document: Mapping[str, Any], folder: Path | None, came_in: Path | None, *, is_root: bool = False
+    ) -> Questions:
+        found = Questions()
+
+        def visit(effects: Any, path: tuple[str, ...], absorbed: bool) -> None:
+            for effect in effects if isinstance(effects, list) else []:
+                if not isinstance(effect, dict):
+                    continue
+                kind, name = _text_in(effect, "type").lower(), _text_in(effect, "name")
+                own = (*path, name) if name else path
+                on_error = _text_in(effect, "on_error").lower()
+                own_absorbed = absorbed or on_error in _ABSORBING.get(kind, ())
+                if kind == "tool":
+                    provider = self._providers.get(".".join(own)) if is_root else None
+                    if is_ask(provider or effect.get("provider")):
+                        found.asked.append(_question(effect, own, own_absorbed))
+                elif kind == "reflector":
+                    found.unknown.append(own)
+                elif kind == "use":
+                    self._add(found, self._used(effect, folder, came_in), own, own_absorbed)
+                else:
+                    inside = (*own, ANY_PASS) if kind == "loop" and name else own
+                    for children in _child_lists(effect):
+                        visit(children, inside, own_absorbed)
+
+        visit(document.get("effects") or document.get("steps"), (), False)
+        visit(document.get("finally"), (), False)
+        return found
+
+    @staticmethod
+    def _add(to: Questions, used: Questions, path: tuple[str, ...], absorbed: bool) -> None:
+        to.unknown += [(*path, *below) for below in used.unknown]
+        to.asked += [
+            replace(each, path=(*path, *each.path), is_absorbed=absorbed or each.is_absorbed)
+            for each in used.asked
+        ]
+
+    def _used(self, effect: dict[str, Any], folder: Path | None, came_in: Path | None) -> Questions:
+        not_known = Questions(unknown=[()])
+        inline = _text_in(effect, "inline")
+        if inline:
+            child = _parse_inline(inline)
+            found = not_known if child is None else self.document(child, folder, came_in)
+            if "{{" in inline:
+                found.unknown.append(())
+            return found
+        named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
+        kind, value = next((each for each in named if each[1]), ("", ""))
+        file = (
+            None
+            if not value or "{{" in value
+            else follow_use(
+                kind, value, parent_dir=folder, came_in=came_in, registry=self._registry,
+                runtime=self._runtime,
+            )
+        )  # fmt: skip
+        if file is None:
+            return not_known
+        key = (file.path, file.came_in)
+        if key not in self._read:
+            # A `use` that leads back to it is the run's own error.
+            self._read[key] = not_known
+            self._read[key] = self.document(load_orch(file.named), file.path.parent, file.came_in)
+        return self._read[key]
+
+
+def questions_of(
+    document: Mapping[str, Any],
+    *,
+    root_name: str,
+    root_path: Document | None,
+    came_in: Path | None,
+    runtime: dict[str, Any] | None,
+    providers: Mapping[str, str],
+) -> Questions:
+    """What *document* and those that it uses ask. *providers* are those that a
+    profile gives to steps, by their paths there; *came_in* as in
+    :func:`~circuitry.core.cycle_check.iter_use_children`."""
+    walk = _Walk(runtime, providers)
+    folder, came_in = _start(root_path, came_in, registry=walk._registry, runtime=runtime)
+    found = Questions()
+    own = walk.document(document, folder, came_in, is_root=True)
+    walk._add(found, own, (root_name,), False)
+    return found
+
+
+def _question(effect: dict[str, Any], path: tuple[str, ...], absorbed: bool) -> Question:
+    params = effect.get("params")
+    params = params if isinstance(params, dict) else {}
+    has_params_json = effect.get("params_json") is not None
+    form = written_form(params, step=path[-1] if path else "", has_params_json=has_params_json)
+    return Question(path, tuple(form.without_default), "fields" not in params, absorbed)
+
+
+def unknown_answer(questions: Questions, answers: Answers) -> str | None:
+    """Why one of the paths of *answers* can't be that of a question, or None."""
+    paths = [question.path for question in questions.asked]
+    for key in answers.given:
+        if any(_parts_after(key, path) == [] for path in paths) or any(
+            _parts_after(key, path) for path in questions.unknown
+        ):
+            continue
+        names = list(dict.fromkeys(question.shown for question in questions.asked))
+        hint, _meant = _did_you_mean(key, names)
+        if not hint and names:
+            more = len(names) - _NAMED_QUESTIONS
+            hint = f" There are: {', '.join(names[:_NAMED_QUESTIONS])}"
+            hint += f" and {more} more." if more > 0 else "."
+        return f"--answers: No step asks a question at {key}.{hint}"
+    return None
+
+
+def without_answer(
+    questions: Questions, answers: Answers, *, finished: Mapping[str, Any]
+) -> tuple[str | None, str | None]:
+    """The questions that have neither an answer nor a default: why the run can't
+    start, and a warning about those whose failure an ``on_error`` takes. Those
+    that a resumed run has answered before (*finished*) aren't asked again."""
+    hard, soft = (
+        list(
+            dict.fromkeys(
+                _named(question)
+                for question in questions.asked
+                if question.without_default
+                and question.is_absorbed is absorbed
+                and answers.key_of(question.path) is None
+                and not _is_finished(finished, question.path)
+            )
+        )
+        for absorbed in (False, True)
+    )
+    return (
+        f"Nobody is asked in this run, and these questions have no default: {', '.join(hard)}. "
+        "Give each a 'default', or an answer with --answers."
+        if hard
+        else None,
+        f"Nobody is asked in this run, and these questions have no default: {', '.join(soft)}. "
+        "Their steps fail, and the run goes on."
+        if soft
+        else None,
+    )
+
+
+def _named(question: Question) -> str:
+    fields = "" if question.is_single else f" ({', '.join(question.without_default)})"
+    return question.shown + fields
+
+
+def _is_finished(state: Any, path: tuple[str, ...]) -> bool:
+    """Whether the step at *path*, or a group that it is in, has finished."""
+    for part in path:
+        state = state.get(part) if isinstance(state, Mapping) else None
+        if effect_completed_ok(state):
+            return True
+    return False

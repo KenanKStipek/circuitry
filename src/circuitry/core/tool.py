@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Literal
 
 from rich.markup import escape
@@ -974,6 +975,7 @@ class ToolRuntime:
             meta.pop("status_code", None)
             meta.pop("raw", None)
             meta.pop("expect", None)
+            meta.pop("question", None)
             meta.pop("retries_used", None)
             meta.pop("tokens_sent", None)
             meta.pop("tokens_received", None)
@@ -1302,7 +1304,11 @@ class ToolRuntime:
                     )
                     with live_cm, hidden, output_limited_to(output_limit):
                         if isinstance(plugin, AskPlugin):
-                            result = plugin.answer(params=plugin_params, step=self.defn.name)
+                            result, meta["question"] = plugin.answer(
+                                params=plugin_params,
+                                step=self.defn.name,
+                                take=partial(store.answer_for, self.defn.name),
+                            )
                         elif isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):

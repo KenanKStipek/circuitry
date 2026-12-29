@@ -86,9 +86,9 @@ from .use import (
     _grafted_snapshot,
     _namespaced_decision_cb,
     _namespaced_effect_cb,
-    _namespaced_open_instance_id_cb,
     _namespaced_pass_started_cb,
     _namespaced_progress_cb,
+    _namespaced_query,
     _namespaced_report_cb,
     _record_children_enabled,
     _resolve_dot_path,
@@ -1070,9 +1070,7 @@ def _build_child_store(
         report=_namespaced_report_cb(parent_store.report, node_path),
         progress=_namespaced_progress_cb(parent_store.progress, node_path),
         decision=_namespaced_decision_cb(parent_store.decision, node_path),
-        open_instance_id=_namespaced_open_instance_id_cb(
-            parent_store.open_instance_id, node_path
-        ),
+        open_instance_id=_namespaced_query(parent_store.open_instance_id, node_path),
         pass_started=_namespaced_pass_started_cb(parent_store.pass_started, node_path),
         _lock=parent_store._lock,
     )

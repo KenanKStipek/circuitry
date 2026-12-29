@@ -235,10 +235,10 @@ def _namespaced_decision_cb(
     return _forward
 
 
-def _namespaced_open_instance_id_cb(
+def _namespaced_query(
     callback: Callable[[str], Any] | None, node_path: str
 ) -> Callable[[str], Any] | None:
-    """Wrap ``open_instance_id`` the same way :func:`_namespaced_progress_cb`
+    """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_namespaced_progress_cb`
     wraps ``progress`` (#674) -- a query, not a notification, so this
     returns the parent's own answer for the nested path rather than
     forwarding void.
@@ -2236,9 +2236,8 @@ class UseRuntime:
                         report=_namespaced_report_cb(store.report, node_path),
                         progress=_namespaced_progress_cb(store.progress, node_path),
                         decision=_namespaced_decision_cb(store.decision, node_path),
-                        open_instance_id=_namespaced_open_instance_id_cb(
-                            store.open_instance_id, node_path
-                        ),
+                        open_instance_id=_namespaced_query(store.open_instance_id, node_path),
+                        take_answer=_namespaced_query(store.take_answer, node_path),
                         pass_started=_namespaced_pass_started_cb(store.pass_started, node_path),
                         _lock=store._lock,
                     )

@@ -18,6 +18,7 @@ from rich.panel import Panel
 from rich.table import Table
 from typer.core import TyperGroup
 
+from ..ask.sources import read_answers
 from ..core.document_text import Document, DocumentText, document_bytes, place_of
 from ..core.label import clean_label
 from ..core.prompt_compose import document_content_digest
@@ -1148,6 +1149,16 @@ def _is_remote_library_source(name_or_path: str, registry: LibraryRegistry) -> b
     return registry.is_refreshable(resolution.entry.source)
 
 
+def _read_answers_file(file: Path | None) -> dict[str, Any] | None:
+    if file is None:
+        return None
+    try:
+        return read_answers(file)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] --answers: {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
+
+
 RUN_EPILOG = """
 [bold]Examples:[/bold]
   cof run hello -e name=World
@@ -1166,6 +1177,8 @@ RUN_EPILOG = """
   cof run ./my-orch.yml --state ./run.json --from prime.draft --until prime.draft
   cof run ./my-orch.yml --state ./run.json --set prime.draft.value=@draft.txt
   cof run ./changed.yml --as ./my-orch.yml
+  cof run ./release.yml --answers ./answers.yml
+  cof run ./release.yml --no-ask
 
 [bold]Resolution order:[/bold] local file path > bundled orchestration name.
 
@@ -1369,6 +1382,22 @@ def run_cmd(
         False, "--skip-preflight",
         help="Bypass dependency preflight; run even if check()s reported missing deps.",
     ),
+    answers: Path | None = typer.Option(
+        None, "--answers",
+        metavar="FILE",
+        help=(
+            "Answers to the questions of 'ask' steps, as YAML or JSON: the path of a "
+            "step and its answer (prime.approve: publish). A list has one answer for "
+            "each time that the question is asked."
+        ),
+    ),
+    no_ask: bool = typer.Option(
+        False, "--no-ask",
+        help=(
+            "Ask nobody: the questions of 'ask' steps take their defaults. The run "
+            "doesn't start if one has neither a default nor an answer in --answers."
+        ),
+    ),
     allow_capabilities: str | None = typer.Option(
         None, "--allow-capabilities",
         help=(
@@ -1538,6 +1567,8 @@ def run_cmd(
         label = replayed("label", label)
         tail = replayed("tail", tail, False)
         skip_preflight = replayed("skip_preflight", skip_preflight, False)
+        answers = Path(stashed["answers"]) if stashed.get("answers") else None
+        no_ask = stashed.get("no_ask") is True
         # `--allow-capabilities` stays this invocation's own: it approves one
         # run, and what a library child does may have changed since the last.
         profile = stashed.get("profile")
@@ -1590,6 +1621,8 @@ def run_cmd(
             raise typer.Exit(code=1)
 
     configure_cli_logging(verbose=verbose)
+
+    given_answers = _read_answers_file(answers)
 
     if orchestration is None:
         console.print("[red]Error:[/red] Missing orchestration. Use --last or provide a path/name.")
@@ -1866,6 +1899,8 @@ def run_cmd(
         live_state_path=live_state,
         events_path=events,
         skip_preflight=skip_preflight,
+        answers=given_answers,
+        no_ask=no_ask,
         profile_name=profile,
         profile_record=profile_record,
         adapter_override=adapter,
@@ -1970,6 +2005,8 @@ def run_cmd(
             "label": label,
             "tail": tail,
             "skip_preflight": skip_preflight,
+            "answers": str(answers.absolute()) if answers else None,
+            "no_ask": no_ask,
             "profile": profile,
             "profile_from_state": str(profile_from_state) if profile_from_state else None,
             "adapter": adapter,
@@ -2177,6 +2214,22 @@ def run_library_cmd(
         False, "--skip-preflight",
         help="Bypass dependency preflight; run even if check()s reported missing deps.",
     ),
+    answers: Path | None = typer.Option(
+        None, "--answers",
+        metavar="FILE",
+        help=(
+            "Answers to the questions of 'ask' steps, as YAML or JSON: the path of a "
+            "step and its answer (prime.approve: publish). A list has one answer for "
+            "each time that the question is asked."
+        ),
+    ),
+    no_ask: bool = typer.Option(
+        False, "--no-ask",
+        help=(
+            "Ask nobody: the questions of 'ask' steps take their defaults. The run "
+            "doesn't start if one has neither a default nor an answer in --answers."
+        ),
+    ),
     allow_capabilities: str | None = typer.Option(
         None, "--allow-capabilities",
         help=(
@@ -2260,6 +2313,7 @@ def run_library_cmd(
     if tail and (print_state or json_out):
         console.print("[red]Error:[/red] --tail is mutually exclusive with --print and --json.")
         raise typer.Exit(code=1)
+    given_answers = _read_answers_file(answers)
 
     cfg = resolve_config(explicit_path=config)
     token = auth_token or os.getenv("CIRCUITRY_LIBRARY_TOKEN")
@@ -2362,6 +2416,8 @@ def run_library_cmd(
         live_state_path=live_state,
         events_path=events,
         skip_preflight=skip_preflight,
+        answers=given_answers,
+        no_ask=no_ask,
         profile_name=profile,
         adapter_override=adapter,
         model_override=model,
@@ -2463,6 +2519,8 @@ def run_library_cmd(
         "env_vars": redact_env_pairs(env_vars),
         "tail": tail,
         "skip_preflight": skip_preflight,
+        "answers": str(answers.absolute()) if answers else None,
+        "no_ask": no_ask,
         "profile": profile,
         "profile_from_state": None,
         "adapter": adapter,

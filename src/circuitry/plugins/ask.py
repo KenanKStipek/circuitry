@@ -8,18 +8,15 @@ its answers, instead of :meth:`AskPlugin.execute`.
 from __future__ import annotations
 
 import os.path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Literal
 
+from ..ask.sources import Answer, value_of
 from ..ask.step import form_of_run
 from ..preflight import CheckResult
 from .base import ToolResult
-
-NOBODY_ANSWERS = (
-    "nobody can answer this question: give the answer with --answers, "
-    "or take its default with --no-ask"
-)
 
 
 class _RunPlaces:
@@ -39,11 +36,21 @@ class _RunPlaces:
 class AskPlugin:
     name: str = "ask"
 
-    def answer(self, *, params: Mapping[str, Any], step: str) -> ToolResult:
-        reading = form_of_run(params, step=step, places=_RunPlaces())
+    def answer(
+        self, *, params: Mapping[str, Any], step: str, take: Callable[[], Answer | None]
+    ) -> tuple[ToolResult, dict[str, Any]]:
+        """The step's result, and what goes on record of the question. *take* gives
+        the answer that the run has for it; it isn't called for a wrong form."""
+        places = _RunPlaces()
+        reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
             raise ValueError("; ".join(p.sentence("params") for p in reading.problems))
-        raise ValueError(NOBODY_ANSWERS)
+        answer = take()
+        value = value_of(reading.form, answer, places=places)
+        assert answer is not None
+        answered_at = datetime.now(timezone.utc).isoformat()
+        record = {"answered_at": answered_at, "from": answer.source, "waited_ms": 0}
+        return ToolResult(value=value, raw={}), record
 
     def execute(self, *, params: dict[str, Any], timeout_seconds: int = 300) -> ToolResult:
         del params, timeout_seconds
