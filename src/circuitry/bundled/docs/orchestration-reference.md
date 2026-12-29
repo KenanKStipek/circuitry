@@ -1487,7 +1487,9 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   their own fields instead: a missing Wikipedia page or an NXDOMAIN lookup
   is `value: null`/`[]` plus a `raw` field naming why; a closed port is
   `value: false`; an invalid document from `validate_yaml` is
-  `value.ok: false` (the document's validity, not the tool call's). None of
+  `value.ok: false` (the document's validity, not the tool call's), with
+  `value.errors` and `value.warnings` in the words of `cof check`
+  ([the tool's page](wizard.md#the-validate_yaml-tool)). None of
   these are tool failures — check the field, not `on_error`.
 - **`meta.raw`** is the plugin's own `ToolResult.raw` (the fields each
   plugin's own docs describe, e.g. `http`'s `raw.headers`, `web_fetch`'s

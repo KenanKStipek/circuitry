@@ -11,7 +11,7 @@ conversation so far, so a CLI, a TUI chat view, and a test harness all drive it
 the same way.
 
 ```
-state {goal, conversation, draft}  →  wizard.yml  →  {say, yaml, done, valid, errors}
+state {goal, conversation, draft}  →  wizard.yml  →  {say, yaml, done, valid, errors, warnings}
 ```
 
 ## The turn contract
@@ -23,6 +23,7 @@ state {goal, conversation, draft}  →  wizard.yml  →  {say, yaml, done, valid
 | `done`   | `prime.turn.decide.done.value`          | `true` only when the wizard is finished **and** the draft is valid. |
 | `valid`  | `prime.turn.decide.check.value.ok`      | Whether this turn's draft validated; `null` on a question turn. |
 | `errors` | `prime.turn.decide.check.value.errors`  | Validator errors, if any survived the revision loop. |
+| `warnings` | `prime.turn.decide.check.value.warnings` | What the validator still warns about after the revision loop: a part of the draft will be ignored or come to nothing. The draft is valid all the same. |
 
 Inputs are `goal` (string, required), `conversation` (array of `{role, content}`,
 oldest first, empty on the first turn), and `draft` (the current YAML, or `""`).
@@ -46,11 +47,13 @@ the same way: the wizard is resolved from the installed package, the same way
 one turn of `agents/wizard.yml` with `always_draft: true`, so it never asks a
 question — it drafts, validates the draft and repairs it, and writes the draft
 only when it validates; a draft that still fails prints the errors, exits 1 and
-writes nothing. `wizard` drives the same orchestration as the multi-turn
+writes nothing. A warning that the repairs left is printed, and the draft is
+written. `wizard` drives the same orchestration as the multi-turn
 conversation this page documents, asking clarifying questions before it
 drafts.
 
-`cof wizard` repeats the turn contract above until `done`.
+`cof wizard` repeats the turn contract above until `done`, and prints the
+warnings of each draft under what the wizard says.
 `circuitry.tui.wizard_host.drive_conversation` is that loop pulled out into a
 function a headless host (`cof wizard`, a test) can call directly:
 
@@ -77,7 +80,9 @@ The TUI's [Chat view](./tui.md#chat-8--build-an-orchestration-by-talking-to-it)
 (`cof tui`, then `8`) is the same turn-taking with a screen around it instead
 of `drive_conversation`: `circuitry.tui.wizard_host` holds the transcript,
 re-validates every draft, and owns the two save paths (to a file, or into the
-library) for both hosts. Nothing in the loop, the validator, or the save
+library) for both hosts. A draft that the turn's own check rejected can't be
+saved either: that check knows the libraries of the run, and finds a `ref` that
+none of them has. Nothing in the loop, the validator, or the save
 paths is specific to either host — a CLI, a TUI, and a test all drive the
 exact same functions, so they cannot produce different artifacts from the
 same input.
@@ -100,9 +105,10 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
 4. **Draft branch** — emits `{say, yaml, done}`, then validates the YAML with the
    `validate_yaml` tool (YAML parse → the structural checks `cof check` runs →
    compiler).
-5. **Revision loop** — while the draft is invalid, feed the errors and the exact
-   rejected document back for repair and re-validate. Bounded at 3 passes. The
-   human never sees the rejected drafts.
+5. **Revision loop** — while the draft has errors **or warnings**, feed them and
+   the exact document back for repair and re-validate. Bounded at 3 passes. The
+   human never sees the drafts in between. Errors that are left keep the turn from
+   being `done`. Warnings don't: they are in the output `warnings`.
 6. **Done gate** — one `cel` tool step. `done` is true only when the model
    claims completion *and* the final draft validated; on the question branch it
    is the constant `false`.
@@ -124,9 +130,21 @@ Two design notes worth keeping in mind if you edit the file:
 
 `WIZARD_PRIME_V1` (in `circuitry/core/primes.py`) is the DSL cheat-sheet the
 drafting prompts carry: the nine primitives, the naming rules, the state-path
-grammar, the interface block. The wizard YAML embeds it verbatim so the file
-stands alone; `tests/orchestrations/test_wizard_agent.py` guards the two copies
-against drift and spot-checks the prime against `orchestration.schema.json`.
+grammar, the interface block, and the tools. It names every built-in tool with
+what it is for, and says to prefer one over a `shell` command that does the same.
+For about fifty tools it has the parameters; for the others, the model is told to
+say in a comment and in `say` that it isn't sure of them. Every `while` loop gets
+a `max_iterations`, and so does a loop over a list whose length somebody else
+decides.
+
+The wizard YAML embeds the text verbatim so the file stands alone. The list of
+tools comes from the table in `scripts/generate-guidebook-appendices.py`, which
+also makes the guidebook's [list of the tools](guidebook/catalog.md). After a
+change to that table or to the text, run the script: it writes the list, and the
+text into both orchestrations that use it (`--check` says whether they are up to
+date). `tests/orchestrations/test_wizard_agent.py` guards the copies against
+drift, and checks the prime against `orchestration.schema.json` and against the
+parameters that the tools read.
 
 ## The validate_yaml tool
 
@@ -145,11 +163,21 @@ A general-purpose tool provider, not wizard-specific:
 | `yaml`         | —       | The document to validate. Empty is *invalid*, not an error. |
 | `strip_fences` | `true`  | Strip markdown fences and stray `---` before parsing. |
 | `compile`      | `true`  | Run the compiler too — catches duplicate names, reserved `iter_N` names, and per-type required fields the schema cannot express. |
-| `max_errors`   | `20`    | Cap on reported errors, so a cascade cannot swamp the prompt it feeds. |
+| `max_errors`   | `20`    | Cap on reported errors, and on reported warnings, so a cascade cannot swamp the prompt it feeds. |
 
-It writes `{ok, errors, yaml}`, where `yaml` echoes the cleaned document that was
-actually validated — that is what a revision prompt feeds back to the model, and
-what the wizard hands to the host.
+It writes `{ok, errors, warnings, yaml}`:
+
+- `errors` is what [`cof check`](orchestration-reference.md#what-cof-check-and-cof-run-reject)
+  calls an error about the document, in the same words. That includes a tool that
+  doesn't exist, a `name:` that can't be read, and a `use` with a `ref` that no
+  library of the run has. `ok` is true when there is none.
+- `warnings` is what `cof check` warns about: a path that no step writes, a key
+  that is ignored, a misspelled adapter, an old spelling. They never change `ok`.
+- `yaml` echoes the cleaned document that was actually validated — that is what a
+  revision prompt feeds back to the model, and what the wizard hands to the host.
+
+What depends on the computer is in neither: programs, keys, files, settings of the
+host, and a `ref` into a library source that was never fetched.
 
 ## Demo
 

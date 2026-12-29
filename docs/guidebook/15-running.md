@@ -194,36 +194,40 @@ sentences for the users of the program."
 ```
 
 ```
-Warning: effects[1]: unknown key 'expect' on a 'prompt' effect is
-ignored. ...
 Generated: changelog.yml (checked: Valid)
-wizard  I wrote a single-chain orchestration: one deterministic
-`shell` step that asks git for the last commits, ... Two
-defaults I assumed since nothing was specified: ...
+wizard  I built a two-step chain: the git tool reads the last ten
+commits (subject and body, no merge commits) from the folder you
+pass as `folder`, and one prompt turns them into a changelog entry
+of exactly three sentences for users. I assumed that ...
 ```
 
-It wrote `changelog.yml`, 80 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took two and a half minutes. The small one didn't manage it: after two minutes there was an error and no file. `cof gen` never writes a document that isn't valid.
+It wrote `changelog.yml`, 64 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took twenty seconds. The small one didn't manage it: after two and a half minutes there was an error and no file. `cof gen` never writes a document that isn't valid. The wizard has its own check, too: it gives a draft with errors or warnings back to the model, three times at most. If a warning is left after that, you see it above the line `Generated`.
 
 Valid isn't the same as good. We ran it on our repository, which has two commits, one with the function and one with its tests:
 
 ```
-Users can now specify durations using two different units, making
-it easier to express and compare time spans. Parsing of duration
-inputs has been improved, resulting in faster and more reliable
-processing of time-related data. Previously problematic edge
-cases in duration parsing have been fixed, ensuring more accurate
-results.
+This update adds support for parsing durations using two different
+units, making it easier to input and work with time spans. The
+program now includes improved handling of duration data, enhancing
+its functionality for users who manage time-related information.
+No other user-facing changes were made in this release.
 ```
 
-Not one of these sentences is true. The second commit has only added tests that fail. The prompt in the document shows why it went wrong:
+The first sentence is wrong. Our program can't read a duration with two units. The second commit has only added tests for it, and they fail. That was the small model, but the larger one also wrote that two units work now. And the prompt in the document says it clearly: "State only what the commits support. Invent nothing." The step before it shows why it went wrong:
 
-```
-Write exactly three sentences, in plain prose, for the PEOPLE
-WHO USE THE PROGRAM: what they can now do that they could not
-before, what became better or faster, and what was fixed.
+```yaml
+    provider: git
+    params:
+      args:
+        - log
+        - "--max-count=10"
+        - "--no-merges"
+        - "--no-color"
+        - "--date=short"
+        - "--pretty=format:%h %ad %s%n%b"
 ```
 
-It asks for something new, something faster and something repaired, whether there was anything of the kind or not. You have seen this before, in chapter 1: the answer was wrong because of the question. So take what you get as a draft. Read every prompt, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
+It fetches the messages of the commits, and not what they have changed. All that the model got to see was "Test durations with two units", and that sounds like something new. You have seen this before, in chapter 1: look first at what the model really got. So take what you get as a draft. Read every step, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
 
 If you can't say in one sentence what you want, use the other command. `cof wizard` is a conversation. The model can ask you something before it writes, and you answer until it is done:
 

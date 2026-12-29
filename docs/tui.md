@@ -577,6 +577,7 @@ worker thread, and paints what comes back:
 | `say` | the next bubble in the conversation |
 | `yaml` | the pane on the right, under the validator's verdict |
 | `done` | the save hint, once the draft is also valid |
+| `warnings` | under the verdict, above the draft |
 
 The wizard handles one turn; the host owns the loop. That host —
 `circuitry.tui.wizard_host` — is deliberately free of Textual: the seed, the
@@ -588,7 +589,10 @@ line, which is what makes the flow testable without a screen.
 `runtime_shim.validate` — the gate `cof check` runs, minus preflight — rather
 than trusting the `valid` flag the wizard reports about its own work. A green
 `✔ Valid` means the file that would be written passes; a red `✘ N problems`
-lists the validator's own messages. Saving is gated on that verdict in
+lists the validator's own messages. What the wizard's check still warns about
+after its repairs is counted beside the verdict (`✔ Valid, 1 warning`) and listed
+under it; it doesn't keep you from saving. A draft that the wizard's own check
+rejects isn't valid here either. Saving is gated on that verdict in
 `wizard_host`, not in the screen, so there is no path from an invalid draft to
 a file on disk.
 
