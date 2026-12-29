@@ -538,6 +538,50 @@ pub(crate) fn execute_dynamic<'a>(
     })
 }
 
+/// `core/dynamic.py::DynamicRuntime.ask_again`: runs *question* in the place of the
+/// step of the same name in *op*, after that dynamic has ended. A reflector asks for
+/// its plan again, and nothing else runs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn ask_again(
+    op: &Op,
+    question: &Op,
+    store: &Store,
+    parent: &NodeRef,
+    frame: &Frame,
+    run_ctx: &RunContext<'_>,
+    observer: &dyn RunObserver,
+    token: &CancellationToken,
+) -> Result<(), VmError> {
+    let name = op.name.as_deref().expect("a dynamic always has a name");
+    let NodeKind::Control(body) = &op.kind else {
+        unreachable!("a reflector's planning is a dynamic")
+    };
+    let dyn_node = store.ensure_dict(parent, key(name)).map_err(store_err)?;
+    let frame = frame
+        .with_bare_effect_scope(name, region_effect_names(body, None), true)
+        .with_scope_names(vec![name.to_string()]);
+    let chain: CtxChain = vec![CtxSource::Live(parent.clone())];
+    let result = execute_op(
+        question,
+        store,
+        &dyn_node,
+        &chain,
+        &frame,
+        run_ctx,
+        observer,
+        token,
+        Resume::No,
+        true,
+        None,
+        false,
+    )
+    .await;
+    observer.write();
+    result
+        .map(|_| ())
+        .map_err(|e| wrap_effect_error(&effect_label(name, question), e))
+}
+
 /// *err*'s own `meta.error` text -- [`interrupted_text`] resolved
 /// against *token* for [`VmError::Cancelled`] (which carries no text of
 /// its own), *err*'s plain [`std::fmt::Display`] otherwise.

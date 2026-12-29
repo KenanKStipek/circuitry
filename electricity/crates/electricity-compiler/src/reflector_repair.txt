@@ -1,0 +1,18 @@
+=== YOUR LAST PLAN WAS REFUSED ===
+You answered the request above. The program refused the plan that you wrote.
+No step of that plan ran.
+
+The refused plan is between the two lines "{{mark}}".
+{{mark}}
+{{plan}}
+{{mark}}
+
+The program refused the plan for these reasons:
+{{reasons}}
+
+TASK:
+- Write the whole plan again.
+- Correct every error in the list.
+- Change as little as possible.
+- Obey all the rules above.
+- Output YAML only. Do not explain your corrections.

@@ -206,6 +206,7 @@ fn reflector_leaf_with_inner(
         stop_on_done,
         prime_template: TemplateText::new(prime_template, false, Escape::None),
         max_effects,
+        max_repairs: 0,
         allow_tools: std::collections::BTreeSet::new(),
     };
     Op {

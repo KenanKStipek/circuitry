@@ -341,8 +341,8 @@ class ReflectorRuntime:
                 return rec
 
             # ── The plan was refused: the step that wrote it is asked again ──
-            # An interrupt or a limit for the whole run ends it here.
-            get_token().check()
+            if until is not None:
+                until.take()  # `--until` the plan: the next one, or a step in it.
             refused = {"plan_text": rec["plan_text"], "error": rec["error"]}
             repairs.append(refused)
             self._say_refused(len(repairs), reasons)
@@ -351,6 +351,8 @@ class ReflectorRuntime:
             rec["repairs"] = repairs
             # The next plan may end without a step: nothing of this one stays.
             _store_root(reflector_store)[self.defn.generated_key].pop(f"iter_{i}", None)
+            # An interrupt or a limit for the whole run ends it here.
+            get_token().check()
             index, step = _plan_prompt(inner, self.defn.plan_from_step)
             asked = _repair_question(question, refused["plan_text"], reasons)
             try:

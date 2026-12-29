@@ -9,6 +9,8 @@ pub const IF_THRESHOLD: f64 = 0.5;
 pub const PLAN_FROM_STEP: &str = "propose_steps";
 /// `ReflectorDefinition.max_effects`.
 pub const MAX_EFFECTS: u32 = 8;
+/// `ReflectorDefinition.max_repairs`.
+pub const MAX_REPAIRS: u32 = 3;
 /// `ReflectorDefinition.generated_key`.
 pub const GENERATED_KEY: &str = "generated";
 /// `ReflectorDefinition.max_iterations`.
