@@ -87,6 +87,9 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http = "1"
 http-body-util = "0.1"
 bytes = "1"
+# TCP keep-alive with a time of its own, which tokio's sockets can't set;
+# tokio already depends on this version.
+socket2 = "0.6"
 # rustls with the system trust store (#448 decision 1) -- never
 # OpenSSL (no system package to find/link on every CI platform) and
 # never a bundled CA list (`webpki-roots`) on its own: `rustls-native-

@@ -52,6 +52,7 @@
 mod ask;
 mod live;
 
+use crate::adapter::SetTimeout;
 use crate::params::{
     ParamsCtx, RenderParamsError, RenderParamsJsonError, deep_merge_params, render_params,
     render_params_json,
@@ -209,6 +210,11 @@ pub async fn run_tool(
 /// `core/tool.py::DEFAULT_TOOL_TIMEOUT_SECONDS`.
 const DEFAULT_TOOL_TIMEOUT_SECONDS: u32 = 300;
 
+/// `core/tool.py`'s own constants: what an error of a tool's `expect:` calls
+/// the limit that it has.
+const EFFECT_TIMEOUT_SETTING: &str = "the tool's `timeout_ms`";
+const CONFIG_TIMEOUT_SETTING: &str = "`runtime.tools.timeout_seconds`";
+
 /// `core/tool.py::_SECURITY_SENSITIVE_PARAM_KEYS`.
 const SECURITY_SENSITIVE_PARAM_KEYS: [&str; 1] = ["allowed_commands"];
 
@@ -250,25 +256,35 @@ fn resolve_timeout_seconds<R: ParamsCtx>(
     name: &str,
     ctx: &R,
     runtime_config: &Value,
-) -> Result<u32, String> {
+) -> Result<SetTimeout, String> {
     let timeout_ms = crate::exec::resolve_timeout_ms(
         tool.timeout_ms.as_ref(),
         ctx,
         &format!("Tool effect '{name}'"),
     )?;
-    Ok(literal_timeout_seconds(timeout_ms, runtime_config))
-}
-
-/// The rest of `_resolve_timeout_seconds`, once `timeout_ms` is a number.
-fn literal_timeout_seconds(timeout_ms: Option<i64>, runtime_config: &Value) -> u32 {
     // `if self.defn.timeout_ms:` -- falsy, so an explicit `timeout_ms: 0`
     // falls through to `runtime.tools.timeout_seconds` exactly like an
     // absent one does. A negative `timeout_ms` is still truthy (issue
     // #536): `crate::exec::effect_timeout_seconds` ports the same
     // `max(1, ceil(ms / 1000))` rule cof applies to it.
-    if let Some(ms) = timeout_ms.filter(|&ms| ms != 0) {
-        return crate::exec::effect_timeout_seconds(ms);
-    }
+    let (seconds, setting) = match timeout_ms.filter(|&ms| ms != 0) {
+        Some(ms) => (
+            crate::exec::effect_timeout_seconds(ms),
+            EFFECT_TIMEOUT_SETTING,
+        ),
+        None => (
+            configured_timeout_seconds(runtime_config),
+            CONFIG_TIMEOUT_SETTING,
+        ),
+    };
+    Ok(SetTimeout {
+        seconds,
+        setting: Some(setting.to_string()),
+    })
+}
+
+/// The rest of `_resolve_timeout_seconds`, without a `timeout_ms`.
+fn configured_timeout_seconds(runtime_config: &Value) -> u32 {
     let raw = runtime_config
         .as_dict()
         .and_then(|d| d.get(&Value::Str("tools".to_string())))
@@ -1498,7 +1514,8 @@ pub async fn execute_tool<R: ParamsCtx>(
                 let timeout_result =
                     resolve_timeout_seconds(tool, name, ctx, &effective_runtime_config);
                 timeout_unresolved = timeout_result.is_err();
-                let timeout_seconds = timeout_result.clone().unwrap_or_default();
+                let limit = timeout_result.clone().ok();
+                let timeout_seconds = limit.as_ref().map_or(0, |limit| limit.seconds);
 
                 // `core/tool.py::ToolRuntime.execute`'s own
                 // `build_plugin(...)` call (`tool.py:702`) runs *before*
@@ -2112,7 +2129,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         &meta_snapshot,
                                                         ctx,
                                                         &effect_path,
-                                                        timeout_seconds,
+                                                        limit,
                                                         run_ctx,
                                                         token,
                                                     )
@@ -2456,7 +2473,8 @@ mod tests {
         let mut tool = tool_op(params);
         tool.timeout_ms = Some(electricity_bytecode::effects::TimeoutMs::Literal(-5000));
         assert_eq!(
-            resolve_timeout_seconds(&tool, "t", &Value::None, &Value::None),
+            resolve_timeout_seconds(&tool, "t", &Value::None, &Value::None)
+                .map(|limit| limit.seconds),
             Ok(1)
         );
     }
@@ -2608,7 +2626,7 @@ mod tests {
             adapters,
             default_adapter: std::rc::Rc::new(crate::adapter::NoopAdapter),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3653,7 +3671,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3759,11 +3777,11 @@ mod tests {
         assert_eq!(meta.get(&Value::from("expect")), None);
     }
 
-    /// Captures the *timeout_seconds* a tool's own model `expect:`
+    /// Captures the *timeout* a tool's own model `expect:`
     /// dispatches with, replying `"yes"` so the attempt succeeds.
     #[derive(Default)]
     struct TimeoutCapturingAdapter {
-        seen: std::cell::Cell<Option<u32>>,
+        seen: std::cell::RefCell<Option<crate::adapter::SetTimeout>>,
     }
 
     #[async_trait::async_trait(?Send)]
@@ -3779,7 +3797,7 @@ mod tests {
             _options: &crate::adapter::GenerateOptions,
             call: &crate::adapter::CallContext<'_>,
         ) -> Result<crate::adapter::GenerateResult, crate::adapter::AdapterError> {
-            self.seen.set(Some(call.timeout_seconds));
+            self.seen.replace(call.timeout.clone());
             Ok(crate::adapter::GenerateResult {
                 text: "yes".to_string(),
                 raw: Value::None,
@@ -3805,7 +3823,7 @@ mod tests {
     /// A tool's own model `expect:` (#513) must
     /// dispatch with [`resolve_timeout_seconds`]'s own result (this
     /// tool's `timeout_ms: 5000` resolves to 5s) -- never `run_ctx.
-    /// adapter_timeout_seconds` (120 here), which is only for `if`/
+    /// adapter_timeout` (120 here), which is only for `if`/
     /// `while`/a `use` expect instead (that's `use_.rs`'s own call
     /// site, pinned by its own sibling test).
     #[tokio::test]
@@ -3849,7 +3867,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter.clone(),
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -3874,10 +3892,13 @@ mod tests {
         .expect("a model expect answered 'yes' must succeed");
 
         assert_eq!(
-            adapter.seen.get(),
-            Some(5),
+            adapter.seen.take(),
+            Some(crate::adapter::SetTimeout {
+                seconds: 5,
+                setting: Some(EFFECT_TIMEOUT_SETTING.to_string()),
+            }),
             "a tool's own model expect must dispatch with its own resolved timeout, \
-             never run_ctx.adapter_timeout_seconds"
+             never run_ctx.adapter_timeout"
         );
     }
 
@@ -3925,7 +3946,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),
@@ -4094,7 +4115,7 @@ mod tests {
             adapters: &adapters,
             default_adapter: adapter,
             model_locked: false,
-            adapter_timeout_seconds: 120,
+            adapter_timeout: Some(120.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: dir.as_path(),

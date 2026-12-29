@@ -180,7 +180,7 @@ def maybe_decompose(
     model: str,
     resolved_model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int = 120,
+    timeout_seconds: int | None = None,
     verbose: bool = False,
     display_depth: int = 0,
 ) -> DecompositionResult | None:
@@ -590,7 +590,7 @@ def _run_planner(
     model: str,
     runtime_config: dict[str, Any],
     max_chunks: int,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> _Plan:
@@ -920,7 +920,7 @@ def _execute_plan(
     model: str,
     runtime_config: dict[str, Any],
     depth: int,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Any:
@@ -1083,7 +1083,7 @@ def _execute_in_store(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> None:
@@ -1131,7 +1131,7 @@ def _run_isolated(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Store:
@@ -1291,7 +1291,7 @@ def _maybe_split(
     adapter: Adapter,
     model: str,
     runtime_config: dict[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> DecompositionResult | None:
@@ -2029,7 +2029,7 @@ def _execute_split_plan(
     parts: list[Any],
     extra_state: Mapping[str, str],
     result_path: str,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     verbose: bool,
     display_depth: int,
 ) -> Any:

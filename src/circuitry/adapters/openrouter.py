@@ -50,7 +50,7 @@ class OpenRouterAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         return chat_completion(

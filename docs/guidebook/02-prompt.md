@@ -247,7 +247,7 @@ What does belong in a document is how the model should answer:
 ```
 
 - `deterministic: true` asks for the likeliest answer instead of a varied one, so that the same question gets the same answer as far as the provider can do that. Some of the newest models can't; then `meta.warnings` says so.
-- `max_tokens` limits the length of the answer. An answer that is cut off there is still an answer, and `meta.warnings` tells you about it.
+- `max_tokens` limits the length of the answer. An answer that is cut off there is still an answer, and `meta.warnings` tells you about it. It also tells you when the model's context window is full, where a higher `max_tokens` doesn't help: the prompt has to be shorter then, or the model another one.
 - `temperature` and `stop` work with every provider that takes them. Any other name under `params` goes to the provider as you wrote it.
 
 ## The agent so far

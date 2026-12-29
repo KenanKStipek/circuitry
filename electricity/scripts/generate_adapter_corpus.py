@@ -505,7 +505,6 @@ def _ollama_outcome_cases() -> list[dict[str, Any]]:
                 "stdout": stdout,
                 "stderr": stderr,
                 "model": "m",
-                "timeout_seconds": 30,
                 "base_url": base_url,
                 "result": result,
             }
@@ -572,7 +571,6 @@ def _ollama_streaming_outcome_cases() -> list[dict[str, Any]]:
                 "stdout": stdout,
                 "stderr": stderr,
                 "model": "m",
-                "timeout_seconds": 30,
                 "base_url": "http://localhost:11434",
                 "result": result,
             }

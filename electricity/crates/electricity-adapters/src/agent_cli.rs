@@ -7,7 +7,10 @@
 //! `check()` (`adapters/_agent_cli.py::check_binary`), and the shared
 //! result-building step (`adapters/_agent_cli.py::generate_result`).
 
-use electricity_tools::agent_cli::{AgentCliParseError, AgentCliResult, AgentCliRunError};
+use crate::reply_limit::ReplyLimit;
+use electricity_tools::agent_cli::{
+    AgentCliParseError, AgentCliResult, AgentCliRunError, os_path_basename,
+};
 use electricity_vm::adapter::{AdapterError, CheckResult, GenerateOptions, GenerateResult, PyExc};
 use electricity_vm::retry::RetryInfo;
 
@@ -22,10 +25,26 @@ use electricity_vm::retry::RetryInfo;
 /// drops the future first, issue #520's settled question 9 -- given
 /// electricity's own plain "cancelled" text for the same corner case
 /// elsewhere, `subprocess_tool.rs`'s own `ProcError::Cancelled` arm).
-pub fn run_error_to_adapter(err: AgentCliRunError) -> AdapterError {
+///
+/// A time limit is told in the words of *limit*, which is what ended the
+/// call of *binary* (issue #1164).
+pub fn run_error_to_adapter(
+    err: AgentCliRunError,
+    binary: &str,
+    limit: &ReplyLimit,
+) -> AdapterError {
     match err {
-        AgentCliRunError::Timeout(message) => AdapterError {
-            message,
+        AgentCliRunError::Timeout(_) | AgentCliRunError::Silent { .. } => AdapterError {
+            message: format!(
+                "{} was stopped with everything it started: {}",
+                os_path_basename(binary),
+                limit.words(matches!(
+                    err,
+                    AgentCliRunError::Silent {
+                        before_first_byte: true
+                    }
+                ))
+            ),
             retry: RetryInfo::retryable(),
             py_class: PyExc::AdapterCallError,
         },
@@ -168,15 +187,33 @@ mod tests {
 
     #[test]
     fn run_error_to_adapter_only_the_timeout_is_retryable() {
-        let timeout = run_error_to_adapter(AgentCliRunError::Timeout("timed out".to_string()));
+        let limit = crate::reply_limit::reply_limit("pi", Some(&5.into()), true);
+        let timeout = run_error_to_adapter(
+            AgentCliRunError::Timeout("timed out".to_string()),
+            "/x/pi",
+            &limit,
+        );
         assert!(timeout.retry.retryable);
+        assert_eq!(
+            timeout.message,
+            "pi was stopped with everything it started: the call took longer than its limit of \
+             5 seconds."
+        );
         assert_eq!(timeout.py_class, PyExc::AdapterCallError);
 
-        let start_failed = run_error_to_adapter(AgentCliRunError::StartFailed("boom".to_string()));
+        let start_failed = run_error_to_adapter(
+            AgentCliRunError::StartFailed("boom".to_string()),
+            "/x/pi",
+            &limit,
+        );
         assert!(!start_failed.retry.retryable);
         assert_eq!(start_failed.py_class, PyExc::AdapterCallError);
 
-        let decode = run_error_to_adapter(AgentCliRunError::Decode("bad bytes".to_string()));
+        let decode = run_error_to_adapter(
+            AgentCliRunError::Decode("bad bytes".to_string()),
+            "/x/pi",
+            &limit,
+        );
         assert!(!decode.retry.retryable);
         assert_eq!(decode.py_class, PyExc::UnicodeDecodeError);
     }

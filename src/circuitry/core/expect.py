@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from ..adapters import Adapter
+from ..adapters.base import call_generate
 from .answers import AnswerParseError, parse_boolean_answer
 from .cel_eval import CelEvaluationError, evaluate_cel_expect
 from .templates import render_template
@@ -58,7 +59,7 @@ def evaluate_expect(
     ctx: dict[str, Any],
     adapter: Adapter | None,
     model: str | None,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     effect_label: str,
 ) -> ExpectResult:
     """Run *defn* against this effect's own result, once it has one.
@@ -85,7 +86,8 @@ def evaluate_expect(
             "Evaluate the following and respond with ONLY 'yes' or 'no':\n\n"
             f"{rendered}\n\nAnswer (yes/no):"
         )
-        res = adapter.generate(
+        res = call_generate(
+            adapter,
             model=model, prompt=prompt, timeout_seconds=timeout_seconds
         )
         result_meta: dict[str, Any] = {

@@ -56,6 +56,17 @@ pub struct RunOpts {
     /// started is killed, as on a timeout. `None` for a coding agent's
     /// session, whose lines are read, not brought back.
     pub output_limit: Option<OutputLimit>,
+    /// How long stdout may stay silent (`core/cancellation.py::SilenceLimit`,
+    /// issue #1164). Over it the process is killed, as on a timeout.
+    pub silence: Option<SilenceLimit>,
+}
+
+/// How long the stdout of a [`run_tracked`] child may stay silent: until its
+/// first byte, and after any later one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SilenceLimit {
+    pub first_byte: Duration,
+    pub between: Duration,
 }
 
 /// A finished child process -- text-mode stdout/stderr (universal-
@@ -79,6 +90,10 @@ pub enum ProcError {
     Timeout {
         binary: String,
         timeout_seconds: u64,
+    },
+    /// Nothing came on stdout for as long as [`RunOpts::silence`] allows.
+    Silent {
+        before_first_byte: bool,
     },
     Cancelled,
     Decode(String),
@@ -110,6 +125,7 @@ impl std::fmt::Display for ProcError {
                 "{} exceeded timeout of {timeout_seconds}s",
                 Value::Str(binary.clone()).py_repr()
             ),
+            ProcError::Silent { .. } => write!(f, "nothing came for too long"),
             ProcError::Cancelled => write!(f, "cancelled"),
             ProcError::Decode(message) => write!(f, "{message}"),
             ProcError::Other { message, .. } => write!(f, "{message}"),
@@ -606,6 +622,11 @@ pub async fn run_tracked(
     // first not-yet-emitted line.
     let mut line_start: usize = 0;
 
+    // When something last came on stdout: after `on_line`, whose own time
+    // is no silence.
+    let mut last_output = tokio::time::Instant::now();
+    let mut silent = false;
+
     let mut over_limit: Option<ToolError> = None;
     let timed_out = loop {
         if let Some(limit) = &opts.output_limit {
@@ -617,11 +638,24 @@ pub async fn run_tracked(
         if child_status.is_some() && stdout_done && stderr_done {
             break false;
         }
-        let remaining =
-            deadline.map(|dl| dl.saturating_duration_since(tokio::time::Instant::now()));
-        if remaining.is_some_and(|r| r.is_zero()) {
+        let now = tokio::time::Instant::now();
+        let until_deadline = deadline.map(|dl| dl.saturating_duration_since(now));
+        let until_silent = opts.silence.map(|limit| {
+            let allowed = if stdout_buf.is_empty() {
+                limit.first_byte
+            } else {
+                limit.between
+            };
+            allowed.saturating_sub(now.saturating_duration_since(last_output))
+        });
+        if until_deadline.is_some_and(|r| r.is_zero()) {
             break true;
         }
+        if until_silent.is_some_and(|r| r.is_zero()) {
+            silent = true;
+            break true;
+        }
+        let remaining = until_deadline.into_iter().chain(until_silent).min();
         let sleep_for = remaining
             .map(|r| r.min(POLL_INTERVAL))
             .unwrap_or(POLL_INTERVAL);
@@ -648,6 +682,7 @@ pub async fn run_tracked(
                         if let Some(on_line) = on_line {
                             emit_new_lines(&stdout_buf, &mut line_start, on_line);
                         }
+                        last_output = tokio::time::Instant::now();
                         if let Some(on_live) = on_live {
                             if live_due(&mut live_published_at, &mut live_pending) {
                                 on_live(live_tail(&stdout_buf, &stderr_buf));
@@ -732,6 +767,11 @@ pub async fn run_tracked(
         }
         if let Some(error) = over_limit {
             return Err(ProcError::OutputLimit(Box::new(error)));
+        }
+        if silent {
+            return Err(ProcError::Silent {
+                before_first_byte: stdout_buf.is_empty(),
+            });
         }
         let timeout_seconds = opts.timeout.map(|t| t.as_secs()).unwrap_or(0);
         return Err(ProcError::Timeout {

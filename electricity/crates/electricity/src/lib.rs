@@ -2543,9 +2543,9 @@ pub async fn run_orchestration_with_config(
     // only preview concepts with no Python equivalent): this failure
     // has a direct one, and `cof run` writes `--out` with whatever
     // state existed when it raised.
-    let (default_adapter, adapter_timeout_seconds): (
+    let (default_adapter, adapter_timeout): (
         Rc<dyn electricity_vm::adapter::Adapter>,
-        u32,
+        Option<electricity_config::SetTimeout>,
     ) = if needs_real_adapter {
         let Some(adapter_name) = effective.adapter.as_deref().filter(|s| !s.is_empty()) else {
             fail!(format!(
@@ -2632,12 +2632,10 @@ pub async fn run_orchestration_with_config(
         let timeout = electricity_config::configured_timeout_seconds(
             adapter_name,
             effective.runtime.as_ref(),
-        )
-        .and_then(|seconds| u32::try_from(seconds).ok())
-        .unwrap_or(120);
+        );
         (adapter, timeout)
     } else {
-        (Rc::new(electricity_vm::adapter::NoopAdapter), 120)
+        (Rc::new(electricity_vm::adapter::NoopAdapter), None)
     };
     let model_locked = effective.model_locked;
 
@@ -2706,7 +2704,7 @@ pub async fn run_orchestration_with_config(
         adapters: &adapters,
         default_adapter,
         model_locked,
-        adapter_timeout_seconds,
+        adapter_timeout,
         complexity: &complexity,
         decomposition_depth: 0,
         orchestration_dir,

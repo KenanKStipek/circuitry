@@ -11,6 +11,7 @@ use crate::config::{
     resolve_required_api_key_env, rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
+use crate::reply_limit::reply_limit;
 use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -19,7 +20,7 @@ use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
     Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    GenerateResult, PyExc, SetTimeout,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::cell::RefCell;
@@ -373,7 +374,7 @@ pub async fn chat_completion(
     cfg: &OpenAiCompatibleConfig,
     model: &str,
     prompt: &str,
-    timeout_seconds: u32,
+    timeout: Option<&SetTimeout>,
     extra_headers: &[(String, String)],
     options: &GenerateOptions,
     on_progress: Option<&dyn Fn(GenerateProgress)>,
@@ -424,16 +425,16 @@ pub async fn chat_completion(
         }
     }
 
+    let limit = reply_limit(adapter_name, timeout, cfg.streams);
     let (outcome, result) = if cfg.streams {
         let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
-        let outcome =
-            run_curl_streaming(&url, &headers, Some(&body), timeout_seconds, &mut on_line)
-                .await
-                .map_err(transport_failure_error)?;
+        let outcome = run_curl_streaming(&url, &headers, Some(&body), &limit, &mut on_line)
+            .await
+            .map_err(transport_failure_error)?;
         let result = interpret_streaming_outcome(source, &outcome, model, &url, &secrets);
         (outcome, result)
     } else {
-        let outcome = run_curl(&url, &headers, Some(&body), timeout_seconds)
+        let outcome = run_curl(&url, &headers, Some(&body), &limit)
             .await
             .map_err(transport_failure_error)?;
         let result = interpret_outcome(source, &outcome, model, &url, &secrets);
@@ -1030,7 +1031,7 @@ impl Adapter for OpenAiCompatibleAdapter {
             cfg,
             model,
             prompt,
-            call.timeout_seconds,
+            call.timeout.as_ref(),
             &extra_headers,
             options,
             call.on_progress,
@@ -1571,7 +1572,7 @@ mod tests {
     fn call_ctx<'a>(path: &'a EffectPath, token: &'a CancellationToken) -> CallContext<'a> {
         CallContext {
             path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token,
             on_progress: None,
         }
@@ -2113,7 +2114,7 @@ mod tests {
             &cfg,
             "m",
             "hi",
-            5,
+            Some(&5.into()),
             &[],
             &GenerateOptions::default(),
             Some(&on_progress),
@@ -2138,7 +2139,7 @@ mod tests {
             &cfg,
             "m",
             "hi",
-            5,
+            Some(&5.into()),
             &[],
             &GenerateOptions::default(),
             None,
@@ -2163,7 +2164,7 @@ mod tests {
             &cfg,
             "m",
             "hi",
-            5,
+            Some(&5.into()),
             &[],
             &GenerateOptions::default(),
             None,
@@ -2187,7 +2188,7 @@ mod tests {
             &cfg,
             "m",
             "hi",
-            5,
+            Some(&5.into()),
             &[],
             &GenerateOptions::default(),
             None,

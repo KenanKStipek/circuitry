@@ -98,7 +98,7 @@ pub use profile::{
 };
 pub use prompt_sent::{PromptSentSetting, prompt_sent_errors, prompt_sent_setting};
 pub use runtime_env_secrets::runtime_env_secret_errors;
-pub use timeout::configured_timeout_seconds;
+pub use timeout::{SetTimeout, adapter_timeout_setting, configured_timeout_seconds};
 
 use electricity_value::Value;
 

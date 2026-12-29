@@ -459,7 +459,7 @@ _YAML_PARSE_ERROR_RE = re.compile(r"(?:YAML parse error|parse_failed): (?P<tp>.*
 #: `curl_support.py::curl_failure_message`'s own `f"... url={url}: {detail}"`
 #: -- `detail` is curl's own stderr text (`curl: (N) ...`) whenever the
 #: request never got a complete reply; a trailing hint (`adapters/ollama.py`
-#: `_raise_curl_failure`'s own three fixed templates, joined with a literal
+#: `_raise_curl_failure`'s own two fixed templates, joined with a literal
 #: leading space by `curl_failure_message` itself) is Circuitry's own and
 #: stays exact -- the only adapter that ever passes one. Keep the leading
 #: space in the lookahead (not in `tp`) so the placeholder reads cleanly as
@@ -467,8 +467,6 @@ _YAML_PARSE_ERROR_RE = re.compile(r"(?:YAML parse error|parse_failed): (?P<tp>.*
 _OLLAMA_HINT_RE = (
     r" Ollama at \S+ is not reachable\. Start it \(`ollama serve`\), or set "
     r"`runtime\.adapters\.\w+\.base_url` in your config\. Run `cof doctor` to verify connectivity\."
-    r"| The model didn't finish within \d+s\. Raise `runtime\.adapters\.\w+\.timeout_seconds` "
-    r"in your config \(a prompt's `timeout_ms` can only shorten it\), or use a smaller/faster model\."
     r"| Try `ollama pull [^`]+` first\."
 )
 #: Also stops at the closing quote of an embedding Python `repr()`:
@@ -479,9 +477,11 @@ _OLLAMA_HINT_RE = (
 #: (`'tokens_sent'`, ...) after it. Every curl stderr string this runtime
 #: has ever captured is a single plain-English sentence with no internal
 #: quoting of its own, so this lookahead only ever fires at the repr's own
-#: boundary, never inside curl's own text.
+#: boundary, never inside curl's own text. A time limit of a call to a model
+#: (exit 28) is told in Circuitry's own words (`reply_limit.py`), which stay
+#: exact.
 _CURL_DETAIL_RE = re.compile(
-    r"curl: \(\d+\) (?P<tp>.*?)(?=" + _OLLAMA_HINT_RE + r'|["\x27][,}\]]|$)', re.DOTALL
+    r"curl: \(\d+\) (?!the call took|the reply wasn't|nothing (?:more )?came)(?P<tp>.*?)(?=" + _OLLAMA_HINT_RE + r'|["\x27][,}\]]|$)', re.DOTALL
 )
 
 #: `plugins/regex.py`'s own `f"regex: invalid pattern: {exc}"`, wrapping a

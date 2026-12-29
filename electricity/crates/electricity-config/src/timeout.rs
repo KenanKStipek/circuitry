@@ -38,6 +38,28 @@ fn raw_timeout_value<'a>(cfg: &'a electricity_value::Dict, name: &str) -> Option
     None
 }
 
+/// The seconds of a limit on a call that somebody set, and the name of the
+/// setting, for the error (`reply_limit.py::SetTimeout`, issue #1164).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetTimeout {
+    pub seconds: u32,
+    pub setting: Option<String>,
+}
+
+impl From<u32> for SetTimeout {
+    fn from(seconds: u32) -> Self {
+        SetTimeout {
+            seconds,
+            setting: None,
+        }
+    }
+}
+
+/// `reply_limit.py::adapter_timeout_setting`.
+pub fn adapter_timeout_setting(adapter_name: &str) -> String {
+    format!("`runtime.adapters.{adapter_name}.timeout_seconds`")
+}
+
 /// `int(raw)`, CPython semantics: `int(4.9) == 4`, `int("4.9")` fails,
 /// `int(True) == 1`. A failure, `0` or a negative value counts as
 /// unset (callers treat `None` as "fall through to the next
@@ -51,17 +73,28 @@ fn py_int_timeout(value: &Value) -> Option<i64> {
 /// `adapters/factory.py::configured_timeout_seconds`. *adapter_name* is
 /// normalised the same way `build_adapter` normalises it
 /// (`.strip().lower()`).
-pub fn configured_timeout_seconds(adapter_name: &str, runtime: Option<&Value>) -> Option<i64> {
+pub fn configured_timeout_seconds(
+    adapter_name: &str,
+    runtime: Option<&Value>,
+) -> Option<SetTimeout> {
     let name = electricity_value::pycompat::py_strip(adapter_name).to_lowercase();
     let cfg = adapter_config_slice(runtime, &name)?;
     let raw = raw_timeout_value(cfg, &name)?;
-    py_int_timeout(raw)
+    let seconds = py_int_timeout(raw)?;
+    Some(SetTimeout {
+        seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+        setting: Some(adapter_timeout_setting(&name)),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use electricity_value::Dict;
+
+    fn configured_seconds(adapter_name: &str, runtime: Option<&Value>) -> Option<u32> {
+        configured_timeout_seconds(adapter_name, runtime).map(|timeout| timeout.seconds)
+    }
 
     fn runtime_with_adapter_timeout(name: &str, key: &str, value: Value) -> Value {
         let mut inner = Dict::new();
@@ -76,83 +109,74 @@ mod tests {
     #[test]
     fn reads_an_integer_timeout() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(30i64));
-        assert_eq!(
-            configured_timeout_seconds("ollama", Some(&runtime)),
-            Some(30)
-        );
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), Some(30));
     }
 
     #[test]
     fn a_float_truncates_toward_zero() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(4.9));
-        assert_eq!(
-            configured_timeout_seconds("ollama", Some(&runtime)),
-            Some(4)
-        );
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), Some(4));
     }
 
     #[test]
     fn a_non_numeric_string_counts_as_unset() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from("4.9"));
-        assert_eq!(configured_timeout_seconds("ollama", Some(&runtime)), None);
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), None);
     }
 
     #[test]
     fn a_numeric_string_parses() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from("42"));
-        assert_eq!(
-            configured_timeout_seconds("ollama", Some(&runtime)),
-            Some(42)
-        );
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), Some(42));
     }
 
     #[test]
     fn true_is_one() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::Bool(true));
-        assert_eq!(
-            configured_timeout_seconds("ollama", Some(&runtime)),
-            Some(1)
-        );
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), Some(1));
     }
 
     #[test]
     fn zero_counts_as_unset() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(0i64));
-        assert_eq!(configured_timeout_seconds("ollama", Some(&runtime)), None);
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), None);
     }
 
     #[test]
     fn a_negative_value_counts_as_unset() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(-5i64));
-        assert_eq!(configured_timeout_seconds("ollama", Some(&runtime)), None);
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), None);
     }
 
     #[test]
     fn a_missing_block_is_none() {
-        assert_eq!(configured_timeout_seconds("ollama", None), None);
+        assert_eq!(configured_seconds("ollama", None), None);
     }
 
     #[test]
     fn the_name_is_normalized_before_lookup() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(30i64));
-        assert_eq!(
-            configured_timeout_seconds(" Ollama ", Some(&runtime)),
-            Some(30)
-        );
+        assert_eq!(configured_seconds(" Ollama ", Some(&runtime)), Some(30));
     }
 
     #[test]
     fn litellm_falls_back_to_the_deprecated_timeout_alias() {
         let runtime = runtime_with_adapter_timeout("litellm", "timeout", Value::from(60i64));
-        assert_eq!(
-            configured_timeout_seconds("litellm", Some(&runtime)),
-            Some(60)
-        );
+        assert_eq!(configured_seconds("litellm", Some(&runtime)), Some(60));
     }
 
     #[test]
     fn a_different_adapter_never_uses_the_timeout_alias() {
         let runtime = runtime_with_adapter_timeout("ollama", "timeout", Value::from(60i64));
-        assert_eq!(configured_timeout_seconds("ollama", Some(&runtime)), None);
+        assert_eq!(configured_seconds("ollama", Some(&runtime)), None);
+    }
+
+    #[test]
+    fn a_set_timeout_names_its_setting() {
+        let runtime = runtime_with_adapter_timeout("ollama", "timeout_seconds", Value::from(30i64));
+        assert_eq!(
+            configured_timeout_seconds(" Ollama ", Some(&runtime)).and_then(|t| t.setting),
+            Some("`runtime.adapters.ollama.timeout_seconds`".to_string())
+        );
     }
 }

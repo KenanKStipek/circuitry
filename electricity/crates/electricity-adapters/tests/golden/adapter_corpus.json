@@ -399,7 +399,6 @@
       "stdout": "{\"response\": \" hi \", \"prompt_eval_count\": 3, \"eval_count\": 5, \"done_reason\": \"stop\"}",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": true,
@@ -423,7 +422,6 @@
       "stdout": "{\"message\": {\"content\": \"chat reply\"}}",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": true,
@@ -446,7 +444,6 @@
       "stdout": "<html>not json</html>",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -465,7 +462,6 @@
       "stdout": "[1,2,3]",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -484,7 +480,6 @@
       "stdout": "{\"error\": \"model \\\"m\\\" not found, try pulling it first\"}",
       "stderr": "curl: (22) The requested URL returned error: 404",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -503,7 +498,6 @@
       "stdout": "{\"error\": {\"message\": \"bad request\"}}",
       "stderr": "curl: (22) The requested URL returned error: 400",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -522,7 +516,6 @@
       "stdout": "{\"error\": \"model not found\"}",
       "stderr": "curl: (22) The requested URL returned error: 404",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -541,7 +534,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -560,12 +552,11 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
         "class": "AdapterCallError",
-        "message": "ollama request failed (curl exit 28) model='m' url=http://localhost:11434/api/generate: no response body The model didn't finish within 30s. Raise `runtime.adapters.ollama.timeout_seconds` in your config (a prompt's `timeout_ms` can only shorten it), or use a smaller/faster model.",
+        "message": "ollama request failed (curl exit 28) model='m' url=http://localhost:11434/api/generate: no response body",
         "retry": {
           "retryable": true,
           "status": null,
@@ -579,7 +570,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -598,7 +588,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -617,7 +606,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -636,7 +624,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -655,7 +642,6 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://127.0.0.1:443/ss@localhost:11434",
       "result": {
         "ok": false,
@@ -676,7 +662,6 @@
       "stdout": "{\"message\": {\"content\": \"hi \"}}\n{\"message\": {\"content\": \"there\"}, \"done\": true, \"prompt_eval_count\": 3, \"eval_count\": 5, \"done_reason\": \"stop\"}\n",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": true,
@@ -703,7 +688,6 @@
       "stdout": "{\"message\": {\"content\": \"hi\"}}\n{\"message\": {\"content\": \"\"}, \"done\": true, \"prompt_eval_count\": 3, \"eval_count\": 2, \"done_reason\": \"length\"}\n",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": true,
@@ -730,7 +714,6 @@
       "stdout": "{\"error\": \"model \\\"m\\\" not found, try pulling it first\"}",
       "stderr": "curl: (22) The requested URL returned error: 404",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -749,7 +732,6 @@
       "stdout": "{\"message\": {\"content\": \"hi \"}}\n{\"message\": {\"content\": \"there\"}}\n",
       "stderr": "curl: (18) transfer closed with outstanding read data remaining",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -768,7 +750,6 @@
       "stdout": "{\"message\": {\"content\": \"hi\"}}\n{\"message\": {\"content\": \" there\"}}\n",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
@@ -787,12 +768,11 @@
       "stdout": "",
       "stderr": "",
       "model": "m",
-      "timeout_seconds": 30,
       "base_url": "http://localhost:11434",
       "result": {
         "ok": false,
         "class": "AdapterCallError",
-        "message": "ollama request failed (curl exit 28) model='m' url=http://localhost:11434/api/generate: no response body The model didn't finish within 30s. Raise `runtime.adapters.ollama.timeout_seconds` in your config (a prompt's `timeout_ms` can only shorten it), or use a smaller/faster model.",
+        "message": "ollama request failed (curl exit 28) model='m' url=http://localhost:11434/api/generate: no response body",
         "retry": {
           "retryable": true,
           "status": null,
