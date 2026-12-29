@@ -316,7 +316,7 @@ jobs:
         sudo apt-get install -y ripgrep
         pipx install pytest
         curl -fsSL -o install.sh \
-          https://kenankstipek.github.io/circuitry/install.sh
+          https://circuitry.studio/install.sh
         sh install.sh
     - run: |
         for file in triage.yml agent/*.yml

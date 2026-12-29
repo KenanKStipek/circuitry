@@ -13,9 +13,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
-VIDEO = "circuitry-in-90-seconds.mp4"  # an asset of the release "site-assets"
+# Assets of the release "site-assets": the wide video, and the one for phones.
+VIDEO, TALL_VIDEO = "circuitry-in-90-seconds.mp4", "circuitry-in-90-seconds-vertical.mp4"
 REPOSITORY = "https://github.com/KenanKStipek/circuitry"
-ADDRESS = "https://kenankstipek.github.io/circuitry/"
+ADDRESS = "https://circuitry.studio/"
 LATEST = f"{REPOSITORY}/releases/latest/download/"
 
 
@@ -53,7 +54,7 @@ def _loaded(page: Page) -> list[str]:
     found = []
     for tag, attrs in page.elements:
         if tag in {"img", "script", "source", "video", "track", "iframe", "image"}:
-            found.append(attrs.get("src") or attrs.get("href"))
+            found.append(attrs.get("src") or attrs.get("srcset") or attrs.get("href"))
         elif tag == "link" and attrs.get("rel") != "canonical":
             found.append(attrs.get("href"))
     return [value for value in found if value]
@@ -149,6 +150,30 @@ def test_a_studio_package_that_is_named_is_one_that_a_release_has(path: str) -> 
     assert set(links) == {LATEST + name for name in named}
     if path == "docs/studio.md":
         assert named == _studio_packages()
+
+
+def test_the_download_list_has_each_package_once(page: Page) -> None:
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    rows = text[text.index('<details name="download">') : text.index("</details>")]
+    named = re.findall(re.escape(LATEST) + r"([^\"]+)", rows)
+    assert sorted(named) == sorted(_studio_packages())
+    # The script picks a row by what the visitor's computer is, and the link for Arm in it.
+    for row in re.findall(r"<li data-system=.*?</li>", rows):
+        system = re.search(r'data-system="(\w+)"', row)
+        assert system
+        files = re.findall(re.escape(LATEST) + r"([^\"]+)", row)
+        assert all(name.startswith(f"circuitry-studio-{system[1]}") for name in files)
+        assert ("aarch64" in files[-1]) == ('class="arm"' in row)
+
+
+def test_both_videos_are_put_beside_the_page(page: Page) -> None:
+    films = [attrs for tag, attrs in page.elements if tag == "a" and attrs.get("class") == "film"]
+    assert [(film["href"], film["data-tall"]) for film in films] == [(VIDEO, TALL_VIDEO)]
+    script = (ROOT / "scripts" / "build-site.sh").read_text(encoding="utf-8")
+    assert re.findall(r"^(?:VIDEOS=\")?([\w-]+\.mp4):[0-9a-f]{64}\"?$", script, re.MULTILINE) == [
+        VIDEO,
+        TALL_VIDEO,
+    ]
 
 
 def test_llms_txt_names_files_that_exist() -> None:
