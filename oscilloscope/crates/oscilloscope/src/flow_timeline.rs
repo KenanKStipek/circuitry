@@ -257,8 +257,8 @@ fn phase_spans(
     match edge {
         EdgeStyle::Past => {}
         EdgeStyle::Live => {
-            glyph_style = styles.accent;
-            name_style = styles.accent;
+            glyph_style = styles.live(phase.status);
+            name_style = glyph_style;
         }
         EdgeStyle::Ahead => {
             glyph_style = styles.dim;

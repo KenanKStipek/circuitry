@@ -17,6 +17,7 @@ use crate::format::{ClockZone, format_clock_time};
 use crate::model::{NodeMeta, RowStatus, RunModel, RunStatus, StatusKind};
 use crate::observe::duration_seconds;
 use crate::plan::{Flow, LeafEffectKind, PlanEntryKind, PlanTree};
+use crate::questions::SelectedQuestion;
 use crate::render::{Header, Row, RowKind, TokenBlock, details_for};
 
 /// Which of a run's four screens is on display. A run opens on its
@@ -174,7 +175,7 @@ pub fn header_line(
     // Issue #649: the whole-run ETA from history, once there are
     // enough runs, in place of the innermost loop's own.
     // Nobody knows when a person answers.
-    let eta_text = if header.status == RunStatus::Waits {
+    let eta_text = if !header.waits.open.is_empty() {
         None
     } else if let Some(hhmmss) = header
         .history_eta_ts
@@ -454,6 +455,8 @@ pub enum FocusDetail {
     /// screen a decision can be selected from, not only the Flow's
     /// own Selected pane.
     Decision(Box<SelectedDecision>),
+    /// A step that asks a person, or has.
+    Question(Box<SelectedQuestion>),
     /// Issue #704's own Loop section, for a loop row's own
     /// `FocusedStep`: one summary per pass, in plan order.
     Loop(Vec<LoopPassSummary>),
@@ -790,8 +793,19 @@ pub(crate) fn build_focused_step(
             None => duration_seconds(start, run_ended_at.unwrap_or(now)),
         }
     });
+    // Waiting for a person isn't its work.
+    let has_asked = !model.asked_and_worked().asked.is_empty();
+    let elapsed_s = row.duration_s.filter(|_| has_asked).or(elapsed_s);
     let details = details_for(&row.path, plan, model, state);
     let agent = is_agent_row(row, flat, plan);
+    let question = node.and_then(|node| {
+        SelectedQuestion::new(
+            &row.path,
+            node.meta,
+            &header.waits,
+            header.run_id.as_deref(),
+        )
+    });
     let detail = if agent {
         let live = node.and_then(|n| n.live.clone()).map(Box::new);
         let running = row.status.kind.may_be_running();
@@ -826,6 +840,8 @@ pub(crate) fn build_focused_step(
             raw_context_tokens: raw.context_tokens,
             raw_context_window: raw.context_window,
         }
+    } else if let Some(question) = question {
+        FocusDetail::Question(Box::new(question))
     } else if row.kind == RowKind::Tool {
         let is_http = is_http_tool_row(row, node, plan);
         FocusDetail::Tool {

@@ -115,7 +115,10 @@ pub struct Spend {
     pub tools: u64,
     pub turns: u64,
     /// Of all of those, the calls still running.
+    /// With those that ask.
     pub running: u64,
+    /// Those that wait for a person.
+    pub asking: u64,
     pub running_prompts: u64,
     pub running_agents: u64,
     pub running_tools: u64,
@@ -135,6 +138,7 @@ impl Spend {
         }
         let running = u64::from(call.running);
         self.running += running;
+        self.asking += u64::from(call.asks);
         match call.kind {
             CallKind::Prompt => {
                 self.prompts += call.count();
@@ -173,6 +177,7 @@ impl Spend {
             sum.tools += spend.tools;
             sum.turns += spend.turns;
             sum.running += spend.running;
+            sum.asking += spend.asking;
             sum.running_prompts += spend.running_prompts;
             sum.running_agents += spend.running_agents;
             sum.running_tools += spend.running_tools;
@@ -214,7 +219,10 @@ impl Spend {
             if let Some(last) = parts.last_mut() {
                 last.push_str(" done");
             }
-            parts.push(format!("{} running", self.running));
+            parts.push(crate::track::going_text(
+                self.running as usize,
+                self.asking as usize,
+            ));
         } else if self.turns > 0 {
             parts.push(counted(self.turns, "turn"));
         }
@@ -410,6 +418,8 @@ pub(crate) struct Call {
     pub(crate) summed: Option<u64>,
     pub(crate) kind: CallKind,
     pub(crate) running: bool,
+    /// It waits for a person.
+    pub(crate) asks: bool,
     /// How many passes had started at its path when it did.
     pub(crate) nth: u64,
     pub(crate) start_s: f64,
@@ -619,6 +629,7 @@ impl SpendingSource<'_> {
             path: interval.path.clone(),
             summed: None,
             running: false,
+            asks: false,
             nth,
             start_s,
             end_s,
@@ -659,6 +670,7 @@ impl SpendingSource<'_> {
             path: row.path.clone(),
             summed: None,
             running: true,
+            asks: row.status.kind == StatusKind::Asks,
             // The passes of an unnamed loop that run at once are one row.
             // It stands for the first of them, whichever others start or
             // finish.
@@ -1139,6 +1151,7 @@ mod tests {
             summed: None,
             kind,
             running,
+            asks: false,
             nth: 0,
             start_s: 0.0,
             end_s: 10.0,

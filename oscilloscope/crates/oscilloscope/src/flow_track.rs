@@ -18,7 +18,8 @@ use oscilloscope_core::record::{AheadPhase, cut_to};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::silence::is_row_text;
 use oscilloscope_core::track::{
-    Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
+    Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, going_text, rows_wanted,
+    running_rows_fit,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -50,6 +51,14 @@ impl Styles {
             border: fg(border),
             accent: fg(theme.accent_primary).add_modifier(Modifier::BOLD),
             secondary: fg(theme.accent_secondary).add_modifier(Modifier::BOLD),
+        }
+    }
+
+    /// Of something that goes on: a step at work, or one that waits for a person.
+    pub(crate) fn live(&self, status: StatusKind) -> Style {
+        match status {
+            StatusKind::Asks => self.secondary,
+            _ => self.accent,
         }
     }
 }
@@ -115,6 +124,9 @@ fn usual_lines(phase: &Phase, run_ended: bool) -> [String; 2] {
         .and_then(|u| u.usual_s)
         .map(format_about_usual_time)
         .unwrap_or_default();
+    if phase.status == StatusKind::Asks {
+        return ["waits".to_string(), String::new()];
+    }
     if edge_style(phase.status) == EdgeStyle::Live {
         let of = if time.is_empty() {
             time
@@ -402,7 +414,8 @@ fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Sty
         text.push_str(section);
         text.push_str(" · ");
     }
-    text.push_str(&format!("{} running ", opened.running_calls));
+    let going = going_text(opened.running_calls, opened.asking_calls);
+    text.push_str(&format!("{going} "));
     rule((&opened.name, styles.accent), text, notch, width, styles)
 }
 
@@ -459,7 +472,7 @@ pub(crate) fn doing_spans(
                 }
                 let glyph = format!("{} ", tape_glyph(RowKind::Unknown, step.status));
                 let (glyph_style, name_style) = match edge {
-                    EdgeStyle::Live => (styles.accent, styles.accent),
+                    EdgeStyle::Live => (styles.live(step.status), styles.live(step.status)),
                     EdgeStyle::Ahead => (styles.dim, styles.muted),
                     EdgeStyle::Past => (
                         tape_glyph_style(RowKind::Unknown, step.status, theme),
@@ -475,7 +488,7 @@ pub(crate) fn doing_spans(
         }
         Doing::Call(kind, parts) => {
             let (kind_style, dot, text) = match edge_style(row.status) {
-                EdgeStyle::Live => (styles.accent, styles.dim, styles.text),
+                EdgeStyle::Live => (styles.live(row.status), styles.dim, styles.text),
                 EdgeStyle::Past => (styles.muted, styles.dim, styles.muted),
                 EdgeStyle::Ahead => (styles.muted, styles.muted, styles.muted),
             };
@@ -653,9 +666,12 @@ fn row_spans(
     };
     let (glyph_style, name_style, time_style) = match edge {
         EdgeStyle::Live if call && !matches!(columns, Columns::Own(_)) => {
-            (styles.accent, styles.text, styles.text)
+            (styles.live(row.status), styles.text, styles.text)
         }
-        EdgeStyle::Live => (styles.accent, styles.accent, styles.text),
+        EdgeStyle::Live => {
+            let live = styles.live(row.status);
+            (live, live, styles.text)
+        }
         EdgeStyle::Past => (
             tape_glyph_style(glyph_kind, row.status, theme),
             styles.text,
@@ -1472,6 +1488,7 @@ effects:
             name: phase.to_string(),
             section: None,
             running_calls,
+            asking_calls: 0,
             rows,
         }
     }

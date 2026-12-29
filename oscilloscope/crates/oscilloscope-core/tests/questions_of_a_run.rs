@@ -144,8 +144,11 @@ fn a_state_alone_says_that_a_step_asks() {
     assert_eq!(waits.header.status, RunStatus::Waits);
     assert_eq!(waits.header.elapsed_s, 1.0);
     assert_eq!(waits.header.waits.paused_now_s, Some(600.0));
-    let title = waits.header.waits.open[0].title.as_deref();
-    assert_eq!(title, Some("Publish this?"));
+    let form = waits.header.waits.open[0].form.as_ref();
+    assert_eq!(form.unwrap().says(), "Publish this?");
+
+    let row = waits.rows.iter().find(|row| row.path == "prime.go");
+    assert_eq!(row.unwrap().dim.as_deref(), Some("ask"));
 
     // Answered: the ten minutes were nobody's work.
     let question = &mut state["prime"]["go"]["meta"]["question"];

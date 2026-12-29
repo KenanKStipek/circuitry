@@ -2042,6 +2042,13 @@ fn tool_detail_fields(
     ctx: &DrawCtx,
 ) -> DetailFields {
     use oscilloscope_core::screens::FocusDetail;
+    if let FocusDetail::Question(question) = &step.detail {
+        let text = Style::default().fg(ctx.theme.text);
+        let fields = question.fields().into_iter();
+        return fields
+            .map(|(name, said)| (name, vec![Span::styled(said, text)]))
+            .collect();
+    }
     let FocusDetail::Tool {
         command,
         exit_code,
@@ -2513,7 +2520,7 @@ fn detail_key_width_for_step(step: &oscilloscope_core::screens::FocusedStep) -> 
         FocusDetail::Agent { .. } => "Context".len(),
         // An `http` call's own `Response` key (issue #864) is one
         // character wider than a plain tool's `Command`.
-        FocusDetail::Tool { .. } => "Response".len(),
+        FocusDetail::Tool { .. } | FocusDetail::Question(_) => "Response".len(),
         FocusDetail::Decision(_) | FocusDetail::Loop(_) | FocusDetail::Plain => "Status".len(),
     }
 }
@@ -7755,6 +7762,9 @@ fn flow_selected_step_lines(
     if let FocusDetail::Prompt { wait, .. } = &step.detail {
         lines.extend(wait_lines(wait, content_width, ctx.theme));
     }
+    if let FocusDetail::Question(question) = &step.detail {
+        lines.extend(wait_lines(&question.sentences(), content_width, ctx.theme));
+    }
 
     let asked = match &step.detail {
         FocusDetail::Prompt { snippet, .. } => snippet.clone(),
@@ -7838,7 +7848,7 @@ fn flow_selected_step_lines(
                 Style::default().fg(ctx.theme.error),
             ));
         }
-    } else if running {
+    } else if running && step.status.kind != StatusKind::Asks {
         produced.push(Line::styled("(when done)", dim));
     }
     if !produced.is_empty() {

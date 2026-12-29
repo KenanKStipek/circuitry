@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::asking_runs::OpenQuestion;
 use crate::diff::LogLine;
 use crate::model::{
     NodeMeta, ProcessState, RowStatus, RunModel, RunStatus, StatusKind, estimated_prompt_tokens,
@@ -18,7 +19,7 @@ use crate::model::{
 };
 use crate::observe::duration_seconds;
 use crate::plan::{LeafEffectKind, PlanEntryKind, PlanTree};
-use crate::questions::{self, Paused, epoch_ms};
+use crate::questions::{Paused, epoch_ms};
 
 /// A row's own effect type (§6.3's dim provider/model column, and the
 /// details pane's "type"): a leaf's own kind when the plan or the
@@ -356,7 +357,7 @@ pub struct Header {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Waits {
     /// Those that are open, the oldest first.
-    pub open: Vec<OpenQuestion>,
+    pub open: Vec<Unanswered>,
     /// In milliseconds since 1970.
     pub paused: Paused,
     /// How long it was paused so far. [`Header::elapsed_s`] is without it.
@@ -366,13 +367,30 @@ pub struct Waits {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OpenQuestion {
+pub struct Unanswered {
     /// The step that asks.
     pub path: String,
-    /// The title of the form, or its question. A run without a state tells none.
-    pub title: Option<String>,
+    /// A run without a state tells none.
+    pub form: Option<OpenQuestion>,
     pub asked_at: String,
     pub waited_s: f64,
+}
+
+impl Waits {
+    /// The open question of the step *path*.
+    pub fn of(&self, path: &str) -> Option<&Unanswered> {
+        self.open.iter().find(|open| open.path == path)
+    }
+
+    /// What the folder of questions says of them: more than the state does.
+    pub fn read_from(&mut self, asked: &[OpenQuestion]) {
+        for open in &mut self.open {
+            let found = asked.iter().find(|asked| asked.step == open.path);
+            if let Some(found) = found.filter(|found| !found.is_of_a_newer_version) {
+                open.form = Some(found.clone());
+            }
+        }
+    }
 }
 
 /// A run's cost ([`Header::cost`]).
@@ -2050,15 +2068,15 @@ fn waits(
 ) -> Waits {
     let asked = model.questions();
     let open = asked.filter(|asked| is_going && asked.over_at.is_none());
-    let open = open.map(|asked| OpenQuestion {
+    let open = open.map(|asked| Unanswered {
         path: asked.path.clone(),
-        title: flat
+        form: flat
             .get(&asked.path)
-            .and_then(|node| questions::title(node.meta)),
+            .and_then(|node| OpenQuestion::in_state(&asked.path, node.meta)),
         asked_at: asked.asked_at.clone(),
         waited_s: duration_seconds(&asked.asked_at, now).unwrap_or(0.0),
     });
-    let mut open: Vec<OpenQuestion> = open.collect();
+    let mut open: Vec<Unanswered> = open.collect();
     open.sort_by_key(|question| epoch_ms(&question.asked_at));
     let paused = model.asked_and_worked().paused();
     let since = paused.since().filter(|_| is_going);

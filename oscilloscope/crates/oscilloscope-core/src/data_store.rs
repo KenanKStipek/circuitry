@@ -29,6 +29,8 @@ pub enum Mark {
     /// A stored value: it finished, so it needs none.
     Stored,
     Running,
+    /// It waits for a person.
+    Asks,
     Failed {
         handled: bool,
     },
@@ -209,6 +211,8 @@ struct Entry {
     name: String,
     kind: EntryKind,
     running: bool,
+    /// It waits for a person, or what is in it does and nothing works.
+    asks: bool,
     written: Option<String>,
     /// A value's own size; a group's is its entries'.
     size: u64,
@@ -294,6 +298,7 @@ impl Entry {
             name,
             kind: EntryKind::Group,
             running: false,
+            asks: false,
             written: None,
             size: 0,
             line: String::new(),
@@ -536,6 +541,7 @@ impl<'a> Builder<'a> {
             name: path.rsplit('.').next().unwrap_or(path).to_string(),
             kind: EntryKind::Value,
             running: false,
+            asks: false,
             written: node.and_then(|n| n.completed_at.clone()),
             size: value_size(value),
             line: value_line(value, false),
@@ -596,6 +602,7 @@ impl<'a> Builder<'a> {
             name: row.label.clone(),
             kind,
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: node.completed_at.clone().filter(|_| !running),
             size,
             line,
@@ -626,6 +633,7 @@ impl<'a> Builder<'a> {
                 false => EntryKind::Decision,
             },
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: node.completed_at.clone().filter(|_| !running),
             size: value.map_or(0, value_size),
             line: match (error, node.branch.as_deref()) {
@@ -659,6 +667,7 @@ impl<'a> Builder<'a> {
             name: row.label.clone(),
             kind: EntryKind::Group,
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: None,
             size: 0,
             line: String::new(),
@@ -684,6 +693,7 @@ impl<'a> Builder<'a> {
                         name: name.clone(),
                         kind: EntryKind::Value,
                         running: false,
+                        asks: false,
                         written: node.completed_at.clone(),
                         size: value_size(value),
                         line: value_line(value, false),
@@ -749,6 +759,7 @@ impl<'a> Builder<'a> {
         }
         let mut only = group.children.remove(0);
         only.running |= group.running;
+        only.asks |= group.asks;
         if step.row.kind != RowKind::Pass {
             only.name = format!("{} › {}", group.name, only.name);
         } else if !matches!(
@@ -771,6 +782,7 @@ impl<'a> Builder<'a> {
             name: crate::rail::pass_display_name(loop_path, index, &self.ctx),
             kind: EntryKind::Group,
             running: is_live(row.status.kind),
+            asks: row.status.kind == StatusKind::Asks,
             written: None,
             size: 0,
             line: String::new(),
@@ -841,6 +853,7 @@ fn input_entry(state: Option<&Value>) -> Option<Entry> {
             name: name.clone(),
             kind: EntryKind::Value,
             running: false,
+            asks: false,
             written: None,
             size: value_size(value),
             line: value_line(value, false),
@@ -857,6 +870,7 @@ fn input_entry(state: Option<&Value>) -> Option<Entry> {
         name: "input".to_string(),
         kind: EntryKind::Group,
         running: false,
+        asks: false,
         written: None,
         size: 0,
         line: String::new(),
@@ -875,6 +889,7 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
     let sum = entry.sum();
     let mark = match entry.kind {
         EntryKind::Failed { handled, .. } => Mark::Failed { handled },
+        _ if entry.asks => Mark::Asks,
         _ if entry.running => Mark::Running,
         EntryKind::Decision => Mark::Decision,
         EntryKind::Group if open => Mark::Opened,
@@ -1196,7 +1211,14 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
             out.body = Body::Text(error_text(error));
             out.reference = Some(format!("{{{{{path}.meta.error}}}}"));
         }
-        EntryKind::Running => out.holds = "nothing yet: the step is running".to_string(),
+        EntryKind::Running => {
+            let what = if entry.asks {
+                "waits for you"
+            } else {
+                "is running"
+            };
+            out.holds = format!("nothing yet: the step {what}");
+        }
         EntryKind::Group => {
             out.written = sum.written;
             out.holds = counted;
@@ -2063,6 +2085,7 @@ mod tests {
             let mark = match r.mark {
                 Mark::Stored | Mark::File => ' ',
                 Mark::Running => '●',
+                Mark::Asks => '?',
                 Mark::Failed { .. } => '✗',
                 Mark::Decision => '◆',
                 Mark::Folded => '▹',

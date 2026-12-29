@@ -2,6 +2,7 @@
 //! phases of the level shown, and the running phase opened into one
 //! row per lane and one per call.
 
+use crate::asking_runs::OpenQuestion;
 use crate::hangers::Hanger;
 use crate::level::is_under;
 use crate::model::{
@@ -160,7 +161,10 @@ pub struct Opened {
     /// The one loop or `dynamic` the phase is, named on the rule:
     /// `⟳ repos · 2 at once`, `sweep · 3 at once`.
     pub section: Option<(RowKind, String)>,
+    /// With those that ask.
     pub running_calls: usize,
+    /// Those that wait for a person.
+    pub asking_calls: usize,
     pub rows: Vec<OpenRow>,
 }
 
@@ -620,7 +624,8 @@ fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
         phase: phase.path.clone(),
         name: phase.label.clone(),
         section,
-        running_calls: running_calls(&rows),
+        running_calls: calls_that(&rows, &is_live),
+        asking_calls: calls_that(&rows, &|status| status == StatusKind::Asks),
         rows,
     }
 }
@@ -642,14 +647,24 @@ fn pass_text(row: &Row, ctx: &TrackCtx<'_>) -> String {
     )
 }
 
-/// The calls running anywhere in `rows`.
-fn running_calls(rows: &[OpenRow]) -> usize {
+/// How many calls anywhere in `rows` have a status that *counts*.
+fn calls_that(rows: &[OpenRow], counts: &impl Fn(StatusKind) -> bool) -> usize {
     rows.iter()
         .map(|r| match r.doing {
-            Doing::Call(..) => usize::from(is_live(r.status)),
-            _ => running_calls(&r.children),
+            Doing::Call(..) => usize::from(counts(r.status)),
+            _ => calls_that(&r.children, counts),
         })
         .sum()
+}
+
+/// `3 running · 1 asks`: *going* calls, *asking* of which wait for a person.
+pub fn going_text(going: usize, asking: usize) -> String {
+    let asks = format!("{asking} {}", if asking == 1 { "asks" } else { "ask" });
+    match going.saturating_sub(asking) {
+        0 if asking > 0 => asks,
+        running if asking > 0 => format!("{running} running · {asks}"),
+        running => format!("{running} running"),
+    }
 }
 
 /// The steps of `path`, one after the other: a row per call, and one
@@ -970,6 +985,13 @@ pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
         waiting_call(&row.path, row.kind, ctx)
     } else if row.kind == RowKind::Tool && crate::screens::is_agent_row(row, ctx.flat, ctx.plan) {
         Doing::Call("agent", agent_doing(row, node, ctx))
+    } else if row.status.kind == StatusKind::Asks {
+        let asked = ctx.header.waits.of(&row.path);
+        let question = asked.and_then(|asked| asked.form.as_ref());
+        Doing::Call(
+            "asks",
+            question.map(OpenQuestion::says).into_iter().collect(),
+        )
     } else if row.kind == RowKind::Tool {
         Doing::Call("tool", tool_doing(row, node).into_iter().collect())
     } else {
@@ -1599,6 +1621,14 @@ pub(crate) mod tests {
     /// the open call's in the transcript, and the tool's name stands
     /// alone when that can't be read.
     #[test]
+    fn a_call_that_asks_does_not_count_as_running() {
+        assert_eq!(going_text(0, 0), "0 running");
+        assert_eq!(going_text(3, 0), "3 running");
+        assert_eq!(going_text(3, 1), "2 running · 1 asks");
+        assert_eq!(going_text(2, 2), "2 ask");
+    }
+
+    #[test]
     fn a_running_agents_text_names_its_tool_and_the_tools_target() {
         let live = json!({
             "engine": "pi", "model": "large",
@@ -1978,6 +2008,7 @@ effects:
                     name: "check".to_string(),
                     section: None,
                     running_calls: 0,
+                    asking_calls: 0,
                     rows,
                 }],
                 ..Track::default()

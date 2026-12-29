@@ -170,6 +170,7 @@ fn list_row(
     let (glyph, glyph_style) = match row.mark {
         Mark::Stored | Mark::File => (' ', styles.text),
         Mark::Running => ('●', styles.accent),
+        Mark::Asks => ('?', styles.secondary),
         Mark::Failed { .. } => ('✗', styles.warning),
         Mark::Decision => ('◆', styles.secondary),
         Mark::Folded => ('▹', styles.dim),
@@ -177,6 +178,7 @@ fn list_row(
     };
     let name_style = match (row.mark, &row.path) {
         (Mark::Running, _) => styles.accent,
+        (Mark::Asks, _) => styles.secondary,
         (_, None) => styles.dim,
         _ => styles.text,
     };

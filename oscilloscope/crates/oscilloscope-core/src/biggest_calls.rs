@@ -421,6 +421,7 @@ mod tests {
                 summed: None,
                 kind,
                 running: false,
+                asks: false,
                 nth: ahead(path, start_s),
                 start_s,
                 end_s: 9.0,

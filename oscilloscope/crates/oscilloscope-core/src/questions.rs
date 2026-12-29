@@ -6,8 +6,11 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use crate::asking_runs::OpenQuestion;
 use crate::diff::parse_instant;
+use crate::format::format_duration;
 use crate::observe::duration_seconds;
+use crate::render::Waits;
 
 /// `meta.question` of a step that asks a person.
 #[derive(Debug, Clone, Copy)]
@@ -95,6 +98,88 @@ pub fn place(path: &str) -> String {
 pub fn answer_command(run_id: &str) -> String {
     let id: String = electricity_ask::one_line(run_id).chars().take(8).collect();
     format!("cof answer {id}")
+}
+
+/// The question of one step, for the panes that show the step.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SelectedQuestion {
+    pub form: Option<OpenQuestion>,
+    /// How long it has waited, as long as it has no answer.
+    pub waits_s: Option<f64>,
+    /// `in the terminal after 3m12s`
+    pub answered: Option<String>,
+    /// What to type to answer it, as long as it waits.
+    pub command: Option<String>,
+}
+
+impl SelectedQuestion {
+    pub fn new(path: &str, meta: &Value, waits: &Waits, run_id: Option<&str>) -> Option<Self> {
+        let question = StepQuestion::of(meta)?;
+        let open = waits.of(path);
+        let form = open.and_then(|open| open.form.clone());
+        let after = question.waited_ms().map(|ms| ms as f64 / 1000.0);
+        let after = after.map(|waited| format!(" after {}", format_duration(waited)));
+        let from = question.from().map(answered_from);
+        Some(SelectedQuestion {
+            form: form.or_else(|| OpenQuestion::in_state(path, meta)),
+            waits_s: open.map(|open| open.waited_s),
+            answered: from.map(|from| format!("{from}{}", after.unwrap_or_default())),
+            command: open.and(run_id).map(answer_command),
+        })
+    }
+
+    /// `1 Open It   2 Stop Here`, or how many questions there are.
+    fn choices(&self) -> Option<String> {
+        let form = self.form.as_ref()?;
+        if form.fields > 1 {
+            return Some(format!("{} questions", form.fields));
+        }
+        let options = form.options.iter().enumerate();
+        let options = options.map(|(at, label)| format!("{} {label}", at + 1));
+        let options = options.collect::<Vec<_>>().join("   ");
+        Some(options).filter(|options| !options.is_empty())
+    }
+
+    /// For a pane with a column of names.
+    pub fn fields(&self) -> Vec<(&'static str, String)> {
+        let asks = if self.answered.is_some() {
+            "Asked"
+        } else {
+            "Asks"
+        };
+        let form = self.form.as_ref();
+        let waits = self.waits_s.is_some();
+        let fields = [
+            (asks, form.map(OpenQuestion::says)),
+            ("Author", form.and_then(OpenQuestion::author)),
+            ("Options", self.choices().filter(|_| waits)),
+            ("Answer", self.command.clone()),
+            ("Answered", self.answered.clone()),
+        ];
+        let fields = fields.into_iter();
+        fields
+            .filter_map(|(name, text)| Some((name, text?)))
+            .collect()
+    }
+
+    /// The same in few rows.
+    pub fn sentences(&self) -> Vec<String> {
+        let form = self.form.as_ref();
+        let waits = self.waits_s.map(|waited| {
+            let command = self.command.iter().map(|command| format!(" · {command}"));
+            let waited = format!("waits for you {}", format_duration(waited));
+            command.fold(waited, |text, more| text + &more)
+        });
+        let answered = self.answered.as_ref();
+        let lines = [
+            form.map(OpenQuestion::says),
+            form.and_then(OpenQuestion::author),
+            self.choices().filter(|_| waits.is_some()),
+            waits,
+            answered.map(|answered| format!("answered {answered}")),
+        ];
+        lines.into_iter().flatten().collect()
+    }
 }
 
 /// A step that hasn't ended.
@@ -369,5 +454,40 @@ mod tests {
     fn where_an_answer_came_from_is_said_in_words() {
         assert_eq!(answered_from("terminal"), "in the terminal");
         assert_eq!(answered_from("my\nscript"), "from my script");
+    }
+
+    #[test]
+    fn the_question_of_a_model_says_so_before_its_options() {
+        let form = OpenQuestion {
+            question: "Delete it?".to_string(),
+            options: vec!["Yes".to_string(), "No".to_string()],
+            fields: 1,
+            document: "plan.yml".to_string(),
+            by_model: true,
+            ..Default::default()
+        };
+        let asks = SelectedQuestion {
+            form: Some(form),
+            waits_s: Some(200.0),
+            answered: None,
+            command: Some(answer_command("1a2b3c4d-5e6f")),
+        };
+        let author = "a model wrote this question, in plan.yml";
+        let wanted = [
+            "Delete it?",
+            author,
+            "1 Yes   2 No",
+            "waits for you 3m20s · cof answer 1a2b3c4d",
+        ];
+        assert_eq!(asks.sentences(), wanted);
+        assert_eq!(asks.fields()[1], ("Author", author.to_string()));
+        let answered = SelectedQuestion {
+            waits_s: None,
+            command: None,
+            answered: Some("with cof answer after 3m20s".to_string()),
+            ..asks
+        };
+        let wanted = ["Delete it?", author, "answered with cof answer after 3m20s"];
+        assert_eq!(answered.sentences(), wanted);
     }
 }

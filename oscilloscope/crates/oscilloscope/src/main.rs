@@ -45,6 +45,7 @@ mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{self, Event as CEvent, KeyEventKind};
+use oscilloscope_core::asking_runs::{Called, QuestionsFolder};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
@@ -2907,6 +2908,8 @@ fn run_tui(
     let mut current_state: Option<serde_json::Value> = None;
     let start = Instant::now();
 
+    let mut asking = QuestionsFolder::of_the_user();
+    let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(false);
     app.plan_notice = plan_notice.clone();
     let mut signal_count: u32 = 0;
@@ -3073,6 +3076,7 @@ fn run_tui(
         &plan,
         &now_str,
     );
+    asking.complete(&mut render_state.header);
     let mut tape_screen = build_tape_if_active(
         &mut app,
         &render_state,
@@ -3296,6 +3300,7 @@ fn run_tui(
                 &plan,
                 &now_str,
             );
+            asking.complete(&mut render_state.header);
             let baseline_exists = prev_render_state.is_some();
             mark_highlights(
                 &mut highlights,
@@ -3679,6 +3684,9 @@ fn run_tui(
                 zone: &LocalZone,
                 no_animation,
             };
+            if called.has_new_of(&render_state.header) {
+                let _ = terminal.ring();
+            }
             let drew = terminal.draw(|f| {
                 tui::draw(
                     f,
@@ -4872,6 +4880,8 @@ fn run_tui_watch(
     let mut last_run_start_id: Option<String> = None;
     let mut superseded_run_ids: HashSet<String> = HashSet::new();
 
+    let mut asking = QuestionsFolder::of_the_user();
+    let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(true);
     app.opened_from_runs = opened_from_runs;
     app.screen = starting_screen;
@@ -5035,6 +5045,7 @@ fn run_tui_watch(
         &watch_plan.tree,
         &now_str,
     );
+    asking.complete(&mut render_state.header);
     let mut tape_screen = build_tape_if_active(
         &mut app,
         &render_state,
@@ -5382,6 +5393,7 @@ fn run_tui_watch(
                 &watch_plan.tree,
                 &now_str,
             );
+            asking.complete(&mut render_state.header);
             let baseline_exists = prev_render_state.is_some();
             mark_highlights(
                 &mut highlights,
@@ -5704,6 +5716,9 @@ fn run_tui_watch(
                 zone: &LocalZone,
                 no_animation,
             };
+            if called.has_new_of(&render_state.header) {
+                let _ = terminal.ring();
+            }
             let drew = terminal.draw(|f| {
                 tui::draw(
                     f,
