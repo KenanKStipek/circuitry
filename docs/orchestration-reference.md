@@ -2881,7 +2881,8 @@ that is split:
   a warning names the first such step. Use `tokens` for those.
 - **An `if` or a `while` without a `name`** has no place in the state where its
   tokens could stand. No limit sees them.
-- **Time** begins where `wall_time_s` does.
+- **Time** begins where `wall_time_s` does. The wait of an [`ask`](#ask-a-question-to-a-person)
+  step for a line on stdin counts, too.
 
 **What isn't limited:** the steps in a `finally:`, which run to their end; a
 `--dry-run`; and a run whose work is done. If the last step takes a run past a

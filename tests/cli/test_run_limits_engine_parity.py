@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import http.server
 import json
+import os
 import re
 import subprocess
 import sys
@@ -160,7 +161,7 @@ class _Engines:
         self.write("config.json", json.dumps({"runtime": runtime}))
         self.write("step.sh", _STEP)
 
-    def run(self, *args: str) -> dict[str, _Ended]:
+    def run(self, *args: str, stdin: int = subprocess.DEVNULL) -> dict[str, _Ended]:
         env = _sandboxed_env(self.tmp_path)
         env["PATH"] = f"{self.tmp_path / 'bin'}:{env['PATH']}"
         commands = {
@@ -175,7 +176,7 @@ class _Engines:
                 ],
                 cwd=self.folder(engine),
                 env={**env, "HOME": str(self.folder(engine) / "home"), "CASE": str(self.folder(engine))},
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
             for engine in ENGINES
         }
@@ -521,6 +522,24 @@ def test_time_stops_a_step_in_the_middle(
     resumed = engines.run_alike("--resume", "last", "--max-time", "1h")
     assert resumed.code == 0, resumed.output
     assert "prime.later" in resumed.began()
+
+
+def test_time_ends_the_wait_for_an_answer(engines: _Engines) -> None:
+    """Nobody writes the line that would answer. In the `finally:`, nobody is asked."""
+    question = {"type": "tool", "provider": "ask", "params": {"question": "Go on?", "default": "x"}}
+    document = _document({**question, "name": "asks", "on_error": "continue"}, _LATER)
+    document["finally"].append({**question, "name": "asks_again"})
+    engines.setup(document, replies={})
+    reads, writes = os.pipe()
+    try:
+        ended = engines.alike(engines.run("--max-time", "2s", stdin=reads))
+    finally:
+        os.close(reads)
+        os.close(writes)
+    assert ended.code == 124, ended.output
+    assert ended.end["limit"] == "time"
+    assert "prime.later" not in ended.began()
+    assert ended.state["prime"]["asks_again"]["value"] == "x"
 
 
 _ANY_EXIT_CODE = {
