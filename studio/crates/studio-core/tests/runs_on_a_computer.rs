@@ -1448,10 +1448,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         .join(&first)
         .join("tries");
     while std::fs::read_dir(&folder).unwrap().count() > 1 {
-        assert!(
-            started.elapsed() < PATIENCE,
-            "they are never gone"
-        );
+        assert!(started.elapsed() < PATIENCE, "they are never gone");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
