@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function open(address = "", core: Partial<Core> = {}) {
-  let leave = (_runs: string[]) => {};
+  let leave = (_runs: string[], _tries: string[]) => {};
   const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
   const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
   const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
@@ -32,8 +32,8 @@ async function open(address = "", core: Partial<Core> = {}) {
     </StudioContext>
   ));
   await settle();
-  const quit = async (runs: string[]) => {
-    leave(runs);
+  const quit = async (runs: string[], tries: string[] = []) => {
+    leave(runs, tries);
     await settle();
   };
   const press = async (name: string | RegExp) => {
@@ -260,6 +260,30 @@ it("stays when a run can't be stopped, and asks about that one again", async () 
   await quit(["two"]);
   await press("Stop It");
   expect(leave).toHaveBeenCalledTimes(2);
+});
+
+it("asks about the tries that go too, and stops them in their own way", async () => {
+  const leave = vi.fn(async () => {});
+  const stopRun = vi.fn<Core["stopRun"]>(async () => {});
+  const stopTry = vi.fn<Core["stopTry"]>(async () => Promise.reject(new Error("Can't stop the run")));
+  const goingTries = vi.fn(async () => ["try-1"]);
+  const { quit, press } = await open("", { leave, stopRun, stopTry, goingRuns: async () => ["one"], goingTries });
+  const dialog = () => screen.getByRole("dialog");
+  await quit([], ["try-1"]);
+  expect(dialog().textContent).toContain("Leave the Try Going?");
+  expect(dialog().textContent).toContain("A try is still going. It can go on without the Studio");
+  await press("Cancel");
+  await quit(["one"], ["try-1", "try-2"]);
+  expect(dialog().textContent).toContain("A run and 2 tries are still going.");
+  await press("Stop Them");
+  expect([stopRun.mock.calls, stopTry.mock.calls]).toEqual([[["one"]], [["try-1"], ["try-2"]]]);
+  // The other try has ended by itself.
+  expect(dialog().textContent).toContain("A try is still going.");
+  expect(dialog().textContent).toContain("Can't stop the run");
+  expect(leave).not.toHaveBeenCalled();
+  goingTries.mockResolvedValue([]);
+  await press("Stop It");
+  expect(leave).toHaveBeenCalledTimes(1);
 });
 
 it("shows each dialog once, not again and again, also when a button comes to the page with it", async () => {

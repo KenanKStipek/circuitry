@@ -55,6 +55,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::start_run,
             runs::stop_run,
             runs::going_runs,
+            runs::going_tries,
             runs::show_runs,
             runs::open_run,
             runs::close_run,

@@ -29,7 +29,7 @@ use crate::before_run::{Tools, tools_of};
 use crate::cleaned_up::{Cleanup, Runs, Used, in_used_documents, noting};
 use crate::keep_prompt::at_place;
 use crate::library_consent::run_place;
-use crate::run_document::{RunDocument, pass_index};
+use crate::run_document::{RunDocument, pass_index, starts_with_place};
 use crate::run_reader::{Computer, RunFiles};
 use crate::run_view::time_text;
 
@@ -503,19 +503,32 @@ impl Earlier {
         let rewound = &start.rewound;
         let mut notes = self.changes(text, start, until);
         let step = begins.step;
+        let document = RunDocument::read(&self.text, &self.document);
         for sentence in &rewound.notes {
             // `prime.fix starts again from its first step, because ...`
             let text = sentence.strip_suffix('.').unwrap_or(sentence);
             let group = group_in(text);
             let last = until.then_some(step);
-            let cost = group.and_then(|group| self.spent_under(group.path, last, &rewound.steps));
+            let cost = group.and_then(|group| {
+                let Some(_) = group.unnamed else {
+                    return self.spent_under(group.path, last, &rewound.steps, |_| true);
+                };
+                // Its passes have no place of their own, and beside them is what comes after it.
+                let its = document.unnamed_loop_in(group.path, step, &self.state)?;
+                let is_in_it = |path: &str| {
+                    let nearest = document.nearest(path, &self.state);
+                    nearest.is_some_and(|(_, it)| {
+                        starts_with_place(&it.document_path, &its.document_path)
+                    })
+                };
+                self.spent_under(group.path, last, &rewound.steps, is_in_it)
+            });
             let text = match cost {
                 Some(cost) => format!("{text}. The last time that took {cost}"),
                 None => text.to_string(),
             };
             notes.push(StartNote::new(StartNoteKind::Again, in_words(&text)));
         }
-        let document = RunDocument::read(&self.text, &self.document);
         let own = document.cleaned_up_around(step, &self.state).into_iter();
         let own = own.map(|path| Cleanup {
             path,
@@ -576,7 +589,11 @@ impl Earlier {
                 }
                 (false, false) => continue,
             };
-            notes.push(StartNote::new(kind, text));
+            let note = StartNote::new(kind, text);
+            // Both branches of an `if` can have a step of this name, and one yes is for both.
+            if notes.iter().all(|other| other.key != note.key) {
+                notes.push(note);
+            }
         }
         for again in &start.again {
             let Again { path, tools, .. } = again;
@@ -585,7 +602,7 @@ impl Earlier {
                 let node = self.node(path);
                 let has_steps = node.is_some_and(|node| children(node).next().is_some());
                 let cost = has_steps
-                    .then(|| self.spent_under(path, None, &[]))
+                    .then(|| self.spent_under(path, None, &[], |_| true))
                     .flatten();
                 let cost = cost.map(|cost| format!(". The last time that took {cost}"));
                 let cost = cost.unwrap_or_default();
@@ -658,22 +675,29 @@ impl Earlier {
         notes
     }
 
-    /// What the steps in *group* have cost, up to the *last* one, without those that are *reused*:
-    /// `3 steps · 12.0s · 4.0 kt`.
-    fn spent_under(&self, group: &str, last: Option<&str>, reused: &[String]) -> Option<String> {
+    /// What the steps in *group* have cost that *is_in_it* knows by their paths, up to the *last* one,
+    /// without those that are *reused*: `3 steps · 12.0s · 4.0 kt`.
+    fn spent_under(
+        &self,
+        group: &str,
+        last: Option<&str>,
+        reused: &[String],
+        is_in_it: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         let ended = |path: &str| self.node(path)?.pointer("/meta/completed_at")?.as_str();
         let until = last.and_then(ended);
         let mut leaves = Vec::new();
-        leaves_in(self.node(group)?, &mut leaves);
+        leaves_in(group, self.node(group)?, &mut leaves);
         let reused = reused.iter().filter_map(|path| self.node(path));
         let reused = Vec::from_iter(reused);
-        leaves.retain(|node| {
-            if reused.iter().any(|reused| std::ptr::eq(*reused, *node)) {
+        leaves.retain(|(path, node)| {
+            if !is_in_it(path) || reused.iter().any(|reused| std::ptr::eq(*reused, *node)) {
                 return false;
             }
             let ended = node.pointer("/meta/completed_at").and_then(Json::as_str);
             ended.is_some_and(|ended| until.is_none_or(|until| ended <= until))
         });
+        let leaves = Vec::from_iter(leaves.into_iter().map(|(_, node)| node));
         let nothing = leaves.is_empty();
         let sums = sum_of(&leaves);
         (!nothing).then(|| Reused::of(&sums, leaves.into_iter().any_unpriced()).line)
@@ -864,12 +888,12 @@ fn tools_in<'a>(node: &'a Json, path: &str, tools: &mut Vec<(String, &'a Json)>)
     }
 }
 
-fn leaves_in<'a>(node: &'a Json, leaves: &mut Vec<&'a Json>) {
+fn leaves_in<'a>(path: &str, node: &'a Json, leaves: &mut Vec<(String, &'a Json)>) {
     let mut inside = children(node).peekable();
     if inside.peek().is_none() && node["meta"].is_object() {
-        leaves.push(node);
+        leaves.push((path.to_string(), node));
     }
-    inside.for_each(|(_, node)| leaves_in(node, leaves));
+    inside.for_each(|(name, node)| leaves_in(&format!("{path}.{name}"), node, leaves));
 }
 
 /// *sums* without the *edited* steps. The engine counts those too, but nobody uses what they said.

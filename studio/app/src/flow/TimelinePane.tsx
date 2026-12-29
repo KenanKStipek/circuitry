@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import type { EarlierLine } from "../core/core";
 import { Pane } from "../frame/Pane";
 import { Button } from "../kit/button";
 import { clockText, timeText } from "../runs/clock";
@@ -7,6 +8,7 @@ import { RUN_STATUS } from "../runs/status";
 import { useStudio } from "../studio";
 import { lanesOf, spanOf, ticksOf, wordsOf, type LaneBar } from "./lanes";
 import { placeOfBar } from "./places";
+import { TwoRuns } from "./TwoRuns";
 
 const LINE = 26;
 const MOST_ZOOM = 200;
@@ -14,8 +16,31 @@ const MOST_ZOOM = 200;
 const LETTER = 7.4;
 const LABEL_ROOM = 12;
 
-/** Every call as a bar, to scale: what took how long, what ran side by side, what waited. */
+/** The calls of the run that is open. One that goes on in another is beside that, until all of its own are wanted. */
 export function TimelinePane() {
+  const { watching } = useStudio();
+  const [isAlone, setIsAlone] = createSignal(false);
+  return (
+    <Show when={watching.earlier()} fallback={<EveryCall />}>
+      {(earlier) => (
+        <Show when={isAlone()} fallback={<BesideTheEarlier earlier={earlier()} onAlone={() => setIsAlone(true)} />}>
+          <EveryCall onBeside={() => setIsAlone(false)} />
+        </Show>
+      )}
+    </Show>
+  );
+}
+
+function BesideTheEarlier(props: { earlier: EarlierLine; onAlone: () => void }) {
+  return (
+    <Pane title="Timeline" about="Two Runs, One Past" aside={<Button onClick={() => props.onAlone()}>Every Call</Button>}>
+      <TwoRuns earlier={props.earlier} />
+    </Pane>
+  );
+}
+
+/** Every call as a bar, to scale: what took how long, what ran side by side, what waited. */
+function EveryCall(props: { onBeside?: (() => void) | undefined }) {
   const { watching } = useStudio();
   const view = () => watching.run()!;
   const head = () => view().run;
@@ -95,6 +120,7 @@ export function TimelinePane() {
       about="Every Call"
       aside={
         <>
+          <Show when={props.onBeside}>{(show) => <Button onClick={() => show()()}>Two Runs</Button>}</Show>
           <Button aria-label="Zoom out" title="Zoom out" disabled={zoom() <= 1} onClick={() => zoomTo(zoom() / 1.6)}>
             −
           </Button>

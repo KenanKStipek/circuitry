@@ -3812,6 +3812,10 @@ failed outright (the CLI still exits `130` for Ctrl-C/SIGINT, `143` for
 SIGTERM, or `129` for SIGHUP, not `1`, so a script can tell them apart).
 The same goes for a run that has reached one of its
 [limits](#limits-for-a-whole-run), which exits `124`.
+If a step ends by itself just as the signal arrives, it depends on the moment
+whether its result is kept or `--resume` runs the step again. So a step that
+must never happen twice, such as a payment, has to check for itself whether it
+has already happened.
 SIGTERM/SIGHUP are only caught this way for the duration of `cof run`/
 `run-library` themselves, on the CLI's own main thread — an embedder (the
 SDK, the MCP server, the REST host) driving a run from its own

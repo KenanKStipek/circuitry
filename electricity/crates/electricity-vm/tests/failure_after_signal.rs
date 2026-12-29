@@ -163,6 +163,14 @@ async fn a_failure_once_the_signal_is_there_is_an_interrupt() {
             None,
             start,
         ),
+        // Its list is longer than `max_iterations`.
+        (
+            "{name: a, type: loop, each: {in: prime.list.value, as: item}, max_iterations: 1, \
+             body: [{name: b, type: yield, template: x}]}"
+                .into(),
+            None,
+            start,
+        ),
         (condition("if", "then", cel), None, start),
         (condition("loop", "body", cel), None, start),
         (condition("if", "then", question), None, At::Question),
@@ -193,8 +201,11 @@ async fn a_failure_once_the_signal_is_there_is_an_interrupt() {
     ];
     for (step, reply, at) in cases {
         let step: String = step;
-        let document =
-            format!("effects:\n  - {step}\n  - {{name: later, type: yield, template: x}}\n");
+        let document = format!(
+            "effects:\n  - {{name: list, type: tool, provider: json, \
+             params: {{mode: parse, input: \"[1, 2]\"}}}}\n  - {step}\n  \
+             - {{name: later, type: yield, template: x}}\n"
+        );
         let failed = run(&document, reply, At::Never).await;
         assert!(
             matches!(&failed, Err(err) if !err.is_fatal()),

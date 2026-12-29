@@ -66,6 +66,7 @@ type Tries = Pick<
   | "beforeTry"
   | "tryStep"
   | "tries"
+  | "goingTries"
   | "stopTry"
   | "closeTry"
   | "keep"
@@ -80,21 +81,34 @@ interface Around {
   readFile: (path: string) => Promise<string>;
 }
 
+/** With `?failed=yes`, what comes of `qwen4` instead of a reply. */
+const failedOf = (view: TryView): TryView => {
+  const { question } = view.came;
+  const nothing = { reply: null, tokens: null, cost: null, is_part: false, time: "2.1s" };
+  const unasked = question && { ...question, answer: null, is_yes: null, leads: null };
+  const error = "ollama: 500: model requires more system memory (11.2 GiB) than is available (8.4 GiB)";
+  return { ...view, status: "failed", doing: null, came: { ...view.came, ...nothing, question: unasked, error } };
+};
+
 const isGoing = ({ status }: TryView) => status === "waits" || status === "runs" || status === "stopping";
 
 /**
  * Stands in for the app's tries of `review` in pass 2 of the run `issue`, and for the run that goes
- * on there. Any model but `qwen4` says what `molmo3:8b` said. With `?tries=yes` both are over, as in
- * `design/try.png`, and with `?notes=yes` there is something to say yes to before a start.
+ * on there. The other passes say the same. Any model but `qwen4` says what `molmo3:8b` said. With `?tries=yes` both are over, as in
+ * `design/try.png`, with `?failed=yes` that of `qwen4` fails, and with `?notes=yes` there is something to say yes to before a start.
  */
 export function standInTries({ address, speed, tell, begin, readFile }: Around): Tries {
   const all: { view: TryView; timer?: ReturnType<typeof setTimeout> }[] = [];
   let isFilled = !address.has("tries");
+  const endOf = (plays: [number, TryView][]) => {
+    const view = plays.at(-1)![1];
+    return address.has("failed") && view.came.model === "qwen4" ? failedOf(view) : view;
+  };
   const filled = async () => {
     if (!isFilled) {
       isFilled = true;
       const { tries } = await recordedTries();
-      all.push(...Object.values(tries).map((plays) => ({ view: plays.at(-1)![1] })));
+      all.push(...Object.values(tries).map((plays) => ({ view: endOf(plays) })));
     }
     return all;
   };
@@ -105,10 +119,13 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
     const untold = before.notes.find(({ key }) => !allow.includes(key));
     if (untold) throw new Error(untold.text);
   };
-  const stepOf = async (run: string, step: string) => {
+  const stepOf = async (run: string, step: string): Promise<TryStep> => {
     const recorded = (await recordedTries()).step;
-    if (run !== recorded.run || step !== recorded.step) throw new Error("There is no recording of this step");
-    return recorded;
+    const pass = /^(.*)\.iter_(\d+)\.review$/.exec(step);
+    if (run !== recorded.run || !pass || !recorded.step.startsWith(`${pass[1]}.iter_`))
+      throw new Error("There is no recording of this step");
+    const names = recorded.names.map((name) => (name === "pass 2" ? `pass ${Number(pass[2]) + 1}` : name));
+    return { ...recorded, step, names };
   };
   const beforeTry = async (run: string, step: string): Promise<BeforeStart> => {
     await stepOf(run, step);
@@ -145,6 +162,7 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
       const asTried = (view: TryView): TryView => ({
         ...view,
         id,
+        step,
         started,
         prompt: changed.prompt ?? recorded.prompt?.text ?? null,
         came: { ...view.came, provider, model, line: known?.line ?? `${provider} / ${model}` },
@@ -153,15 +171,16 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
       all.push(it);
       const play = (nth: number) => {
         const [at, view] = plays[nth]!;
-        it.view = asTried(view);
-        tell({ try: it.view });
         const next = plays[nth + 1];
+        it.view = asTried(next ? view : endOf(plays));
+        tell({ try: it.view });
         if (next) it.timer = setTimeout(() => play(nth + 1), (next[0] - at) / speed);
       };
       play(0);
       return id;
     },
     tries: async (run) => (await filled()).map(({ view }) => view).filter((view) => view.run === run),
+    goingTries: async () => all.filter(({ view }) => isGoing(view)).map(({ view }) => view.id),
     async stopTry(id) {
       const it = await find(id);
       if (!isGoing(it.view)) throw new Error("This try has ended");

@@ -1,13 +1,17 @@
 import { flush } from "solid-js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Core } from "../core/core";
 import { recordedRuns } from "../core/stand-in-runs";
 import { standInCore } from "../core/stand-in-core";
+import { recordedTries, WENT_ON } from "../core/stand-in-tries";
 import { createWatching } from "./watching";
 
 const BEGUN = Date.parse("2026-12-24T21:09:43.508Z");
 beforeEach(() => void vi.useFakeTimers({ now: BEGUN }));
 afterEach(() => void vi.useRealTimers());
+
+const cores = new WeakMap<object, Core>();
+const standInOf = (watching: object) => cores.get(watching)!;
 
 async function watch(address = "", core: Partial<Core> = {}) {
   await recordedRuns();
@@ -28,6 +32,7 @@ async function watch(address = "", core: Partial<Core> = {}) {
     await watching.start("issue.yml", [], { label: null, engine: null, allow: [] });
     await pass(0);
   };
+  cores.set(watching, all);
   return { watching, failed, pass, start };
 }
 
@@ -205,4 +210,47 @@ it("shows the value of the step that was selected in the Flow, and searches whol
   await pass(0);
   expect(watching.search()).toBe("");
   expect(watching.values()!.count).toBe(23);
+});
+
+describe("a run that goes on in another", () => {
+  const REVIEW = "prime.triage.fix.iter_1.review";
+  const options = { label: null, engine: null, allow: [] };
+
+  it("knows that one, and what the step was there", async () => {
+    const { watching, pass } = await watch();
+    await recordedTries();
+    const id = await standInOf(watching).goOn("issue", REVIEW, { value: "Approve." }, options);
+    await watching.openOwn(id);
+    await pass(0);
+    expect(watching.earlier()?.id).toBe("issue");
+    expect(watching.earlierName()).toBe(watching.earlier()!.name);
+    expect(watching.asItRan()?.reply?.text).toContain("One change");
+    await watching.open("issue");
+    await pass(0);
+    expect([watching.earlier(), watching.asItRan()]).toEqual([null, null]);
+  });
+
+  it("has its name without its files", async () => {
+    const { watching, pass } = await watch("", { earlierLine: async () => null });
+    await recordedTries();
+    await watching.openOwn(await standInOf(watching).goOn("issue", REVIEW, "nothing", options));
+    await pass(0);
+    expect([watching.earlier(), watching.earlierName()]).toEqual([null, "pebbly-larch"]);
+  });
+
+  it("has the step with the new value selected as soon as it is there, unless somebody was faster", async () => {
+    const { watching, pass } = await watch();
+    await recordedTries();
+    await watching.openOwn(await standInOf(watching).goOn("issue", REVIEW, { value: "Approve." }, options));
+    watching.selectOnceThere(WENT_ON, REVIEW);
+    await pass(5_000);
+    expect([watching.selected()?.row, watching.following()]).toEqual([REVIEW, false]);
+
+    await watching.openOwn(await standInOf(watching).goOn("issue", REVIEW, { value: "Approve." }, options));
+    await pass(0);
+    watching.selectOnceThere(WENT_ON, "prime.triage.follow_up");
+    watching.select("effects[0]");
+    await pass(9_000);
+    expect(watching.selected()?.row).toBe("prime.goal");
+  });
 });

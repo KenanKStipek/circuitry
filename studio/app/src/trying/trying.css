@@ -1,0 +1,231 @@
+@layer components {
+  .top-view {
+    color: var(--c-accent-secondary);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .try-screen {
+    display: flex;
+    gap: 14px;
+    height: 100%;
+  }
+  .try-left {
+    flex: 0 0 28.8%;
+    min-width: 300px;
+  }
+  .try-prompt {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .try-prompt .btn:disabled {
+    opacity: 0.5;
+  }
+  .try-file {
+    margin-bottom: 6px;
+  }
+  .prompt-editor {
+    flex: 1;
+    min-height: 0;
+    margin: 0 -14px 0 -14px;
+  }
+  .try-inputs {
+    min-height: 100%;
+    margin: 0 -2px;
+  }
+  .try-inputs .sub:not(:first-child) {
+    margin-top: 14px;
+  }
+  .try-input {
+    min-height: 100%;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--c-bg-inset);
+    font: 450 13px/1.45 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .try-columns {
+    display: flex;
+    flex: 1;
+    gap: 22px;
+    min-width: 0;
+    overflow: auto hidden;
+    padding: 9px 0 7px;
+  }
+  .try-card {
+    display: flex;
+    flex: 1 0 300px;
+    flex-direction: column;
+    max-width: 620px;
+    min-width: 0;
+    border: 1.5px solid var(--c-bg-surface);
+    border-radius: 8px;
+    padding: 13px 15px 12px;
+    background: var(--c-bg-inset);
+    scroll-margin: 0 2px;
+  }
+  .try-card:is(.on, :focus-visible) {
+    outline: none;
+    border-color: var(--c-border-focused);
+  }
+  .try-title {
+    display: flex;
+    justify-content: space-between;
+    font: 650 16.5px/24px var(--sans);
+  }
+  .try-close {
+    padding: 0 4px;
+    color: var(--c-fg-muted);
+    font-size: 18px;
+  }
+  .try-close:hover {
+    color: var(--c-text);
+  }
+  .try-by {
+    overflow: hidden;
+    min-height: 24px;
+    color: var(--c-fg-muted);
+    font: 450 14px/24px var(--mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .try-numbers {
+    display: flex;
+    flex: none;
+    justify-content: space-between;
+    padding: 12px 0 14px;
+    border-bottom: 1.5px solid var(--c-bg-surface);
+  }
+  .try-numbers dd {
+    font: 600 17px/1.3 var(--mono);
+  }
+  .try-numbers dt {
+    color: var(--c-dim);
+    font: 450 13px/1.4 var(--sans);
+  }
+  .try-reply {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 0;
+    font-size: 14.6px;
+  }
+  .try-end {
+    flex: none;
+    padding-top: 12px;
+  }
+  .try-question {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 14px;
+    font: 450 14px/22px var(--mono);
+    white-space: nowrap;
+  }
+  .try-asks {
+    overflow: hidden;
+    color: var(--c-fg-muted);
+    text-overflow: ellipsis;
+  }
+  .try-sign {
+    color: var(--c-accent-secondary);
+  }
+  .try-end kbd {
+    margin-left: 6px;
+    font: 500 13px/1 var(--mono);
+    opacity: 0.75;
+  }
+  .try-kept {
+    pointer-events: none;
+  }
+  .try-over {
+    display: inline-block;
+    padding: 9px 0;
+    color: var(--c-fg-muted);
+    font: 600 14.5px/1.1 var(--sans);
+  }
+  .models-list {
+    max-height: 50vh;
+    overflow: auto;
+  }
+  .models-list button {
+    display: block;
+    width: 100%;
+    padding: 7px 11px;
+    border-radius: 6px;
+    font: 450 14px/1.4 var(--mono);
+    text-align: left;
+  }
+  .models-list button:is(:hover, :focus-visible) {
+    background: var(--c-selection-bg);
+    color: var(--c-selection-fg);
+  }
+  .start-notes li {
+    margin: 0 0 8px;
+    padding-left: 22px;
+    text-indent: -22px;
+    overflow-wrap: anywhere;
+  }
+  .start-choice {
+    display: flex;
+    gap: 8px;
+    margin: 4px 0 10px;
+  }
+  .start-value {
+    /* Room for the line around it: what it is in scrolls. */
+    margin-bottom: 5px;
+    min-height: 130px;
+    font: 450 14px/1.5 var(--mono);
+  }
+}
+
+/* CodeMirror's own styles are in no layer, so these aren't in one either. */
+.prompt-editor .cm-editor {
+  height: 100%;
+  outline: none;
+  background: var(--c-background);
+  color: var(--c-status-done);
+}
+.prompt-editor .cm-scroller {
+  font: 450 14.2px/23.4px var(--mono);
+}
+.prompt-editor .cm-content {
+  padding: 0;
+  cursor: text;
+  user-select: text;
+}
+.prompt-editor :is(.cm-line, .prompt-removed) {
+  padding: 0 14px 0 0;
+}
+.prompt-editor .prompt-removed {
+  background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt-editor .cm-gutters {
+  border: none;
+  background: var(--c-background);
+  color: var(--c-dim);
+}
+.prompt-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 64px;
+  padding: 0 14px 0 8px;
+}
+.prompt-editor .cm-gutterElement.prompt-removed-number {
+  background: color-mix(in oklab, var(--c-error) 12%, var(--c-background));
+}
+.prompt-editor .prompt-added {
+  background: color-mix(in oklab, var(--c-status-done) 12%, var(--c-background));
+}
+.prompt-editor .cm-gutterElement.prompt-added {
+  color: var(--c-status-done);
+}
+.prompt-editor .cm-cursor {
+  border-left: 2px solid var(--c-accent-primary);
+}
+.prompt-editor .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground,
+.prompt-editor .cm-content ::selection {
+  background: color-mix(in oklab, var(--c-accent-primary) 32%, var(--c-background));
+}

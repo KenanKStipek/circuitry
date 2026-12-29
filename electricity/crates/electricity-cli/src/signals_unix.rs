@@ -11,6 +11,8 @@ pub struct Signals {
     hangup: Option<Signal>,
     /// The handlers that mark a signal in the run's token.
     marks: Vec<SigId>,
+    /// What each of them did before.
+    before: Vec<(i32, libc::sigaction)>,
 }
 
 impl Signals {
@@ -23,12 +25,14 @@ impl Signals {
         let install = |kind, name: &str| {
             signal(kind).unwrap_or_else(|_| panic!("could not install a {name} handler"))
         };
-        let watches_hangup = !sighup_is_already_ignored();
+        let before = [SIGINT, SIGTERM, SIGHUP].map(|signum| (signum, action_of(signum)));
+        let watches_hangup = before[2].1.sa_sigaction != libc::SIG_IGN;
         let mut signals = Signals {
             interrupt: install(SignalKind::interrupt(), "SIGINT"),
             terminate: install(SignalKind::terminate(), "SIGTERM"),
             hangup: watches_hangup.then(|| install(SignalKind::hangup(), "SIGHUP")),
             marks: Vec::new(),
+            before: before.into(),
         };
         // After tokio's: whatever is marked, `next` hears of it.
         for signum in [SIGINT, SIGTERM, SIGHUP] {
@@ -56,6 +60,18 @@ impl Signals {
                 _ = self.terminate.recv() => SIGTERM,
             },
         }
+    }
+
+    /// From here on, each of them does what it did before, which for most is to
+    /// end the process: tokio's handler, and so ours, would stay for as long as
+    /// the process does. Nothing in this process can watch again after that: the
+    /// handler is only installed once.
+    pub fn give_back(self) {
+        for (signum, action) in &self.before {
+            // SAFETY: a plain call, with an action that the system gave us.
+            unsafe { libc::sigaction(*signum, action, std::ptr::null_mut()) };
+        }
+        // The marks go only now, with `self`: each signal until here is in the token.
     }
 }
 
@@ -89,19 +105,15 @@ fn leave_signals_to_the_other_threads() {
     }
 }
 
-/// Whether SIGHUP is already ignored (`SIG_IGN`) on entry -- a caller
-/// that launched `electricity` under `nohup` means it, and nothing here
-/// must ever install a handler over that (issue #431's Signals
-/// section: "honours `SIG_IGN` at start"). Queried directly via
-/// `sigaction`, never changing the disposition itself (the *old*
-/// argument is `null`).
-fn sighup_is_already_ignored() -> bool {
+/// What *signum* does now. A SIGHUP that is ignored stays so for the whole run: a
+/// caller that launched `electricity` under `nohup` means it (issue #431's Signals
+/// section: "honours `SIG_IGN` at start").
+fn action_of(signum: i32) -> libc::sigaction {
+    // SAFETY: only asks, and an action of zeros is the default one.
     unsafe {
         let mut current: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut current) != 0 {
-            return false;
-        }
-        current.sa_sigaction == libc::SIG_IGN
+        libc::sigaction(signum, std::ptr::null(), &mut current);
+        current
     }
 }
 
@@ -117,7 +129,7 @@ mod tests {
     #[test]
     fn a_hangup_is_told_of_after_the_interrupt_beside_it() {
         let _alone = ONE_AT_A_TIME.lock().unwrap();
-        if sighup_is_already_ignored() {
+        if action_of(SIGHUP).sa_sigaction == libc::SIG_IGN {
             return;
         }
         for first in [SIGINT, SIGTERM].repeat(10) {
