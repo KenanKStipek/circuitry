@@ -3369,6 +3369,8 @@ def gen_cmd(
         )
         for err in turn.errors:
             console.print(f"  - {escape(err)}")
+        for warn in turn.warnings:
+            console.print(f"[yellow]Warning:[/yellow] {escape(warn)}")
         raise typer.Exit(code=1)
 
     # YAML is the draft text exactly as the wizard returned it, its comments
@@ -3504,6 +3506,8 @@ def wizard_cmd(
         if turn.yaml is not None:
             lines = len(convo.draft.splitlines())
             console.print(f"[dim]        (draft: {lines} lines)[/dim]")
+            for warning in turn.warnings:
+                console.print(f"[yellow]        warning: {escape(warning)}[/yellow]", soft_wrap=True)
         if convo.status is not None and not convo.status.ok and convo.status.errors:
             console.print(f"[yellow]        unresolved: {escape(convo.status.errors[0])}[/yellow]")
         if convo.done:

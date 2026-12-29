@@ -15,6 +15,7 @@ What must hold, whatever the model says:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,10 @@ effects:
     name: no_template
 """
 
+# Valid, but its second step reads a path that no step writes.
+DRAFT_WITH_A_WRONG_PATH = SIMPLE_CHAIN.replace("prime.summarize.value", "prime.summary.value")
+WRONG_PATH_WARNING = "effects[1]: 'prime.summary' has no value — "
+
 
 # ── Scripted adapter ─────────────────────────────────────────────────────────
 
@@ -213,6 +218,7 @@ def _turn_output(result: RunResult) -> dict[str, Any]:
         "done": decide["done"]["value"],
         "valid": check.get("value", {}).get("ok") if check else None,
         "errors": check.get("value", {}).get("errors") if check else None,
+        "warnings": check.get("value", {}).get("warnings") if check else None,
     }
 
 
@@ -386,6 +392,46 @@ def test_revision_loop_is_bounded_and_refuses_to_finish() -> None:
     assert out["valid"] is False
     assert out["errors"]
     assert out["done"] is False
+
+
+def test_a_draft_with_a_warning_is_repaired_like_an_invalid_one() -> None:
+    """A step that reads a path no step writes is valid, and gets nothing."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)],
+    )
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    out = _turn_output(result)
+    assert out["yaml"] == SIMPLE_CHAIN.strip()
+    assert out["warnings"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert WRONG_PATH_WARNING in repair
+    assert "a warning is something that will go" in repair
+
+
+def test_a_warning_that_no_repair_removes_is_handed_over() -> None:
+    """The repairs stop at the limit. The draft is valid and may be finished, and
+    the turn says what is left."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=DRAFT_WITH_A_WRONG_PATH, done=True)],
+    )
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    out = _turn_output(result)
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == _max_iterations() == 3
+    (warning,) = out["warnings"]
+    assert warning.startswith(WRONG_PATH_WARNING)
+    assert out["errors"] == []
+    assert out["valid"] is True
+    assert out["done"] is True
 
 
 def test_empty_yaml_counts_as_invalid_and_triggers_revision() -> None:
@@ -597,13 +643,12 @@ def test_prime_is_injected_unescaped() -> None:
 
 def test_yaml_bearing_state_paths_are_injected_unescaped() -> None:
     """Same trap, higher stakes: an escaped draft can never parse."""
-    import re
-
     text = WIZARD_PATH.read_text(encoding="utf-8")
     for path in (
         "prime.turn.decide.respond.value.yaml",
         "prime.turn.decide.check.value.yaml",
         "prime.turn.decide.check.value.errors",
+        "prime.turn.decide.check.value.warnings",
     ):
         uses = re.findall(r"\{{2,3}" + re.escape(path) + r"\}{2,3}", text)
         assert uses, f"{path} is never interpolated"
@@ -839,66 +884,103 @@ def test_prime_examples_name_current_models() -> None:
         assert stale not in WIZARD_PRIME_V1
 
 
+def _tool_params_lines() -> tuple[list[str], str]:
+    """TOOL PARAMS' rows, and the text after them about the tools that only run
+    the program of their name."""
+    section = _prime_section("TOOL PARAMS")
+    rows, rest = section.split("\nThese run the program of their name", 1)
+    lines = rows.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("cel "))
+    return lines[first:], rest
+
+
 def _prime_tool_rows() -> dict[str, str]:
-    """TOOL PROVIDERS' rows: provider name -> the text after it, a
+    """TOOL PARAMS' rows: provider name -> the text after it, a
     continuation line (indented) joined onto its row."""
     rows: dict[str, str] = {}
     last = ""
-    for line in _prime_section("TOOL PROVIDERS").splitlines()[2:]:
-        if line.startswith("Tokens "):
-            break
+    for line in _tool_params_lines()[0]:
         if line.startswith(" "):
-            rows[last] += ", " + line.strip()
+            rows[last] += " " + line.strip()
             continue
         last, _, rest = line.partition(" ")
         rows[last] = rest.strip()
     return rows
 
 
-def _prime_other_providers() -> list[str]:
-    section = _prime_section("TOOL PROVIDERS")
-    names = section.split("only when the human names one:", 1)[1]
-    return [name.strip() for name in names.strip().rstrip(".").split(",")]
+def _prime_program_tools() -> list[str]:
+    """The tools that TOOL PARAMS says run the program of their name."""
+    listed = _tool_params_lines()[1].split("(its output):", 1)[1].split(".", 1)[0]
+    return [name.strip() for name in listed.split(",")]
 
 
-def test_prime_names_only_registered_tool_providers() -> None:
-    """Every provider TOOL PROVIDERS names, with params or among the
-    others, is a built-in one (#916)."""
+def test_prime_names_every_tool_with_its_purpose() -> None:
+    """TOOLS BY PURPOSE has each built-in tool once, and no other: its entries
+    are what `scripts/generate-guidebook-appendices.py` writes."""
     from circuitry.plugins.factory import PLUGIN_REGISTRY
 
-    rows = _prime_tool_rows()
-    others = _prime_other_providers()
-    assert "http" in rows and "slack" in rows
-    for name in [*rows, *others]:
-        assert name in PLUGIN_REGISTRY, f"the prime names unknown provider {name!r}"
-    assert not set(rows) & set(others)
-    assert set(rows) | set(others) == set(PLUGIN_REGISTRY), (
-        "TOOL PROVIDERS leaves out: "
-        f"{sorted(set(PLUGIN_REGISTRY) - set(rows) - set(others))}"
+    named: list[str] = []
+    for line in re.sub(r"\n  ", " ", _prime_section("TOOLS BY PURPOSE")).splitlines():
+        if ": " in line:
+            entries = line.split(": ", 1)[1].rstrip(".").split("; ")
+            named += [entry.split(" ", 1)[0] for entry in entries]
+    assert sorted(named) == sorted(PLUGIN_REGISTRY)
+
+
+def test_prime_prefers_a_tool_over_a_shell_command() -> None:
+    section = _prime_section("TOOLS")
+    assert "Prefer a tool of this list over a `shell` command" in section
+    assert "only when the human names one" not in WIZARD_PRIME_V1
+
+
+def test_prime_program_tools_are_the_ones_that_only_run_a_program() -> None:
+    """The tools under one row of params have exactly those params."""
+    from circuitry.plugins import build_plugin
+    from circuitry.plugins._subprocess import GenericSubprocessTool
+    from circuitry.plugins.factory import PLUGIN_REGISTRY
+
+    plain = [
+        name
+        for name in PLUGIN_REGISTRY
+        if type(build_plugin(plugin_name=name, runtime={})) is GenericSubprocessTool
+    ]
+    assert sorted(_prime_program_tools()) == sorted(plain)
+    assert not set(plain) & set(_prime_tool_rows())
+
+
+def test_prime_has_the_params_of_the_tools_people_need_most() -> None:
+    listed = {*_prime_tool_rows(), *_prime_program_tools()}
+    needed = (
+        "http slack pdf_extract pdf_render git gh postgres notion gcalendar gdrive "
+        "jira linear discord s3 xml pandoc ffmpeg agent ripgrep"
     )
+    assert set(needed.split()) <= listed
 
 
 def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
-    """Each param a TOOL PROVIDERS row names, and each `mode:`/`parse:`
+    """Each param a TOOL PARAMS row names, and each `mode:`/`parse:`
     value it lists, is a string literal in that plugin's own module."""
     import importlib
     import inspect
-    import re
 
-    modules = {"mcp": "mcp_client"}
+    modules = {"mcp": "mcp_client", "s3": "s3_tool"}
     for provider, text in _prime_tool_rows().items():
         module = importlib.import_module(
             f"circuitry.plugins.{modules.get(provider, provider)}"
         )
         source = inspect.getsource(module)
-        params_text = text
+        params_text = text.replace(" with %(name)s placeholders", "")
         while "(" in params_text:
             params_text = re.sub(r"\([^()]*\)", "", params_text)
-        for piece in params_text.split(","):
-            named = piece.split(".")[0].strip()
+        # A sentence after the params, or one that names the mode they are for.
+        params_text = re.sub(r"\. [A-Z].*", "", params_text)
+        params_text = params_text.replace(". create_page:", ",")
+        for piece in re.split(r",| and ", params_text):
+            named = piece.strip()
             if not named:
                 continue
             param, _, values = named.lstrip("*").partition(":")
+            assert re.fullmatch(r"[a-z_]+", param.strip()), f"{provider}: {piece!r}"
             assert f'"{param.strip()}"' in source, (
                 f"{provider}: the prime names param {param!r}"
             )
@@ -906,6 +988,33 @@ def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
                 assert f'"{value}"' in source, (
                     f"{provider}: the prime names {param.strip()} value {value!r}"
                 )
+
+
+def test_prime_bounds_every_loop_that_nothing_else_does() -> None:
+    section = _prime_section("THE NINE PRIMITIVES")
+    loop = section[section.index("\n4) loop ") : section.index("\n5) tool ")]
+    assert "EVERY `while` loop gets a max_iterations" in loop
+    assert "an `each` loop over a list whose length somebody else decides" in loop
+
+
+def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
+    section = _prime_section("THE NINE PRIMITIVES")
+    use = section[section.index("\n6) use ") : section.index("\n7) reflector ")]
+    reflector = section[section.index("\n7) reflector ") : section.index("\n8) yield ")]
+    having = {
+        name
+        for name, spec in _schema()["$defs"].items()
+        if "allow_tools" in spec.get("properties", {})
+    }
+    assert having == {"UseEffect", "ReflectorEffect"}
+    assert "allow_tools" in use
+    assert "allow_tools: [web_fetch]. The default is none." in reflector
+
+
+def test_prime_says_what_a_run_cannot_do_yet() -> None:
+    section = _prime_section("NOT POSSIBLE YET")
+    assert "asks a person in the middle of a run" in section
+    assert "Say so in `say`" in section
 
 
 def test_prime_forbids_fences_and_multiple_documents() -> None:
@@ -919,8 +1028,6 @@ def test_composing_prompts_example_passes_the_wizards_own_validator() -> None:
     runs that exact snippet through the same `validate_yaml` tool the
     wizard itself calls on every draft.
     """
-    import re
-
     start = WIZARD_PRIME_V1.index("=== COMPOSING PROMPTS ===")
     end = WIZARD_PRIME_V1.index("=== STATE PATHS ===")
     section = WIZARD_PRIME_V1[start:end]

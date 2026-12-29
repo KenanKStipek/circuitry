@@ -7,6 +7,9 @@ errors it returns are specific enough for a model to act on.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from circuitry.plugins import build_plugin
@@ -175,3 +178,121 @@ def test_boolean_params_survive_mustache_rendering(flag: object) -> None:
     string "false" — both spellings must mean the same thing."""
     verdict = _verdict(yaml=f"```yaml\n{VALID}```", strip_fences=flag)
     assert verdict["ok"] is False
+
+
+# ── What is no error: the warnings of `cof check` ──
+
+
+def _prompt(template: str, extra: str = "") -> str:
+    return f"effects:\n  - type: prompt\n    name: a\n    template: {template!r}\n{extra}"
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        (_prompt("{{prime.nothing.value}}"), "'prime.nothing' has no value"),
+        (_prompt("hi", "    max_tokenz: 3\n"), "unknown key 'max_tokenz'"),
+        (_prompt("hi", "    provider: olama\n"), "'ollama'"),
+        (
+            "flow: tree\n"
+            + _prompt("hi", "  - type: prompt\n    name: b\n    template: '{{> a}}'\n"),
+            "'a'",
+        ),
+    ],
+    ids=["a path that no step writes", "an ignored key", "an adapter", "a tree's sibling"],
+)
+def test_a_warning_is_told_and_changes_no_verdict(document: str, said: str) -> None:
+    verdict = _verdict(yaml=document)
+    assert verdict["ok"] is True
+    assert verdict["errors"] == []
+    (warning,) = verdict["warnings"]
+    assert said in warning
+
+
+def test_it_says_what_cof_check_says(tmp_path: Path) -> None:
+    """The same verdict, in the same sentences."""
+    from circuitry.cli.runtime_shim import validate
+
+    broken = _prompt("{{prime.nothing.value}}", "    max_tokenz: 3\n    provider: olama\n")
+    path = tmp_path / "broken.yml"
+    path.write_text(broken, encoding="utf-8")
+    verdict = _verdict(yaml=broken)
+    report = validate(path, skip_preflight=True)
+    assert len(verdict["warnings"]) == 3
+    assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
+
+
+def test_a_document_without_a_warning_has_none() -> None:
+    assert _verdict(yaml=VALID)["warnings"] == []
+    assert _verdict(yaml="effects: [")["warnings"] == []
+
+
+def test_warnings_are_capped_like_errors() -> None:
+    template = " ".join(f"{{{{prime.nothing{i}.value}}}}" for i in range(8))
+    warnings = _verdict(yaml=_prompt(template), max_errors=5)["warnings"]
+    assert len(warnings) == 6
+    assert warnings[-1].startswith("... and 3 more warning(s)")
+
+
+def test_a_tool_that_does_not_exist_is_an_error() -> None:
+    document = "effects:\n  - type: tool\n    name: a\n    provider: pdf_extrakt\n"
+    for compile_too in (True, False):
+        verdict = _verdict(yaml=document, compile=compile_too)
+        assert verdict["ok"] is False
+        assert "pdf_extrakt" in verdict["errors"][0]
+
+
+def test_a_name_that_cannot_be_read_is_an_error() -> None:
+    verdict = _verdict(yaml='name: "{{input.a"\n' + VALID)
+    assert verdict["ok"] is False
+    assert "name" in verdict["errors"][0]
+
+
+# ── `use: {ref: ...}` ──
+
+
+def _use(ref: str, extra: str = "") -> str:
+    return f"effects:\n  - type: use\n    name: a\n    ref: {ref}\n{extra}"
+
+
+def _verdict_in_a_run(document: str, runtime: dict[str, object]) -> dict:
+    plugin = build_plugin(plugin_name="validate_yaml", runtime=runtime)
+    return plugin.execute(params={"yaml": document}).value
+
+
+def test_a_ref_that_no_library_has_is_an_error() -> None:
+    assert _verdict(yaml=_use("utilities/critique"))["ok"] is True
+
+    verdict = _verdict(yaml=_use("utilities/critic"))
+    assert verdict["ok"] is False
+    (error,) = verdict["errors"]
+    assert "ref 'utilities/critic' did not resolve in any configured library" in error
+
+
+def test_a_ref_that_the_run_goes_on_without_is_a_warning() -> None:
+    verdict = _verdict(yaml=_use("utilities/critic", "    on_error: skip\n"))
+    assert verdict["ok"] is True
+    (warning,) = verdict["warnings"]
+    assert "utilities/critic" in warning
+
+
+def test_the_libraries_of_the_run_count(tmp_path: Path) -> None:
+    (tmp_path / "recipes").mkdir()
+    (tmp_path / "recipes" / "mine.yml").write_text(VALID, encoding="utf-8")
+    entry = {
+        "name": "recipes/mine", "file": "recipes/mine.yml", "category": "recipes", "intent": "Greet."
+    }
+    manifest = {"schema_version": "2.0.0", "entries": [entry]}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    sources = [{"type": "folder", "name": "own", "path": str(tmp_path)}]
+
+    assert _verdict(yaml=_use("recipes/mine"))["ok"] is False
+    verdict = _verdict_in_a_run(_use("recipes/mine"), {"library": {"sources": sources}})
+    assert (verdict["ok"], verdict["errors"]) == (True, [])
+
+
+def test_a_library_that_was_never_fetched_is_no_mistake_of_the_document(tmp_path: Path) -> None:
+    """Whether it has the entry depends on this computer."""
+    source = {"type": "github", "name": "hub", "repo": "someone/library", "cache_dir": str(tmp_path)}
+    verdict = _verdict_in_a_run(_use("hub:recipes/a"), {"library": {"sources": [source]}})
+    assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])

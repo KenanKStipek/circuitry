@@ -55,6 +55,21 @@ def test_wizard_writes_a_valid_draft_to_out(tmp_path: Path) -> None:
     assert out.read_text(encoding="utf-8") == VALID_DRAFT
 
 
+def test_wizard_says_what_the_repairs_left_and_writes_the_draft(tmp_path: Path) -> None:
+    out = tmp_path / "greeting.yml"
+    fake = _fake_turns(
+        Turn(say="Built it.", yaml=VALID_DRAFT, done=True, valid=True, warnings=("[a] is ignored",))
+    )
+    with patch("circuitry.cli.app.run_turn", fake), patch(
+        "circuitry.cli.app.resolve_config", return_value=CircuitryConfig()
+    ):
+        result = runner.invoke(app, ["wizard", "--goal", "Greet someone", "--out", str(out)])
+
+    assert result.exit_code == 0, result.output
+    assert "warning: [a] is ignored" in result.output
+    assert out.read_text(encoding="utf-8") == VALID_DRAFT
+
+
 def test_wizard_prints_the_draft_to_stdout_by_default() -> None:
     fake = _fake_turns(Turn(say="Built it.", yaml=VALID_DRAFT, done=True))
     with patch("circuitry.cli.app.run_turn", fake), patch(

@@ -287,6 +287,13 @@ effects:
 """
 
 
+# Valid, but the merge reads a path that no step writes.
+DECOMPOSITION_WITH_A_WRONG_PATH = GOOD_DECOMPOSITION.replace(
+    "prime.parts.sentiment.value", "prime.part.sentiment.value"
+)
+WRONG_PATH_WARNING = "effects[1]: 'prime.part' has no value — "
+
+
 def _wide_decomposition(count: int) -> tuple[str, list[dict[str, str]]]:
     """A schema-valid fan-out `count` chunks wide — for budget tests."""
     parts = [
@@ -416,6 +423,7 @@ def _output(result: RunResult) -> dict[str, Any]:
         "yaml": check.get("value", {}).get("yaml"),
         "ok": check.get("value", {}).get("ok"),
         "errors": check.get("value", {}).get("errors"),
+        "warnings": check.get("value", {}).get("warnings"),
         "result_path": prime["result_path"]["value"],
         "done": prime["done"]["value"],
     }
@@ -579,6 +587,38 @@ def test_revision_loop_is_bounded_and_refuses_to_finish() -> None:
     assert out["ok"] is False
     assert out["errors"]
     assert out["done"] is False
+
+
+def test_a_plan_with_a_warning_is_repaired_like_an_invalid_one() -> None:
+    """A `merge` that reads a path no step writes is valid, and gets nothing."""
+    adapter = _planner(
+        plans=[_plan_reply(yaml_text=DECOMPOSITION_WITH_A_WRONG_PATH, chunks=GOOD_CHUNKS)],
+        repairs=[_plan_reply(yaml_text=GOOD_DECOMPOSITION, chunks=GOOD_CHUNKS)],
+    )
+
+    out = _output(_run_plan(adapter))
+
+    assert out["yaml"] == GOOD_DECOMPOSITION.strip()
+    assert out["warnings"] == []
+    assert out["done"] is True
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert WRONG_PATH_WARNING in repair
+    assert "a warning is something that will go wrong" in repair
+
+
+def test_a_warning_that_no_repair_removes_is_handed_over() -> None:
+    adapter = _planner(
+        plans=[_plan_reply(yaml_text=DECOMPOSITION_WITH_A_WRONG_PATH, chunks=GOOD_CHUNKS)],
+        repairs=[_plan_reply(yaml_text=DECOMPOSITION_WITH_A_WRONG_PATH, chunks=GOOD_CHUNKS)],
+    )
+
+    out = _output(_run_plan(adapter))
+
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == _max_iterations() == 3
+    (warning,) = out["warnings"]
+    assert WRONG_PATH_WARNING in warning
+    assert out["ok"] is True
+    assert out["done"] is True
 
 
 def test_empty_yaml_counts_as_invalid_and_triggers_revision() -> None:
@@ -848,6 +888,7 @@ def test_the_revision_condition_covers_validity_and_budget() -> None:
     asking the model whether it did well."""
     expr = _loop()["while"]["expr"]
     assert "state.prime.check.value.ok == false" in expr
+    assert "size(state.prime.check.value.warnings) > 0" in expr
     assert "size(state.prime.plan.value.chunks) > state.input.max_chunks" in expr
     assert "size(state.prime.plan.value.chunks) < 2" in expr
 
@@ -921,6 +962,7 @@ def test_yaml_bearing_state_paths_are_injected_unescaped() -> None:
         "prime.plan.value.yaml",
         "prime.check.value.yaml",
         "prime.check.value.errors",
+        "prime.check.value.warnings",
     ):
         uses = re.findall(r"\{{2,3}" + re.escape(path) + r"\}{2,3}", text)
         assert uses, f"{path} is never interpolated"
