@@ -109,15 +109,16 @@ def test_sigint_during_a_streamed_reply_kills_curl_and_leaves_none_behind(
             env=_sandboxed_env(tmp_path),
             cwd=tmp_path,
         )
-        try:
-            curl_pid = _find_child_pid(proc.pid, comm="curl")
-        except TimeoutError:
-            _diagnose_and_fail(proc, timeout=20.0, label="curl never started", pid=proc.pid)
-            raise
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline and not marker.exists():
             time.sleep(0.05)
-        assert marker.exists(), "server never recorded the request"
+        if not marker.exists():
+            _diagnose_and_fail(
+                proc, timeout=30.0, label="server never recorded the request", pid=proc.pid
+            )
+        # Only now: before the request, the run also starts a `curl --version`,
+        # which ends by itself.
+        curl_pid = _find_child_pid(proc.pid, comm="curl")
 
         os.kill(proc.pid, signal.SIGINT)
         try:
