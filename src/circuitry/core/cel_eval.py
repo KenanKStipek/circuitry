@@ -902,6 +902,25 @@ def evaluate_cel_expect(
     return bool(result)
 
 
+def evaluate_cel_names(expr: str, names: Mapping[str, Any]) -> Any:
+    """*expr*'s result as JSON, with each of *names* bound by itself instead
+    of the state: a field's ``when`` in a form reads the answers before it.
+
+    Raises :class:`CelEvaluationError` for every failure. Logs nothing: the
+    caller has its own words for it.
+    """
+    try:
+        compiled = _compile(expr)
+        bindings = {name: _to_cel(value) for name, value in names.items()}
+        activation = compiled.runner.new_activation()
+        evaluator = _StateEvaluator(compiled.runner.ast, activation, _NO_MARKS)
+        return cel_to_json(evaluator.evaluate(bindings))
+    except Exception as exc:
+        raise CelEvaluationError(
+            f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
+        ) from exc
+
+
 def validate_cel_syntax(
     expr: str,
     *,
