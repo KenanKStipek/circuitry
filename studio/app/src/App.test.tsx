@@ -118,7 +118,7 @@ describe("leaving the window", () => {
     let ask = () => {};
     const leave = vi.fn(async () => {});
     const setUnsaved = vi.fn(async (_unsaved: boolean) => {});
-    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([]));
+    const onLeave: Core["onLeave"] = async (asked) => void (ask = () => asked([], []));
     const { studio, press } = await open({ core: { leave, setUnsaved, onLeave } });
     await press("o", { ctrlKey: true });
     await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
@@ -327,7 +327,7 @@ describe("a theme that is being changed", () => {
   });
 
   it("stays on show when a file can't be saved and the window doesn't close", async () => {
-    let ask = (_runs: string[]) => {};
+    let ask = (_runs: string[], _tries: string[]) => {};
     const { press, studio } = await open({ core: { onLeave: async (asked) => void (ask = asked) } });
     await press("o", { ctrlKey: true });
     await vi.waitFor(() => expect(heading()).toBe("issue.yml"));
@@ -345,7 +345,7 @@ describe("a theme that is being changed", () => {
     expect([studio.own.edited(), studio.usedTheme()]).toEqual(["paper", "catppuccin-mocha"]);
 
     (window as unknown as { studioDisk: Map<string, string> }).studioDisk.set("issue.yml", "theirs");
-    ask([]);
+    ask([], []);
     await settle();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
     await settle();
@@ -460,15 +460,16 @@ describe("the commands", () => {
   });
 
   it("have a name in Title Case, an id and keys of their own", () => {
-    const small = /^(a|the|to|of|and|from|here|in|is)$/;
+    const small = /^(a|the|to|of|and|from|here|in|is|with)$/;
     for (const { name } of COMMANDS)
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    // No key does two things on one screen, but the part of it that has the focus takes some before the others.
+    // No key does two things on one screen, but the part of it that has the focus takes some before the others,
+    // and a command can stand in for one that is everywhere else.
     for (const here of new Set(COMMANDS.map(({ screen }) => screen))) {
       const own = COMMANDS.filter(({ keys, screen }) => keys && (screen === undefined || screen === here));
-      const keys = own.map(({ keys, run, screen }) => (run ? keys : `${screen} ${keys}`));
+      const keys = own.map(({ keys, run, screen, insteadOf }) => (run && !insteadOf ? keys : `${screen} ${keys}`));
       expect(new Set(keys).size, here).toBe(keys.length);
     }
   });

@@ -31,6 +31,7 @@ import yaml  # type: ignore[import-untyped]
 
 from .document_text import Document, DocumentText, place_of
 from .prompt_files import document_folder, document_path, leads_into, read_file_cached
+from .yaml_load import read_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
@@ -202,7 +203,7 @@ def _parse_inline(text: str) -> dict[str, Any] | None:
     from .use import _clean_yaml_fences
 
     try:
-        child = yaml.safe_load(_clean_yaml_fences(text))
+        child = read_yaml(_clean_yaml_fences(text))
     except (yaml.YAMLError, ValueError):
         # A calendar-invalid timestamp (`2024-02-30`) raises a bare
         # `ValueError`, never a `yaml.YAMLError` (`core/yaml_load.py`'s
@@ -230,7 +231,7 @@ def load_orch(path: Path, *, file_cache: dict[Path, bytes] | None = None) -> dic
         return as_run
     try:
         raw = read_file_cached(path, file_cache).decode("utf-8")
-        data = yaml.safe_load(raw.replace("\r\n", "\n").replace("\r", "\n"))
+        data = read_yaml(raw.replace("\r\n", "\n").replace("\r", "\n"))
     except Exception:  # It can be any file: PyYAML raises more than its own errors.
         return {}
     return data if isinstance(data, dict) else {}

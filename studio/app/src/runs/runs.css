@@ -41,9 +41,9 @@
       padding-inline: 9px;
     }
   }
-  /* There the engine is what one doesn't see anywhere else, and the name of the app isn't. */
+  /* There the engine, or the run that this one comes from, is what one doesn't see anywhere else. The app's name isn't. */
   @media (width < 1100px) {
-    .top:has(.run-engine) :is(.name, .faint, .screen-tab kbd) {
+    .top:has(.run-engine, .run-from) :is(.name, .faint, .screen-tab kbd) {
       display: none;
     }
   }

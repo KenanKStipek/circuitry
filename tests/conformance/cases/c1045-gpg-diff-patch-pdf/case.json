@@ -7,6 +7,6 @@
   ],
   "expect": "success",
   "env": {
-    "PASS_1045": "circuitry-test-fake-passphrase-1045"
+    "PASS_1045": "PLACEHOLDER-ONE"
   }
 }

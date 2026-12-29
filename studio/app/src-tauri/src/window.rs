@@ -69,24 +69,31 @@ fn is_the_page(url: &Url) -> bool {
 }
 
 /// The window should close, or the app quit, while the page has changes that aren't saved or a run
-/// goes. The page asks the person, and calls `leave`.
+/// or a try goes. The page asks the person, and calls `leave`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct LeaveAsked {
     /// The runs that the Studio started and that go, when the app quits. A window that is closed
     /// leaves them going, and doesn't say so.
     runs: Vec<String>,
+    /// The same of the tries.
+    tries: Vec<String>,
 }
 
 /// Asks the page before its unsaved changes are lost. Without any, nothing is asked.
 pub fn asks_the_page(app: &AppHandle) -> bool {
-    app.state::<Studio>().has_unsaved() && (LeaveAsked { runs: Vec::new() }).emit(app).is_ok()
+    let asked = LeaveAsked {
+        runs: Vec::new(),
+        tries: Vec::new(),
+    };
+    app.state::<Studio>().has_unsaved() && asked.emit(app).is_ok()
 }
 
-/// Quitting asks for the runs that go, too.
+/// Quitting asks for the runs and the tries that go, too.
 pub fn quit(app: &AppHandle) {
-    let runs = app.state::<StudioRuns>().going();
-    let asks = app.state::<Studio>().has_unsaved() || !runs.is_empty();
-    if !asks || (LeaveAsked { runs }).emit(app).is_err() {
+    let studio_runs = app.state::<StudioRuns>();
+    let (runs, tries) = (studio_runs.going(), studio_runs.going_tries());
+    let asks = app.state::<Studio>().has_unsaved() || !runs.is_empty() || !tries.is_empty();
+    if !asks || (LeaveAsked { runs, tries }).emit(app).is_err() {
         app.exit(0);
     }
 }

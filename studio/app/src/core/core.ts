@@ -41,6 +41,7 @@ import type {
   StepRow_Serialize,
   Theme_Serialize,
   Themes_Serialize,
+  TryReply_Serialize,
   TryStep_Serialize,
   TryView_Serialize,
   TryWith_Serialize,
@@ -102,6 +103,8 @@ export type BeforeStart = BeforeStart_Serialize;
 export type EarlierLine = EarlierLine_Serialize;
 /** A step of a run, with its prompt and what it read, and what came of it. */
 export type TryStep = TryStep_Serialize;
+/** What came of the step, in the run or in a try. */
+export type TryReply = TryReply_Serialize;
 /** What is different in a try. */
 export type TryWith = TryWith_Serialize;
 export type TryView = TryView_Serialize;
@@ -159,8 +162,8 @@ export interface Core {
   setMenu(commands: MenuCommand[], onChosen: (id: string) => void): Promise<void>;
   /** Whether something isn't saved. While that is so, closing the window or quitting asks the page first. */
   setUnsaved(unsaved: boolean): Promise<void>;
-  /** The window should close, or the app quit, while something isn't saved or, when it quits, while these runs go. */
-  onLeave(asked: (runs: string[]) => void): Promise<void>;
+  /** The window should close, or the app quit, while something isn't saved or, when it quits, while these go. */
+  onLeave(asked: (runs: string[], tries: string[]) => void): Promise<void>;
   /** Goes on with what `onLeave` told of, without asking again. */
   leave(): Promise<void>;
   /** The page is drawn and can be used. */
@@ -197,6 +200,7 @@ export interface Core {
   stopRun(id: string): Promise<void>;
   /** The runs that the Studio started and that go. */
   goingRuns(): Promise<string[]>;
+  goingTries(): Promise<string[]>;
   /** Takes a finished run out of the list. */
   dismissRun(id: string): Promise<void>;
   /** What each step of a document of the open folder did in the latest run of it. */
