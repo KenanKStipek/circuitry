@@ -59,6 +59,16 @@ pub struct Tried {
     pub model: Option<String>,
     /// The model runs on this computer.
     pub is_here: bool,
+    /// The person doesn't want to see it any more. It goes as soon as its engine is gone.
+    #[serde(default)]
+    pub is_closed: bool,
+}
+
+impl Note {
+    /// It is a try that somebody has closed.
+    pub fn is_closed(&self) -> bool {
+        self.tried.as_ref().is_some_and(|tried| tried.is_closed)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,7 +100,7 @@ pub struct LaunchFrom<'a> {
     pub step: &'a str,
     /// The step counts as finished with this value.
     pub value: Option<&'a str>,
-    /// The text isn't the one that the earlier run ran.
+    /// The document or a file with a prompt of it isn't what the earlier run ran.
     pub is_changed: bool,
 }
 
@@ -321,11 +331,13 @@ pub fn delete_old(places: &Places, keep: u32, open: Option<&str>) {
     }
 }
 
-/// Deletes the tries of runs that somebody else started and that are gone.
+/// Deletes the tries of runs that somebody else started and that are gone, and those that were
+/// closed.
 pub fn delete_tries_of_nothing(places: &Places) {
     for it in RunFolder::tries(places) {
         let run = it.note.tried.as_ref().map(|tried| &tried.state);
-        if it.note.ended_at.is_some() && run.is_some_and(|state| !state.exists()) {
+        let is_unwanted = it.note.is_closed() || run.is_some_and(|state| !state.exists());
+        if it.note.ended_at.is_some() && is_unwanted {
             let _ = std::fs::remove_dir_all(&it.path);
         }
     }

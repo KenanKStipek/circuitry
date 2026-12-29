@@ -123,8 +123,6 @@ pub(super) struct Trying {
     run: Watched,
     /// What the page has.
     sent: Option<TryView>,
-    /// The person doesn't want to see it any more.
-    is_closed: bool,
 }
 
 impl Trying {
@@ -133,7 +131,6 @@ impl Trying {
             run: Watched::new(Source::of_folder(&own.folder), computer),
             own,
             sent: None,
-            is_closed: false,
         }
     }
 
@@ -147,7 +144,7 @@ impl Trying {
             self.own.folder.note.ended_at = Some(now_rfc3339());
             let _ = self.own.folder.save();
         }
-        if self.is_closed {
+        if self.own.folder.note.is_closed() {
             if self.own.is_over {
                 let _ = std::fs::remove_dir_all(&self.own.folder.path);
             }
@@ -454,6 +451,7 @@ impl Runs {
             step: step.to_string(),
             prompt: with.prompt.clone().or(written.map(|it| it.text)),
             is_here: provider.as_ref().is_some_and(|it| adapters.is_here(it)),
+            is_closed: false,
             provider,
             model,
         };
@@ -471,13 +469,9 @@ impl Runs {
     /// The tries of *run* that nobody has closed, the first one first.
     pub fn tries(&self, run: &str) -> Vec<TryView> {
         let state = self.shared.state();
-        let is_closed = |id: &str| {
-            let mut tries = state.tries.iter();
-            tries.any(|it| it.is_closed && it.own.folder.name() == id)
-        };
         let folders = RunFolder::tries(&self.computer.places).into_iter();
         let is_of_it = |it: &RunFolder| it.note.tried.as_ref().is_some_and(|it| it.run == run);
-        let folders = folders.filter(|it| is_of_it(it) && !is_closed(&it.name()));
+        let folders = folders.filter(|it| is_of_it(it) && !it.note.is_closed());
         let views = folders.filter_map(|folder| {
             let mut run = Watched::new(Source::of_folder(&folder), &self.computer);
             run.read(None);
@@ -502,7 +496,11 @@ impl Runs {
         let mut state = self.shared.state();
         let mut tries = state.tries.iter_mut();
         if let Some(it) = tries.find(|it| it.own.folder.name() == id) {
-            it.is_closed = true;
+            // Noted in its folder too, for the next Studio, if this one ends before the engine.
+            if let Some(tried) = &mut it.own.folder.note.tried {
+                tried.is_closed = true;
+            }
+            let _ = it.own.folder.save();
             let _ = it.own.ask_to_stop();
             drop(state);
             self.shared.wake.notify_all();

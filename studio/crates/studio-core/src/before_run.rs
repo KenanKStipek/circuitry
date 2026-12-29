@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::pipeline::prepare_text;
-use electricity_compiler::use_children::{reached_by, unfetched_refs};
+use electricity_compiler::use_children::{iter_use_children, reached_by, unfetched_refs};
 use electricity_compiler::{DocumentText, Entry};
 use electricity_compiler::{file_cache, load_document};
 use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
@@ -18,6 +18,7 @@ use electricity_config::{
 use electricity_json::{WriteMode, dumps_default_str};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
+use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -457,16 +458,13 @@ fn uses_in(document: &Value) -> Vec<Use> {
     let mut of_steps = BTreeSet::new();
     for step in document.as_dict().map(steps_in).unwrap_or_default() {
         let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
-        let kind = py_strip(text("type").unwrap_or_default()).to_lowercase();
+        let kind = kind_of(step);
         let with = text("provider").unwrap_or(&kind);
         let name = text("name").unwrap_or_default();
         let needs = needs_of(step);
         let mut of_tools = BTreeSet::new();
-        // Each tool that a model may use there is a need of its own. Other steps ignore the key.
-        let allows = matches!(kind.as_str(), "reflector" | "use");
-        let tools = step.get(&Value::from("allow_tools")).filter(|_| allows);
-        let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
-        for tool in tools.filter_map(Value::as_str) {
+        // Each tool that a model may use there is a need of its own.
+        for tool in allowed_tools(step, &kind) {
             for word in capabilities_of(tool).intersection(&needs) {
                 add(word, name, &format!("{kind} · {tool}"));
                 of_tools.insert(word.clone());
@@ -482,6 +480,100 @@ fn uses_in(document: &Value) -> Vec<Use> {
         add(word, "the document", "");
     }
     uses
+}
+
+/// What a step can run when it runs, as far as that is known before.
+#[derive(Debug, Default, PartialEq)]
+pub struct Tools {
+    /// `tests · shell`, `page · http in child.yml`, or `plan · reflector · shell` where a model may
+    /// use it.
+    pub named: Vec<String>,
+    /// The documents that it uses and that can't be read before.
+    pub unknown: BTreeSet<String>,
+}
+
+/// The tools of *step* itself and of the documents that it uses, without those of the steps in it.
+/// It is a step of *document*, which is at *path*. *runtime* says where libraries are.
+pub fn tools_of(step: &Dict, document: &Value, path: &Path, runtime: Option<&Value>) -> Tools {
+    let alone = alone(step);
+    let mut tools = Tools {
+        named: tools_in(&alone, document, ""),
+        ..Tools::default()
+    };
+    for child in iter_use_children(&alone, Some(Entry::Text(path)), None, runtime, true) {
+        let file = child.path.as_deref().map(file_name).unwrap_or(child.label);
+        let named = tools_in(&child.document, &child.document, &file);
+        tools.named.extend(named);
+    }
+    let reached = reached_by(&alone, path, runtime);
+    tools.unknown.extend(reached.not_found);
+    let not_read = reached.not_read.into_iter().map(|it| it.name);
+    tools.unknown.extend(not_read);
+    tools
+}
+
+/// The tools of all steps in *steps*, which are of *document*, in the *file* that it uses.
+fn tools_in(steps: &Value, document: &Value, file: &str) -> Vec<String> {
+    let mut named = Vec::new();
+    for step in steps.as_dict().map(steps_in).unwrap_or_default() {
+        let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
+        let kind = kind_of(step);
+        let mut add = |with: String| {
+            let it = Use {
+                word: String::new(),
+                step: text("name").unwrap_or_default().to_string(),
+                with,
+            };
+            let words = it.words(file);
+            if !named.contains(&words) {
+                named.push(words);
+            }
+        };
+        if kind == "tool" {
+            add(text("provider").unwrap_or(&kind).to_string());
+        }
+        let allowed = allowed_tools(step, &kind).map(str::to_string);
+        let mut allowed: Vec<String> = allowed.collect();
+        if kind == "reflector" {
+            // Its model may use each tool that the document uses, too.
+            allowed.extend(providers_in(document));
+        }
+        for tool in allowed {
+            add(format!("{kind} · {tool}"));
+        }
+    }
+    named
+}
+
+/// The tools that the steps of *document* use, those of its inline documents included.
+fn providers_in(document: &Value) -> Vec<String> {
+    let mut providers = Vec::new();
+    for step in document.as_dict().map(steps_in).unwrap_or_default() {
+        let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
+        match &*kind_of(step) {
+            "tool" => providers.extend(text("provider").map(str::to_string)),
+            "use" => {
+                let inline = text("inline").map(clean_yaml_fences);
+                let inline = inline.and_then(|text| load_yaml_last_key_wins(&text).ok());
+                providers.extend(inline.iter().flat_map(providers_in));
+            }
+            _ => {}
+        }
+    }
+    providers
+}
+
+fn kind_of(step: &Dict) -> String {
+    let kind = step.get(&Value::from("type")).and_then(Value::as_str);
+    py_strip(kind.unwrap_or_default()).to_lowercase()
+}
+
+/// The tools that *step* lets a model use. Other steps ignore the key.
+fn allowed_tools<'a>(step: &'a Dict, kind: &str) -> impl Iterator<Item = &'a str> {
+    let allows = matches!(kind, "reflector" | "use");
+    let tools = step.get(&Value::from("allow_tools")).filter(|_| allows);
+    let tools = tools.and_then(Value::as_list).unwrap_or(&[]).iter();
+    tools.filter_map(Value::as_str)
 }
 
 /// The steps in a document or in another step, at any depth: whatever has a `type` in a list.
@@ -501,6 +593,11 @@ fn steps_in(holder: &Dict) -> Vec<&Dict> {
 
 /// What the step itself needs, without the steps in it.
 fn needs_of(step: &Dict) -> BTreeSet<String> {
+    required_capabilities(&alone(step))
+}
+
+/// A document with only *step*, without the steps in it.
+fn alone(step: &Dict) -> Value {
     let mut own = Dict::new();
     for (name, value) in step.iter() {
         let holds_steps = value.as_list().is_some_and(|items| {
@@ -514,7 +611,7 @@ fn needs_of(step: &Dict) -> BTreeSet<String> {
     let mut document = Dict::new();
     let steps = Value::List(vec![Value::Dict(own)]);
     document.insert(Value::from("effects"), steps);
-    required_capabilities(&Value::Dict(document))
+    Value::Dict(document)
 }
 
 #[cfg(test)]
@@ -568,6 +665,40 @@ effects:
         let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
         assert_eq!(needed.needs(), []);
         assert!(needed.keys.is_empty());
+    }
+
+    #[test]
+    fn a_step_names_its_tools_and_those_that_a_model_may_use_there() {
+        let text = "
+effects:
+  - {type: tool, name: page, provider: http}
+  - {type: use, name: own, inline: 'effects: [{type: tool, name: ls, provider: shell}]'}
+  - {type: ' Reflector ', name: plan, allow_tools: [fs]}
+  - {type: use, name: next, inline: '{{{prime.plan.value}}}', allow_tools: [git]}
+  - {type: prompt, name: say, template: Hello}
+";
+        let path = Path::new("a.yml");
+        let text = DocumentText {
+            bytes: text.as_bytes().to_vec(),
+            read_from: path.to_path_buf(),
+        };
+        let document = prepare_text(path, text).unwrap().document;
+        let of = |nth: usize| {
+            let steps = document.as_dict().map(steps_in).unwrap();
+            let tools = tools_of(steps[nth], &document, path, None);
+            (tools.named, Vec::from_iter(tools.unknown))
+        };
+        let known = |names: &[&str]| (names.iter().map(|it| it.to_string()).collect(), vec![]);
+        assert_eq!(of(0), known(&["page · http"]));
+        assert_eq!(of(1), known(&["ls · shell in inline 'own'"]));
+        let plan = ["fs", "http", "shell"].map(|tool| format!("plan · reflector · {tool}"));
+        assert_eq!(of(2), (plan.to_vec(), vec![]));
+        let next = (
+            vec!["next · use · git".to_string()],
+            vec!["inline 'next'".to_string()],
+        );
+        assert_eq!(of(3), next);
+        assert_eq!(of(4), known(&[]));
     }
 
     #[test]

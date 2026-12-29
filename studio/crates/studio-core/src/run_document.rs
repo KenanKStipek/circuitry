@@ -185,6 +185,28 @@ impl RunDocument {
         found.into_iter().map(|(_, it)| it).collect()
     }
 
+    /// The step at *place*, its `document_path`, and all steps in it that a run can get to before it
+    /// ends after the one at *until*, or all of them.
+    pub fn inside(&self, place: &str, until: Option<&str>) -> Vec<&Step> {
+        let is_in = |step: &Step, place: &str| starts_with_place(&step.document_path, place);
+        let mut steps: Vec<&Step> = self.steps.values().collect();
+        steps.retain(|step| is_in(step, place));
+        steps.sort_by_key(|step| self.order[&step.document_path]);
+        let Some(last) = until.and_then(|until| self.steps.get(until)) else {
+            return steps;
+        };
+        // An earlier pass of a loop around both gets to what comes after it.
+        let loops = steps.iter().filter(|step| step.kind == "loop");
+        let mut around = loops.filter(|step| is_in(last, &step.document_path));
+        let around = around.next().map(|step| step.document_path.clone());
+        let end = self.order[&last.document_path];
+        steps.retain(|step| {
+            let is_again = around.as_ref().is_some_and(|around| is_in(step, around));
+            is_again || is_in(step, &last.document_path) || self.order[&step.document_path] < end
+        });
+        steps
+    }
+
     /// The names of the steps in the branch *word* (`then`, `else`) of *step*.
     pub fn names_in(&self, step: &Step, word: &str) -> Vec<String> {
         let branch = format!("{}.{word}[", step.document_path);
@@ -399,6 +421,36 @@ effects:
         let two = format!("effects: [{step}, {step}]");
         let two = RunDocument::read(&two, Path::new("a.yml"));
         assert!(two.deciding("prime", "if").is_none());
+    }
+
+    #[test]
+    fn what_a_group_gets_to_before_its_run_ends_has_the_earlier_passes_whole() {
+        let text = "
+effects:
+  - type: dynamic
+    name: room
+    effects:
+      - {type: tool, name: a, provider: cel}
+      - type: loop
+        name: again
+        max_iterations: 2
+        body:
+          - {type: tool, name: b, provider: cel}
+          - {type: tool, name: c, provider: cel}
+      - {type: tool, name: d, provider: cel}
+";
+        let document = RunDocument::read(text, Path::new("a.yml"));
+        let names = |until: Option<&str>| {
+            let steps = document.inside("effects[0]", until).into_iter();
+            let names = steps.map(|step| step.name.as_ref().unwrap().text.as_str());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names(None), "room a again b c d");
+        assert_eq!(names(Some("effects[0].effects[0]")), "room a");
+        assert_eq!(
+            names(Some("effects[0].effects[1].body[0]")),
+            "room a again b c"
+        );
     }
 
     #[test]

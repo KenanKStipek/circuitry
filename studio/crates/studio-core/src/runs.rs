@@ -20,7 +20,7 @@ use specta::Type;
 use crate::before_run::{self, Needed};
 pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
 use crate::document::{self, Outline};
-use crate::earlier::{Beginning, Earlier, digest_of};
+use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
@@ -457,9 +457,13 @@ impl Runs {
                 (run, read_whole(document)?.1)
             }
         };
-        let start = self.what_starts(earlier, &text, begins, &started_in);
+        let start = earlier.start(&text, begins, &started_in, &self.computer);
         let (reused, notes, cannot) = match start {
-            Ok((reused, notes)) => (Some(reused), notes, None),
+            Ok(start) => (
+                Some(earlier.reused(&start.rewound, begins)),
+                earlier.notes(&text, &start, begins),
+                None,
+            ),
             Err(cannot) => (None, Vec::new(), Some(cannot)),
         };
         let keys = notes.iter().map(|note| note.key.clone());
@@ -470,30 +474,6 @@ impl Runs {
             notes,
             cannot,
         })
-    }
-
-    fn what_starts(
-        &self,
-        earlier: &Earlier,
-        text: &str,
-        begins: Beginning<'_>,
-        started_in: &Path,
-    ) -> Result<(Reused, Vec<StartNote>), CannotStart> {
-        let rewound = earlier.rewind(text, begins, started_in, &self.computer)?;
-        let mut notes = earlier.notes(&rewound, begins);
-        // A try says itself what is different in it.
-        if text != earlier.text && !begins.is_try {
-            let name = folder_and_name(&earlier.document).1;
-            let digest = digest_of(&earlier.document, text).unwrap_or_default();
-            let said = format!(
-                "{name} has changed since this run. The new run is of the text that is there now"
-            );
-            let mut note = StartNote::new(StartNoteKind::Changed, said);
-            // A yes is to this change, not to the next one.
-            note.key = format!("{}:{digest}", note.key);
-            notes.insert(0, note);
-        }
-        Ok((earlier.reused(&rewound, begins), notes))
     }
 
     /// Starts a new run from *step*, a row of *run*, whose files stay as they are. Answers with the
@@ -565,10 +545,12 @@ impl Runs {
             let untold = Vec::from_iter(untold).join(", ");
             return Err(format!("Nobody has allowed it yet to use {untold}"));
         }
+        let mut is_changed = false;
         if let Some((earlier, begins)) = &from {
-            let start = self.what_starts(earlier, &text, *begins, &started_in);
-            let (_, notes) = start.map_err(|cannot| cannot.text)?;
-            let mut notes = notes.into_iter();
+            let start = earlier.start(&text, *begins, &started_in, &self.computer);
+            let start = start.map_err(|cannot| cannot.text)?;
+            is_changed = start.is_changed;
+            let mut notes = earlier.notes(&text, &start, *begins).into_iter();
             if let Some(untold) = notes.find(|note| !options.allow.contains(&note.key)) {
                 return Err(untold.text);
             }
@@ -610,7 +592,7 @@ impl Runs {
                 saved: &earlier.saved,
                 step: begins.step,
                 value: begins.value,
-                is_changed: earlier.text != text,
+                is_changed,
             }),
             tried: tried.map(|(_, tried)| tried),
         };

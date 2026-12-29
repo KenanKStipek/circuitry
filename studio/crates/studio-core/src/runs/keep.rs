@@ -111,6 +111,23 @@ impl Runs {
                 Prompt::File { file, .. } => {
                     let (path, there) = texts.of(&document.with_file_name(&file))?;
                     if there != prompt {
+                        // All of the file goes, whatever somebody has written there since.
+                        let saved = files::read(folder, &path)?;
+                        let is_saved = saved.is_some_and(|saved| saved.text == there);
+                        let why = if !is_saved {
+                            Some("has changes that aren't saved".to_string())
+                        } else if earlier.has_changed_files(&started_in, &self.computer) {
+                            // The run has one checksum for all of them.
+                            Some(format!(
+                                "can have changed since this run: a file with a prompt of {name} has"
+                            ))
+                        } else {
+                            None
+                        };
+                        if let Some(why) = why.filter(|_| is_same) {
+                            keep.notes
+                                .push(format!("{path} {why}. Yours takes the place of all of it"));
+                        }
                         keep.files.push(KeptFile { path, text: prompt });
                     }
                 }

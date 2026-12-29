@@ -6,20 +6,26 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use electricity_bytecode::Program;
-use electricity_compiler::inspect::{Format, UsedBy};
-use electricity_compiler::pipeline::{merged_runtime_block, post_state_checks, prepare_text};
+use electricity_compiler::inspect::{Format, Step, UsedBy};
+use electricity_compiler::library::{consent_runtime, is_cached, library_root};
+use electricity_compiler::pipeline::{
+    Loaded, merged_runtime_block, post_state_checks, prepare_text,
+};
 use electricity_compiler::{CheckOptions, DocumentText, file_cache};
-use electricity_config::{config_trust::config_digest, resolve_config_for_run};
+use electricity_config::{CircuitryConfig, config_trust::config_digest, resolve_config_for_run};
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
-use electricity_vm::rewind::{self, Rewound, Start};
+use electricity_vm::rewind::{self, Rewound};
 use oscilloscope_core::format;
 use oscilloscope_core::model;
 use oscilloscope_core::observe::now_rfc3339;
 use serde::Serialize;
 use serde_json::Value as Json;
+use sha2::{Digest, Sha256};
 use specta::Type;
 
+use crate::before_run::{Tools, tools_of};
+use crate::keep_prompt::at_place;
 use crate::library_consent::run_place;
 use crate::run_document::{RunDocument, pass_index};
 use crate::run_reader::{Computer, RunFiles};
@@ -51,7 +57,7 @@ pub struct StartNote {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum StartNoteKind {
-    /// The document isn't the one that ran.
+    /// The document isn't the one that ran, or a file with a prompt of it isn't.
     Changed,
     /// More runs again than the step.
     Again,
@@ -59,7 +65,7 @@ pub enum StartNoteKind {
     Cleaned,
     /// What runs again has the earlier run's time or id in a name.
     WritesOver,
-    /// What a step that isn't a prompt does.
+    /// What a step that isn't a prompt does, or can do.
     Does,
 }
 
@@ -91,6 +97,30 @@ pub struct Beginning<'a> {
     pub is_try: bool,
 }
 
+/// How a run begins there, as it was worked out before it starts.
+pub struct Start {
+    pub rewound: Rewound,
+    /// What a run of the text has as its document's checksum isn't what the earlier run has. The
+    /// engine starts only when it is told that this is known.
+    pub is_changed: bool,
+    /// The same of the text that ran: a file with a prompt isn't what it was then.
+    pub files_changed: bool,
+    /// The checksums that the text and the text that ran have now.
+    now: [Option<String>; 2],
+    /// What a try can run in the step, and in each group that starts again with it.
+    again: Vec<Again>,
+}
+
+/// A step or a group that a try runs.
+struct Again {
+    /// Its place in the state.
+    path: String,
+    /// The document's step that holds it, if it isn't one of the document's own.
+    holder: Option<String>,
+    is_group: bool,
+    tools: Tools,
+}
+
 pub struct Earlier {
     pub document: PathBuf,
     /// The document's text as it ran.
@@ -119,8 +149,7 @@ impl Earlier {
                 let name = document.file_name().unwrap_or_default().to_string_lossy();
                 let text = std::fs::read_to_string(&document);
                 let text = text.map_err(|error| format!("Can't read {name}: {error}"))?;
-                let ran = state.pointer("/runtime/last_run/document_hash");
-                if digest_of(&document, &text).as_deref() != ran.and_then(Json::as_str) {
+                if !has_digest(prepare(&document, &text).ok().as_ref(), digest_in(&state)) {
                     return Err(format!(
                         "{name} has changed since this run, and nobody kept the text that ran. \
                          Run it once more"
@@ -142,24 +171,77 @@ impl Earlier {
         node_in(&self.state, path)
     }
 
-    /// What a run of *text*, in the place of the document, reuses when it begins there.
-    pub fn rewind(
-        &self,
-        text: &str,
-        begins: Beginning<'_>,
+    /// *look*s with the config of a run in *started_in*, and at each file only once.
+    fn as_in_a_run<T>(
         started_in: &Path,
         computer: &Computer,
-    ) -> Result<Rewound, CannotStart> {
+        look: impl FnOnce(CircuitryConfig) -> T,
+    ) -> Result<T, String> {
         let place = run_place(computer, started_in);
         let (home, variables) = (place.home.clone(), place.variables.clone());
         let _place = place.enter();
         let _files = file_cache::enter();
         let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
-        let config = config.map_err(|error| error.0)?.config;
+        Ok(look(config.map_err(|error| error.0)?.config))
+    }
+
+    /// *text* as the engine has it for a run. *stands_for* the document: it is the text of a try.
+    fn loaded(&self, text: &str, stands_for: bool, runtime: Option<&Value>) -> Option<Loaded> {
+        let loaded = prepare(&self.document, text).ok()?;
+        if stands_for || !is_cached(&self.document, runtime) {
+            return Some(loaded);
+        }
+        let came_in = library_root(&self.document, runtime);
+        Some(loaded.from_the_library_cache(true, came_in))
+    }
+
+    fn files_changed(&self, runtime: Option<&Value>) -> bool {
+        // Somebody can have started the run with a text for the document, too.
+        let mut ways = [false, true].into_iter();
+        !ways.any(|stands_for| {
+            let loaded = self.loaded(&self.text, stands_for, runtime);
+            has_digest(loaded.as_ref(), digest_in(&self.state))
+        })
+    }
+
+    /// Whether a file with a prompt isn't what it was when the run began.
+    pub fn has_changed_files(&self, started_in: &Path, computer: &Computer) -> bool {
+        let look = |config: CircuitryConfig| self.files_changed(config.runtime.as_ref());
+        Self::as_in_a_run(started_in, computer, look).unwrap_or(true)
+    }
+
+    /// How a run of *text*, in the place of the document, begins there.
+    pub fn start(
+        &self,
+        text: &str,
+        begins: Beginning<'_>,
+        started_in: &Path,
+        computer: &Computer,
+    ) -> Result<Start, CannotStart> {
+        Self::as_in_a_run(started_in, computer, |config| {
+            let rewound = self.rewind(text, begins, &config)?;
+            let runtime = config.runtime.as_ref();
+            let now = [text, &self.text].map(|text| self.loaded(text, begins.is_try, runtime));
+            Ok(Start {
+                is_changed: !has_digest(now[0].as_ref(), digest_in(&self.state)),
+                files_changed: self.files_changed(runtime),
+                now: now.map(|loaded| loaded?.content_digest()),
+                again: self.again(text, &rewound, begins, runtime),
+                rewound,
+            })
+        })?
+    }
+
+    fn rewind(
+        &self,
+        text: &str,
+        begins: Beginning<'_>,
+        config: &CircuitryConfig,
+    ) -> Result<Rewound, CannotStart> {
         let options = CheckOptions {
             trust_document: true,
             skip_preflight: true,
-            config_runtime: config.runtime,
+            config_runtime: config.runtime.clone(),
             ..CheckOptions::default()
         };
         let (program, runtime) = compile(&self.document, text, &options)?;
@@ -185,7 +267,7 @@ impl Earlier {
         let now = now_rfc3339();
         let rewound = rewind::rewind(&program.root, &saved, from, &set, load.as_ref(), &now)
             .map_err(|sentence| self.cannot(begins.step, &sentence))?;
-        let start = Start::At {
+        let start = rewind::Start::At {
             from_path: begins.step,
             prime: &rewound.prime,
             cursor: &rewound.cursor,
@@ -270,7 +352,78 @@ impl Earlier {
         Reused::of(&without(&sums, edited.as_ref().as_slice()), least)
     }
 
-    /// The paths of the tools that ran, and that a run after *rewound* starts once more.
+    /// What a try runs as a whole: the groups that the engine starts again, and the step itself.
+    fn again(
+        &self,
+        text: &str,
+        rewound: &Rewound,
+        begins: Beginning<'_>,
+        runtime: Option<&Value>,
+    ) -> Vec<Again> {
+        let step = begins.step;
+        if !begins.is_try {
+            return Vec::new();
+        }
+        let Ok(loaded) = prepare(&self.document, text) else {
+            return Vec::new();
+        };
+        let runtime = consent_runtime(&loaded.document, runtime);
+        let document = RunDocument::read(text, &self.document);
+        let until = document.step(step, &self.state);
+        let until = until.map(|it| it.document_path.as_str());
+        let mut paths: Vec<&str> = rewound.notes.iter().filter_map(|it| group_in(it)).collect();
+        if !paths.iter().any(|group| is_in(step, group)) {
+            paths.push(step);
+        }
+        let again = paths.into_iter().map(|path| {
+            let own = document.step(path, &self.state);
+            let mut around = path.rmatch_indices('.').map(|(at, _)| &path[..at]);
+            // A step in a used document, or one that a model wrote.
+            let holder = match own {
+                Some(_) => None,
+                None => around.find_map(|path| Some((path, document.step(path, &self.state)?))),
+            };
+            let place = own.or(holder.map(|(_, step)| step));
+            let until = until.filter(|_| path != step && holder.is_none());
+            let mut tools = Tools::default();
+            for it in place.map_or(Vec::new(), |it| document.inside(&it.document_path, until)) {
+                let value = at_place(&loaded.document, &it.document_path);
+                let value = value.and_then(Value::as_dict);
+                let of_it = value.map(|value| {
+                    tools_of(value, &loaded.document, &self.document, runtime.as_ref())
+                });
+                let of_it = of_it.unwrap_or_default();
+                for name in of_it.named {
+                    if !tools.named.contains(&name) {
+                        tools.named.push(name);
+                    }
+                }
+                tools.unknown.extend(of_it.unknown);
+            }
+            Again {
+                path: path.to_string(),
+                holder: holder.map(|(path, _)| path.to_string()),
+                is_group: self.is_group(path, own),
+                tools,
+            }
+        });
+        again.collect()
+    }
+
+    /// Whether more than itself runs with the step at *path*: with *own*, the document's step there,
+    /// or by what the state has of one that isn't the document's own.
+    fn is_group(&self, path: &str, own: Option<&Step>) -> bool {
+        if let Some(own) = own {
+            return !matches!(&*own.kind, "prompt" | "tool" | "yield" | "report");
+        }
+        let node = self.node(path);
+        node.is_some_and(|node| {
+            let mut of_groups = GROUPS_SAY.iter();
+            children(node).next().is_some() || of_groups.any(|it| node["meta"].get(it).is_some())
+        })
+    }
+
+    /// The paths of the tools that began, and that a run after *rewound* starts once more.
     fn tools_again(&self, rewound: &Rewound, only: &dyn Fn(&str) -> bool) -> Vec<(String, &Json)> {
         let kept: BTreeSet<&str> = rewound.steps.iter().map(String::as_str).collect();
         let mut tools = Vec::new();
@@ -279,16 +432,62 @@ impl Earlier {
         tools
     }
 
-    /// What a person has to know before a run starts there.
-    pub fn notes(&self, rewound: &Rewound, begins: Beginning<'_>) -> Vec<StartNote> {
+    /// What there is to say when *text* isn't what ran, or a file with a prompt of it.
+    fn changes(&self, text: &str, start: &Start, is_try: bool) -> Vec<StartNote> {
+        let name = self.document.file_name().unwrap_or_default();
+        let name = name.to_string_lossy();
+        let [now, ran_now] = &start.now;
+        let note = |digest: &Option<String>, said: String| {
+            let mut note = StartNote::new(StartNoteKind::Changed, said);
+            // A yes is to this change, not to the next one.
+            let digest = digest.as_deref().unwrap_or_default();
+            note.key = format!("{}:{digest}", note.key);
+            note
+        };
+        let mut notes = Vec::new();
+        // A try says itself what is different in it.
+        if text != self.text && !is_try {
+            notes.push(note(
+                now,
+                format!(
+                    "{name} has changed since this run. The new run is of the text that is there \
+                     now"
+                ),
+            ));
+        }
+        // With a prompt of its own, a try can do without the files.
+        // (Those count for the checksum.)
+        let reads_files = |text: &str, digest: &Option<String>| {
+            let alone = format!("{:x}", Sha256::digest(text));
+            digest.as_ref().is_some_and(|digest| *digest != alone)
+        };
+        let is_without = is_try && reads_files(&self.text, ran_now) && !reads_files(text, now);
+        if start.files_changed && !is_without {
+            let new = if is_try { "try" } else { "new run" };
+            let said = match digest_in(&self.state) {
+                Some(_) => format!("A file with a prompt of {name} has changed since this run"),
+                None => format!(
+                    "This run didn't note what it ran, so {name} and the files with its prompts \
+                     can have changed since"
+                ),
+            };
+            let said = format!("{said}. The {new} takes what is there now");
+            notes.push(note(ran_now, said));
+        }
+        notes
+    }
+
+    /// What a person has to know before a run of *text* starts there.
+    pub fn notes(&self, text: &str, start: &Start, begins: Beginning<'_>) -> Vec<StartNote> {
         let until = begins.is_try;
-        let mut notes: Vec<StartNote> = Vec::new();
+        let rewound = &start.rewound;
+        let mut notes = self.changes(text, start, until);
         let step = begins.step;
         let mut groups = Vec::new();
         for sentence in &rewound.notes {
             // `prime.fix starts again from its first step, because ...`
             let text = sentence.strip_suffix('.').unwrap_or(sentence);
-            let group = text.split(' ').find(|word| word.starts_with("prime."));
+            let group = group_in(text);
             let cost = group.and_then(|group| self.spent_under(group, until.then_some(step)));
             groups.extend(group.map(str::to_string));
             let text = match cost {
@@ -299,19 +498,23 @@ impl Earlier {
         }
         let document = RunDocument::read(&self.text, &self.document);
         for (path, name) in document.cleaned_up_around(step, &self.state) {
-            let node = self.node(&path).filter(|node| has_run(node));
+            let node = self.node(&path).filter(|node| has_begun(node));
+            let since = match node.is_some_and(has_run) {
+                true => "has run since",
+                false => "has begun since",
+            };
             let did = node.and_then(does);
             let did = did.map_or(String::new(), |does| format!(": {does}"));
             // The engine runs it whenever a run ends, also after one step.
             let (kind, text) = match (node.is_some(), until) {
                 (true, false) => (
                     StartNoteKind::Cleaned,
-                    format!("{name} has run since, at the end of the earlier run{did}"),
+                    format!("{name} {since}, at the end of the earlier run{did}"),
                 ),
                 (true, true) => (
                     StartNoteKind::Cleaned,
                     format!(
-                        "{name} has run since, at the end of the earlier run, and it runs at the \
+                        "{name} {since}, at the end of the earlier run, and it runs at the \
                          end of a try too{did}"
                     ),
                 ),
@@ -323,15 +526,39 @@ impl Earlier {
             };
             notes.push(StartNote::new(kind, text));
         }
-        // A group that was asked for as a whole: the engine has nothing to say of it.
-        let is_group = |node: &&Json| children(node).next().is_some();
-        if until
-            && !groups.iter().any(|group| is_in(step, group))
-            && self.node(step).filter(is_group).is_some()
-            && let Some(cost) = self.spent_under(step, None)
-        {
-            let text = format!("{step} runs again as a whole. The last time that took {cost}");
-            notes.push(StartNote::new(StartNoteKind::Again, in_words(&text)));
+        for again in &start.again {
+            let Again { path, tools, .. } = again;
+            // A group that was asked for as a whole: the engine has nothing to say of it.
+            if again.is_group && path == step {
+                let node = self.node(path);
+                let has_steps = node.is_some_and(|node| children(node).next().is_some());
+                let cost = has_steps.then(|| self.spent_under(path, None)).flatten();
+                let cost = cost.map(|cost| format!(". The last time that took {cost}"));
+                let cost = cost.unwrap_or_default();
+                let text = format!("{path} runs again as a whole{cost}");
+                notes.push(StartNote::new(StartNoteKind::Again, in_words(&text)));
+            }
+            // What a tool did is said below, with its values. In a group another one can run now
+            // than the last time.
+            let is_said = || self.node(path).and_then(does).is_some();
+            if !again.is_group && (again.holder.is_some() || is_said()) {
+                continue;
+            }
+            let who = match &again.holder {
+                None => path.clone(),
+                Some(holder) => format!("{path} is in {holder}, which"),
+            };
+            let who = in_words(&who);
+            if !tools.named.is_empty() {
+                let named = tools.named.join(", ");
+                let text = format!("{who} can run these tools: {named}");
+                notes.push(StartNote::new(StartNoteKind::Does, text));
+            }
+            if !tools.unknown.is_empty() {
+                let unknown = Vec::from_iter(tools.unknown.iter().map(String::as_str)).join(", ");
+                let text = format!("{who} can run {unknown}, and nobody knows yet what that does");
+                notes.push(StartNote::new(StartNoteKind::Does, text));
+            }
         }
         let runs = |path: &str| {
             let in_a_group = groups.iter().any(|group| is_in(path, group));
@@ -439,24 +666,37 @@ impl<'a, T: Iterator<Item = &'a Json>> Unpriced for T {
 }
 
 fn compile(path: &Path, text: &str, options: &CheckOptions) -> Result<(Program, Value), String> {
-    let text = DocumentText {
-        bytes: text.as_bytes().to_vec(),
-        read_from: path.to_path_buf(),
-    };
-    let loaded = prepare_text(path, text).map_err(|error| error.to_string())?;
+    let loaded = prepare(path, text)?;
     let runtime = merged_runtime_block(options, &loaded.document);
     let program =
         post_state_checks(&loaded, runtime.as_ref()).map_err(|error| error.to_string())?;
     Ok((program, runtime.unwrap_or(Value::Dict(Dict::new()))))
 }
 
-/// The checksum that a run of *text* has as its document's.
-pub fn digest_of(path: &Path, text: &str) -> Option<String> {
+fn prepare(path: &Path, text: &str) -> Result<Loaded, String> {
     let text = DocumentText {
         bytes: text.as_bytes().to_vec(),
         read_from: path.to_path_buf(),
     };
-    prepare_text(path, text).ok()?.content_digest()
+    prepare_text(path, text).map_err(|error| error.to_string())
+}
+
+/// The checksum of the document and of the files with its prompts, as a run has noted it.
+fn digest_in(state: &Json) -> Option<&str> {
+    let digest = state.pointer("/runtime/last_run/document_hash")?.as_str();
+    digest.filter(|digest| !digest.is_empty())
+}
+
+/// Whether *loaded* is what a run with the checksum *ran* ran, as the engine compares it.
+fn has_digest(loaded: Option<&Loaded>, ran: Option<&str>) -> bool {
+    let is_it = |digest: Option<String>| digest.is_some() && digest.as_deref() == ran;
+    // An older engine counted in another way.
+    loaded.is_some_and(|it| is_it(it.content_digest()) || is_it(it.legacy_sha256()))
+}
+
+/// The group that a note of the engine is about.
+fn group_in(sentence: &str) -> Option<&str> {
+    sentence.split(' ').find(|word| word.starts_with("prime."))
 }
 
 fn json_text(value: &Value) -> String {
@@ -506,6 +746,25 @@ fn has_run(node: &Json) -> bool {
         .is_some_and(Json::is_string)
 }
 
+/// Also one that was interrupted, or that still runs.
+fn has_begun(node: &Json) -> bool {
+    has_run(node)
+        || node
+            .pointer("/meta/created_at")
+            .is_some_and(Json::is_string)
+}
+
+/// What the state has of a loop, an `if`, a `use`, a `dynamic` or a reflector, and of no other step.
+const GROUPS_SAY: [&str; 7] = [
+    "mode",
+    "flow",
+    "branch",
+    "condition_result",
+    "min_iterations",
+    "orchestration",
+    "iterations",
+];
+
 fn children(node: &Json) -> impl Iterator<Item = (&String, &Json)> {
     let children = node.as_object().into_iter().flatten();
     // The last pass is there twice.
@@ -517,7 +776,7 @@ fn children(node: &Json) -> impl Iterator<Item = (&String, &Json)> {
 fn tools_in<'a>(node: &'a Json, path: &str, tools: &mut Vec<(String, &'a Json)>) {
     for (name, node) in children(node) {
         let path = format!("{path}.{name}");
-        if node["meta"]["provider"].is_string() && has_run(node) {
+        if node["meta"]["provider"].is_string() && has_begun(node) {
             tools.push((path.clone(), node));
         }
         tools_in(node, &path, tools);

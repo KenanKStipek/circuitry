@@ -1825,7 +1825,7 @@ export type StartNote = {
 };
 
 export type StartNoteKind = 
-/**  The document isn't the one that ran. */
+/**  The document isn't the one that ran, or a file with a prompt of it isn't. */
 "changed" | 
 /**  More runs again than the step. */
 "again" | 
@@ -1833,7 +1833,7 @@ export type StartNoteKind =
 "cleaned" | 
 /**  What runs again has the earlier run's time or id in a name. */
 "writes-over" | 
-/**  What a step that isn't a prompt does. */
+/**  What a step that isn't a prompt does, or can do. */
 "does";
 
 export type Step = Step_Serialize | Step_Deserialize;

@@ -132,6 +132,15 @@ fn said_at<'v>(value: &'v mut Value, place: &str) -> Option<&'v mut Value> {
         })
 }
 
+/// The same, only to look at.
+pub fn at_place<'v>(value: &'v Value, place: &str) -> Option<&'v Value> {
+    let mut parts = parts(place).into_iter();
+    parts.try_fold(value, |value, part| match part {
+        Part::At(nth) => value.as_list()?.get(nth),
+        Part::Named(name) => value.as_dict()?.get(&Value::from(name)),
+    })
+}
+
 /// The prompt of the step at *step*, its `document_path`, as it is written.
 pub fn prompt_of(text: &str, path: &Path, step: &str) -> Result<Prompt, String> {
     let read = Read::of(text, path)?;
