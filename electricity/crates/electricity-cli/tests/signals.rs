@@ -1056,9 +1056,14 @@ mod after_the_run {
     }
 
     fn read_to_the_end(mut from: impl Read + Send + 'static) -> String {
-        within_30_seconds("electricity never ended what it writes", move || {
+        within_30_seconds("electricity never wrote it", move || {
             let mut text = String::new();
-            from.read_to_string(&mut text).unwrap();
+            // A signal while electricity waits for the reader of a named pipe can
+            // have it open that a second time, and the first time ends with nothing.
+            while text.is_empty() {
+                from.read_to_string(&mut text).unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
             text
         })
     }
