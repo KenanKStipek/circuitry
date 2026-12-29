@@ -201,7 +201,7 @@ pass as `folder`, and one prompt turns them into a changelog entry
 of exactly three sentences for users. I assumed that ...
 ```
 
-It wrote `changelog.yml`, 64 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took twenty seconds. The small one didn't manage it: after two and a half minutes there was an error and no file. `cof gen` never writes a document that isn't valid. The wizard has its own check, too: it gives a draft with errors or warnings back to the model, three times at most. If a warning is left after that, you see it above the line `Generated`.
+It wrote `changelog.yml`, 64 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took twenty seconds. The small one didn't manage it: there was an error and no file. `cof gen` never writes a document that isn't valid. The wizard has its own check, too: it gives a draft with errors or warnings back to the model, three times at most. If a warning is left after that, you see it above the line `Generated`.
 
 Valid isn't the same as good. We ran it on our repository, which has two commits, one with the function and one with its tests:
 

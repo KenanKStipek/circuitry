@@ -172,7 +172,9 @@ pub struct GenerateResult {
 /// 4; `adapters/scripted.py`).
 pub struct CallContext<'a> {
     pub path: &'a EffectPath,
-    pub timeout_seconds: u32,
+    /// The limit that somebody set for the whole call. `None` when nobody
+    /// did: the adapter's own limits hold then (issue #1164).
+    pub timeout: Option<SetTimeout>,
     pub token: &'a CancellationToken,
     /// Called once per chunk a streaming adapter reads from its
     /// provider (`adapters/base.py::GenerateOptions.on_progress`,
@@ -203,6 +205,8 @@ pub struct AdapterError {
 /// crate (`electricity-vm`) already depends on `electricity-tools`
 /// (PR #454).
 pub use electricity_tools::PyExc;
+
+pub use electricity_config::SetTimeout;
 
 impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -736,7 +740,7 @@ mod tests {
         let path = EffectPath::root();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 30,
+            timeout: Some(30.into()),
             token: &token,
             on_progress: None,
         };

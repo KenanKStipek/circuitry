@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..agent_cli import DEFAULT_UNSET_ENV
+from ..reply_limit import SetTimeout, adapter_timeout_setting
 from .ai21 import AI21Adapter
 from .anthropic import AnthropicAdapter
 from .azure_openai import AzureOpenAIAdapter
@@ -122,11 +123,13 @@ def _build_litellm(cfg: dict[str, Any], name: str = "litellm") -> Adapter:
         name=name,
         default_model=cfg.get("default_model") or LiteLLMAdapter.default_model,
         api_base=cfg.get("api_base") or "",
-        timeout=int(timeout_raw or 120),
+        timeout=int(timeout_raw) if timeout_raw else None,
     )
 
 
-def configured_timeout_seconds(adapter_name: str, runtime: dict[str, Any] | None) -> int | None:
+def configured_timeout_seconds(
+    adapter_name: str, runtime: dict[str, Any] | None
+) -> SetTimeout | None:
     """``runtime.adapters.<adapter_name>.timeout_seconds`` for one adapter,
     or ``None`` when nothing usable is configured.
 
@@ -154,7 +157,7 @@ def configured_timeout_seconds(adapter_name: str, runtime: dict[str, Any] | None
         value = int(raw)
     except (TypeError, ValueError):
         return None
-    return value if value > 0 else None
+    return SetTimeout(value, adapter_timeout_setting(name)) if value > 0 else None
 
 
 def _build_gemini(cfg: dict[str, Any], name: str = "gemini") -> Adapter:

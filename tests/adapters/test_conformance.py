@@ -728,12 +728,11 @@ def test_ollama_exit_7_hint_does_not_leak_base_url_credentials(
     assert "not reachable" in message
 
 
-def test_ollama_exit_28_hint_says_timed_out(
+def test_ollama_exit_28_before_the_limit_is_left_in_curls_words(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Exit 28 (--max-time elapsed) means the server answered but was slow —
-    it must not claim the server is unreachable, and must name the knob to
-    raise."""
+    """curl also exits with 28 when the system gives up on connecting, which
+    no limit of ours did: the message must not name one."""
 
     def fake_run(*args: Any, **kwargs: Any) -> FakeProc:
         del args, kwargs
@@ -746,8 +745,7 @@ def test_ollama_exit_28_hint_says_timed_out(
         adapter.generate(model="qwen3.8:27b", prompt="ping", timeout_seconds=45)
 
     message = str(exc_info.value)
-    assert "didn't finish within 45s" in message
-    assert "runtime.adapters.ollama.timeout_seconds" in message
+    assert message.endswith("curl: (28) Operation timed out")
     assert "not reachable" not in message
     assert "ollama serve" not in message
 

@@ -29,6 +29,7 @@
 //! actually closes the socket (`http_client`'s own `AbortOnDrop`).
 //! This module itself never polls a token.
 
+use crate::reply_limit::ReplyLimit;
 use electricity_tools::http_client::{
     self, ConnectKind, ConnectTarget, HttpClient, ProxyTarget, RawRequest, Scheme, SendError,
     TimeoutModel,
@@ -445,6 +446,52 @@ fn connect_kind_exit(kind: ConnectKind) -> i32 {
     }
 }
 
+/// What ends a request of [`run_curl`]: a [`ReplyLimit`] for a call to a
+/// model, a number of seconds for any other.
+#[derive(Debug, Clone, Copy)]
+pub enum TimeLimit<'a> {
+    Seconds(u32),
+    Reply(&'a ReplyLimit),
+}
+
+impl From<u32> for TimeLimit<'_> {
+    fn from(seconds: u32) -> Self {
+        TimeLimit::Seconds(seconds)
+    }
+}
+
+impl<'a> From<&'a ReplyLimit> for TimeLimit<'a> {
+    fn from(limit: &'a ReplyLimit) -> Self {
+        TimeLimit::Reply(limit)
+    }
+}
+
+impl TimeLimit<'_> {
+    /// curl's own `--max-time`, one total deadline (`0` means no limit), or
+    /// what *self*'s [`ReplyLimit`] says.
+    fn timeout_model(self) -> TimeoutModel {
+        match self {
+            TimeLimit::Seconds(0) => TimeoutModel::Total(Duration::from_secs(u32::MAX as u64)),
+            TimeLimit::Seconds(seconds) => {
+                TimeoutModel::Total(Duration::from_secs(u64::from(seconds)))
+            }
+            TimeLimit::Reply(limit) => limit.timeout_model(),
+        }
+    }
+
+    /// *outcome*, or, when a [`ReplyLimit`] is what ended the call, the same
+    /// in its words (`curl_support.py::_ended_by_limit`). What had come is
+    /// left out, since an error shows a body in place of the reason.
+    fn in_words(self, mut outcome: CurlOutcome) -> CurlOutcome {
+        if let (28, TimeLimit::Reply(limit)) = (outcome.returncode, self) {
+            let words = limit.words(outcome.stdout.is_empty());
+            outcome.stdout = String::new();
+            outcome.stderr = format!("curl: (28) {words}");
+        }
+        outcome
+    }
+}
+
 fn send_error_outcome(err: SendError) -> CurlOutcome {
     let (code, text) = match err {
         SendError::Connect { kind, text } => (connect_kind_exit(kind), text),
@@ -549,8 +596,7 @@ pub(crate) fn host_header_value(host: &str, port: u16, scheme: &str) -> String {
 /// implies `POST` the same way curl's own `--data-binary` does (curl
 /// has no explicit `-X` from any caller in this crate: every request
 /// either carries a body and is a `POST`, or carries none and is a
-/// `GET`). *timeout_seconds* is curl's own `--max-time`, one total
-/// deadline; `0` means no limit.
+/// `GET`).
 /// *url*/*headers*/*body* turned into the [`ConnectTarget`]/[`RawRequest`]
 /// pair [`run_curl`] and [`run_curl_streaming`] both send -- every
 /// header electricity itself adds (`Host`, `Accept`, a URL-userinfo
@@ -628,15 +674,6 @@ fn prepare_request(
     Ok((connect_target, raw_request))
 }
 
-fn total_timeout(timeout_seconds: u32) -> TimeoutModel {
-    let duration = if timeout_seconds == 0 {
-        Duration::from_secs(u32::MAX as u64)
-    } else {
-        Duration::from_secs(u64::from(timeout_seconds))
-    };
-    TimeoutModel::Total(duration)
-}
-
 /// [`http_client::RawResponse`] turned into a [`CurlOutcome`] -- the
 /// one place both [`run_curl`] and [`run_curl_streaming`] turn a
 /// completed response into curl's own exit-code/stdout/stderr shape,
@@ -680,16 +717,18 @@ pub async fn run_curl(
     url: &str,
     headers: &[(String, String)],
     body: Option<&str>,
-    timeout_seconds: u32,
+    limit: impl Into<TimeLimit<'_>>,
 ) -> Result<CurlOutcome, TransportFailure> {
     let (connect_target, raw_request) = prepare_request(url, headers, body)?;
     let client = build_client()?;
-    let timeout = total_timeout(timeout_seconds);
+    let limit = limit.into();
+    let timeout = limit.timeout_model();
 
-    match http_client::send(&client, &connect_target, &raw_request, timeout).await {
-        Err(err) => Ok(send_error_outcome(err)),
-        Ok(response) => response_outcome(response),
-    }
+    let outcome = match http_client::send(&client, &connect_target, &raw_request, timeout).await {
+        Err(err) => send_error_outcome(err),
+        Ok(response) => response_outcome(response)?,
+    };
+    Ok(limit.in_words(outcome))
 }
 
 /// Splits *buffer* (every byte received so far) on `\n`, calling
@@ -728,12 +767,13 @@ pub async fn run_curl_streaming(
     url: &str,
     headers: &[(String, String)],
     body: Option<&str>,
-    timeout_seconds: u32,
+    limit: &ReplyLimit,
     on_line: &mut dyn FnMut(&str),
 ) -> Result<CurlOutcome, TransportFailure> {
     let (connect_target, raw_request) = prepare_request(url, headers, body)?;
     let client = build_client()?;
-    let timeout = total_timeout(timeout_seconds);
+    let limit = TimeLimit::Reply(limit);
+    let timeout = limit.timeout_model();
 
     let mut buffer: Vec<u8> = Vec::new();
     let mut on_chunk = |chunk: &[u8]| {
@@ -759,10 +799,11 @@ pub async fn run_curl_streaming(
     if !buffer.is_empty() {
         on_line(&String::from_utf8_lossy(&buffer));
     }
-    match result {
-        Err(err) => Ok(send_error_outcome(err)),
-        Ok(response) => response_outcome(response),
-    }
+    let outcome = match result {
+        Err(err) => send_error_outcome(err),
+        Ok(response) => response_outcome(response)?,
+    };
+    Ok(limit.in_words(outcome))
 }
 
 fn build_client() -> Result<HttpClient, TransportFailure> {
@@ -841,6 +882,10 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    fn seconds(seconds: u32) -> ReplyLimit {
+        crate::reply_limit::reply_limit("test", Some(&seconds.into()), true)
+    }
+
     fn spawn_server(response: &'static str) -> std::net::SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -858,7 +903,7 @@ mod tests {
         let addr =
             spawn_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         let url = format!("http://{addr}/path");
-        let outcome = run_curl(&url, &[("X-Test".to_string(), "1".to_string())], None, 5)
+        let outcome = run_curl(&url, &[("X-Test".to_string(), "1".to_string())], None, 5u32)
             .await
             .unwrap();
         assert_eq!(outcome.returncode, 0);
@@ -903,7 +948,7 @@ mod tests {
         let addr =
             spawn_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         let url = format!("{addr}/path");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 0);
         assert_eq!(outcome.stdout, "ok");
     }
@@ -922,7 +967,7 @@ mod tests {
             text
         });
         let url = format!("http://user:pass@{addr}/x");
-        run_curl(&url, &[], None, 5).await.unwrap();
+        run_curl(&url, &[], None, 5u32).await.unwrap();
         let request_text = handle.join().unwrap();
         let lower = request_text.to_ascii_lowercase();
         assert!(lower.contains("authorization: basic dxnlcjpwyxnz"));
@@ -960,7 +1005,7 @@ mod tests {
     async fn a_connection_refused_maps_to_exit_7_and_is_retryable() {
         let addr = crate::test_support::closed_port();
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 7);
         assert!(is_retryable_exit(outcome.returncode));
     }
@@ -976,7 +1021,7 @@ mod tests {
             drop(stream);
         });
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 52);
         assert!(is_retryable_exit(52));
     }
@@ -1001,7 +1046,7 @@ mod tests {
             );
         });
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 56);
         assert!(is_retryable_exit(56));
     }
@@ -1019,7 +1064,7 @@ mod tests {
             );
         });
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 18);
         // Issue #515: real curl keeps whatever it already wrote
         // to stdout before the connection died -- this must not come back
@@ -1045,9 +1090,71 @@ mod tests {
         let url = format!("http://{addr}/x");
         // `timeout_seconds` is whole seconds; 1 is the smallest that
         // still lets the test run fast while the server sleeps 2s.
-        let outcome = run_curl(&url, &[], None, 1).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 1u32).await.unwrap();
         assert_eq!(outcome.returncode, 28);
         assert!(is_retryable_exit(28));
+    }
+
+    /// A server that sends its headers at once, and each of *parts* after a
+    /// pause of 200 ms, then stays silent for two seconds, or closes.
+    fn spawn_slow_server(parts: &'static [&'static str], closes: bool) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            for part in parts {
+                std::thread::sleep(Duration::from_millis(200));
+                let _ = stream.write_all(part.as_bytes());
+            }
+            if !closes {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        addr
+    }
+
+    async fn stream_with_silence(
+        addr: std::net::SocketAddr,
+        first_byte: f64,
+        between: f64,
+    ) -> CurlOutcome {
+        let limit = ReplyLimit::silence(first_byte, between);
+        run_curl_streaming(&format!("http://{addr}/x"), &[], None, &limit, &mut |_| {})
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stream_goes_on_for_as_long_as_something_comes() {
+        // A part every 0.2 s, 1.6 s in all: longer than the silence that would end it, with room for a busy computer.
+        let addr = spawn_slow_server(&[": a\n", ": b\n", "c", "d", "e", "f", "g", "\n"], true);
+        let outcome = stream_with_silence(addr, 1.4, 1.4).await;
+        assert_eq!(outcome.returncode, 0, "{}", outcome.stderr);
+        assert_eq!(outcome.stdout, ": a\n: b\ncdefg\n");
+    }
+
+    #[tokio::test]
+    async fn silence_ends_a_stream_and_headers_are_not_its_first_byte() {
+        let addr = spawn_slow_server(&[], false);
+        let outcome = stream_with_silence(addr, 0.5, 30.0).await;
+        assert_eq!(outcome.returncode, 28);
+        assert!(
+            outcome
+                .stderr
+                .starts_with("curl: (28) nothing came for 0.5 seconds.")
+        );
+
+        let addr = spawn_slow_server(&["a\n"], false);
+        let outcome = stream_with_silence(addr, 30.0, 0.5).await;
+        assert_eq!((outcome.returncode, outcome.stdout.as_str()), (28, ""));
+        assert!(
+            outcome
+                .stderr
+                .starts_with("curl: (28) nothing more came for 0.5 seconds.")
+        );
     }
 
     #[tokio::test]
@@ -1063,7 +1170,7 @@ mod tests {
         });
         let url = format!("http://{addr}/x");
         let mut on_line = |_: &str| {};
-        let outcome = run_curl_streaming(&url, &[], None, 1, &mut on_line)
+        let outcome = run_curl_streaming(&url, &[], None, &seconds(1), &mut on_line)
             .await
             .unwrap();
         assert_eq!(outcome.returncode, 28);
@@ -1077,7 +1184,7 @@ mod tests {
              {\"error\": \"missing\"}",
         );
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 22);
         assert_eq!(outcome.stdout, "{\"error\": \"missing\"}");
         assert_eq!(
@@ -1091,7 +1198,7 @@ mod tests {
     async fn a_5xx_status_is_still_retryable_through_exit_22() {
         let addr = spawn_server("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.returncode, 22);
         // 22 alone doesn't say whether it's retryable -- that's read
         // from the status by each adapter's own call into
@@ -1117,7 +1224,7 @@ mod tests {
             let _ = stream.write_all(&response);
         });
         let url = format!("http://{addr}/x");
-        let err = run_curl(&url, &[], None, 5).await.unwrap_err();
+        let err = run_curl(&url, &[], None, 5u32).await.unwrap_err();
         match err {
             TransportFailure::InvalidUtf8(text) => {
                 assert_eq!(
@@ -1135,7 +1242,7 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\na\r\nb\rc",
         );
         let url = format!("http://{addr}/x");
-        let outcome = run_curl(&url, &[], None, 5).await.unwrap();
+        let outcome = run_curl(&url, &[], None, 5u32).await.unwrap();
         assert_eq!(outcome.stdout, "a\nb\nc");
     }
 
@@ -1431,7 +1538,7 @@ mod tests {
         let url = format!("http://{addr}/path");
         let seen = std::cell::RefCell::new(Vec::new());
         let mut on_line = |line: &str| seen.borrow_mut().push(line.to_string());
-        let outcome = run_curl_streaming(&url, &[], None, 5, &mut on_line)
+        let outcome = run_curl_streaming(&url, &[], None, &seconds(5), &mut on_line)
             .await
             .unwrap();
         assert_eq!(outcome.returncode, 0);
@@ -1455,7 +1562,7 @@ mod tests {
         let url = format!("http://{addr}/path");
         let seen = std::cell::RefCell::new(Vec::new());
         let mut on_line = |line: &str| seen.borrow_mut().push(line.to_string());
-        let outcome = run_curl_streaming(&url, &[], None, 5, &mut on_line)
+        let outcome = run_curl_streaming(&url, &[], None, &seconds(5), &mut on_line)
             .await
             .unwrap();
         assert_eq!(outcome.returncode, 0);

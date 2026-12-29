@@ -7,6 +7,7 @@ use crate::config::{
     stream_flag,
 };
 use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_message};
+use crate::reply_limit::reply_limit;
 use crate::temperature::without_refused_temperature;
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -897,23 +898,18 @@ impl Adapter for AnthropicAdapter {
             })?;
 
         let headers = request_headers(&api_key);
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.streams);
         let (outcome, result) = if self.streams {
             let tokens_sent = Cell::new(None);
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress, &tokens_sent);
-            let outcome = run_curl_streaming(
-                &url,
-                &headers,
-                Some(&body),
-                call.timeout_seconds,
-                &mut on_line,
-            )
-            .await
-            .map_err(transport_failure_error)?;
+            let outcome = run_curl_streaming(&url, &headers, Some(&body), &limit, &mut on_line)
+                .await
+                .map_err(transport_failure_error)?;
             let result = interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key);
             (outcome, result)
         } else {
-            let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
+            let outcome = run_curl(&url, &headers, Some(&body), &limit)
                 .await
                 .map_err(transport_failure_error)?;
             let result = interpret_outcome(&outcome, model, &url, &api_key);
@@ -1130,7 +1126,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -1523,7 +1519,7 @@ mod tests {
         let on_progress = |p: GenerateProgress| seen.borrow_mut().push(p.delta_chars);
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: Some(&on_progress),
         };
@@ -1568,7 +1564,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -1629,7 +1625,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -1667,7 +1663,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -1714,7 +1710,7 @@ mod tests {
         let token = electricity_value::CancellationToken::new();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
