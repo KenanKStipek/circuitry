@@ -2861,9 +2861,7 @@ mod tests {
     #[test]
     fn mutually_referencing_defs_are_each_walked_once() {
         let check_of = |n| (mutual_ref_schema(n), json!({"c": [{"c": []}]}));
-        // Little more than twice the `$ref`s, and thirty times the paths.
-        assert_check_grows_at_most(10.0, [4, 6], true, check_of);
-        assert_check_grows_at_most(60.0, [6, 20], true, check_of);
+        assert_check_grows_at_most(40.0, [4, 20], true, check_of);
     }
 
     /// A chain *depth* levels deep, each level's own two sibling properties

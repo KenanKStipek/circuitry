@@ -84,7 +84,9 @@ pub fn assert_grows_at_most<Work: FnMut() -> Duration>(
     of_size: impl Fn(usize) -> Work,
 ) {
     let mut of_small = of_size(small);
-    let budget = time_of_one(&mut of_small).mul_f64(most);
+    // The first run also does what is done once in a program.
+    let fastest = (0..3).map(|_| time_of_one(&mut of_small)).min().unwrap();
+    let budget = fastest.mul_f64(most);
     let mut size = small;
     while size < large {
         size = (size * 2).min(large);
