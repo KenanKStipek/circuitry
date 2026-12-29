@@ -51,7 +51,8 @@ impl Command {
 
     fn masked(&self, text: &str) -> String {
         match &self.passphrase {
-            Some(passphrase) => text.replace(passphrase, MASK),
+            // What a process prints has a line break for each carriage return.
+            Some(passphrase) => text.replace(&passphrase.replace('\r', "\n"), MASK),
             None => text.to_string(),
         }
     }

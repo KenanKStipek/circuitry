@@ -59,7 +59,8 @@ def _checked_passphrase(value: Any) -> str | None:
 
 
 def _masked(text: str, passphrase: str | None) -> str:
-    return text.replace(passphrase, _MASK) if passphrase else text
+    # What a process prints has a line break for each carriage return.
+    return text.replace(passphrase.replace("\r", "\n"), _MASK) if passphrase else text
 
 
 def _owner_only(path: str, flags: int) -> int:
