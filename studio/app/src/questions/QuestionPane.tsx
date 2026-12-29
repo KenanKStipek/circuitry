@@ -113,6 +113,9 @@ function Opened(props: { one: Answering }) {
             <Show when={one.sent() === "waits"}>
               <p role="status">Your answer is sent. The run hasn’t looked at it yet.</p>
             </Show>
+            <Show when={one.sent() === "another"}>
+              <p role="status">This answer isn’t sent: the run hasn’t looked at an earlier one yet.</p>
+            </Show>
             <div class="question-buttons">
               <FormButton
                 class="btn btn-primary"
@@ -153,7 +156,7 @@ function Opened(props: { one: Answering }) {
   );
 }
 
-/** When the defaults count, if nobody answers. */
+/** When the defaults count, or the step fails, if nobody answers. */
 function Countdown(props: { one: Answering; now: number }) {
   const countdown = () => props.one.line().countdown;
   return (
@@ -171,7 +174,8 @@ function Countdown(props: { one: Answering; now: number }) {
           >
             {(ends) => (
               <>
-                <span class="muted">Without an answer the defaults count in</span> {waitText(Date.parse(ends()) - props.now)}
+                <span class="muted">Without an answer {countdown().fails ? "this step fails" : "the defaults count"} in</span>{" "}
+                {waitText(Date.parse(ends()) - props.now)}
               </>
             )}
           </Show>

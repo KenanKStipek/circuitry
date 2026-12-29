@@ -176,6 +176,65 @@ test("an answer that is sent again after the run has taken the first is no answe
   expect([answering.opened(), answer.mock.calls.length]).toEqual([null, 2]);
 });
 
+test("an answer that was changed after it was sent stays in the form, which says that the earlier one counts", async () => {
+  const here: Became = { answered: "in the Studio" };
+  const change = async (page: Awaited<ReturnType<typeof waits>>) => {
+    page.answering.opened()!.state.choose(0, 2);
+    await settled();
+  };
+  const says = ({ answering }: Awaited<ReturnType<typeof waits>>) => {
+    const one = answering.opened()!;
+    expect([goneText(one.gone()!), unsentText(one.gone()!, one.sent())]).toEqual([
+      "The run has taken your earlier answer",
+      "What you have changed since isn’t sent.",
+    ]);
+    expect(one.state.draft()[0]!.chosen).toEqual([2]);
+  };
+  // It is only changed.
+  let page = await waits({ whatBecameOf: async () => here });
+  await change(page);
+  await page.goes(ISSUE);
+  says(page);
+
+  // It is sent, too, and the run takes the earlier one meanwhile.
+  open = await askedElsewhere();
+  const answer = vi.fn<Core["answer"]>(async () => "waits");
+  page = await waits({ answer });
+  await change(page);
+  answer.mockResolvedValue({ too_late: here });
+  await page.answering.send();
+  await settled();
+  says(page);
+
+  // Or later.
+  open = await askedElsewhere();
+  answer.mockResolvedValue("waits");
+  page = await waits({ answer, whatBecameOf: async () => here });
+  await change(page);
+  answer.mockResolvedValue("another_waits");
+  await page.answering.send();
+  await settled();
+  expect(page.answering.opened()!.sent()).toBe("another");
+  await page.goes(ISSUE);
+  says(page);
+});
+
+test("the answer that was sent last goes without a word if it is the one that is taken", async () => {
+  const answer = vi.fn<Core["answer"]>(async () => "waits");
+  const { answering, goes } = await waits({ answer, whatBecameOf: async () => ({ answered: "in the Studio" }) });
+  // The run has refused the earlier one, so this one is there now.
+  answering.opened()!.state.choose(0, 2);
+  await answering.send();
+  await settled();
+  // The same again isn't another one.
+  answer.mockResolvedValue("another_waits");
+  await answering.send();
+  await settled();
+  expect(answering.opened()!.sent()).toBe("waits");
+  await goes(ISSUE);
+  expect([answering.opened(), answer.mock.calls.length]).toEqual([null, 3]);
+});
+
 test("nobody has answered when the time was over", () => {
   expect(goneText("time_over")).toBe("The time was over, and the defaults count");
 });

@@ -209,8 +209,10 @@ function Question(props: { question: Questions["questions"][number] }) {
   const isSelected = () => watching.line() === props.question.id;
   /** What happens if nobody answers. */
   const end = () => {
-    const ends = props.question.countdown?.ends_at;
-    return ends ? `defaults in ${waitText(Date.parse(ends) - watching.clock())}` : "";
+    const { countdown } = props.question;
+    if (!countdown?.ends_at) return "";
+    const left = waitText(Date.parse(countdown.ends_at) - watching.clock());
+    return `${countdown.fails ? "fails" : "defaults"} in ${left}`;
   };
   return (
     <div

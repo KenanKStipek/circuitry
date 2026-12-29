@@ -102,7 +102,7 @@ impl Runs {
                 }
                 AnswerSent::Wrong(found.refused(draft, errors))
             }
-            Outcome::Another if found.is_open() => AnswerSent::Waits,
+            Outcome::Another if found.is_open() => AnswerSent::AnotherWaits,
             Outcome::Another => AnswerSent::TooLate(match another {
                 Some(from) => became(&from),
                 None => self.what_became_of(id),

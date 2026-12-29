@@ -105,6 +105,8 @@ test("a list takes several answers of one’s own, also in an order", async ({ p
   await expect(rows).toContainText(["format", "build", "test"]);
   await page.getByRole("button", { name: "Move format Down" }).press("Enter");
   await expect(rows).toContainText(["build", "format", "test"]);
+  // The button is off at the end of the list, and the keys stay in the row.
+  await expect(page.getByRole("checkbox", { name: "format" })).toBeFocused();
   await topics.first().focus();
   await answer(page);
   const [list, order] = await sent(page);

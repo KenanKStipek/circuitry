@@ -20,12 +20,14 @@ export function OrderedOptions(props: OrderedProps) {
   const [told, setTold] = createSignal("");
   let list!: HTMLOListElement;
 
-  /** A row that moves on the page loses the focus. */
+  /** A row that moves on the page loses the focus, and so does a button that can't be pressed any more. */
   const keepFocus = (change: () => void) => {
     const had = document.activeElement as HTMLElement | null;
     change();
     flush();
-    if (had && list.contains(had) && !(had as HTMLButtonElement).disabled) had.focus();
+    if (!had || !list.contains(had)) return;
+    const isOff = (had as HTMLButtonElement).disabled;
+    (isOff ? had.closest("li")!.querySelector("input")! : had).focus();
   };
   const move = (place: number, by: number) => {
     keepFocus(() => state.move(at, place, by));

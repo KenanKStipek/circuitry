@@ -299,6 +299,53 @@ fn what_somebody_has_begun_is_there_again_until_the_question_is_gone() {
     assert_eq!(desk.drafts(), [now]);
 }
 
+/// As the run does it when the time is over: `take_the_defaults` in `electricity-ask`.
+#[test]
+fn a_countdown_says_whether_the_defaults_count_or_the_step_fails() {
+    let field = |more: &str| {
+        format!(
+            r#"{{"title": "T", "fields": [{{"name": "notes", "question": "?", "type": "string",
+				"required": true{more}}}]}}"#
+        )
+    };
+    let desk = Desk::new();
+    std::fs::write(desk.places.home.join("notes.md"), "").unwrap();
+    let file = |name: &str| field(&format!(r#", "format": "file", "default": "{name}""#));
+    let forms = [
+        (FORM.to_string(), false),
+        (field(""), true),
+        (field(r#", "default": "none""#), false),
+        // From the folder that the run works in.
+        (file("notes.md"), false),
+        (file("missing.md"), true),
+    ];
+    for (form, fails) in forms {
+        let (_run, mut opened) = desk.asks(&form);
+        opened.write_clock(60_000, false).unwrap();
+        let mut page = desk.open();
+        let countdown = page.wait_for_a_question().countdown.unwrap();
+        assert_eq!((countdown.left, countdown.fails), (60, fails), "{form}");
+        opened.take();
+    }
+}
+
+#[test]
+fn an_answer_is_not_sent_while_the_run_has_not_looked_at_an_earlier_one() {
+    let desk = Desk::new();
+    let (_run, opened) = desk.asks(FORM);
+    let mut page = desk.open();
+    let line = page.wait_for_a_question();
+    let answer = |place: u32| page.runs.answer(&line.id, &[chosen(place), typed("so")]);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| answer(0));
+        next_answer(&opened);
+        assert_eq!(answer(1), Ok(AnswerSent::AnotherWaits));
+        assert_eq!(first.join().unwrap(), Ok(AnswerSent::Waits));
+    });
+    let sent = next_answer(&opened);
+    assert_eq!(sent.given, value(r#"{"what": "stop"}"#));
+}
+
 #[test]
 fn who_was_faster_is_said_and_a_refused_answer_of_somebody_else_is_no_answer() {
     let desk = Desk::new();

@@ -148,7 +148,7 @@ A document can ask you something in the middle of a run, with an [`ask`](plugins
 In the form, `1` to `9` choose, and Tab goes to the next field. A field with more than eight options has a line to search in. `⌘↵` (on Windows and Linux `Ctrl+Enter`) sends the answer, or goes to the next page of a form that has several. If something is missing or doesn't fit, the form says so at the field, and nothing is sent.
 
 - **`esc` is Later.** The question stays, with what you have written so far, also when you close the window or quit the Studio.
-- **A countdown** stands still while you write, and goes on with Later. The form says how much time is left, after which the defaults count.
+- **A countdown** stands still while you write, and goes on with Later. The form says how much time is left, and whether the defaults count then or the step fails because they aren't a whole answer.
 - **The first answer counts.** If somebody was quicker in a terminal, or the run has ended, the form says so and keeps what you wrote until you close it.
 - **A question that a model wrote** says so, with the document that it is in.
 

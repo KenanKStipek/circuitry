@@ -5,6 +5,8 @@ import type { Core } from "../core/core";
 import { askedElsewhere, standInQuestions } from "../core/stand-in-questions";
 import { open } from "../test/open-studio";
 
+const noRuns: Core["showRuns"] = async () => {};
+
 /** The Flow of a run of `release.yml`, which waits at its first question. */
 async function asked(core: Partial<Core> = {}, address = "yes") {
   const page = await open(`&speed=200&asks=${address}`, core);
@@ -115,7 +117,7 @@ test("the questions of all runs are on top of Runs, and one of a run without fil
     "A trip",
     "Open a pull request with this patch?",
   ]);
-  expect(lines[0]!.textContent).toMatch(/quiet-heron.*trip\.yml.*12m0\ds.*defaults in (19m5\d|20m00)s/);
+  expect(lines[0]!.textContent).toMatch(/quiet-heron.*trip\.yml.*12m0\ds.*fails in (19m5\d|20m00)s/);
   // The keys begin at the first one.
   expect(lines[0]!.getAttribute("aria-selected")).toBe("true");
   await key("ArrowDown");
@@ -128,6 +130,31 @@ test("the questions of all runs are on top of Runs, and one of a run without fil
   expect(document.querySelector(".question-box")).toBeNull();
   expect(studio.answering.questions().map(({ title }) => title)).toEqual(["A trip"]);
   expect(document.activeElement).toBe(screen.getByRole("listbox", { name: "Runs" }));
+});
+
+test("a countdown says whether the defaults count or the step fails", async () => {
+  // Where the trip goes has no default, and what is done with the patch has one.
+  const [trip, patch] = await askedElsewhere();
+  const ends_at = new Date(Date.now() + 20 * 60_000).toISOString();
+  const withDefaults = { ...patch!, line: { ...patch!.line, countdown: { ends_at, left: 1200, fails: false } } };
+  const { studio } = await open("", {
+    ...standInQuestions(
+      () => [trip!, withDefaults],
+      () => {},
+    ),
+    showRuns: noRuns,
+  });
+  await settle();
+  const waiting = within(screen.getByRole("group", { name: "Waiting for You" })).getAllByRole("option");
+  const ends = waiting.map((line) => line.querySelector(".run-end")!.textContent);
+  expect(ends).toEqual([expect.stringMatching(/^fails in \d+m\d\ds$/), expect.stringMatching(/^defaults in \d+m\d\ds$/)]);
+  const said = async (id: string) => {
+    studio.goToQuestion(id);
+    await settle();
+    return pane().querySelector(".question-countdown")!.textContent;
+  };
+  expect(await said("elsewhere-1/1")).toMatch(/^Without an answer this step fails in \d+m\d\ds$/);
+  expect(await said("elsewhere-2/1")).toMatch(/^Without an answer the defaults count in \d+m\d\ds$/);
 });
 
 test("the line of a run that can’t be opened leads to its question", async () => {
@@ -143,8 +170,6 @@ test("the line of a run that can’t be opened leads to its question", async () 
   await settle();
   expect(studio.answering.opened()?.id).toBe("elsewhere-1/1");
 });
-
-const noRuns: Core["showRuns"] = async () => {};
 
 test("a question is there also without any run in the list", async () => {
   const all = await askedElsewhere();

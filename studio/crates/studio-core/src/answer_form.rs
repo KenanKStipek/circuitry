@@ -223,6 +223,10 @@ fn answer_to(field: &Dict, draft: &FieldDraft) -> Value {
                 Some(option) => Some((*option).clone()),
                 None => {
                     let own = draft.own.get(place - options.len())?;
+                    // As an empty line in a list without options.
+                    if is_list && own.trim().is_empty() {
+                        return None;
+                    }
                     Some(Value::from(own.as_str()))
                 }
             }
@@ -386,6 +390,9 @@ mod tests {
         assert_eq!(sent(&ordered, &draft), r#"["x","a"]"#);
         draft[0].chosen.reverse();
         assert_eq!(sent(&ordered, &draft), r#"["a","x"]"#);
+        // One whose text was taken out is no entry any more.
+        draft[0].own[0] = " ".to_string();
+        assert_eq!(sent(&ordered, &draft), r#"["a"]"#);
         // A place that nothing has is no answer.
         draft[0].chosen = vec![1, 9];
         assert_eq!(sent(&ordered, &draft), r#"["b"]"#);

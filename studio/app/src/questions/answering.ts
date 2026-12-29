@@ -11,17 +11,25 @@ export type Answering = {
   /** What was known of it last. */
   line: () => QuestionLine;
   state: FormState;
-  /** What came of the answer that was sent from here: it is on its way, or the run hasn't looked at it yet. */
-  sent: () => "no" | "sending" | "waits";
-  /** Why it isn't open any more, once that is so. `null` while it is, and `asking` until it is known. */
-  gone: () => Became | "asking" | null;
+  sent: () => Sent;
+  /** Why it isn't open any more, once that is so. `null` while it is. */
+  gone: () => Gone | null;
 };
+/**
+ * What came of the answer that was sent last from here: it is on its way, the run hasn't looked at it yet, or it
+ * isn't sent, for the run hasn't looked at an earlier one yet.
+ */
+type Sent = "no" | "sending" | "waits" | "another";
+/** `asking` until it is known, and `earlier` if an answer from here counts that was changed since. */
+type Gone = Became | "asking" | "earlier";
 type Kept = Answering & {
   setLine: (line: QuestionLine) => void;
-  setSent: (sent: "no" | "sending" | "waits") => void;
-  setGone: (gone: Became | "asking") => void;
+  setSent: (sent: Sent) => void;
+  setGone: (gone: Gone) => void;
   isGone: boolean;
-  sentNow: "no" | "sending" | "waits";
+  sentNow: Sent;
+  /** The draft of the answer that the run hasn't looked at yet. */
+  waiting: string | null;
 };
 
 const ENDINGS: Partial<Record<RunStatus, string>> = {
@@ -35,7 +43,8 @@ const ENDINGS: Partial<Record<RunStatus, string>> = {
 const HERE = "in the Studio";
 
 /** Why a question can't be answered any more, as a sentence without its period. */
-export function goneText(gone: Became | "asking"): string {
+export function goneText(gone: Gone): string {
+  if (gone === "earlier") return "The run has taken your earlier answer";
   if (gone === "asking" || gone === "closed") return "This question isn’t open any more";
   if (gone === "time_over") return "The time was over, and the defaults count";
   if (gone.answered !== undefined) return `Somebody has answered ${gone.answered}`;
@@ -43,12 +52,16 @@ export function goneText(gone: Became | "asking"): string {
 }
 
 /** What is so of the answer that stays in the form. */
-export function unsentText(gone: Became | "asking", sent: "no" | "sending" | "waits"): string {
-  if (sent === "no") return "What you wrote isn’t sent.";
+export function unsentText(gone: Gone, sent: Sent): string {
+  if (gone === "earlier") return "What you have changed since isn’t sent.";
+  if (sent === "no" || sent === "another") return "What you wrote isn’t sent.";
   return gone === "closed" ? "It isn’t known whether the run has taken your answer." : "The run didn’t take your answer.";
 }
 
 const isFromHere = (gone: Became) => typeof gone === "object" && gone.answered === HERE;
+const draftOf = (one: Kept) => JSON.stringify(one.state.newest());
+/** Whether the run has taken an answer from here, and what is in the form now is another one. */
+const isChanged = (one: Kept, gone: Became) => isFromHere(gone) && one.waiting !== null && one.waiting !== draftOf(one);
 
 export type AnsweringStart = {
   core: Core;
@@ -89,8 +102,8 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
   const keep = (question: OpenedQuestion, first: QuestionLine): Kept => {
     const { id } = question;
     const [line, setLine] = createSignal(first);
-    const [sent, setSent] = createSignal<"no" | "sending" | "waits">("no");
-    const [gone, setGone] = createSignal<Became | "asking" | null>(null);
+    const [sent, setSent] = createSignal<Sent>("no");
+    const [gone, setGone] = createSignal<Gone | null>(null);
     const state = createFormState({ ...question, write: (draft) => core.writeAnswer(id, draft), failed });
     const one: Kept = {
       id,
@@ -109,6 +122,7 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
       },
       isGone: false,
       sentNow: "no",
+      waiting: null,
     };
     kept.set(id, one);
     return one;
@@ -119,11 +133,12 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
     // What became of an answer that is on its way is said when it is there.
     if (one.sentNow === "sending") return;
     one.state.stop();
-    if (one.sentNow === "waits") {
+    if (one.sentNow !== "no" || one.waiting !== null) {
       // Its run has taken it, or was over before that.
       one.isGone = true;
       const end = (gone: Became) => {
-        if (isFromHere(gone)) return forget(one.id);
+        if (isChanged(one, gone)) return one.setGone("earlier");
+        if (one.waiting !== null && isFromHere(gone)) return forget(one.id);
         one.setGone(gone);
       };
       return void core.whatBecameOf(one.id).then(end, () => end("closed"));
@@ -193,24 +208,26 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
     // Somebody can press twice before the core has looked at it.
     if (!one || !canSend() || !(await one.state.next()) || !canSend()) return;
     one.state.stop();
-    const waited = one.sentNow === "waits";
     one.setSent("sending");
     try {
+      const sent = draftOf(one);
       const answer = await core.answer(one.id, one.state.newest());
+      const late = typeof answer === "object" ? answer.too_late : undefined;
       // The run can have taken the one that waited.
-      const isFirst = waited && typeof answer === "object" && !!answer.too_late && isFromHere(answer.too_late);
+      const isFirst = late !== undefined && one.waiting === draftOf(one) && isFromHere(late);
       if (answer === "taken" || isFirst) {
         done.add(one.id);
         lines = lines.filter(({ id }) => id !== one.id);
         setQuestions(lines);
         taken?.();
         forget(one.id);
-      } else if (answer === "waits") {
-        one.setSent("waits");
+      } else if (answer === "waits" || answer === "another_waits") {
+        if (answer === "waits") one.waiting = sent;
+        one.setSent(answer === "waits" || one.waiting === sent ? "waits" : "another");
         if (!isThere(one.id)) goes(one);
       } else {
         one.setSent("no");
-        if (answer.too_late !== undefined) one.setGone(answer.too_late);
+        if (answer.too_late !== undefined) one.setGone(isChanged(one, answer.too_late) ? "earlier" : answer.too_late);
         else {
           one.state.stop(false);
           one.state.refused(answer.wrong);

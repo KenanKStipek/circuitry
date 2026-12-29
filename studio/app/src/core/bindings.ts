@@ -245,6 +245,8 @@ export type AnswerSent_Deserialize =
 ({ wrong: LookedAt_Deserialize }) & { too_late?: never } | 
 /**  It is there, and the run hasn't looked at it yet. */
 "waits" | 
+/**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
+"another_waits" | 
 /**  The question was closed before. */
 ({ too_late: Became }) & { wrong?: never };
 
@@ -256,6 +258,8 @@ export type AnswerSent_Serialize =
 ({ wrong: LookedAt_Serialize }) & { too_late?: never } | 
 /**  It is there, and the run hasn't looked at it yet. */
 "waits" | 
+/**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
+"another_waits" | 
 /**  The question was closed before. */
 ({ too_late: Became }) & { wrong?: never };
 
@@ -617,23 +621,27 @@ export type Condition_Serialize = {
 	span: Span,
 };
 
-/**  The time after which the defaults count. */
+/**  The time after which the defaults count, or the step fails. */
 export type CountdownLine = CountdownLine_Serialize | CountdownLine_Deserialize;
 
-/**  The time after which the defaults count. */
+/**  The time after which the defaults count, or the step fails. */
 export type CountdownLine_Deserialize = {
 	/**  As ISO 8601. None while it stands. */
 	ends_at?: string | null,
 	/**  The seconds that were left when it was last noted. */
 	left: number,
+	/**  The defaults are no answer: the step fails when the time is over. */
+	fails: boolean,
 };
 
-/**  The time after which the defaults count. */
+/**  The time after which the defaults count, or the step fails. */
 export type CountdownLine_Serialize = {
 	/**  As ISO 8601. None while it stands. */
 	ends_at: string | null,
 	/**  The seconds that were left when it was last noted. */
 	left: number,
+	/**  The defaults are no answer: the step fails when the time is over. */
+	fails: boolean,
 };
 
 /**  A question that decides what runs, with every time it was asked. */

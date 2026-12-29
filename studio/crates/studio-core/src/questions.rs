@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{self, Clock, WaitingQuestion, WaitingRun};
-use electricity_ask::{PlaceKind, one_line};
+use electricity_ask::{PlaceKind, default_answer, one_line};
 use electricity_value::{Dict, Value};
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::names;
@@ -53,13 +53,15 @@ pub struct QuestionLine {
     pub countdown: Option<CountdownLine>,
 }
 
-/// The time after which the defaults count.
+/// The time after which the defaults count, or the step fails.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct CountdownLine {
     /// As ISO 8601. None while it stands.
     pub ends_at: Option<String>,
     /// The seconds that were left when it was last noted.
     pub left: u32,
+    /// The defaults are no answer: the step fails when the time is over.
+    pub fails: bool,
 }
 
 /// A question with all that is needed to answer it.
@@ -84,6 +86,8 @@ pub enum AnswerSent {
     Wrong(LookedAt),
     /// It is there, and the run hasn't looked at it yet.
     Waits,
+    /// It isn't sent: an earlier one is there, and the run hasn't looked at that yet.
+    AnotherWaits,
     /// The question was closed before.
     TooLate(Became),
 }
@@ -169,16 +173,22 @@ fn source_of(run: &WaitingRun, places: &Places) -> Source {
     }
 }
 
-fn countdown(clock: Clock) -> CountdownLine {
+fn countdown(clock: Clock, fails: bool) -> CountdownLine {
     let left = clock.remaining_ms.max(0);
     let ends_at = clock.at + chrono::TimeDelta::milliseconds(left);
     CountdownLine {
         ends_at: (!clock.stands).then(|| folder::timestamp(ends_at)),
         left: u32::try_from(left / 1000).unwrap_or(u32::MAX),
+        fails,
     }
 }
 
-fn line_of(run: &WaitingRun, question: &WaitingQuestion, source: Option<&Source>) -> QuestionLine {
+fn line_of(
+    run: &WaitingRun,
+    question: &WaitingQuestion,
+    source: Option<&Source>,
+    home: &Path,
+) -> QuestionLine {
     let data = &question.data;
     let said = |key: &str| text(data, key).map(|text| one_line(&text));
     let document = text(data, "document").or_else(|| text(&run.data, "document"));
@@ -186,6 +196,11 @@ fn line_of(run: &WaitingRun, question: &WaitingQuestion, source: Option<&Source>
     let label = text(&run.data, "label").and_then(|label| names::clean_label(&label));
     let form = data.get(&Value::from("form")).and_then(Value::as_dict);
     let title = form.and_then(|form| text(form, "title"));
+    // As the run itself finds it out when the time is over.
+    let fails = || {
+        let places = AnswerPlaces::new(works_in(run), home);
+        default_answer(&form_of(question), Some(&places)).is_err()
+    };
     let source = source.filter(|it| it.note.is_some() || crate::run_list::has_files(&it.files));
     QuestionLine {
         id: id_of(question),
@@ -198,7 +213,7 @@ fn line_of(run: &WaitingRun, question: &WaitingQuestion, source: Option<&Source>
         title: title.unwrap_or_default(),
         asked_at: said("asked_at").unwrap_or_default(),
         by_model: data.get(&Value::from("by_model")).and_then(Value::as_bool) == Some(true),
-        countdown: question.clock().map(countdown),
+        countdown: question.clock().map(|clock| countdown(clock, fails())),
     }
 }
 
@@ -375,9 +390,10 @@ impl Asking {
             let source = source_of(run, places);
             self.sources.insert(run_id_of(run), source);
         }
-        let questions = self
-            .found_questions()
-            .map(|(run, question)| line_of(run, question, self.sources.get(&run_id_of(run))));
+        let questions = self.found_questions().map(|(run, question)| {
+            let source = self.sources.get(&run_id_of(run));
+            line_of(run, question, source, &places.home)
+        });
         let mut questions: Vec<QuestionLine> = questions.collect();
         // The same moment is written in one way by both engines, but anybody can write it.
         questions.sort_by_key(|line| parse_instant(&line.asked_at));

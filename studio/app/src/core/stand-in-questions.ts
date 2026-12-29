@@ -61,9 +61,8 @@ export function lookLikeTheCore({ name, form, when }: RecordedForm, draft: Field
     if (isNumber && Number.isNaN(number)) return `must be a number, not '${it.text}'`;
     if (isNumber && min !== null && number < min) return `must be at least ${min}, not ${it.text}`;
     if (isNumber && max !== null && number > max) return `must be at most ${max}, not ${it.text}`;
-    if (kind === "list" && max !== null && it.chosen.length > max) {
-      return `takes at most ${max}, not ${it.chosen.length}`;
-    }
+    const entries = it.chosen.filter((place) => labelAt(field, it, place)).length;
+    if (kind === "list" && max !== null && entries > max) return `takes at most ${max}, not ${entries}`;
     return null;
   };
   const problems = form.fields.flatMap((field, at) => {
@@ -91,7 +90,7 @@ export async function askedElsewhere(): Promise<StandInQuestion[]> {
   const line = (at: number, document: string, step: string, form: string): StandInQuestion => {
     const recorded = forms.find(({ name }) => name === form)!;
     const other = { run: null, run_name: ["quiet-heron", "amber-finch"][at - 1]!, document, step, title: recorded.form.title };
-    const countdown = at === 1 ? { ends_at: ago(-20), left: 1200 } : null;
+    const countdown = at === 1 ? { ends_at: ago(-20), left: 1200, fails: recorded.looked.problems.length > 0 } : null;
     return { line: { ...other, id: `elsewhere-${at}/1`, asked_at: ago(12 / at), by_model: at === 2, countdown }, form: recorded };
   };
   return [line(1, "trip.yml", "prime.plan", "pages"), line(2, "issue.yml", "prime.open_pr", "pull_request")];
