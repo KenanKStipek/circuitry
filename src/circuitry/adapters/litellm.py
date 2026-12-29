@@ -12,7 +12,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, classify_litellm_exception
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
@@ -86,6 +86,10 @@ class LiteLLMAdapter:
     api_base: str = ""
     timeout: int | None = None
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds or self.timeout, streamed=False)
+
     def generate(
         self,
         *,
@@ -104,7 +108,7 @@ class LiteLLMAdapter:
         asked_for = model
         model = model or self.default_model
         _check_model_name(model)
-        limit = reply_limit(self.name, timeout_seconds or self.timeout, streamed=False)
+        limit = self.reply_limit(timeout_seconds)
 
         # Build kwargs
         kwargs: dict[str, Any] = {

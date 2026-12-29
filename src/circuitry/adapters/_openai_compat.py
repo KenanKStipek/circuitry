@@ -32,7 +32,7 @@ from ..curl_support import (
 from ..default_models import unknown_default_model_hint
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
 from .base import GenerateOptions, GenerateProgress, GenerateResult, last_user_index
@@ -63,6 +63,20 @@ class OpenAICompatibleConfig:
     name: str = "OpenAI-compatible"
     #: ``default_model`` while it is the adapter's built-in one, else ``""``.
     built_in_default: str = ""
+
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        return reply_limit(self.name, timeout_seconds, streamed=self.streams)
+
+
+class OpenAICompatibleAdapter:
+    """What every adapter that sends its calls through :func:`chat_completion` shares."""
+
+    def _cfg(self) -> OpenAICompatibleConfig:
+        raise NotImplementedError
+
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return self._cfg().reply_limit(timeout_seconds)
 
 
 def chat_messages(prompt: str, options: GenerateOptions) -> list[dict[str, Any]]:
@@ -349,7 +363,7 @@ def chat_completion(
     # the message) — credentials are effectively never that short.
     secrets = [api_key] + [v for v in (extra_headers or {}).values() if len(v) >= 8]
 
-    limit = reply_limit(cfg.name, timeout_seconds, streamed=cfg.streams)
+    limit = cfg.reply_limit(timeout_seconds)
     if cfg.streams:
         assembly = StreamAssembly(options.on_progress)
         try:

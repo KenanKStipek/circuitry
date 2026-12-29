@@ -33,7 +33,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
@@ -47,6 +47,10 @@ class ReplicateAdapter:
     base_url: str = "https://api.replicate.com/v1"
     default_model: str = DEFAULT_MODELS["replicate"]
     api_key_env: str = "REPLICATE_API_TOKEN"
+
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=False)
 
     def generate(
         self,
@@ -80,7 +84,7 @@ class ReplicateAdapter:
                     "Prefer": f"wait={wait}",
                 },
                 data=json.dumps(payload),
-                timeout_seconds=reply_limit(self.name, timeout_seconds, streamed=False),
+                timeout_seconds=self.reply_limit(timeout_seconds),
             )
         except FileNotFoundError as exc:
             raise RuntimeError("curl is not installed or not on PATH") from exc

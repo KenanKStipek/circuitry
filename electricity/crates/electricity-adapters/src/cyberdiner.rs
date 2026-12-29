@@ -52,7 +52,8 @@ use electricity_tools::http_client::{
 };
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, GenerateOptions, GenerateResult,
+    PyExc, SetTimeout,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::collections::HashMap;
@@ -836,6 +837,12 @@ fn semaphore_cancelled_error() -> AdapterError {
     }
 }
 
+impl CyberdinerAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, false)
+    }
+}
+
 #[async_trait::async_trait(?Send)]
 impl Adapter for CyberdinerAdapter {
     fn name(&self) -> &str {
@@ -864,7 +871,7 @@ impl Adapter for CyberdinerAdapter {
             }
             None => None,
         };
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let mut result = self.generate_inner(model, prompt, &limit, call).await?;
         // A job carries only a prompt and a tier -- everything else in
         // `options` is ignored, the same as Python's own `generate()`.
@@ -880,6 +887,10 @@ impl Adapter for CyberdinerAdapter {
         } else {
             self.valid_tiers.clone()
         }
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

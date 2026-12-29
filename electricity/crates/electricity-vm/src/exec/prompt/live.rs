@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use electricity_value::{Dict, Value};
 
-use crate::adapter::{DeltaKind, GenerateProgress};
+use crate::adapter::{CallLimit, DeltaKind, GenerateProgress};
 
 /// `core/prompt.py::_LIVE_TAIL_CHARS` -- `text_tail`/`thinking_tail` hold
 /// this many trailing characters (Unicode scalar values -- `str::chars`
@@ -50,6 +50,8 @@ pub(crate) fn estimate_tokens(text: &str) -> i64 {
 
 /// `core/prompt.py::_LiveAttemptState`.
 pub(crate) struct LiveAttemptState {
+    /// What ends this attempt's call when it takes too long, if the adapter says.
+    limit: Option<CallLimit>,
     started_at: String,
     first_token_at: Option<String>,
     first_token_monotonic: Option<Instant>,
@@ -84,8 +86,9 @@ pub(crate) struct LiveAttemptState {
 }
 
 impl LiveAttemptState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(limit: Option<CallLimit>) -> Self {
         LiveAttemptState {
+            limit,
             started_at: now_iso_string(),
             first_token_at: None,
             first_token_monotonic: None,
@@ -197,6 +200,9 @@ impl LiveAttemptState {
         dict.insert(key("started_at"), Value::Str(self.started_at.clone()));
         dict.insert(key("updated_at"), Value::Str(now_iso_string()));
         dict.insert(key("streaming"), Value::Bool(streaming));
+        if let Some(limit) = &self.limit {
+            dict.insert(key("limit"), limit.as_live());
+        }
         dict.insert(
             key("first_token_at"),
             self.first_token_at
@@ -269,7 +275,7 @@ mod tests {
 
     #[test]
     fn snapshot_key_order_matches_core_prompt_py_live_attempt_state() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         // `text_tail` is absent until there's content (#856) -- apply one
         // delta so this key-order check still covers it.
         state.apply(&GenerateProgress {
@@ -322,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_zero_char_progress_call_sets_tokens_sent_only_and_is_not_a_delta() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         state.apply(&GenerateProgress {
             delta_chars: 0,
             delta_count: 0,
@@ -337,7 +343,7 @@ mod tests {
 
     #[test]
     fn tokens_per_second_is_none_before_two_deltas() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         state.apply(&GenerateProgress {
             delta_chars: 4,
             delta_count: 1,
@@ -348,7 +354,7 @@ mod tests {
 
     #[test]
     fn tokens_per_second_is_none_before_500ms_even_with_two_deltas() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         state.apply(&GenerateProgress {
             delta_chars: 4,
             delta_count: 2,
@@ -359,7 +365,7 @@ mod tests {
 
     #[test]
     fn phase_and_thinking_fields_absent_when_the_adapter_cannot_tell() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         state.apply(&GenerateProgress {
             delta_chars: 5,
             delta_count: 1,
@@ -383,7 +389,7 @@ mod tests {
 
     #[test]
     fn phase_and_tail_fields_absent_until_there_is_content() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         let snapshot = state.snapshot(0, "pi", "m", true, 10, true);
         let Value::Dict(dict) = &snapshot else {
             panic!("snapshot is always a dict");
@@ -424,7 +430,7 @@ mod tests {
 
     #[test]
     fn phase_follows_the_kind_of_the_latest_delta() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         state.apply(&GenerateProgress {
             delta_chars: 3,
             delta_count: 1,
@@ -477,7 +483,7 @@ mod tests {
         // first thinking stretch is still open, then that stretch's
         // length once it ends, then both stretches' lengths once the
         // second one ends too.
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         let base = Instant::now();
 
         let delta = |kind: DeltaKind, text: &str| GenerateProgress {
@@ -581,7 +587,7 @@ mod tests {
 
     #[test]
     fn text_only_phase_started_at_equals_first_token_at_with_no_thinking_ms() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         let now = Instant::now();
         state.apply_at(
             &GenerateProgress {
@@ -621,7 +627,7 @@ mod tests {
         // one of them to 0 and lose the lot. Kept unrounded until
         // `snapshot` floors the running total instead, so all 1.2ms
         // survive as 1ms.
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         let base = Instant::now();
         let kinds = [
             DeltaKind::Thinking,
@@ -653,7 +659,7 @@ mod tests {
 
     #[test]
     fn thinking_only_has_no_ended_stretch_yet() {
-        let mut state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new(None);
         let now = Instant::now();
         state.apply_at(
             &GenerateProgress {
@@ -687,7 +693,7 @@ mod tests {
         // set, regardless of what an earlier attempt's state held -- not
         // that a retry actually constructs a fresh one, which is
         // `exec/prompt.rs`'s own retry loop's doing, not this struct's.
-        let mut first = LiveAttemptState::new();
+        let mut first = LiveAttemptState::new(None);
         let base = Instant::now();
         first.apply_at(
             &GenerateProgress {
@@ -712,7 +718,7 @@ mod tests {
             "t=10".to_string(),
         );
 
-        let mut second = LiveAttemptState::new();
+        let mut second = LiveAttemptState::new(None);
         second.apply_at(
             &GenerateProgress {
                 delta_chars: 3,

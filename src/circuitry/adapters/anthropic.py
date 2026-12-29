@@ -19,7 +19,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from ._temperature import without_refused_temperature
 from .base import (
@@ -369,6 +369,10 @@ class AnthropicAdapter:
         """Current Claude model strings — no network call, no API key."""
         return list(self.KNOWN_MODELS)
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=self.streams)
+
     def generate(
         self,
         *,
@@ -407,7 +411,7 @@ class AnthropicAdapter:
             "anthropic-version": "2023-06-01",
         }
         assembly = _AnthropicStream(options.on_progress) if self.streams else None
-        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
+        limit = self.reply_limit(timeout_seconds)
         try:
             if self.streams:
                 assert assembly is not None

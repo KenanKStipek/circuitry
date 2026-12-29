@@ -31,6 +31,7 @@ from ..adapters.base import (
     GenerateProgress,
     GenerateResult,
     ImageInput,
+    adapter_reply_limit,
     call_generate,
 )
 from ..adapters.factory import configured_timeout_seconds
@@ -46,7 +47,7 @@ from ..default_models import (
 )
 from ..output import console as _console
 from ..output import live_region as _live_region
-from ..reply_limit import PROMPT_TIMEOUT_SETTING, SetTimeout
+from ..reply_limit import PROMPT_TIMEOUT_SETTING, ReplyLimit, SetTimeout
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
 from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
@@ -289,6 +290,8 @@ class _LiveAttemptState:
     """
 
     lock: threading.Lock = _dataclass_field(default_factory=threading.Lock)
+    #: What ends this attempt's call when it takes too long, if the adapter says.
+    limit: ReplyLimit | None = None
     started_at: str = _dataclass_field(default_factory=_live_now_iso)
     first_token_at: str | None = None
     first_token_monotonic: float | None = None
@@ -380,7 +383,7 @@ class _LiveAttemptState:
         tokens_sent_estimate: int,
         distinguishes_phases: bool,
     ) -> dict[str, Any]:
-        data = {
+        data: dict[str, Any] = {
             "v": 1,
             "attempt": attempt,
             "adapter": adapter,
@@ -388,6 +391,7 @@ class _LiveAttemptState:
             "started_at": self.started_at,
             "updated_at": _live_now_iso(),
             "streaming": streaming,
+            **({} if self.limit is None else {"limit": self.limit.as_live()}),
             "first_token_at": self.first_token_at,
             "tokens_sent": self.tokens_sent,
             "tokens_sent_estimate": tokens_sent_estimate,
@@ -1947,6 +1951,7 @@ class PromptRuntime:
         adapter_name: str,
         model_name: str,
         prompt: str,
+        timeout_seconds: int | None,
         options: GenerateOptions,
     ) -> Iterator[GenerateOptions]:
         """Publish ``meta.live`` for one attempt (#674): written when this
@@ -1983,7 +1988,7 @@ class PromptRuntime:
         # thinking delta from a text one in their own event stream.
         distinguishes_phases = getattr(adapter, "distinguishes_thinking", False) is True
         tokens_sent_estimate = _estimate_tokens(prompt)
-        live_state = _LiveAttemptState()
+        live_state = _LiveAttemptState(limit=adapter_reply_limit(adapter, timeout_seconds))
         # Captured once, right now, on this method's own calling thread --
         # the effect's dispatch thread, which already called
         # `fire_effect_start` before this attempt began -- so every
@@ -2129,6 +2134,7 @@ class PromptRuntime:
             get_token().check()
             try:
                 adapter = self._resolve_adapter(adapter_name)
+                timeout_seconds = self._attempt_timeout_seconds(adapter_name, timeout_ms)
                 with self._live_attempt(
                     store=store,
                     attempt_index=attempt_index,
@@ -2136,6 +2142,7 @@ class PromptRuntime:
                     adapter_name=adapter_name,
                     model_name=model_name,
                     prompt=prompt,
+                    timeout_seconds=timeout_seconds,
                     options=options,
                 ) as live_options, without_the_users_addresses(self.runtime_config):
                     res = call_generate(
@@ -2144,7 +2151,7 @@ class PromptRuntime:
                         # that nobody asked for it (`model_argument`).
                         model="" if model_is_built_in else model_name,
                         prompt=prompt,
-                        timeout_seconds=self._attempt_timeout_seconds(adapter_name, timeout_ms),
+                        timeout_seconds=timeout_seconds,
                         options=live_options,
                     )
             except AllowlistError:
