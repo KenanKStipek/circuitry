@@ -1622,6 +1622,22 @@ mod corpus_tests {
                         ));
                     }
                 }
+                "repair" => {
+                    let times = case["times"].as_u64().unwrap() as usize;
+                    let plan = case["plan"].as_str().unwrap().repeat(times);
+                    let reasons: Vec<String> =
+                        serde_json::from_value(case["reasons"].clone()).unwrap();
+                    let question = case["question"].as_str().unwrap();
+                    let got = repair_question(question, &plan, &reasons).unwrap();
+                    let chars = got.chars().count();
+                    let end: String = got.chars().skip(chars.saturating_sub(1500)).collect();
+                    let expected = (case["chars"].as_u64().unwrap(), &case["end"]);
+                    if (chars as u64, &serde_json::Value::from(end.as_str())) != expected {
+                        failures.push(format!(
+                            "case {i} (repair): expected {expected:?}, got {chars} {end:?}"
+                        ));
+                    }
+                }
                 other => panic!("unknown corpus case kind {other:?}"),
             }
         }

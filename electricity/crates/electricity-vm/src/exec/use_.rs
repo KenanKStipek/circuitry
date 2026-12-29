@@ -3306,6 +3306,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
 
@@ -3447,6 +3448,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
 
@@ -3774,6 +3776,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await;
         assert!(result.is_ok(), "a model expect answered 'yes' must succeed");
@@ -4080,6 +4083,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
     }
@@ -4160,7 +4164,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         };
         let description = loaded
             .document
@@ -4203,7 +4207,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             Ok(_) => panic!("expected load_child to fail"),
         };
         assert_eq!(
-            err,
+            err.message,
             "inline: '{{> nope}}' does not name a declared prompt or effect."
         );
     }
@@ -4309,6 +4313,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
         {
@@ -4413,6 +4418,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut None,
             ChildResume::No,
             false,
+            &mut None,
         )
         .await
         {
@@ -4527,7 +4533,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded.origin,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         }
     }
 
@@ -4556,7 +4562,11 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             let told = check_plan_documents(&plan, &library, config).err();
             // (One message has it as Python writes a string, `\` twice.)
             let written = Value::Str(file.clone()).py_repr();
-            told.map(|told| told.replace(&written, "'<file>'").replace(&file, "<file>"))
+            told.map(|told| {
+                told.join("; ")
+                    .replace(&written, "'<file>'")
+                    .replace(&file, "<file>")
+            })
         };
         let (here, nowhere) = (project.0.join("child.yml"), project.0.join("nowhere.yml"));
         let told = refusal(&here, &limited).unwrap();
@@ -4641,7 +4651,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             false,
         ) {
             Ok(loaded) => loaded,
-            Err(e) => panic!("expected load_child to succeed, got: {e}"),
+            Err(e) => panic!("expected load_child to succeed, got: {}", e.message),
         };
         assert_eq!(
             loaded.origin,
