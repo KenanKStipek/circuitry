@@ -1790,8 +1790,11 @@ pub async fn run_orchestration_with_config(
         &loaded.document,
         document_name,
         profile.as_ref(),
-        req.adapter_override.as_deref(),
-        &req.limits,
+        electricity_config::RunOptions {
+            adapter: req.adapter_override.as_deref(),
+            model: req.model_override.as_deref(),
+            limits: Some(&req.limits),
+        },
         !in_library_cache,
     ) {
         Ok(effective) => effective,

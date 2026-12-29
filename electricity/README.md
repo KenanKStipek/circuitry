@@ -13,7 +13,7 @@ subset of the language:
 
 - **CLI and config.** `electricity run` takes `cof run`'s own option names
   (`-e`, `--config`, `--out`, `--live-state`, `--events`,
-  `--allow-capabilities`, `--adapter`, `--label`, `--max-time`,
+  `--allow-capabilities`, `--adapter`, `--model`, `--label`, `--max-time`,
   `--max-tokens`, `--max-cost`, `--quiet`), with the same
   config discovery as `cof run` when `--config` is omitted
   (`CIRCUITRY_CONFIG`, a trusted project config in the working directory,
@@ -155,13 +155,13 @@ subset of the language:
   SurrealDB and JSONL observability plugins, and OpenTelemetry).
 - **CLI.** `electricity run <doc>` accepts cof's own `-e`, `--config`/`-c`,
   `--out`/`-o`, `--live-state`, `--events`, `--allow-capabilities`,
-  `--adapter`, `--label`, `--max-time`, `--max-tokens`, `--max-cost` and `--quiet` -- the same names, meaning and config discovery.
+  `--adapter`, `--model`, `--label`, `--max-time`, `--max-tokens`, `--max-cost` and `--quiet` -- the same names, meaning and config discovery.
   `--state`/`-s`, `--resume`, `--force`, `--last`, `--from`, `--set`,
   `--until`, `--as`, `--answers` and `--no-ask` are accepted too (with the one narrowing above). Every other `cof run`
   option is engine-specific, not yet accepted: `--profile` (name,
   not a path) and `--profile-from-state`; `--print`, `--dry-run`,
   `--validate-only`, `--json`, `--verbose`/`-v`, `--tail`,
-  `--skip-preflight`; `--model`, `--explain-routing`, `--decompose-out`,
+  `--skip-preflight`; `--explain-routing`, `--decompose-out`,
   and the four complexity switches `--scoring`/`--routing`/`--decompose`/
   `--split` (each with its own `--no-...` form). `.toon` documents are
   refused.

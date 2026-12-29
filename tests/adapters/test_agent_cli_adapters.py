@@ -115,6 +115,24 @@ def test_pi_prompt_effect_answers_with_tokens_and_cost(
     assert seen["env"]["FAKE_CLI_RECORD"] == str(record)
 
 
+def test_a_level_in_the_models_name_counts_before_the_thinking_setting(
+    tmp_path: Path, record: Path
+) -> None:
+    fake = write_fake_cli(tmp_path, "fake-pi", stdout=pi_events("Paris"))
+    cfg = {"binary": str(fake), "thinking": "high"}
+    effect = {"type": "prompt", "name": "ask", "template": "Capital?"}
+
+    _run(tmp_path, "pi", cfg, effect, model="a/b:low")
+    argv = read_record(record)["argv"]
+    assert argv[argv.index("--model") + 1] == "a/b:low"
+    assert "--thinking" not in argv
+
+    # What stands behind that colon is part of the name.
+    _run(tmp_path, "pi", cfg, effect, model="ollama/qwen4:8b")
+    argv = read_record(record)["argv"]
+    assert argv[argv.index("--thinking") + 1] == "high"
+
+
 def test_pi_json_prompt_is_decoded_and_validated(tmp_path: Path) -> None:
     fake = write_fake_cli(tmp_path, "fake-pi", stdout=pi_events('```json\n{"count": 3}\n```'))
     node = _run(

@@ -265,7 +265,8 @@ fn run_effective_settings_case(case: &Dict) {
         ..config_from_corpus(get(input, "config").unwrap())
     };
     let orch = get(input, "orch").unwrap().clone();
-    let document_name = get(input, "document_name").and_then(Value::as_str);
+    let text = |name: &str| get(input, name).and_then(Value::as_str);
+    let document_name = text("document_name");
 
     let limits = get(input, "limits").and_then(Value::as_dict).cloned();
     let trust_document = get(input, "trust_document").and_then(Value::as_bool);
@@ -274,8 +275,11 @@ fn run_effective_settings_case(case: &Dict) {
         &orch,
         document_name,
         None,
-        None,
-        &limits.unwrap_or_default(),
+        electricity_config::RunOptions {
+            adapter: text("cli_adapter"),
+            model: text("cli_model"),
+            limits: limits.as_ref(),
+        },
         trust_document.unwrap_or(true),
     );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();

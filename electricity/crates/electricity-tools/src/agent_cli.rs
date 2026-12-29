@@ -228,6 +228,16 @@ impl Default for PiCommandOpts {
     }
 }
 
+/// `agent_cli.py::PI_THINKING_LEVELS`.
+pub const PI_THINKING_LEVELS: &[&str] =
+    &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// `agent_cli.py::pi_model_has_thinking`.
+pub fn pi_model_has_thinking(model: &str) -> bool {
+    let parts = model.rsplit_once(':');
+    parts.is_some_and(|(name, level)| !name.is_empty() && PI_THINKING_LEVELS.contains(&level))
+}
+
 /// `agent_cli.py::pi_command`.
 pub fn pi_command(binary: &str, prompt_file: &str, opts: &PiCommandOpts) -> Vec<String> {
     let mut cmd = vec![

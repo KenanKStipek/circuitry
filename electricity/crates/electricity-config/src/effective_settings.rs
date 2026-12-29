@@ -1,11 +1,9 @@
 //! `cli/effective_settings.py::resolve_effective_settings`, narrowed to
-//! the tiers electricity's own CLI has: there is no `--model`/
-//! `--adapter`/`--plugins`/`--scoring`/`--routing`/`--decompose` flag,
-//! and no `--resume` (`out` has no electricity-side config/document-
-//! merge tier of its own either: `--out` is a run-level CLI flag, not
-//! part of that merge at all) -- so the `cli`/`resume` precedence
-//! tiers `resolve_effective_settings` has are simply never populated
-//! here. `profile` (issue #495) *is* populated, through
+//! the tiers electricity's own CLI has: `--adapter` and `--model` are its
+//! `cli` tier; there is no `--plugins`/`--scoring`/`--routing`/
+//! `--decompose` flag, and no `--resume` (`out` has no electricity-side
+//! config/document-merge tier of its own either: `--out` is a run-level
+//! CLI flag, not part of that merge at all). `profile` (issue #495) *is* populated, through
 //! [`effective_settings_with_profile`]'s own `profile` parameter --
 //! the one tier this module ranks above `orchestration`/`config` for
 //! `model`/`adapter`, and above `default` for `out`; electricity's own
@@ -16,8 +14,8 @@
 //! path on the command line, exactly `cof run ./my.yml`'s own case
 //! (`cli/app.py::_names_a_file`). It is `false` for one inside the library
 //! cache directory (`effective_document_trust`): somebody else wrote that,
-//! so of its `runtime:` block only `complexity` and `state` apply, and of
-//! its `plugins:` only what the config lists.
+//! so of its `runtime:` block only `complexity`, `limits` and `state`
+//! apply, and of its `plugins:` only what the config lists.
 
 use crate::complexity::{RoutingSettings, resolve_complexity_settings};
 use crate::config::{CircuitryConfig, ConfigError};
@@ -40,8 +38,7 @@ use std::path::PathBuf;
 /// block, and still feeds the model-routing precedence below, even
 /// though its own typed result is discarded once validation passes).
 /// `model_locked` (issue #495) is real: a profile's run-level
-/// `model:` is the one tier electricity's own `effective_settings` can
-/// pin ahead of the router (there is still no `--model` CLI tier).
+/// `model:` and `--model` are the tiers that can pin ahead of the router.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EffectiveSettings {
     pub model: Option<String>,
@@ -63,10 +60,9 @@ pub struct EffectiveSettings {
     /// in that order.
     pub sources: IndexMap<String, String>,
     pub warnings: Vec<String>,
-    /// `True` only when `sources["model"] == "profile"` at the point
-    /// the router precedence is applied -- `_apply_router_precedence`'s
-    /// own `locked` flag, narrowed the same way `sources["model"]`
-    /// itself is (no `cli` tier here).
+    /// `True` only when `sources["model"]` is `"cli"` or `"profile"` at the
+    /// point the router precedence is applied --
+    /// `_apply_router_precedence`'s own `locked` flag.
     pub model_locked: bool,
     /// The global default model when nobody chose one. `model` is then what
     /// the run's own adapter uses instead, empty when it sends none, and a
@@ -550,9 +546,8 @@ fn record_complexity_sources(
     );
 }
 
-/// `_apply_router_precedence`. `locked` is `sources["model"] ==
-/// "profile"` at the point this runs (there is still no `cli` tier
-/// here) -- a locked model that also respects an explicit pin
+/// `_apply_router_precedence`. `locked` is `sources["model"]` being `"cli"`
+/// or `"profile"` at the point this runs -- a locked model that also respects an explicit pin
 /// (`routing.respect_explicit`, the default) is never overridden by
 /// the router.
 fn apply_router_precedence(
@@ -560,7 +555,8 @@ fn apply_router_precedence(
     model: Option<String>,
     routing: &RoutingSettings,
 ) -> (Option<String>, bool) {
-    let locked = sources.get("model").map(String::as_str) == Some("profile");
+    let source = sources.get("model").map(String::as_str);
+    let locked = matches!(source, Some("cli" | "profile"));
     if !routing.enabled || routing.bands.is_empty() {
         return (model, locked);
     }
@@ -590,27 +586,34 @@ pub fn effective_settings(
         document,
         document_name,
         None,
-        None,
-        &Dict::new(),
+        RunOptions::default(),
         true,
     )
 }
 
+/// The options of a run that its settings know, above a profile, the document
+/// and the config (`cli/effective_settings.py::resolve_effective_settings`'s
+/// own `cli` tier).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunOptions<'a> {
+    /// `--adapter`
+    pub adapter: Option<&'a str>,
+    /// `--model`
+    pub model: Option<&'a str>,
+    /// `--max-time`, `--max-tokens` and `--max-cost`
+    pub limits: Option<&'a Dict>,
+}
+
 /// [`effective_settings`], with a loaded `--profile` layered in at
 /// Python's own `profile > orchestration > config > default`
-/// precedence (#495), and `--adapter <name>` (issue
-/// #728) ranked above all of it (`cli/effective_settings.py::
-/// resolve_effective_settings`'s own `cli` tier) -- there is still no
-/// `--model`/`--out` override flag of electricity's own, so `cli_
-/// adapter` is the only `cli`-tier input this function takes.
+/// precedence (#495), and the *options* of the run above all of it.
 /// *trust_document*: this module's own doc comment.
 pub fn effective_settings_with_profile(
     config: &CircuitryConfig,
     document: &Value,
     document_name: Option<&str>,
     profile: Option<&ProfileSettings>,
-    cli_adapter: Option<&str>,
-    cli_limits: &Dict,
+    options: RunOptions<'_>,
     trust_document: bool,
 ) -> Result<EffectiveSettings, ConfigError> {
     let trusted = trust_document || config.trust_orchestration_runtime;
@@ -619,8 +622,11 @@ pub fn effective_settings_with_profile(
     let mut sources: IndexMap<String, String> = IndexMap::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    // model: profile > orchestration > config > default.
-    let mut model = if let Some(value) = profile.and_then(|p| p.model.as_ref()) {
+    // model: cli > profile > orchestration > config > default.
+    let mut model = if let Some(value) = options.model {
+        sources.insert("model".to_string(), "cli".to_string());
+        Some(value.to_string())
+    } else if let Some(value) = profile.and_then(|p| p.model.as_ref()) {
         sources.insert("model".to_string(), "profile".to_string());
         Some(value.clone())
     } else {
@@ -643,7 +649,7 @@ pub fn effective_settings_with_profile(
     };
 
     // adapter: cli > profile > orchestration > config > default.
-    let adapter = if let Some(value) = cli_adapter {
+    let adapter = if let Some(value) = options.adapter {
         sources.insert("adapter".to_string(), "cli".to_string());
         Some(value.to_string())
     } else if let Some(value) = profile.and_then(|p| p.adapter.as_ref()) {
@@ -839,7 +845,7 @@ pub fn effective_settings_with_profile(
         return Err(ConfigError(error));
     }
     let (limits, limit_errors) = resolve_run_limits(
-        cli_limits,
+        options.limits.unwrap_or(&empty),
         Some(&orch_runtime_value),
         config.runtime.as_ref(),
     );
@@ -1196,8 +1202,7 @@ mod tests {
             &doc(vec![("model", Value::from("doc-model"))]),
             None,
             Some(&profile),
-            None,
-            &Dict::new(),
+            RunOptions::default(),
             true,
         )
         .unwrap();
@@ -1218,8 +1223,7 @@ mod tests {
             &doc(vec![("adapter", Value::from("openai"))]),
             None,
             Some(&profile),
-            None,
-            &Dict::new(),
+            RunOptions::default(),
             true,
         )
         .unwrap();
@@ -1239,8 +1243,7 @@ mod tests {
             &doc(vec![]),
             None,
             Some(&profile),
-            None,
-            &Dict::new(),
+            RunOptions::default(),
             true,
         )
         .unwrap();
@@ -1260,8 +1263,10 @@ mod tests {
             &doc(vec![("adapter", Value::from("openai"))]),
             None,
             Some(&profile),
-            Some("claude_code"),
-            &Dict::new(),
+            RunOptions {
+                adapter: Some("claude_code"),
+                ..RunOptions::default()
+            },
             true,
         )
         .unwrap();
@@ -1302,8 +1307,7 @@ mod tests {
             &doc(vec![("runtime", Value::Dict(orch_runtime))]),
             None,
             Some(&profile),
-            None,
-            &Dict::new(),
+            RunOptions::default(),
             true,
         )
         .unwrap();
@@ -1349,8 +1353,7 @@ mod tests {
             &doc(vec![("runtime", Value::Dict(runtime))]),
             None,
             Some(&profile),
-            None,
-            &Dict::new(),
+            RunOptions::default(),
             true,
         )
         .unwrap();

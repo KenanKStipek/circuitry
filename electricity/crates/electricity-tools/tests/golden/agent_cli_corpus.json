@@ -180,6 +180,48 @@
       ]
     }
   ],
+  "pi_model_has_thinking_cases": [
+    {
+      "model": "",
+      "expected": false
+    },
+    {
+      "model": "max",
+      "expected": false
+    },
+    {
+      "model": ":max",
+      "expected": false
+    },
+    {
+      "model": "a/b",
+      "expected": false
+    },
+    {
+      "model": "a/b:low",
+      "expected": true
+    },
+    {
+      "model": "a/b:off",
+      "expected": true
+    },
+    {
+      "model": "a/b:LOW",
+      "expected": false
+    },
+    {
+      "model": "a/b:8b",
+      "expected": false
+    },
+    {
+      "model": "a/b:max:x",
+      "expected": false
+    },
+    {
+      "model": "a:b:high",
+      "expected": true
+    }
+  ],
   "claude_command_cases": [
     {
       "kwargs": {},

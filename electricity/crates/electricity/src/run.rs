@@ -62,6 +62,10 @@ pub struct RunRequest {
     /// (`cli` tier, `cli/effective_settings.py::
     /// resolve_effective_settings`).
     pub adapter_override: Option<String>,
+    /// `--model <name>` (issue #1178) -- this run's default model, ranked
+    /// as `--adapter` is (`RunRequest.model_override`). A step that names
+    /// its own model keeps it.
+    pub model_override: Option<String>,
     /// `--label TEXT` (#752, `run` only) -- literal text, never
     /// rendered, that wins over the document's own top-level `name:`
     /// template. Cleaned the same way either way

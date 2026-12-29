@@ -1,13 +1,15 @@
 import { For, Show } from "solid-js";
 import type { RunStatus, RunView } from "../core/core";
 import { Button } from "../kit/button";
+import { Quoted, visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
+import { shortName } from "../models/short-name";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
 
 /**
- * `● Running 37.5s · electricity`, after the run's name in the window's first line. For the engine there is no room
+ * `● Running 37.5s · electricity · qwen3:8b`, after the run's name in the window's first line. For the engine there is no room
  * beside the run that it goes on in: `from pebbly-larch`.
  */
 export function RunState(props: { run: RunView["run"] }) {
@@ -41,6 +43,13 @@ export function RunState(props: { run: RunView["run"] }) {
             <span class="faint">·</span>
             <span class="run-engine">{engine()}</span>
           </>
+        )}
+      </Show>
+      <Show when={props.run.model}>
+        {(model) => (
+          <span class="run-model" title={visible(model())}>
+            <span class="faint">·</span> <Quoted text={shortName(model())} most={32} />
+          </span>
         )}
       </Show>
     </>

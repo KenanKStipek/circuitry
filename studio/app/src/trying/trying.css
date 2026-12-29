@@ -146,22 +146,6 @@
     color: var(--c-fg-muted);
     font: 600 14.5px/1.1 var(--sans);
   }
-  .models-list {
-    max-height: 50vh;
-    overflow: auto;
-  }
-  .models-list button {
-    display: block;
-    width: 100%;
-    padding: 7px 11px;
-    border-radius: 6px;
-    font: 450 14px/1.4 var(--mono);
-    text-align: left;
-  }
-  .models-list button:is(:hover, :focus-visible) {
-    background: var(--c-selection-bg);
-    color: var(--c-selection-fg);
-  }
   .start-notes li {
     margin: 0 0 8px;
     padding-left: 22px;

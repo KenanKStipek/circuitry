@@ -127,8 +127,20 @@ export const commands = {
 	earlierLine: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<EarlierLine_Serialize | null>("earlier_line", { run }, options),
 	/** What there is to try at `step`, a row of `run`. */
 	tryStepOf: (run: string, step: string, options?: InvokeOptions) => __TAURI_INVOKE<TryStep_Serialize>("try_step_of", { run, step }, options),
-	/** The models to choose from for a try in `run`. It takes a moment: Ollama is asked. */
-	models: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<ModelChoice[]>("models", { run }, options),
+	/**
+	 * The models to choose from for a try in `run`, for the runs of `document`, or, without both, for
+	 * the Studio's own default. It takes a moment: Ollama is asked.
+	 */
+	models: (run: string | null, document: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ModelList_Serialize>("models", { run, document }, options),
+	/**
+	 * What the coding agents on this computer have. They are asked once, which takes some seconds, or
+	 * `again`.
+	 */
+	agentModels: (again: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ModelGroup_Serialize[]>("agent_models", { again }, options),
+	/** The model that a run of a document of the open folder would have now. */
+	runModel: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<RunModel_Serialize>("run_model", { document }, options),
+	/** From now on the runs of a document have this model, and without one what the settings say. */
+	chooseModel: (document: string, model: NamedModel | null, options?: InvokeOptions) => __TAURI_INVOKE<RunModel_Serialize>("choose_model", { document, model }, options),
 	/** What there is to say and to ask before `step`, a row of `run`, is tried. */
 	beforeTry: (run: string, step: string, changed: TryWith_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_try", { run, step, changed }, options),
 	/** Tries `step`, a row of `run`. Answers with the try's id, and `RunNews` tells how it goes. */
@@ -190,6 +202,13 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  An adapter that a model can be typed for. */
+export type AdapterName = {
+	provider: string,
+	/**  `Ollama` */
+	word: string,
+};
+
 export type Answer = Answer_Serialize | Answer_Deserialize;
 
 export type Answer_Deserialize = {
@@ -309,6 +328,7 @@ export type BeforeRun_Deserialize = {
 	inputs: Input_Deserialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
+	model: RunModel_Deserialize,
 };
 
 export type BeforeRun_Serialize = {
@@ -342,6 +362,7 @@ export type BeforeRun_Serialize = {
 	inputs: Input_Serialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
+	model: RunModel_Serialize,
 };
 
 /**  What there is to say and to ask before a run starts from a step of an earlier one. */
@@ -999,8 +1020,77 @@ export type ModelChoice = {
 	model: string,
 	/**  `ollama / qwen4, on this Mac` */
 	line: string,
+	/**  The adapter in words, `Ollama`. */
+	through: string,
 	/**  It runs on this computer, and costs nothing. */
 	is_here: boolean,
+	/**  It takes a level of thinking behind its name. */
+	thinks: boolean,
+};
+
+/**  What names a run's model. */
+export type ModelFrom = 
+/**  Somebody chose it in the Studio for this document. */
+"choice" | "document" | 
+/**  The settings in the folder that is open. */
+"folder" | 
+/**  `CIRCUITRY_MODEL` */
+"environment" | 
+/**  The Studio's own default. */
+"studio" | 
+/**  The person's settings for all of Circuitry. */
+"settings" | 
+/**  `complexity.routing`: each prompt has the one for its size. */
+"bands" | 
+/**  Nobody chose one, so it is the usual one of the adapter. */
+"usual";
+
+/**  Models that belong together, in the order in which they are shown. */
+export type ModelGroup = ModelGroup_Serialize | ModelGroup_Deserialize;
+
+/**  Models that belong together, in the order in which they are shown. */
+export type ModelGroup_Deserialize = {
+	/**  `On This Mac` */
+	name: string,
+	models: ModelChoice[],
+	/**  Why there are none, or not all: `Ollama isn’t running`. */
+	problem?: string | null,
+};
+
+/**  Models that belong together, in the order in which they are shown. */
+export type ModelGroup_Serialize = {
+	/**  `On This Mac` */
+	name: string,
+	models: ModelChoice[],
+	/**  Why there are none, or not all: `Ollama isn’t running`. */
+	problem: string | null,
+};
+
+/**  What there is to choose from, without what the coding agents have: that takes longer. */
+export type ModelList = ModelList_Serialize | ModelList_Deserialize;
+
+/**  What there is to choose from, without what the coding agents have: that takes longer. */
+export type ModelList_Deserialize = {
+	groups: ModelGroup_Deserialize[],
+	/**  Those that a model can be typed for, whether or not its name is known here. */
+	adapters: AdapterName[],
+	/**  What counts if nothing is chosen. A try has nothing like it. */
+	otherwise?: RunModel_Deserialize | null,
+};
+
+/**  What there is to choose from, without what the coding agents have: that takes longer. */
+export type ModelList_Serialize = {
+	groups: ModelGroup_Serialize[],
+	/**  Those that a model can be typed for, whether or not its name is known here. */
+	adapters: AdapterName[],
+	/**  What counts if nothing is chosen. A try has nothing like it. */
+	otherwise: RunModel_Serialize | null,
+};
+
+/**  A model that somebody chose, with the adapter that it belongs to. */
+export type NamedModel = {
+	provider: string,
+	model: string,
 };
 
 /**  Something that a document needs besides a model. */
@@ -1500,6 +1590,8 @@ export type RunHead_Deserialize = {
 	/**  The document's file name. */
 	document: string,
 	engine: string,
+	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
+	model?: string | null,
 	status: RunStatus,
 	/**  As ISO 8601. */
 	started?: string | null,
@@ -1522,6 +1614,8 @@ export type RunHead_Serialize = {
 	/**  The document's file name. */
 	document: string,
 	engine: string,
+	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
+	model: string | null,
 	status: RunStatus,
 	/**  As ISO 8601. */
 	started: string | null,
@@ -1554,6 +1648,8 @@ export type RunLine_Deserialize = {
 	 */
 	document: string,
 	engine: string,
+	/**  What its steps have asked, `qwen3:8b`, or `3 models`. The history doesn't say it. */
+	model?: string | null,
 	status: RunStatus,
 	/**  As ISO 8601, for the clock of a run that goes. */
 	started?: string | null,
@@ -1590,6 +1686,8 @@ export type RunLine_Serialize = {
 	 */
 	document: string,
 	engine: string,
+	/**  What its steps have asked, `qwen3:8b`, or `3 models`. The history doesn't say it. */
+	model: string | null,
 	status: RunStatus,
 	/**  As ISO 8601, for the clock of a run that goes. */
 	started: string | null,
@@ -1669,6 +1767,61 @@ export type RunList_Serialize = {
 	 *  first.
 	 */
 	lines: RunLine_Serialize[],
+};
+
+/**  The model of a run, for the steps that don't name one. */
+export type RunModel = RunModel_Serialize | RunModel_Deserialize;
+
+/**  The model of a run, for the steps that don't name one. */
+export type RunModel_Deserialize = {
+	/**  The adapter as the settings name it, `claude_code`. */
+	provider?: string | null,
+	/**  All of the model's name, with the level of thinking in it. None where the adapter chooses. */
+	model?: string | null,
+	/**  The same without that level. */
+	name?: string | null,
+	/**  `Claude Code` */
+	through: string,
+	/**  How much it thinks, `high`, if somebody said it. */
+	thinking?: string | null,
+	/**  Its adapter takes such a level. */
+	takes_thinking: boolean,
+	from: ModelFrom,
+	/**  It runs on this computer. */
+	is_here: boolean,
+	/**
+	 *  Where the prompts go, if all runs of the document were on this computer so far:
+	 *  `Its prompts go to Anthropic, through pi`.
+	 */
+	leaves?: string | null,
+	/**  So many steps name a model of their own, which they keep. */
+	own_steps: number,
+};
+
+/**  The model of a run, for the steps that don't name one. */
+export type RunModel_Serialize = {
+	/**  The adapter as the settings name it, `claude_code`. */
+	provider: string | null,
+	/**  All of the model's name, with the level of thinking in it. None where the adapter chooses. */
+	model: string | null,
+	/**  The same without that level. */
+	name: string | null,
+	/**  `Claude Code` */
+	through: string,
+	/**  How much it thinks, `high`, if somebody said it. */
+	thinking: string | null,
+	/**  Its adapter takes such a level. */
+	takes_thinking: boolean,
+	from: ModelFrom,
+	/**  It runs on this computer. */
+	is_here: boolean,
+	/**
+	 *  Where the prompts go, if all runs of the document were on this computer so far:
+	 *  `Its prompts go to Anthropic, through pi`.
+	 */
+	leaves: string | null,
+	/**  So many steps name a model of their own, which they keep. */
+	own_steps: number,
 };
 
 /**  What a run or the list of runs has to say, in the order in which it happened. */
@@ -1785,6 +1938,11 @@ export type Settings_Deserialize = {
 	panes?: { [key in string]: number[] },
 	/**  How many of the runs that the Studio started are kept, at least one. */
 	keep_runs?: number,
+	/**
+	 *  What the Studio's own runs have where nothing nearer to the document names a model. Without
+	 *  it, what Circuitry's settings say.
+	 */
+	model?: NamedModel | null,
 };
 
 /**  What the person chose in the page. */
@@ -1801,6 +1959,11 @@ export type Settings_Serialize = {
 	panes: { [key in string]: number[] },
 	/**  How many of the runs that the Studio started are kept, at least one. */
 	keep_runs: number,
+	/**
+	 *  What the Studio's own runs have where nothing nearer to the document names a model. Without
+	 *  it, what Circuitry's settings say.
+	 */
+	model: NamedModel | null,
 };
 
 export type Severity = "error" | "warning";
@@ -2245,11 +2408,6 @@ export type TryInput_Serialize = {
 	size: string,
 };
 
-export type TryModel = {
-	provider: string,
-	model: string,
-};
-
 /**  A prompt as it is written, with its tags. */
 export type TryPrompt = TryPrompt_Serialize | TryPrompt_Deserialize;
 
@@ -2395,19 +2553,28 @@ export type TryView_Serialize = {
 	came: TryReply_Serialize,
 };
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith = TryWith_Serialize | TryWith_Deserialize;
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith_Deserialize = {
 	prompt?: string | null,
-	model?: TryModel | null,
+	model?: NamedModel | null,
 };
 
-/**  What is different in a try. What isn't there is as it ran. */
+/**
+ *  What is different in a try. What isn't there is as it ran, the model too: what somebody has chosen
+ *  for the document since is for its runs.
+ */
 export type TryWith_Serialize = {
 	prompt: string | null,
-	model: TryModel | null,
+	model: NamedModel | null,
 };
 
 export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;

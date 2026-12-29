@@ -1,16 +1,19 @@
-import { createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import type { GoOnWith, StartNote } from "../core/core";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
-import { Quoted, visible } from "../kit/quoted";
+import { visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
+import { Leaves, ModelLine } from "../models/ModelLine";
+import { ModelList } from "../models/ModelList";
 import { WhatItNeeds } from "../runs/RunDialog";
 import { useStudio } from "../studio";
 import type { StartAsked } from "./trying";
 
 /** What is asked for a try, for a run that goes on, and for a prompt that is kept. */
 export function TryDialogs() {
-  const { trying } = useStudio();
+  const studio = useStudio();
+  const { trying } = studio;
   const title = () => (trying.asked()?.what === "try" ? "Try One Step" : "Go On from Here");
   return (
     <>
@@ -25,8 +28,14 @@ export function TryDialogs() {
         <Show when={trying.asked()}>{(asked) => <StartForm asked={asked()} />}</Show>
       </Dialog>
       <Dialog open={trying.modelsOpen()} onClose={() => trying.closeModels()} title="Add a Model" class="models-dialog">
-        <Show when={trying.models()} fallback={<p class="muted">Looking for models …</p>}>
-          {(models) => <Models count={models().length} />}
+        <Show when={trying.modelsOpen() && trying.step()?.run}>
+          {(run) => (
+            <ModelList
+              load={() => studio.modelsFor({ run: run() })}
+              current={null}
+              onChoose={(model) => void (model && trying.try(model))}
+            />
+          )}
         </Show>
       </Dialog>
       <Dialog open={trying.keepAsked() !== null} onClose={() => trying.dontKeep()} title="Keep This Prompt?" class="leave">
@@ -45,36 +54,6 @@ export function TryDialogs() {
 }
 
 const firstButton = () => document.querySelector<HTMLElement>(".run-dialog :is(.start-choice button, button[type=submit])");
-
-/** Those on this computer first. Choosing one tries the step with it. */
-function Models(props: { count: number }) {
-  const { trying } = useStudio();
-  let list!: HTMLUListElement;
-  onSettled(() => list.querySelector("button")?.focus());
-  const move = (event: KeyboardEvent) => {
-    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (by === undefined) return;
-    event.preventDefault();
-    const all = [...list.querySelectorAll("button")];
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
-    all[(at + by + all.length) % all.length]?.focus();
-  };
-  return (
-    <Show when={props.count > 0} fallback={<p class="muted">No model was found that the step could use.</p>}>
-      <ul ref={(element) => (list = element)} class="models-list" onKeyDown={move}>
-        <For each={trying.models()}>
-          {(model) => (
-            <li>
-              <Button data-press="off" onClick={() => trying.try(model)}>
-                <Quoted text={model.line} />
-              </Button>
-            </li>
-          )}
-        </For>
-      </ul>
-    </Show>
-  );
-}
 
 function Notes(props: { notes: StartNote[] }) {
   return (
@@ -165,6 +144,9 @@ function StartForm(props: { asked: StartAsked }) {
               onInput={(event) => (typed = event.currentTarget.value)}
             />
           </Show>
+        </Show>
+        <Show when={props.asked.what !== "try"} fallback={<Leaves model={before().run.model} />}>
+          <ModelLine model={before().run.model} />
         </Show>
         <Notes notes={before().notes} />
         <Show when={before().run.unsupported.length > 0}>

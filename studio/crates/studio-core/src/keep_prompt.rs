@@ -215,6 +215,23 @@ pub fn put(text: &str, path: &Path, place: &str, new: &str) -> Result<Fix, Strin
     )
 }
 
+/// What the step at *step* itself says of its adapter and of its model.
+pub fn own_model(text: &str, path: &Path, step: &str) -> (Option<String>, Option<String>) {
+    let read = Read::of(text, path);
+    let node = read.as_ref().ok().and_then(|read| read.node(step).ok());
+    let said = |name: &str| {
+        let value = value(node.as_ref()?.resolved(), name)?;
+        value.resolved().text().map(str::to_string)
+    };
+    match said("provider") {
+        Some(provider) if provider.contains(':') => {
+            let (provider, model) = provider.split_once(':').unwrap_or_default();
+            (Some(provider.to_string()), Some(model.to_string()))
+        }
+        provider => (provider, said("model")),
+    }
+}
+
 /// The edit that sets the key *name* of the step at *step* to *new*. A key that isn't there is put
 /// before its prompt.
 pub fn set_key(text: &str, path: &Path, step: &str, name: &str, new: &str) -> Result<Fix, String> {

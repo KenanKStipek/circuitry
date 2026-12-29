@@ -268,6 +268,18 @@ def child_env(
     return result
 
 
+#: pi's thinking levels, as its ``--thinking`` takes them.
+PI_THINKING_LEVELS: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def pi_model_has_thinking(model: Any) -> bool:
+    """Whether *model* ends in a thinking level, as in ``provider/id:low``."""
+    if not isinstance(model, str):
+        return False
+    name, _, level = model.rpartition(":")
+    return bool(name) and level in PI_THINKING_LEVELS
+
+
 def pi_command(
     *,
     binary: str,
