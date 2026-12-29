@@ -12,35 +12,26 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.markup import escape
 
-from ..ask.folder import (
-    NEWER_VERSION,
-    FolderError,
-    Outcome,
-    WaitingQuestion,
-    WaitingRun,
-    hold,
-    let_go,
-    send,
-    waiting_runs,
-)
-from ..ask.form import check_answer, joined
-from ..ask.plain import PlainForm, duration, has_its_answer, introduction
-from ..ask.sources import PlacesOfRun, is_path_of, object_in
-from ..ask.terminal import LATER_KEY, Asked, own_terminal
 from ..output import ResilientConsole
 from .console import console
+
+# Every command loads this module. So what only this one needs, CEL among it, is loaded
+# by the functions that use it.
+if TYPE_CHECKING:
+    from ..ask.folder import Outcome, WaitingQuestion, WaitingRun
+    from ..ask.sources import PlacesOfRun
+
+    Waiting = tuple[WaitingRun, WaitingQuestion]
 
 err_console = ResilientConsole(stderr=True)
 
 _SOURCE = "cof answer"
 _POLL_S = 0.05
-
-Waiting = tuple[WaitingRun, WaitingQuestion]
 
 
 class CannotAnswer(Exception):
@@ -66,6 +57,8 @@ def answer_cmd(
 
     Without an answer, this lists the questions. In a terminal it then shows the form of one.
     """
+    from ..ask.folder import FolderError
+
     try:
         if os.environ.get("CIRCUITRY_RUN_ID"):
             raise CannotAnswer("a step of a run can't answer a question: that is for a person")
@@ -93,6 +86,9 @@ def answer_cmd(
 
 def _found(name: str | None, step: str | None) -> list[Waiting]:
     """The questions of the runs that *name* means, the oldest first."""
+    from ..ask.folder import waiting_runs
+    from ..ask.sources import is_path_of
+
     runs = waiting_runs()
     if name is not None:
         for names in (_id_is, _id_begins, _is_called):
@@ -151,10 +147,16 @@ def _id(run: WaitingRun) -> str:
 
 
 def _places(run: WaitingRun) -> PlacesOfRun:
+    from ..ask.sources import PlacesOfRun
+
     return PlacesOfRun(str(run.data.get("cwd", "")))
 
 
 def _send(run: WaitingRun, question: WaitingQuestion, given: Any) -> tuple[Outcome, Any]:
+    from ..ask.folder import NEWER_VERSION, FolderError, send
+    from ..ask.form import check_answer, joined
+    from ..ask.sources import object_in
+
     if question.is_of_a_newer_version:
         raise FolderError(NEWER_VERSION)
     form = question.data["form"]
@@ -173,6 +175,9 @@ def _send(run: WaitingRun, question: WaitingQuestion, given: Any) -> tuple[Outco
 
 
 def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: Any, *, json_out: bool) -> None:
+    from ..ask.form import joined
+    from ..ask.plain import has_its_answer
+
     path = question.data["path"]
     said = {
         "taken": has_its_answer(path, question.data["form"], value),
@@ -200,6 +205,8 @@ def _as_json(run: WaitingRun, question: WaitingQuestion) -> dict[str, Any]:
 
 
 def _list(found: list[Waiting]) -> None:
+    from ..ask.plain import duration
+
     for number, (run, question) in enumerate(found, 1):
         form, label = question.data.get("form") or {}, run.data.get("label")
         about = [f"Run {_id(run)}{f' ({label})' if label else ''}", f"asked at {_time(question.data.get('asked_at'))}"]
@@ -223,6 +230,11 @@ def _time(text: Any) -> str:
 
 def _ask(found: list[Waiting]) -> None:
     """Show the form of one of them in this terminal, until it has an answer."""
+    from ..ask.folder import NEWER_VERSION, FolderError, Outcome, hold, let_go, send
+    from ..ask.form import check_answer, joined
+    from ..ask.plain import PlainForm, introduction
+    from ..ask.terminal import LATER_KEY, Asked, own_terminal
+
     if len(found) > 1:
         _list(found)
         typed = typer.prompt("The number of the one to answer", default="", show_default=False, err=True).strip()
@@ -264,8 +276,8 @@ def _ask(found: list[Waiting]) -> None:
                     return _tell(run, question, outcome, value, json_out=False)
                 terminal.refused(asked, joined(outcome.errors or ["it gave no reason"]))
             elif typed_now is not None and left is not None:
+                is_held = True  # First, because Ctrl-C can come in between.
                 hold(question, by=_SOURCE)
-                is_held = True
             time.sleep(_POLL_S)
         terminal.close(asked, None)
         gone = Outcome("another" if run.is_there() else "gone")
