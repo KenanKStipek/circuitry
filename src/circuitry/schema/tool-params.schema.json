@@ -134,6 +134,12 @@
         "trusted_only": {
           "type": "string",
           "description": "What only a document that you run by its path may set, in a sentence."
+        },
+        "each": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Param" },
+          "description": "The keys of one entry, where an entry is a mapping. In a mapping, the document chooses the names of the entries (fields.<name>.<key>); in a list they have none (options[0].<key>), and an entry of the kind list can also be a plain value. A param that only_with or needed_with names here is another key of the same entry."
         }
       }
     },

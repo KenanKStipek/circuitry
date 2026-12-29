@@ -27,7 +27,7 @@ import time
 import urllib.error
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -44,6 +44,8 @@ import yaml
 from noted_params_support import REFUSED, NotedParams
 from typer.testing import CliRunner
 
+from circuitry.ask import form
+from circuitry.ask.sources import Answer
 from circuitry.cli.app import app
 from circuitry.core.compiler import compile_orchestration
 from circuitry.generated_doc import generated_document_errors
@@ -62,7 +64,23 @@ from circuitry.secrets import secret_ref_error
 
 ROOT = Path(__file__).resolve().parents[2]
 
-TABLES: dict[str, ToolParams] = {tool: params_of(tool) for tool in sorted(PLUGIN_REGISTRY)}
+TOOLS = sorted(PLUGIN_REGISTRY)
+
+TABLES: dict[str, ToolParams] = {tool: params_of(tool) for tool in TOOLS}
+
+#: Where the keys of one entry stand in a step, for each parameter that has
+#: entries with keys. An entry is tested like a tool of its own.
+ENTRIES: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "ask fields": lambda entry: {"fields": {"before": None, "a": entry}},
+    "ask options": lambda entry: {"question": "text", "options": [entry]},
+}
+
+TABLES |= {
+    f"{tool} {param.name}": ToolParams(TABLES[tool].group, "An entry.", "", takes=param.each)
+    for tool in TOOLS
+    for param in TABLES[tool].params
+    if param.each
+}
 
 #: Each tool with each of its modes, or with none.
 TOOLS_AND_MODES = [
@@ -138,10 +156,16 @@ KEYS = {
 #: Stands for the folder that the test runs in, as an absolute path.
 FOLDER = "<folder>"
 
+#: What a field of `ask` can have.
+FIELD = {"options": ["a", "b"], "when": "before == 'text'", "min": 1, "max": 2}
+
 #: A value for a parameter, where the one of its kind (:func:`_value`) isn't
 #: one that the tool can work with; ``"<tool> <mode>"`` goes before the tool.
 VALUES: dict[str, dict[str, Any]] = {
     "agent": {"cwd": ".", "tools": ["read"], "env": {"A": "1"}, "result_schema": {"type": "object"}},
+    "ask": {"fields": {"a": None}, "title": "a title", "countdown": "20m", **FIELD},
+    "ask fields": FIELD,
+    "ask options": {"label": "a label"},
     "base64": {"input": "aGk=", "encoding": "ascii"},
     "cel": {"expr": "{'n': 1}", "schema": {"type": "object"}},
     "comfyui": {"model": "a.safetensors", "workflow": {"1": {}}, "reference_image": "a.png", "image_dir": "made"},
@@ -195,6 +219,15 @@ effects:
 
 #: What else a parameter needs beside it to work, or to make a difference.
 BESIDE: dict[tuple[str, str], dict[str, Any]] = {
+    **{
+        (tool, name): beside
+        for tool in ("ask", "ask fields")
+        for name, beside in {
+            "max": {"type": "number"},
+            "min": {"type": "number"},
+            "order": {"options": ["a", "b"]},
+        }.items()
+    },
     ("base64", "encoding"): {"input": "w6k=", "encoding": "utf-16"},
     ("csv", "from_path"): {"input": "notes.txt"},
     ("diff_patch", "from_label"): {"to": "another text"},
@@ -397,7 +430,7 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
     monkeypatch.setattr(uuid, "uuid1", lambda: uuid.UUID(int=1, version=1))
     monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=4, version=4))
-    for module in ("clock", "comfyui"):
+    for module in ("ask", "clock", "comfyui"):
         monkeypatch.setattr(f"circuitry.plugins.{module}.datetime", OneMoment)
     monkeypatch.setattr(
         sys.modules["psutil"],
@@ -475,7 +508,35 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     monkeypatch.setattr("circuitry.plugins.mcp_client.McpPlugin._open_session", session)
     monkeypatch.setattr("circuitry.plugins.email_smtp.smtplib", world.library("smtplib"))
     monkeypatch.setattr("circuitry.plugins.port_check.socket", world.library("socket"))
+
+    def read_form(*args: Any, **options: Any) -> form.Reading:
+        reading = form.read_form(*args, **options)
+        world.given.append(reading)
+        return reading
+
+    monkeypatch.setattr("circuitry.ask.step.read_form", read_form)
     return world
+
+
+def _answer_to(asked: form.Reading) -> Answer:
+    """What a person could answer to *asked*."""
+    assert asked.form is not None
+    answers = {}
+    for entry in asked.form.data["fields"]:
+        by_type = {"string": "text", "integer": 1, "number": 1.5, "boolean": True, "array": ["text"]}
+        by_format = {
+            "date": "2026-01-02",
+            "time": "03:04",
+            "date-time": "2026-01-02T03:04",
+            "file": "notes.txt",
+            "folder": "folder",
+        }
+        answer: Any = by_format.get(entry.get("format", ""), by_type[entry["type"]])
+        if "options" in entry:
+            values = [option["value"] for option in reversed(entry["options"])]
+            answer = values if entry["type"] == "array" else values[0]
+        answers[entry["name"]] = answer
+    return Answer("answers", answers["value"] if asked.form.data["single"] else answers)
 
 
 def _value(tool: str, mode: str | None, param: Param) -> Any:
@@ -552,6 +613,7 @@ class Outcome:
 
 
 def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
+    tool, _, entry = tool.partition(" ")
     plugin: Any = build_plugin(plugin_name=tool, runtime={"plugins": {tool: CONFIG.get(tool, {})}})
     read: set[str] = set()
     params = {
@@ -567,14 +629,21 @@ def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
     tempfile._name_sequence = map(str, itertools.count())  # type: ignore[attr-defined]
     for models in (embed._MODEL_CACHE, rerank._MODEL_CACHE):
         models.clear()
+    noted: dict[str, Any] = NotedParams(params, read)
+    if entry:
+        noted = ENTRIES[f"{tool} {entry}"](noted)
     try:
-        if tool == "cel":
+        if tool == "ask":
+            result = plugin.answer(
+                params=noted, step="a", take=lambda: _answer_to(outside.given[-1])
+            )
+        elif tool == "cel":
             # What `cof check` refuses never gets to the tool.
             if problems := cel.static_param_errors(params, has_params_json=False):
                 raise ValueError("; ".join(problems))
-            result = plugin.evaluate(params=NotedParams(params, read), ctx={"state": {}})
+            result = plugin.evaluate(params=noted, ctx={"state": {}})
         else:
-            result = plugin.execute(params=NotedParams(params, read), timeout_seconds=5)
+            result = plugin.execute(params=noted, timeout_seconds=5)
     except (Exception, Reached) as exc:
         error = exc
     after = outside.files()
@@ -704,6 +773,8 @@ IN_WHICH_IT_SHOWS: dict[tuple[str, str], dict[str, Any]] = {
 #: Another value than the default, where the one from ``VALUES`` is the same.
 OTHERS: dict[tuple[str, str], Any] = {
     ("agent", "engine"): "claude_code",
+    ("ask", "type"): "integer",
+    ("ask fields", "type"): "integer",
     ("cel", "schema"): {"type": "string"},
     ("comfyui", "image_output"): "base64",
     ("comfyui", "model"): "b.safetensors",
@@ -799,7 +870,7 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         for other in TABLES[tool].takes:
             for when in (other.only_with, other.needed_with):
                 if when is not None and when.param == name and value in when.values:
-                    params[other.name] = _value(tool, mode, other)
+                    params |= {other.name: _value(tool, mode, other)} | BESIDE.get((tool, other.name), {})
         if param.kind.startswith("list"):
             params[name] = [value]
         files = outside.files()
@@ -959,7 +1030,15 @@ def _names_in(source: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("tool", TABLES)
+def test_a_question_has_the_keys_that_its_form_takes() -> None:
+    names = {tool: [p.name for p in TABLES[tool].params] for tool in ("ask", *ENTRIES)}
+    assert names["ask fields"] == list(form.FIELD_KEYS)
+    assert names["ask options"] == list(form.OPTION_KEYS)
+    beside_question = set(form.FIELD_KEYS) - {"when", "page"}
+    assert set(names["ask"]) == {*form.FORM_KEYS, *beside_question}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
 def test_the_table_has_each_name_in_the_tools_code(tool: str) -> None:
     module = sys.modules[type(build_plugin(plugin_name=tool, runtime={})).__module__]
     names = _names_in(Path(module.__file__ or "").read_text(encoding="utf-8"))
@@ -982,6 +1061,8 @@ def test_a_table_only_names_what_it_has(tool: str) -> None:
             if when is not None:
                 other = table.param(when.param)
                 assert set(when.values) <= set(other.values or when.values), param.name
+        assert not param.each or param.kind in ("mapping", "list", "list[mapping]"), param.name
+        assert not any(key.modes for key in param.each), param.name
         if param.values and param.default is not NO_DEFAULT:
             defaults = param.default if param.kind.startswith("list") else [param.default]
             assert set(defaults) <= set(param.values), param.name
@@ -1019,7 +1100,7 @@ def test_a_tools_extra_can_be_installed(tool: str) -> None:
     assert re.search(rf'^"?{re.escape(TABLES[tool].extra)}"? = \[', extras, re.MULTILINE)
 
 
-@pytest.mark.parametrize("tool", TABLES)
+@pytest.mark.parametrize("tool", TOOLS)
 def test_a_tools_example_is_a_step_that_cof_check_takes(
     tool: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -100,6 +100,10 @@ class Param:
     needed_with: When | None = None
     #: What only a document that you run by its path may set, in a sentence.
     trusted_only: str = ""
+    #: The keys of one entry, where an entry is a mapping: ``fields.<name>.<key>``
+    #: of a mapping, whose names are the document's own, ``options[0].<key>`` of
+    #: a list. An entry of a ``list`` can also be a plain value.
+    each: tuple[Param, ...] = ()
 
     @property
     def kinds(self) -> tuple[str, ...]:

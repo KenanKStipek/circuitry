@@ -45,6 +45,8 @@ def _param_json(param: Param) -> dict[str, Any]:
         shown["needed_with"] = _when_json(param.needed_with)
     if param.trusted_only:
         shown["trusted_only"] = param.trusted_only
+    if param.each:
+        shown["each"] = [_param_json(key) for key in param.each]
     return shown
 
 
@@ -106,13 +108,13 @@ def _with(when: When) -> str:
     return f"when `{when.param}` is {_listed(when.values, 'or')}"
 
 
-def _without_it(table: ToolParams, param: Param) -> str:
+def _without_it(param: Param, one_of: Iterable[OneOf]) -> str:
     """What a step without *param* gets."""
     if param.needed is True:
         return "**an error**"
     default = param.default_about
     if not default:
-        chosen = any(group.needed and param.name in group.names for group in table.one_of)
+        chosen = any(group.needed and param.name in group.names for group in one_of)
         default = "see below" if chosen else "nothing"
     if param.default is not NO_DEFAULT:
         default = (
@@ -156,18 +158,43 @@ def params_table(table: ToolParams, mode: str | None = None) -> str:
         if mode is None or (param.counts_in(mode) and param.name != table.mode_param)
     ]
     some_modes = mode is None and any(param.modes for param in params)
+    return _rows(params, table.one_of, some_modes)
+
+
+def _rows(params: Iterable[Param], one_of: Iterable[OneOf], some_modes: bool = False) -> str:
     rows: list[tuple[str, ...]] = []
     for param in params:
         row = (
             f"`{param.name}`",
             " or ".join(KINDS[kind] for kind in param.kinds),
             *((", ".join(f"`{name}`" for name in param.modes) or "all",) if some_modes else ()),
-            _without_it(table, param),
+            _without_it(param, one_of),
             _what_it_does(param),
         )
         rows.append(row)
     head = ("Parameter", "Value", *(("Mode",) if some_modes else ()), "Without it", "What it does")
     return _table(head, rows)
+
+
+def entries(table: ToolParams) -> list[str]:
+    """What an entry of a parameter can have, for those that have entries with
+    keys of their own: a sentence and a table for each."""
+    said: list[str] = []
+    done: list[tuple[str, tuple[Param, ...]]] = []
+    left = [*table.params]
+    while left:
+        param = left.pop(0)
+        if not param.each or (param.name, param.each) in done:
+            continue
+        done.append((param.name, param.each))
+        left += param.each
+        said.append(
+            f"You choose the names in `{param.name}`. Under each name there can be:"
+            if param.kind == "mapping"
+            else f"An entry of `{param.name}` can be a mapping, with:"
+        )
+        said.append(_rows(param.each, ()).rstrip("\n"))
+    return said
 
 
 def together(table: ToolParams) -> list[str]:
@@ -233,5 +260,6 @@ def tool_markdown(tool: str, table: ToolParams, *, level: int = 1, more: str = "
         parts.append(_table((f"`{table.mode_param}`", "What it does"), rows).rstrip("\n"))
     parts.append(params_table(table).rstrip("\n"))
     parts += together(table)
+    parts += entries(table)
     parts.append(f"```yaml\n{table.example.strip()}\n```")
     return "\n\n".join(parts) + "\n"

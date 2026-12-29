@@ -25,6 +25,7 @@ DOCS = ROOT / "docs"
 sys.path.insert(0, str(ROOT / "src"))
 
 from circuitry.plugins.tool_page import (  # noqa: E402
+    entries,
     params_table,
     together,
     tool_json,
@@ -63,7 +64,7 @@ How to read the tables:
 
 - Some tools can do several things. The parameter `mode` chooses one of them. The column "Mode" says where a parameter counts; elsewhere the tool doesn't look at it.
 - "Without it" is what you get when you leave the parameter out: **an error**, or the value that the tool then takes.
-- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cof check` refuses it for `strict` of `cel`; the other tools leave it out without a word.
+- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cel` and `ask` refuse it with an error; the other tools leave it out without a word.
 - A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
 """
 
@@ -104,7 +105,7 @@ def with_tables(text: str) -> str:
     def table(found: re.Match[str]) -> str:
         start, tool, mode, end = found.groups()
         params = params_of(tool)
-        parts = [params_table(params, mode).rstrip("\n"), *([] if mode else together(params))]
+        parts = [params_table(params, mode).rstrip("\n"), *([] if mode else [*together(params), *entries(params)])]
         return f"{start}\n" + "\n\n".join(parts) + f"\n\n{end}"
 
     return _BETWEEN.sub(table, text)

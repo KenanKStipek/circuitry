@@ -17,8 +17,9 @@ from circuitry.plugins.factory import PLUGIN_REGISTRY
 from circuitry.plugins.systemone import HOST_SETTING_NAMES
 from circuitry.plugins.tool_params import params_of
 
-#: What a plugin's class has for a step: ``cel`` has the second one only.
-_ENTRANCES = ("execute", "evaluate")
+#: What a plugin's class has for a step: ``cel`` has the second one, and
+#: ``ask`` the third.
+_ENTRANCES = ("execute", "evaluate", "answer")
 
 #: Names that a tool only asks for to refuse them.
 REFUSED: dict[str, frozenset[str]] = {"systemone": frozenset(HOST_SETTING_NAMES)}

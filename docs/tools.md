@@ -21,7 +21,7 @@ How to read the tables:
 
 - Some tools can do several things. The parameter `mode` chooses one of them. The column "Mode" says where a parameter counts; elsewhere the tool doesn't look at it.
 - "Without it" is what you get when you leave the parameter out: **an error**, or the value that the tool then takes.
-- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cof check` refuses it for `strict` of `cel`; the other tools leave it out without a word.
+- A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters can't be a text, and their row says so. `cel` and `ask` refuse it with an error; the other tools leave it out without a word.
 - A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
 
 ## Values and text
@@ -694,7 +694,7 @@ It runs the program `rg`, which has to be on your computer. Both `cof` and elect
 
 ## Programs, agents and other tools
 
-[`agent`](#agent), [`mcp`](#mcp), [`python_eval`](#python_eval), [`service`](#service), [`shell`](#shell)
+[`agent`](#agent), [`ask`](#ask), [`mcp`](#mcp), [`python_eval`](#python_eval), [`service`](#service), [`shell`](#shell)
 
 ### agent
 
@@ -730,6 +730,69 @@ It needs `pi` or `claude` on your computer, and you have to be logged in there. 
     engine: claude_code
     cwd: ./my-project
     prompt: "The tests in tests/test_dates.py fail. Find out why, and repair it."
+```
+
+### ask
+
+Asks a person, or takes the answer from a file.
+
+A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`. Both `cof` and electricity run it. [Its own page](plugins/ask.md) has more.
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | see below | What to ask. The answer is the value of the step. |
+| `fields` | mapping | see below | A form with 1 to 100 fields. The value of the step has the answer to each one under its name. |
+| `title` | text | the `question`, or the name of the step | One line above the form. |
+| `details` | text | nothing | A text to read before answering, over several lines. |
+| `countdown` | text or true or false | `false` | How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It does nothing yet, because a run can't wait for a person yet. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. Only with `question`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. Only with `question`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. Only with `question`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. Only with `question`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. Only with `question`. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. Only with `question`. |
+
+Exactly one of `question` or `fields` has to be there.
+
+You choose the names in `fields`. Under each name there can be:
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | the field's name | What to ask. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. |
+| `when` | text | it is always asked | An expression in CEL that reads the fields before this one by their names, such as `what == 'change'`. When it is false, the field isn't asked, and its answer is `null`. |
+| `page` | text | nothing | The name of the page that the field is on, for a form with several pages. |
+
+An entry of `options` can be a mapping, with:
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `value` | anything | **an error** | What the answer is when this one is chosen: a text, a number, or true or false. |
+| `label` | text | the `value` | What the person sees. |
+| `description` | text | nothing | A sentence that says more about it. |
+| `preview` | text | nothing | A longer text to look at before choosing, over several lines. |
+
+```yaml
+- type: tool
+  name: publish
+  provider: ask
+  params:
+    question: Publish these notes?
+    options: [publish, stop]
+    default: stop
 ```
 
 ### mcp

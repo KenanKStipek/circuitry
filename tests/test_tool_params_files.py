@@ -13,7 +13,7 @@ import jsonschema
 import pytest
 
 from circuitry.plugins.factory import PLUGIN_REGISTRY
-from circuitry.plugins.tool_page import params_table, together, tool_markdown
+from circuitry.plugins.tool_page import params_table, together, tool_json, tool_markdown
 from circuitry.plugins.tool_params import Mode, OneOf, Param, ToolParams, When
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,12 @@ def test_the_file_for_programs_has_every_tool_once() -> None:
     written = _load("tool-params.json")
     grouped = [tool for group in written["groups"] for tool in group["tools"]]
     assert sorted(grouped) == sorted(PLUGIN_REGISTRY) == list(written["tools"])
-    kinds = {kind for t in written["tools"].values() for p in t["params"] for kind in p["kinds"]}
+    left = [param for tool in written["tools"].values() for param in tool["params"]]
+    kinds = set()
+    while left:
+        param = left.pop()
+        kinds |= {*param["kinds"]}
+        left += param.get("each", [])
     assert kinds <= set(written["kinds"])
 
 
@@ -64,6 +69,16 @@ TABLE = ToolParams(
         Param("paint", "text", "Which paint.", needed_with=When("colour", ("blue",))),
         Param("dry", "bool", "Waits.", only_with=When("paint"), default=False),
         Param("nails", "int", "How many."),
+        Param(
+            "holes",
+            "mapping",
+            "Where to drill.",
+            each=(
+                Param("size", "int", "How wide.", needed=True),
+                Param("plugs", "list", "What goes in.", each=(Param("of", "text", "What it is made of."),)),
+            ),
+        ),
+        Param("plugs", "list", "More.", each=(Param("of", "text", "What it is made of."),)),
         Param("screws", "int", "How many.", trusted_only="Not for a guest.", text_too=False),
     ),
     one_of=(OneOf(("nails", "screws"), modes=("glue",)),),
@@ -91,7 +106,23 @@ def test_a_tools_page_says_all_that_its_table_does() -> None:
     assert "| all | `false` | Waits. Only with `paint`. |" in page
     assert "| all | see below | How many. It can't be a text, so a template can't give it. Not for a guest. |" in page
     assert "In `glue`, exactly one of `nails` or `screws` has to be there." in page
+    assert (
+        "You choose the names in `holes`. Under each name there can be:\n\n"
+        "| Parameter | Value | Without it | What it does |\n| --- | --- | --- | --- |\n"
+        "| `size` | whole number | **an error** | How wide. |\n"
+    ) in page
+    assert page.count("An entry of `plugs` can be a mapping, with:\n\n") == 1
+    assert page.count("| `of` | text | nothing | What it is made of. |") == 1
     assert page.endswith("```yaml\n- {type: tool, provider: wood}\n```\n")
+
+
+def test_what_a_tool_has_for_programs_has_the_keys_of_an_entry() -> None:
+    shown = tool_json(TABLE)
+    jsonschema.validate({**_load("tool-params.json"), "tools": {"wood": shown}}, _load("tool-params.schema.json"))
+    [holes] = [param for param in shown["params"] if param["name"] == "holes"]
+    size, plugs = holes["each"]
+    assert size == {"name": "size", "kinds": ["int"], "about": "How wide.", "needed": True}
+    assert [key["name"] for key in plugs["each"]] == ["of"]
 
 
 def test_the_table_of_one_mode_has_what_counts_in_it() -> None:
