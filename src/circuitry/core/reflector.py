@@ -19,6 +19,7 @@ import yaml as _yaml  # type: ignore[import-untyped]
 
 from ..adapters import Adapter
 from ..cli.redaction import redact
+from .cancellation import get_token
 from .effect_identity import call_path
 from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
@@ -243,6 +244,7 @@ class ReflectorRuntime:
         """One reflector iteration: prime → plan → validate → execute via use(inline)."""
         from .dynamic import DynamicRuntime
 
+        get_token().check()
         plans: list[Any] = _store_root(reflector_store)["meta"]["iterations"]
         levels: Resume = False
         if self._cursor and i == self._cursor.level["iteration"]:
@@ -374,7 +376,7 @@ class ReflectorRuntime:
         reflector_store: Store,
         resume: Resume = False,
     ) -> dict[str, Any]:
-
+        get_token().check()
         parsed_plan = rec["parsed"]
         iteration_key = f"iter_{rec['i']}"
 
