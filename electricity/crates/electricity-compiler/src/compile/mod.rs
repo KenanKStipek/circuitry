@@ -4,7 +4,7 @@
 //! order ([`containers`]: `dynamic`/`if`/`loop`; [`leaves`]:
 //! `prompt`/`tool`/`use`/`yield`/`reflector`).
 
-mod ask;
+pub(crate) mod ask;
 pub mod coerce;
 pub mod containers;
 pub mod expect;

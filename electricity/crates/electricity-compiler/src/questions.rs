@@ -1,0 +1,321 @@
+//! What a document will ask, as far as it is known before it runs
+//! (`ask/questions.py`): a run that takes the defaults of its questions doesn't
+//! start if one has none, and an answer for a step that isn't there is an error.
+
+use crate::compile::ask::known_when_it_runs;
+use crate::document_text::Entry;
+use crate::library_sources::Registry;
+use crate::use_children::{
+    Kind, absorbs, dict_get, follow_use, is_truthy, load_child, parse_inline, start,
+    trimmed_str_field,
+};
+use electricity_ask::{ANY_PASS, Answers, ReadOptions, did_you_mean, parts_after, read_form};
+use electricity_value::{Dict, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// How many questions a message names.
+const NAMED_QUESTIONS: usize = 10;
+
+/// The provider that a profile gives to the step at a path of the document.
+pub type Providers<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+#[derive(Debug, Clone)]
+struct Question {
+    /// The path of its step, with [`ANY_PASS`] for the passes of a loop.
+    path: Vec<String>,
+    /// Its fields that surely have no default.
+    without_default: Vec<String>,
+    is_single: bool,
+    /// Whether an `on_error` takes its failure.
+    is_absorbed: bool,
+}
+
+impl Question {
+    fn shown(&self) -> String {
+        let parts = self.path.iter().map(String::as_str);
+        parts
+            .filter(|part| *part != ANY_PASS)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    fn named(&self) -> String {
+        match self.is_single {
+            true => self.shown(),
+            false => format!("{} ({})", self.shown(), self.without_default.join(", ")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Questions {
+    asked: Vec<Question>,
+    /// The steps whose own steps are only known when they run.
+    unknown: Vec<Vec<String>>,
+}
+
+impl Questions {
+    /// One whose steps are only known when it runs.
+    fn not_known() -> Self {
+        Questions {
+            unknown: vec![Vec::new()],
+            ..Questions::default()
+        }
+    }
+
+    fn add(&mut self, used: Questions, path: &[String], absorbed: bool) {
+        let below = |rest: Vec<String>| [path, &rest].concat();
+        self.unknown.extend(used.unknown.into_iter().map(below));
+        self.asked
+            .extend(used.asked.into_iter().map(|each| Question {
+                path: below(each.path),
+                is_absorbed: absorbed || each.is_absorbed,
+                ..each
+            }));
+    }
+}
+
+/// What *document* and those that it uses ask. *providers* gives the provider
+/// that a profile gives to the step at a path there; *entry*, *came_in* and
+/// *runtime* as in [`crate::use_children::iter_use_file_children`].
+pub fn questions_of(
+    document: &Value,
+    root_name: &str,
+    entry: Option<Entry<'_>>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+    providers: &Providers<'_>,
+) -> Result<Questions, String> {
+    let mut walk = Walk {
+        registry: Registry::from_runtime(runtime)?,
+        runtime,
+        read: HashMap::new(),
+    };
+    let (folder, came_in) = start(entry, came_in, runtime);
+    let place = Place {
+        folder: folder.as_deref(),
+        came_in: came_in.as_deref(),
+        providers: Some(providers),
+    };
+    let mut found = Questions::default();
+    let own = walk.document(document, place);
+    found.add(own, &[root_name.to_string()], false);
+    Ok(found)
+}
+
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    folder: Option<&'a Path>,
+    came_in: Option<&'a Path>,
+    /// Only for the run's own document.
+    providers: Option<&'a Providers<'a>>,
+}
+
+struct Walk<'a> {
+    registry: Registry<'a>,
+    runtime: Option<&'a Value>,
+    /// What each file asks, by it and the folder it came in, from its own root.
+    read: HashMap<(PathBuf, Option<PathBuf>), Questions>,
+}
+
+impl Walk<'_> {
+    fn document(&mut self, document: &Value, place: Place<'_>) -> Questions {
+        let mut found = Questions::default();
+        for effects in [steps_of(document), dict_get(document, "finally")] {
+            self.effects(effects, &[], false, place, &mut found);
+        }
+        found
+    }
+
+    fn effects(
+        &mut self,
+        effects: Option<&Value>,
+        path: &[String],
+        absorbed: bool,
+        place: Place<'_>,
+        found: &mut Questions,
+    ) {
+        let Some(Value::List(effects)) = effects else {
+            return;
+        };
+        for value in effects {
+            let Some(effect) = value.as_dict() else {
+                continue;
+            };
+            let text = |field| trimmed_str_field(effect, field).unwrap_or_default();
+            let (kind, name) = (text("type").to_lowercase(), text("name"));
+            let mut own = path.to_vec();
+            if !name.is_empty() {
+                own.push(name.to_string());
+            }
+            let on_error = text("on_error").to_lowercase();
+            let absorbed = absorbed
+                || absorbs(&kind, &on_error)
+                || (kind == "tool" && matches!(on_error.as_str(), "skip" | "continue"));
+            match kind.as_str() {
+                "tool" => {
+                    let given = place.providers.and_then(|given| given(&own.join(".")));
+                    let provider = given.unwrap_or_else(|| text("provider").to_string());
+                    if electricity_value::pycompat::py_strip(&provider).to_lowercase() == "ask" {
+                        found.asked.push(question(effect, own, absorbed));
+                    }
+                }
+                "reflector" => found.unknown.push(own),
+                "use" => {
+                    let used = self.used(effect, place);
+                    found.add(used, &own, absorbed);
+                }
+                _ => {
+                    if kind == "loop" && !name.is_empty() {
+                        own.push(ANY_PASS.to_string());
+                    }
+                    self.effects(steps_of(value), &own, absorbed, place, found);
+                    for field in ["then", "else", "body", "finally"] {
+                        self.effects(dict_get(value, field), &own, absorbed, place, found);
+                    }
+                }
+            }
+        }
+    }
+
+    fn used(&mut self, effect: &Dict, place: Place<'_>) -> Questions {
+        let text = |field| trimmed_str_field(effect, field).filter(|text| !text.is_empty());
+        if let Some(inline) = text("inline") {
+            let place = Place {
+                providers: None,
+                ..place
+            };
+            let mut found = match parse_inline(inline) {
+                Some(child) => self.document(&child, place),
+                None => Questions::not_known(),
+            };
+            if inline.contains("{{") {
+                found.unknown.push(Vec::new());
+            }
+            return found;
+        }
+        let mut named = ["ref", "path", "orchestration"].into_iter();
+        let named = named.find_map(|field| Some((Kind::of(field), text(field)?.to_string())));
+        let Some(named) = named.filter(|(_, value)| !value.contains("{{")) else {
+            return Questions::not_known();
+        };
+        let registry = Some(&self.registry);
+        let Some(next) = follow_use(&named, place.folder, place.came_in, registry, self.runtime)
+        else {
+            return Questions::not_known();
+        };
+        let key = (next.file.path, next.came_in);
+        if let Some(known) = self.read.get(&key) {
+            return known.clone();
+        }
+        // A `use` that leads back to it is the run's own error.
+        self.read.insert(key.clone(), Questions::not_known());
+        let place = Place {
+            folder: key.0.parent(),
+            came_in: key.1.as_deref(),
+            providers: None,
+        };
+        let found = self.document(&load_child(&next.file.named), place);
+        self.read.insert(key, found.clone());
+        found
+    }
+}
+
+fn steps_of(document: &Value) -> Option<&Value> {
+    let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
+    effects.or_else(|| dict_get(document, "steps"))
+}
+
+fn question(effect: &Dict, path: Vec<String>, is_absorbed: bool) -> Question {
+    let get = |key: &str| effect.get(&Value::from(key));
+    let empty = Dict::new();
+    let params = get("params").and_then(Value::as_dict).unwrap_or(&empty);
+    let options = ReadOptions {
+        step: path.last().map(String::as_str).unwrap_or_default(),
+        is_open: &known_when_it_runs,
+        more_to_come: get("params_json").is_some_and(|value| !value.is_none()),
+        places: None,
+    };
+    Question {
+        without_default: read_form(params, &options).without_default,
+        is_single: !params.contains_key(&Value::from("fields")),
+        is_absorbed,
+        path,
+    }
+}
+
+fn parts(path: &[String]) -> Vec<&str> {
+    path.iter().map(String::as_str).collect()
+}
+
+/// *names* without those that were there before.
+fn each_once(names: impl Iterator<Item = String>) -> Vec<String> {
+    let names: indexmap::IndexSet<String> = names.collect();
+    names.into_iter().collect()
+}
+
+/// Why one of the paths of *answers* can't be that of a question, or None.
+pub fn unknown_answer(questions: &Questions, answers: &Answers) -> Option<String> {
+    let is_known = |key: &str| {
+        let below = |path: &[String]| parts_after(key, &parts(path));
+        let mut asked = questions.asked.iter();
+        let mut unknown = questions.unknown.iter();
+        asked.any(|it| below(&it.path).is_some_and(|left| left.is_empty()))
+            || unknown.any(|path| below(path).is_some_and(|left| !left.is_empty()))
+    };
+    let key = answers.paths().find(|key| !is_known(key))?;
+    let names = each_once(questions.asked.iter().map(Question::shown));
+    let (mut hint, _) = did_you_mean(key, names.iter().map(String::as_str));
+    if hint.is_empty() && !names.is_empty() {
+        let named = names.iter().take(NAMED_QUESTIONS);
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        hint = format!(" There are: {}", named.join(", "));
+        hint += &match names.len().saturating_sub(NAMED_QUESTIONS) {
+            0 => ".".to_string(),
+            more => format!(" and {more} more."),
+        };
+    }
+    Some(format!(
+        "--answers: No step asks a question at {key}.{hint}"
+    ))
+}
+
+/// The questions that have neither an answer nor a default.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WithoutAnswer {
+    /// Why the run can't start.
+    pub error: Option<String>,
+    /// About those whose failure an `on_error` takes.
+    pub warning: Option<String>,
+}
+
+/// Those that a resumed run has answered before (*is_finished*, by the paths of
+/// steps and of the groups around them) aren't asked again.
+pub fn without_answer(
+    questions: &Questions,
+    answers: &Answers,
+    is_finished: &dyn Fn(&[&str]) -> bool,
+) -> WithoutAnswer {
+    let named = |absorbed: bool| {
+        let lacking = questions.asked.iter().filter(|it| {
+            let path = parts(&it.path);
+            !it.without_default.is_empty()
+                && it.is_absorbed == absorbed
+                && !answers.has(&path)
+                && !(1..=path.len()).any(|end| is_finished(&path[..end]))
+        });
+        let names = each_once(lacking.map(Question::named));
+        (!names.is_empty()).then(|| {
+            format!(
+                "Nobody is asked in this run, and these questions have no default: {}.",
+                names.join(", ")
+            )
+        })
+    };
+    WithoutAnswer {
+        error: named(false)
+            .map(|said| format!("{said} Give each a 'default', or an answer with --answers.")),
+        warning: named(true).map(|said| format!("{said} Their steps fail, and the run goes on.")),
+    }
+}

@@ -108,7 +108,7 @@ pub(crate) fn not_a_text(value: &Value) -> String {
 }
 
 /// The end of a sentence about the unknown *name*, and what it was meant to be.
-pub(crate) fn did_you_mean<'a>(
+pub fn did_you_mean<'a>(
     name: &str,
     known: impl Iterator<Item = &'a str>,
 ) -> (String, Option<String>) {

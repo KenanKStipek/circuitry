@@ -8,7 +8,7 @@ use electricity_ask::{ReadOptions, read_form, refused_step_keys};
 use electricity_value::{Dict, Value};
 
 /// If *value* is a `{from: ...}` or a text with a tag in it.
-fn known_when_it_runs(value: &Value) -> bool {
+pub(crate) fn known_when_it_runs(value: &Value) -> bool {
     match value {
         Value::Str(text) => text.contains("{{"),
         other => param_reference(other).is_some(),
