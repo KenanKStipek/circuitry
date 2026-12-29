@@ -8,7 +8,7 @@
 
 **Band.** A range of scores, and the model that gets the prompts in it.
 
-**Capability.** What the program's messages call one of the six kinds of things that a document can ask for: `shell`, `python_eval`, `fs-write`, `fs-read`, `network`, `env`.
+**Capability.** What the program's messages call one of the seven kinds of things that a document can ask for: `shell`, `python_eval`, `fs-write`, `fs-read`, `network`, `env`, `ask`.
 
 **CEL.** The language of conditions in a document, such as `state.prime.facts.value.kind == 'bug'`. It reads the state, and answers yes or no, or computes a value.
 

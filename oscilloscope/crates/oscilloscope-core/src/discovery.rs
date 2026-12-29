@@ -229,6 +229,7 @@ pub fn match_scanned_process(
             "-e"
             | "--adapter"
             | "--allow-capabilities"
+            | "--answers"
             | "--decompose-out"
             | "--from"
             | "--model"
@@ -796,6 +797,8 @@ mod tests {
     #[test]
     fn match_scanned_process_never_takes_the_value_of_an_option_for_the_document() {
         for option in [
+            "--answers answers.yml",
+            "--no-ask",
             "--decompose-out parts.json",
             "--from prime.b",
             "--model qwen4",

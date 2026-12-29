@@ -986,6 +986,40 @@ pub fn evaluate_expect(
     meta: &Value,
     state: &Value,
 ) -> Result<bool, CelError> {
+    let result = evaluate_bound(
+        expr,
+        [("value", value), ("meta", meta), ("state", state)].into_iter(),
+    )?;
+    Ok(truthy(&result))
+}
+
+/// *expr*'s result as JSON, with each of *names* bound by itself instead of
+/// the state: a field's `when` in a form reads the answers before it
+/// (`core/cel_eval.py`'s `evaluate_cel_names`).
+///
+/// # Errors
+///
+/// Same as [`evaluate_expect`], plus a result that has no JSON value.
+pub fn evaluate_names<'a>(
+    expr: &str,
+    names: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Result<Value, CelError> {
+    let result = evaluate_bound(expr, names)?;
+    convert::to_json(result).map_err(|message| {
+        CelError::new(
+            expr,
+            format!(
+                "CEL expression {} has no JSON value: {message}",
+                py_repr(expr)
+            ),
+        )
+    })
+}
+
+fn evaluate_bound<'a>(
+    expr: &str,
+    names: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Result<cel::Value, CelError> {
     check_length(expr)?;
     check_pre_parse_safety(expr)?;
     let env = stdlib_env();
@@ -1000,18 +1034,12 @@ pub fn evaluate_expect(
     equality::register(&mut ctx);
     indexing::register(&mut ctx);
     macros::register(&mut ctx);
-    ctx.add_variable_from_value(
-        "value",
-        convert::to_cel(value).map_err(|e| convert_err(expr, e))?,
-    );
-    ctx.add_variable_from_value(
-        "meta",
-        convert::to_cel(meta).map_err(|e| convert_err(expr, e))?,
-    );
-    ctx.add_variable_from_value(
-        "state",
-        convert::to_cel(state).map_err(|e| convert_err(expr, e))?,
-    );
+    for (name, value) in names {
+        ctx.add_variable_from_value(
+            name,
+            convert::to_cel(value).map_err(|e| convert_err(expr, e))?,
+        );
+    }
     // No logging here either, matching `evaluate_condition`'s own
     // check right before `cel::Value::resolve` below: celpy's
     // `evaluate_cel_expect` never calls `logger.error`.
@@ -1021,14 +1049,13 @@ pub fn evaluate_expect(
             format!("CEL evaluation failed for {}: {message}", py_repr(expr)),
         ));
     }
-    let result = cel::Value::resolve(&tree, &ctx).map_err(|e| {
+    cel::Value::resolve(&tree, &ctx).map_err(|e| {
         let text = evaluation_error_text(&e);
         CelError::new(
             expr,
             format!("CEL evaluation failed for {}: {text}", py_repr(expr)),
         )
-    })?;
-    Ok(truthy(&result))
+    })
 }
 
 /// Why a `mode: cel` expression failed electricity-compiler's

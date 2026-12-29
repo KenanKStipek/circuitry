@@ -117,6 +117,10 @@ DECOMPOSITION_SAFE_PROVIDERS: frozenset[str] = frozenset(
     }
 )
 
+#: Using it doesn't let the documents that a document generates use it: they
+#: ask a person only where a literal ``allow_tools`` says so.
+ASK_PROVIDER = "ask"
+
 #: Security-sensitive keys (#772 rule 6): a scalar at one of these, read
 #: anywhere in an effect's own dict (an exact-key match, any depth — never
 #: narrowed to e.g. only ``params.allowed_commands``, since that is strictly
@@ -232,12 +236,13 @@ def static_tool_providers(orch: Any) -> frozenset[str]:
     inline child still "uses it itself" (#772 rule 3). Never follows
     ``path:``/``ref:``: that is a separate file, judged on its own terms by
     the allowlist/capability-consent gates that already cover it.
+    Never names :data:`ASK_PROVIDER`.
     """
     providers: set[str] = set()
     if isinstance(orch, dict):
         _walk_tool_providers(orch.get("effects") or orch.get("steps"), providers)
         _walk_tool_providers(orch.get("finally"), providers)
-    return frozenset(providers)
+    return frozenset(providers - {ASK_PROVIDER})
 
 
 def _walk_shell_allowed_commands(effects: Any, commands: set[str]) -> None:
@@ -412,7 +417,7 @@ def static_tool_providers_from_definitions(root: Any) -> frozenset[str]:
     providers: set[str] = set()
     _walk_definition_tool_providers(getattr(root, "effects", None), providers)
     _walk_definition_tool_providers(getattr(root, "finally_effects", None), providers)
-    return frozenset(providers)
+    return frozenset(providers - {ASK_PROVIDER})
 
 
 def host_shell_pin(runtime_config: Mapping[str, Any] | None) -> frozenset[str] | None:
@@ -639,7 +644,17 @@ def _tool_effect_errors(
         # that generated it simply doesn't use.
         and (known_providers is None or provider_name in known_providers)
     ):
-        if allow_tools_available:
+        if provider_name == ASK_PROVIDER:
+            errors.append(
+                f"generated effect '{effect_label}' asks a question, which "
+                + (
+                    "a document generated at run time may do only with a literal "
+                    f"'allow_tools: [ask]' on {generating_effect_path}."
+                    if allow_tools_available
+                    else f"the plan of a split prompt can't do ({generating_effect_path})."
+                )
+            )
+        elif allow_tools_available:
             errors.append(
                 f"generated effect '{effect_label}' uses tool provider "
                 f"'{provider_name}', which the document that generated it "

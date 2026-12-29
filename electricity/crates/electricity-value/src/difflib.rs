@@ -34,7 +34,7 @@
 //! short enough, and a `cutoff` low enough, that `bjunk` could in
 //! principle change the verdict; no caller in this codebase passes one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// `SequenceMatcher(None, a, b).find_longest_match(alo, ahi, blo, bhi)`:
 /// the longest run common to `a[alo..ahi]` and `b[blo..bhi]`, as
@@ -174,6 +174,25 @@ pub fn get_close_matches<'a>(
     let mut close: Vec<_> = scored.filter(|(score, _)| *score >= cutoff).collect();
     close.sort_by(|(one, a), (other, b)| other.total_cmp(one).then(b.cmp(a)));
     close.into_iter().take(n).map(|(_, name)| name).collect()
+}
+
+/// `core/document_check.py::close_names`: those of *known* that *name* may be
+/// a misspelling of, the closest first and three at most.
+pub fn close_names(name: &str, known: &BTreeSet<String>) -> Vec<String> {
+    let normalized = name.trim().to_lowercase().replace('-', "_");
+    if known.contains(&normalized) {
+        return vec![normalized];
+    }
+    let sorted: Vec<String> = known.iter().cloned().collect();
+    let close = get_close_matches(&normalized, &sorted, 3, 0.8);
+    close.into_iter().map(str::to_string).collect()
+}
+
+/// `core/document_check.py::only_close_name`: the one of *known* that *name*
+/// is a misspelling of, if no other is close as well.
+pub fn only_close_name(name: &str, known: &BTreeSet<String>) -> Option<String> {
+    let mut close = close_names(name, known);
+    if close.len() == 1 { close.pop() } else { None }
 }
 
 #[cfg(test)]

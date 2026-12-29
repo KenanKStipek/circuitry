@@ -65,6 +65,7 @@ _FIELD_RULES: dict[str, str] = {
     "completed_at": "timestamp_iso",
     "created_at": "timestamp_iso",
     "resolved_at": "timestamp_iso",
+    "answered_at": "timestamp_iso",
     # A list, one time per turn: `normalize` checks each entry on its own.
     "turn_started_at": "timestamp_iso",
     "_timestamp": "timestamp_compact",

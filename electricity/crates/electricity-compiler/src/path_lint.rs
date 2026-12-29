@@ -15,8 +15,8 @@ use crate::finding::{Code, Correction, Finding};
 use crate::state_ns::{
     NAMESPACES, declared_input_names, is_truthy, iter_template_strings, nested_strings,
 };
-use crate::structural::close_names;
 use electricity_pyre::is_py_word_char;
+use electricity_value::difflib::close_names;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use regex::Regex;

@@ -46,6 +46,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [`postgres` tool plugin](./plugins/postgres.md) — parameter-bound SQL and transactions via psycopg 3, jsonb binding, JSON-safe type conversion, env-only credentials, and `sqlstate`-carrying errors.
 - [`notion` tool plugin](./plugins/notion.md) — query and add rows, databases with several data sources, and what differs between versions of `notion-client`.
 - [`web_search` tool plugin](./plugins/web_search.md) — search with Brave, Tavily, Exa or your own SearXNG: which engine is used, the common options, and where a key goes.
+- [`ask` tool plugin](./plugins/ask.md) — a question or a form in a run: its fields, answers from a file or from the defaults, and who may ask.
 
 ## Project
 

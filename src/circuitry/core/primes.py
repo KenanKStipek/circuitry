@@ -373,7 +373,7 @@ ripgrep, pytest, awk, sed, pandoc, mediainfo, imagemagick, exiftool, yt_dlp,
 diff_patch, pdf_render, weather, dns, whois, pdf_extract, xml, system_info,
 process_list, linear, discord, jira, notion, gcalendar, gdrive, s3,
 surrealdb, postgres, systemone, playwright, screenshot, embed, rerank,
-vector_search.
+vector_search, ask.
 
 === COMPOSING PROMPTS ===
 A top-level `prompts:` map declares named text. `{{> name}}` splices in a

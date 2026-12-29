@@ -172,6 +172,96 @@
     ]
   },
   {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/ask-good.yml",
+    "problems": []
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/ask-mistakes.yml",
+    "problems": [
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': an 'ask' step takes no 'timeout_ms': it waits as long as it takes; 'countdown' in its params sets a time",
+        "document_path": "effects[0].timeout_ms",
+        "span": "4:4@59-4:14@69",
+        "fix": null
+      },
+      {
+        "code": "misplaced-key",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': an 'ask' step takes no 'group': it takes no place from other steps",
+        "document_path": "effects[0].group",
+        "span": "5:4@77-5:9@82",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params: unknown key 'titel'. Did you mean 'title'?",
+        "document_path": "effects[0].params.titel",
+        "span": "7:6@106-7:11@111",
+        "fix": [
+          "7:6@106-7:11@111",
+          "title"
+        ]
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.what: unknown key 'requird'. Did you mean 'required'?",
+        "document_path": "effects[0].params.fields.what.requird",
+        "span": "12:10@222-12:17@229",
+        "fix": [
+          "12:10@222-12:17@229",
+          "required"
+        ]
+      },
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.what.options: has both texts and true or false: put quotes around all of them, such as 'yes' and 'no' (YAML reads yes, no, on and off as true and false)",
+        "document_path": "effects[0].params.fields.what.options",
+        "span": "11:19@195-11:35@211",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.other.options[1]: unknown key 'lable'. Did you mean 'label'?",
+        "document_path": "effects[0].params.fields.other.options[1].lable",
+        "span": "16:25@320-16:30@325",
+        "fix": [
+          "16:25@320-16:30@325",
+          "label"
+        ]
+      },
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.when.when: can't be read as an expression, such as \"what == 'change'\"",
+        "document_path": "effects[0].params.fields.when.when",
+        "span": "18:16@360-18:28@372",
+        "fix": null
+      },
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.lines: must be 1 to 50, not 60",
+        "document_path": "effects[0].params.fields.why.lines",
+        "span": "21:17@430-21:19@432",
+        "fix": null
+      },
+      {
+        "code": "invalid-params",
+        "severity": "error",
+        "message": "Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.format: there is no 'password', because answers are saved with the run: put a secret in runtime.secrets",
+        "document_path": "effects[0].params.fields.why.format",
+        "span": "20:18@404-20:26@412",
+        "fix": null
+      }
+    ]
+  },
+  {
     "file": "electricity/crates/electricity-compiler/tests/inspect/documents/broken-flow.yml",
     "problems": [
       {
@@ -7579,7 +7669,7 @@
       {
         "code": "unknown-tool",
         "severity": "error",
-        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0].provider",
         "span": "1:36@45-1:42@51",
         "fix": [
@@ -7597,7 +7687,7 @@
       {
         "code": "unknown-tool",
         "severity": "error",
-        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0].inline",
         "span": "1:25@34-1:31@40",
         "fix": null
@@ -8013,7 +8103,7 @@
       {
         "code": "child-document",
         "severity": "error",
-        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0]",
         "span": "1:4@13-1:37@46",
         "fix": null

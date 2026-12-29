@@ -147,6 +147,9 @@ pub(crate) struct Mistake {
     at: String,
     key: Option<String>,
     fix: Option<Correction>,
+    /// The mistakes that the sentence puts together, each with its own place.
+    /// Empty for one mistake.
+    parts: Vec<CompileError>,
 }
 
 impl CompileError {
@@ -176,10 +179,18 @@ impl CompileError {
         self
     }
 
+    pub(crate) fn with_parts(mut self, parts: Vec<CompileError>) -> Self {
+        self.1.parts = parts;
+        self
+    }
+
     /// It is about the step (or the field) at *path*, unless it says where it
     /// is itself.
     pub(crate) fn in_step(mut self, path: &str) -> Self {
         self.1.path.get_or_insert_with(|| path.to_string());
+        for part in &mut self.1.parts {
+            part.1.path.get_or_insert_with(|| path.to_string());
+        }
         self
     }
 
@@ -189,6 +200,15 @@ impl CompileError {
             self.1.at = at.to_string();
         }
         self
+    }
+
+    /// One for each place that something is wrong at.
+    pub(crate) fn into_findings(mut self) -> Vec<Finding> {
+        let parts = std::mem::take(&mut self.1.parts);
+        if parts.is_empty() {
+            return vec![self.into_finding()];
+        }
+        parts.into_iter().map(CompileError::into_finding).collect()
     }
 
     pub(crate) fn into_finding(self) -> Finding {

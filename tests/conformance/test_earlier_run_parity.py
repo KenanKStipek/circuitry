@@ -44,7 +44,7 @@ FIELDS: dict[str, set[str]] = {
     "tool": {
         *_ENDS, "label", *_TOKENS, "provider", "stdout", "stderr", "exit_code", "binary",
         "status_code", "raw", "expect", "retries_used", "attempts", "cost_usd",
-        "stdout_chars", "stdout_sha256", "template_files", "warnings", "params_rendered",
+        "stdout_chars", "stdout_sha256", "template_files", "warnings", "params_rendered", "question",
         "dry_run", "live", "waiting_for",
     },
     "use": {

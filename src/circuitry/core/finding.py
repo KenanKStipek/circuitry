@@ -8,7 +8,7 @@ A check that raises puts one in its exception (:func:`mistake`).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -136,6 +136,9 @@ class Finding(str):
     fix: Fix | None
     #: ``(line, column)``, from 0, where a parser stopped.
     mark: tuple[int, int] | None
+    #: The mistakes that the sentence puts together, each with its own place.
+    #: Empty for one mistake.
+    parts: tuple[Finding, ...]
 
     def __new__(
         cls,
@@ -147,6 +150,7 @@ class Finding(str):
         key: str | None = None,
         fix: Fix | None = None,
         mark: tuple[int, int] | None = None,
+        parts: Iterable[Finding] = (),
     ) -> Finding:
         finding = super().__new__(cls, message)
         finding.code = code
@@ -155,6 +159,7 @@ class Finding(str):
         finding.key = key
         finding.fix = fix
         finding.mark = mark
+        finding.parts = tuple(parts)
         return finding
 
     def __reduce__(self) -> tuple[type[str], tuple[str]]:
@@ -172,6 +177,10 @@ class Finding(str):
             fix=self.fix,
             mark=self.mark,
         )
+
+    def by_place(self) -> list[Finding]:
+        """One for each place that something is wrong at."""
+        return list(self.parts) or [self]
 
     @property
     def place(self) -> str:
@@ -224,6 +233,7 @@ def _complete(exc: ValueError, path: str | None, at: str, code: str) -> None:
     if not isinstance(found, Finding):
         found = Finding(found, code, None)
         exc.args = (found,)
-    if found.path is None:
-        found.path = path
-        found.at = found.at or at
+    for one in (found, *found.parts):
+        if one.path is None:
+            one.path = path
+            one.at = one.at or at
