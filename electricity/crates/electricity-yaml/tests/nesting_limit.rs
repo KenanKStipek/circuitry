@@ -11,6 +11,7 @@
 //! recursion aborts *this* thread's `join`, not silently passes because
 //! the main thread happened to have room.
 
+use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_yaml::{YamlError, load_yaml};
 
 const SMALL_STACK: usize = 2 * 1024 * 1024;
@@ -290,31 +291,41 @@ fn container_key_one_past_the_limit_is_a_distinct_nesting_error() {
 /// `450 * 7 * l4.size()` nodes (tens of gigabytes); the fix makes
 /// `store_anchor` an `Rc::clone` (O(1)), so this now composes in time
 /// proportional to the document's own, legitimately-expanded size.
-fn nested_anchor_bypass_probe() -> String {
+///
+/// *anchors* is that 450, and *levels* the 5 of `l0`..`l4`.
+fn nested_anchor_bypass_probe(anchors: usize, levels: usize) -> String {
     let mut text = String::from("l0: &l0 [x,x,x,x,x,x,x,x,x,x]\n");
-    for i in 1..5 {
+    for i in 1..levels {
         let refs = vec![format!("*l{}", i - 1); 10].join(",");
         text.push_str(&format!("l{i}: &l{i} [{refs}]\n"));
     }
     text.push_str("h: &a1\n");
-    for d in 1..450 {
+    for d in 1..anchors {
         text.push_str(&" ".repeat(d));
         text.push_str(&format!("k: &a{}\n", d + 1));
     }
-    text.push_str(&" ".repeat(450));
-    let refs = ["*l4"; 7].join(",");
+    text.push_str(&" ".repeat(anchors));
+    let refs = vec![format!("*l{}", levels - 1); 7].join(",");
     text.push_str(&format!("k: [{refs}]\n"));
     text
 }
 
 #[test]
 fn nested_anchors_around_a_large_aliased_subtree_do_not_multiply_memory() {
-    let text = nested_anchor_bypass_probe();
-    let start = std::time::Instant::now();
+    // Ten times the anchors around the same subtree take hardly longer to
+    // compose, and close to ten times as long if store_anchor clones the
+    // subtree for every one of them.
+    let around = |anchors: usize| {
+        let text = nested_anchor_bypass_probe(anchors, 3);
+        move || {
+            let (value, took) = computing_time(|| load_yaml(&text));
+            value.expect("legitimate, in-budget expansion must still load");
+            took
+        }
+    };
+    assert_grows_at_most(3.0, around(10), around(100));
+
+    let text = nested_anchor_bypass_probe(450, 5);
     let value = run_on_small_stack(text).expect("legitimate, in-budget expansion must still load");
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(10),
-        "store_anchor must not re-clone the whole subtree at every one of the 450 nesting levels"
-    );
     assert!(value.py_repr().starts_with("{'l0':"));
 }

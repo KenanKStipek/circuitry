@@ -2,8 +2,103 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 #[cfg(unix)]
 use std::{io::Write, process::Stdio};
+
+/// How long this thread has computed. The time in which another thread or program
+/// had the processor doesn't count, as it does on the clock.
+fn computed() -> Duration {
+    #[cfg(unix)]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `time` is there for as long as the call takes.
+        let got = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+        assert_eq!(got, 0, "this system doesn't say what a thread computes");
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let [mut created, mut ended, mut kernel, mut user] = [zero; 4];
+        // SAFETY: the four are there for as long as the call takes.
+        let got = unsafe {
+            GetThreadTimes(
+                GetCurrentThread(),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(got, 0, "this system doesn't say what a thread computes");
+        // In units of 100 ns.
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+    }
+}
+
+/// What *work* returns, and how long this thread computed for it. What *work* has
+/// other threads or programs do isn't in it.
+pub fn computing_time<T>(work: impl FnOnce() -> T) -> (T, Duration) {
+    let before = computed();
+    let result = std::hint::black_box(work());
+    (result, computed() - before)
+}
+
+/// One measurement is as many runs as take this long together. (Windows counts
+/// what a thread computes in steps of 16 ms.)
+const MEASURED: Duration = Duration::from_millis(if cfg!(windows) { 160 } else { 10 });
+
+/// The time of one run of *run*, which gives it by [`computing_time`].
+fn time_of_one(run: &mut dyn FnMut() -> Duration) -> Duration {
+    let (mut all, mut runs) = (Duration::ZERO, 0);
+    while all < MEASURED {
+        all += run();
+        runs += 1;
+    }
+    all / runs
+}
+
+/// Fails if *large* computes more than *most* times as long as *small*. Each does
+/// its work once and gives the time by [`computing_time`], so that what it needs
+/// for the work isn't in it.
+///
+/// They run in turns, five times each, and the fastest of each counts: beside
+/// other programs a processor is slower too. One that is over *most* gets more
+/// turns, since a function that doesn't grow too fast is under it in the end.
+#[track_caller]
+pub fn assert_grows_at_most(
+    most: f64,
+    mut small: impl FnMut() -> Duration,
+    mut large: impl FnMut() -> Duration,
+) {
+    let mut fastest = [Duration::MAX; 2];
+    let mut growth = f64::INFINITY;
+    for turn in 1..=20 {
+        fastest[0] = fastest[0].min(time_of_one(&mut small));
+        fastest[1] = fastest[1].min(time_of_one(&mut large));
+        growth = fastest[1].as_secs_f64() / fastest[0].as_secs_f64();
+        if turn >= 5 && growth <= most {
+            break;
+        }
+    }
+    let [small, large] = fastest;
+    eprintln!("{small:.2?} and {large:.2?}: {growth:.2} times as long, at most {most}");
+    assert!(
+        growth <= most,
+        "{small:.2?} and {large:.2?}: {growth:.1} times as long, and at most {most} is right"
+    );
+}
 
 /// A file that a test wrote can be executed. On Windows, its name says that.
 pub fn make_executable(_path: &Path) {
@@ -166,7 +261,7 @@ pub fn end_group(pid: u32) {
 
 /// How long the handler of [`while_a_console_handler_runs`] takes.
 #[cfg(windows)]
-pub const CONSOLE_HANDLER_RUNS: std::time::Duration = std::time::Duration::from_secs(6);
+pub const CONSOLE_HANDLER_RUNS: Duration = Duration::from_secs(6);
 
 /// Runs the test *name* of this test program once more, in a process that has a
 /// console of its own, and fails if it fails there. `true` in that process.
@@ -194,9 +289,9 @@ pub fn in_a_console_of_its_own(name: &str) -> bool {
 /// How long *act* takes while the system calls a console handler that doesn't end
 /// yet. For a process of [`in_a_console_of_its_own`], once.
 #[cfg(windows)]
-pub fn while_a_console_handler_runs(act: impl FnOnce()) -> std::time::Duration {
+pub fn while_a_console_handler_runs(act: impl FnOnce()) -> Duration {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
     };
@@ -223,4 +318,34 @@ pub fn while_a_console_handler_runs(act: impl FnOnce()) -> std::time::Duration {
     let start = Instant::now();
     act();
     start.elapsed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads every item for each of the first *times* items.
+    fn read(items: &[u64], times: usize) -> Duration {
+        let sum = |_| -> u64 { std::hint::black_box(items).iter().sum() };
+        computing_time(|| (0..times).map(sum).fold(0, u64::wrapping_add)).1
+    }
+
+    #[test]
+    fn growth_is_what_is_measured() {
+        let [small, large] = [vec![1; 1_000], vec![1; 10_000]];
+        assert_grows_at_most(30.0, || read(&small, 100), || read(&large, 100));
+    }
+
+    #[test]
+    #[should_panic(expected = "at most 30 is right")]
+    fn a_quadratic_function_grows_too_fast() {
+        let [small, large] = [vec![1; 200], vec![1; 2_000]];
+        assert_grows_at_most(30.0, || read(&small, 200), || read(&large, 2_000));
+    }
+
+    #[test]
+    fn a_thread_that_waits_does_not_compute() {
+        let (_, took) = computing_time(|| std::thread::sleep(Duration::from_millis(500)));
+        assert!(took < Duration::from_millis(250), "{took:?}");
+    }
 }

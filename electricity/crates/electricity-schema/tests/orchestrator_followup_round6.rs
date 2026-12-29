@@ -2,12 +2,35 @@
 //! exact schema/instance shape confirmed
 //! against real `cof run`.
 
+use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_schema::{PromptSchemaCheck, validate_prompt_schema, value_from_json};
 use electricity_value::{Dict, Value};
 use serde_json::json;
 
 fn check(schema: &serde_json::Value, instance: &serde_json::Value) -> PromptSchemaCheck {
     validate_prompt_schema(&value_from_json(schema), &value_from_json(instance))
+}
+
+/// Fails if the check of *instance* against the schema of size *large* takes
+/// more than *most* times as long as against that of size *small*.
+#[track_caller]
+fn assert_check_grows_at_most(
+    most: f64,
+    schema_of: fn(usize) -> serde_json::Value,
+    [small, large]: [usize; 2],
+    instance: &serde_json::Value,
+) {
+    let instance = value_from_json(instance);
+    let of_size = |n: usize| {
+        let schema = value_from_json(&schema_of(n));
+        let instance = &instance;
+        move || {
+            let (result, took) = computing_time(|| validate_prompt_schema(&schema, instance));
+            assert_eq!(result, PromptSchemaCheck::Valid);
+            took
+        }
+    };
+    assert_grows_at_most(most, of_size(small), of_size(large));
 }
 
 // --- lazy `is_valid` leaking into `anyOf`/`oneOf` branch evaluation,
@@ -188,31 +211,14 @@ fn mutual_ref_schema(n: usize) -> serde_json::Value {
 }
 
 #[test]
-fn twelve_mutually_referencing_defs_stay_well_under_a_second() {
-    let schema = mutual_ref_schema(12);
+fn mutually_referencing_defs_are_each_walked_once() {
     let instance = json!({"c": [{"c": []}]});
-    let start = std::time::Instant::now();
-    let result = check(&schema, &instance);
-    assert_eq!(result, PromptSchemaCheck::Valid);
-    assert!(
-        start.elapsed().as_secs() < 1,
-        "12 mutually-referencing defs took {:?}",
-        start.elapsed()
-    );
-}
-
-#[test]
-fn twenty_mutually_referencing_defs_stay_well_under_a_second() {
-    let schema = mutual_ref_schema(20);
-    let instance = json!({"c": [{"c": []}]});
-    let start = std::time::Instant::now();
-    let result = check(&schema, &instance);
-    assert_eq!(result, PromptSchemaCheck::Valid);
-    assert!(
-        start.elapsed().as_secs() < 1,
-        "20 mutually-referencing defs took {:?}",
-        start.elapsed()
-    );
+    // Four times the `$ref`s, and over a thousand times the paths.
+    assert_check_grows_at_most(12.0, mutual_ref_schema, [4, 8], &instance);
+    for n in [12, 20] {
+        let result = check(&mutual_ref_schema(n), &instance);
+        assert_eq!(result, PromptSchemaCheck::Valid);
+    }
 }
 
 /// A chain *depth* levels deep, each level's own two sibling properties
@@ -239,15 +245,10 @@ fn fan_out_chain_schema(depth: usize) -> serde_json::Value {
 }
 
 #[test]
-fn a_depth_30_fan_out_chain_stays_well_under_a_second() {
-    let schema = fan_out_chain_schema(30);
+fn a_fan_out_chain_is_walked_node_by_node_not_path_by_path() {
     let instance = json!({});
-    let start = std::time::Instant::now();
-    let result = check(&schema, &instance);
+    // 1,024 times as long path by path.
+    assert_check_grows_at_most(10.0, fan_out_chain_schema, [8, 18], &instance);
+    let result = check(&fan_out_chain_schema(30), &instance);
     assert_eq!(result, PromptSchemaCheck::Valid);
-    assert!(
-        start.elapsed().as_secs() < 1,
-        "a depth-30 fan-out chain took {:?}",
-        start.elapsed()
-    );
 }

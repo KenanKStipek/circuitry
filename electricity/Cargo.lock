@@ -452,6 +452,7 @@ version = "0.4.1"
 dependencies = [
  "cel",
  "chrono",
+ "electricity-platform",
  "electricity-value",
  "indexmap",
  "log",
@@ -538,6 +539,7 @@ name = "electricity-json"
 version = "0.4.1"
 dependencies = [
  "chrono",
+ "electricity-platform",
  "electricity-value",
  "serde",
  "serde_json",
@@ -573,6 +575,7 @@ name = "electricity-schema"
 version = "0.4.1"
 dependencies = [
  "electricity-json",
+ "electricity-platform",
  "electricity-pyre",
  "electricity-value",
  "fancy-regex",
@@ -588,6 +591,7 @@ version = "0.4.1"
 dependencies = [
  "chrono",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "serde",
  "serde_json",
@@ -688,6 +692,7 @@ version = "0.4.1"
 dependencies = [
  "chrono",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "num-bigint 0.5.1",
  "num-traits",
