@@ -1,0 +1,7 @@
+name: c1165-context-window-full
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: ask
+    template: "hi"

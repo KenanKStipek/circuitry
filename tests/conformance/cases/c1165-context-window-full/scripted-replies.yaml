@@ -1,0 +1,3 @@
+prime.ask:
+  - text: "partial ans"
+    finish_reason: model_context_window_exceeded

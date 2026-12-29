@@ -60,6 +60,17 @@ pub fn reply_limit(adapter: &str, timeout: Option<&SetTimeout>, streamed: bool) 
 }
 
 impl ReplyLimit {
+    #[cfg(test)]
+    pub(crate) fn silence(first_byte: f64, between: f64) -> Self {
+        ReplyLimit {
+            adapter: "test".to_string(),
+            kind: Kind::Silence {
+                first_byte,
+                between,
+            },
+        }
+    }
+
     /// The seconds that the whole call may take, if that is limited.
     pub fn whole(&self) -> Option<Duration> {
         match &self.kind {

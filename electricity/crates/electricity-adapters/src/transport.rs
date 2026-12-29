@@ -1095,6 +1095,67 @@ mod tests {
         assert!(is_retryable_exit(28));
     }
 
+    /// A server that sends its headers at once, and each of *parts* after a
+    /// pause of 200 ms, then stays silent for two seconds, or closes.
+    fn spawn_slow_server(parts: &'static [&'static str], closes: bool) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            for part in parts {
+                std::thread::sleep(Duration::from_millis(200));
+                let _ = stream.write_all(part.as_bytes());
+            }
+            if !closes {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        addr
+    }
+
+    async fn stream_with_silence(
+        addr: std::net::SocketAddr,
+        first_byte: f64,
+        between: f64,
+    ) -> CurlOutcome {
+        let limit = ReplyLimit::silence(first_byte, between);
+        run_curl_streaming(&format!("http://{addr}/x"), &[], None, &limit, &mut |_| {})
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stream_goes_on_for_as_long_as_something_comes() {
+        let addr = spawn_slow_server(&[": a\n", ": b\n", "c", "d", "\n"], true);
+        let outcome = stream_with_silence(addr, 0.6, 0.6).await;
+        assert_eq!(outcome.returncode, 0, "{}", outcome.stderr);
+        assert_eq!(outcome.stdout, ": a\n: b\ncd\n");
+    }
+
+    #[tokio::test]
+    async fn silence_ends_a_stream_and_headers_are_not_its_first_byte() {
+        let addr = spawn_slow_server(&[], false);
+        let outcome = stream_with_silence(addr, 0.5, 30.0).await;
+        assert_eq!(outcome.returncode, 28);
+        assert!(
+            outcome
+                .stderr
+                .starts_with("curl: (28) nothing came for 0.5 seconds.")
+        );
+
+        let addr = spawn_slow_server(&["a\n"], false);
+        let outcome = stream_with_silence(addr, 30.0, 0.5).await;
+        assert_eq!((outcome.returncode, outcome.stdout.as_str()), (28, ""));
+        assert!(
+            outcome
+                .stderr
+                .starts_with("curl: (28) nothing more came for 0.5 seconds.")
+        );
+    }
+
     #[tokio::test]
     async fn run_curl_streaming_times_out_like_run_curl() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
