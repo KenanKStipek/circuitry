@@ -274,7 +274,9 @@ def test_a_limit_between_two_repairs_ends_the_run(tmp_path: Path) -> None:
     result = _run(tmp_path, planner := Planner(*["effects: ["] * 4), limits={"tokens": 150})
     assert not result.ok and result.limit == "tokens"
     assert len(planner.planned) == 2
-    (record,) = _plan(result)["meta"]["iterations"]
+    node = _plan(result)
+    assert node["inner"]["value"] is True, "nobody was asked, so the planning didn't start again"
+    (record,) = node["meta"]["iterations"]
     assert len(record["repairs"]) == 2 and record["error"] is None
 
 
