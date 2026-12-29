@@ -210,7 +210,6 @@ PARAMS = ToolParams(
         Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which takes data when there is some and text otherwise.", modes=("call",), values=PARSE_MODES, any_case=True, default="auto"),
         Param("fail_on_error", "bool", "Fails the step when the server says that its tool failed. With `false` the step goes on, and `meta.raw.is_error` says it.", modes=("call",), default=True),
     ),
-    extra="mcp",
     setup="The server has to be in your config, under `runtime.plugins.mcp.servers`.",
     example="""
 - type: tool

@@ -10,6 +10,7 @@ doesn't have, fails in every test of this folder: ``conftest.py``.)
 
 from __future__ import annotations
 
+import ast
 import base64
 import gzip
 import io
@@ -32,17 +33,30 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from email.message import Message
 from pathlib import Path
+from textwrap import indent
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import mcp.types  # noqa: F401 - before the programs are made up
 import pytest
-from noted_params_support import NotedParams
+import yaml
+from noted_params_support import REFUSED, NotedParams
+from typer.testing import CliRunner
 
+from circuitry.cli.app import app
 from circuitry.plugins import embed, rerank
 from circuitry.plugins.factory import PLUGIN_REGISTRY, build_plugin
-from circuitry.plugins.tool_params import NO_DEFAULT, Param, ToolParams, params_of
+from circuitry.plugins.tool_params import (
+    GROUPS,
+    KINDS,
+    NO_DEFAULT,
+    Param,
+    ToolParams,
+    params_of,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
 
 TABLES: dict[str, ToolParams] = {tool: params_of(tool) for tool in sorted(PLUGIN_REGISTRY)}
 
@@ -103,6 +117,8 @@ CLIENTS = {
 KEYS = {
     "ANTHROPIC_API_KEY": "key",
     "BRAVE_API_KEY": "key",
+    "EXA_API_KEY": "key",
+    "TAVILY_API_KEY": "key",
     "GITHUB_TOKEN": "key",
     "GOOGLE_APPLICATION_CREDENTIALS": "key.json",
     "JIRA_TOKEN": "key",
@@ -111,6 +127,7 @@ KEYS = {
     "LINEAR_API_KEY": "key",
     "NOTION_TOKEN": "key",
     "SLACK_BOT_TOKEN": "key",
+    "SEARXNG_URL": "https://search.example.com",
     "SURREAL_TOKEN": "key",
 }
 
@@ -214,9 +231,15 @@ CONFIG: dict[str, dict[str, Any]] = {
 
 
 #: What each of these has done when it refuses a step without a parameter that
-#: it needs. It is to be nothing, so this may only get shorter.
+#: it needs, or with a mode that isn't there. It is to be nothing, so this may only get shorter.
 DONE_BEFORE_THE_REFUSAL: dict[str, set[str]] = {
     "github": {"github.Github().get_repo"},
+    "wikipedia": {
+        "wikipediaapi.Wikipedia",
+        "wikipediaapi.Wikipedia().page",
+        "wikipediaapi.Wikipedia().page().exists",
+        "wikipediaapi.Wikipedia().page().exists().__bool__",
+    },
     "vector_search": {
         "chromadb.PersistentClient",
         "chromadb.PersistentClient().get_or_create_collection",
@@ -231,6 +254,16 @@ READ_IN_EVERY_MODE: dict[str, set[str]] = {
     "gpg": {"armor", "output"},
     "html_extract": {"attribute"},
     "mcp": {"arguments", "fail_on_error", "parse", "tool"},
+}
+
+
+#: Any value is taken without a word: what isn't in the table is left out, or
+#: works like the default. A mistake of the tool, so this may only get shorter.
+TAKES_ANY_VALUE: set[tuple[str, str]] = {
+    ("comfyui", "image_output"),
+    ("http", "parse"),
+    ("system_info", "sections"),
+    ("github", "state"),  # it goes to GitHub, who refuses it
 }
 
 
@@ -339,9 +372,10 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     browser: Any = sys.modules["playwright.sync_api"]
     browser.TimeoutError = browser.Error = type("Error", (Exception,), {})
     opened = browser.sync_playwright.return_value.__enter__.return_value
-    page = opened.chromium.launch().new_context().new_page()
-    page.url = "https://example.com"
-    page.inner_text.return_value = page.content.return_value = "hi"
+    for name in ("chromium", "firefox", "webkit"):
+        page = getattr(opened, name).launch().new_context().new_page()
+        page.url = "https://example.com"
+        page.inner_text.return_value = page.content.return_value = "hi"
     sys.modules["surrealdb.errors"].TransportTimeoutError = type("E", (Exception,), {})  # type: ignore[attr-defined]
     surreal: Any = sys.modules["surrealdb"]
     for database in (surreal.Surreal.return_value, surreal.Surreal.return_value.__enter__.return_value):
@@ -358,7 +392,8 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     monkeypatch.setattr(time, "sleep", lambda _: None)
     monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
     monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=4, version=4))
-    monkeypatch.setattr("circuitry.plugins.clock.datetime", OneMoment)
+    for module in ("clock", "comfyui"):
+        monkeypatch.setattr(f"circuitry.plugins.{module}.datetime", OneMoment)
     monkeypatch.setattr(
         sys.modules["psutil"],
         "process_iter",
@@ -552,6 +587,8 @@ def test_the_list_of_late_refusals_has_none_too_many(tool: str, outside: Outside
         for names in _needed_ones(tool, mode):
             params = {k: v for k, v in _needed(tool, mode).items() if k not in names}
             did |= set(_run(tool, params, outside).did)
+    params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
+    did |= set(_run(tool, params, outside).did)
     assert did == DONE_BEFORE_THE_REFUSAL[tool]
 
 
@@ -709,3 +746,162 @@ def test_a_parameter_changes_what_the_tool_does(
     outside.put_back(files)
     without = _run(tool, left_out, outside)
     assert without.seen != with_it.seen
+
+
+def _did_its_work(outcome: Outcome) -> bool:
+    return outcome.error is None or isinstance(outcome.error, Reached)
+
+
+def _refused(tool: str, outcome: Outcome) -> bool:
+    """The tool said no before it did anything."""
+    did = set(outcome.did) - DONE_BEFORE_THE_REFUSAL.get(tool, set())
+    return not _did_its_work(outcome) and not did
+
+
+@pytest.mark.parametrize(("tool", "mode"), [(t, m) for t, m in TOOLS_AND_MODES if m is not None])
+def test_a_mode_can_be_written_in_capitals(tool: str, mode: str, outside: Outside) -> None:
+    params = _needed(tool, mode) | {TABLES[tool].mode_param: mode.upper()}
+    assert _did_its_work(_run(tool, params, outside))
+
+
+@pytest.mark.parametrize("tool", [tool for tool, table in TABLES.items() if table.modes])
+def test_a_mode_that_isnt_there_is_refused(tool: str, outside: Outside) -> None:
+    table = TABLES[tool]
+    params = _needed(tool, table.mode_names[0]) | {table.mode_param: "no-such-mode"}
+    outcome = _run(tool, params, outside)
+    assert _refused(tool, outcome), (outcome.error, outcome.did)
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in TOOLS_AND_MODES
+        for param in TABLES[tool].takes
+        if param.values and param.counts_in(mode)
+    ],
+)
+def test_the_values_of_the_table_are_the_ones_the_tool_takes(
+    tool: str, mode: str | None, name: str, outside: Outside
+) -> None:
+    param = TABLES[tool].param(name)
+
+    def run(value: Any) -> Outcome:
+        params = _with(tool, mode, param) | {name: value}
+        for other in TABLES[tool].takes:
+            for when in (other.only_with, other.needed_with):
+                if when is not None and when.param == name and value in when.values:
+                    params[other.name] = _value(tool, mode, other)
+        if param.kind.startswith("list"):
+            params[name] = [value]
+        files = outside.files()
+        outcome = _run(tool, params, outside)
+        outside.put_back(files)
+        return outcome
+
+    for value in param.values:
+        written = value.upper() if param.any_case else value
+        assert _did_its_work(run(written)), written
+    if (tool, name) not in TAKES_ANY_VALUE:
+        assert _refused(tool, run("no-such-value" if isinstance(value, str) else 99))
+
+
+def _names_in(source: str) -> set[str]:
+    """The parameters that a module's code asks for by a name it writes out:
+    also where no test gets to."""
+    names: set[Any] = set()
+    for node in ast.walk(ast.parse(source)):
+        match node:
+            case ast.Subscript(value=ast.Name(id="params"), slice=ast.Constant(value=name)):
+                names.add(name)
+            case ast.Call(
+                func=ast.Attribute(value=ast.Name(id="params"), attr="get" | "pop"),
+                args=[ast.Constant(value=name), *_],
+            ):
+                names.add(name)
+            case ast.Compare(
+                left=ast.Constant(value=name), comparators=[ast.Name(id="params")]
+            ):
+                names.add(name)
+    return names
+
+
+@pytest.mark.parametrize("tool", TABLES)
+def test_the_table_has_each_name_in_the_tools_code(tool: str) -> None:
+    module = sys.modules[type(build_plugin(plugin_name=tool, runtime={})).__module__]
+    names = _names_in(Path(module.__file__ or "").read_text(encoding="utf-8"))
+    assert names - REFUSED.get(tool, set()) <= {param.name for param in TABLES[tool].params}
+
+
+@pytest.mark.parametrize("tool", TABLES)
+def test_a_table_only_names_what_it_has(tool: str) -> None:
+    table = TABLES[tool]
+    names = [param.name for param in table.params]
+    assert table.group in GROUPS
+    assert len(set(names)) == len(names)
+    assert table.default_mode is None or table.default_mode in table.mode_names
+    for param in table.params:
+        assert set(param.kinds) <= set(KINDS), param.name
+        assert set(param.modes) <= set(table.mode_names), param.name
+        if isinstance(param.needed, tuple):
+            assert set(param.needed) <= set(param.modes or table.mode_names), param.name
+        for when in (param.only_with, param.needed_with):
+            if when is not None:
+                other = table.param(when.param)
+                assert set(when.values) <= set(other.values or when.values), param.name
+        if param.values and param.default is not NO_DEFAULT:
+            defaults = param.default if param.kind.startswith("list") else [param.default]
+            assert set(defaults) <= set(param.values), param.name
+    for group in table.one_of:
+        assert set(group.names) <= set(names)
+        assert set(group.modes) <= set(table.mode_names)
+        assert group.more in ("refused", "first", "all")
+
+
+@pytest.mark.parametrize("tool", TABLES)
+def test_the_tables_words_are_sentences_in_simple_english(tool: str) -> None:
+    table = TABLES[tool]
+    said = [table.about, *(mode.about for mode in table.modes), *(p.about for p in table.params)]
+    for sentence in said:
+        assert sentence[0].isupper() or sentence[0] in "`(", sentence
+        assert sentence.endswith("."), sentence
+    for text in (*said, table.setup, *(p.default_about + p.trusted_only for p in table.params)):
+        assert "\u2014" not in text and "\u2013" not in text, text
+
+
+def test_the_table_says_which_tools_electricity_has() -> None:
+    source = ROOT / "electricity/crates/electricity-bytecode/src"
+    lists = re.findall(
+        r"const TOOLS?_\w*PROVIDERS: &\[&str\] = &\[(.*?)\];", (source / "refusal.rs").read_text(), re.DOTALL
+    )
+    commands = re.findall(r'^    \("(\w+)", &\[', (source / "command_tools.rs").read_text(), re.MULTILINE)
+    theirs = set(commands) | set(re.findall(r'"(\w+)"', " ".join(lists)))
+    assert {tool for tool, table in TABLES.items() if table.electricity} == theirs
+
+
+@pytest.mark.parametrize("tool", [tool for tool, table in TABLES.items() if table.extra])
+def test_a_tools_extra_can_be_installed(tool: str) -> None:
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    extras = project.split("[project.optional-dependencies]")[1].split("\n[")[0]
+    assert re.search(rf'^"?{re.escape(TABLES[tool].extra)}"? = \[', extras, re.MULTILINE)
+
+
+@pytest.mark.parametrize("tool", TABLES)
+def test_a_tools_example_is_a_step_that_cof_check_takes(
+    tool: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = TABLES[tool]
+    [step] = yaml.safe_load(table.example)
+    assert step["provider"] == tool
+    params = step["params"]
+    mode = params.get(table.mode_param, table.default_mode) if table.modes else None
+    given = params.keys() | step.keys()  # `prompt` and `model` can stand beside `params`
+    assert params.keys() <= {param.name for param in table.params if param.counts_in(mode)}
+    assert {param.name for param in table.params if param.needed_in(mode)} <= given
+    for group in table.one_of:
+        assert not (group.needed and group.counts_in(mode)) or set(group.names) & given
+
+    monkeypatch.chdir(tmp_path)
+    Path("step.yml").write_text(f"effects:\n{indent(table.example.strip(), '  ')}\n")
+    checked = CliRunner().invoke(app, ["check", "--skip-preflight", "--json", "step.yml"])
+    assert checked.exit_code == 0, checked.output

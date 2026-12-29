@@ -331,7 +331,7 @@ PARAMS = ToolParams(
     about="Searches the web.",
     takes=(
         Param("query", "text", "What to look for.", needed=True),
-        Param("engine", "text", "Who to ask.", values=tuple(ENGINES), default_about="the one in your config, else the first whose key you have, else your SearXNG server, else `duckduckgo`"),
+        Param("engine", "text", "Who to ask.", values=ENGINE_NAMES, default_about="the one in your config, else the first whose key you have, else your SearXNG server, else `duckduckgo`"),
         Param("max_results", "int", "How many pages to give at most: 20 is the most with `brave` and `tavily`, 100 with `exa`.", default=DEFAULT_MAX_RESULTS, only_with=When("engine", _REAL_ENGINES)),
         Param("recency", "text", "Only pages from the last day, week, month or year.", values=tuple(_RECENCY_DAYS), default_about="of any age", only_with=When("engine", _REAL_ENGINES)),
         Param("include_domains", "list[text]", "Only pages from these sites, such as `example.com`.", default_about="all sites", only_with=When("engine", KEYED_ENGINES)),
