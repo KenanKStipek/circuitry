@@ -4,6 +4,7 @@ model: test
 effects:
   - type: reflector
     name: plan_it
+    max_repairs: 0
     on_error: continue
     allow_tools: [http]
     prime_template: "Plan it."

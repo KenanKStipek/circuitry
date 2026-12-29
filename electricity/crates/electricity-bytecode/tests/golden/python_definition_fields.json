@@ -111,6 +111,7 @@
     "stop_on_done",
     "prime_template",
     "max_effects",
+    "max_repairs",
     "enabled",
     "allow_tools",
     "label"

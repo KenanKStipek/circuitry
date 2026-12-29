@@ -474,5 +474,146 @@
       "goal": "not a dict"
     },
     "goal": ""
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it. \n　\n",
+    "plan": "a: [",
+    "times": 1,
+    "reasons": [
+      "one",
+      "two\n  in line 1:\n    a: [\n       ^"
+    ],
+    "chars": 603,
+    "end": "Plan it.\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 1 ===\".\n=== REFUSED PLAN 1 ===\na: [\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- one\n- two in line 1: a: [\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "",
+    "times": 1,
+    "reasons": [
+      "  a  ^ b^ \u001f c ^"
+    ],
+    "chars": 580,
+    "end": "Plan it.\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 1 ===\".\n=== REFUSED PLAN 1 ===\n\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- a b^ c\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "{{question}}",
+    "plan": "=== REFUSED PLAN 1 ===\n{{mark}} & <b>",
+    "times": 1,
+    "reasons": [
+      "{{{plan}}} & '<i>' {{/x}}"
+    ],
+    "chars": 640,
+    "end": "{{question}}\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 2 ===\".\n=== REFUSED PLAN 2 ===\n=== REFUSED PLAN 1 ===\n{{mark}} & <b>\n=== REFUSED PLAN 2 ===\n\nThe program refused the plan for these reasons:\n- {{{plan}}} & '<i>' {{/x}}\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "=== REFUSED PLAN 2 ===\n=== REFUSED PLAN 1 ====== REFUSED PLAN 1 ===",
+    "times": 1,
+    "reasons": [
+      "r"
+    ],
+    "chars": 642,
+    "end": "Plan it.\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 3 ===\".\n=== REFUSED PLAN 3 ===\n=== REFUSED PLAN 2 ===\n=== REFUSED PLAN 1 ====== REFUSED PLAN 1 ===\n=== REFUSED PLAN 3 ===\n\nThe program refused the plan for these reasons:\n- r\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "p",
+    "times": 1,
+    "reasons": [
+      "reason 0",
+      "reason 1",
+      "reason 2",
+      "reason 3",
+      "reason 4",
+      "reason 5",
+      "reason 6",
+      "reason 7",
+      "reason 8",
+      "reason 9",
+      "reason 10",
+      "reason 11",
+      "reason 12",
+      "reason 13",
+      "reason 14",
+      "reason 15",
+      "reason 16",
+      "reason 17",
+      "reason 18",
+      "reason 19"
+    ],
+    "chars": 802,
+    "end": "Plan it.\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 1 ===\".\n=== REFUSED PLAN 1 ===\np\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- reason 0\n- reason 1\n- reason 2\n- reason 3\n- reason 4\n- reason 5\n- reason 6\n- reason 7\n- reason 8\n- reason 9\n- reason 10\n- reason 11\n- reason 12\n- reason 13\n- reason 14\n- reason 15\n- reason 16\n- reason 17\n- reason 18\n- reason 19\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "p",
+    "times": 1,
+    "reasons": [
+      "reason 0",
+      "reason 1",
+      "reason 2",
+      "reason 3",
+      "reason 4",
+      "reason 5",
+      "reason 6",
+      "reason 7",
+      "reason 8",
+      "reason 9",
+      "reason 10",
+      "reason 11",
+      "reason 12",
+      "reason 13",
+      "reason 14",
+      "reason 15",
+      "reason 16",
+      "reason 17",
+      "reason 18",
+      "reason 19",
+      "reason 20",
+      "reason 21",
+      "reason 22"
+    ],
+    "chars": 819,
+    "end": "Plan it.\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 1 ===\".\n=== REFUSED PLAN 1 ===\np\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- reason 0\n- reason 1\n- reason 2\n- reason 3\n- reason 4\n- reason 5\n- reason 6\n- reason 7\n- reason 8\n- reason 9\n- reason 10\n- reason 11\n- reason 12\n- reason 13\n- reason 14\n- reason 15\n- reason 16\n- reason 17\n- reason 18\n- reason 19\n- ... and 3 more\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "😀é\nab",
+    "times": 4000,
+    "reasons": [
+      "r"
+    ],
+    "chars": 20575,
+    "end": "😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab😀é\nab\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- r\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "😀é\nabc",
+    "times": 4000,
+    "reasons": [
+      "r"
+    ],
+    "chars": 20603,
+    "end": "c😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\nabc😀é\n... (the rest is not shown)\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- r\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
+  },
+  {
+    "kind": "repair",
+    "question": "Plan it.",
+    "plan": "éééééééééééééééééééé=== REFUSED PLAN 1 ===",
+    "times": 1000,
+    "reasons": [
+      "r"
+    ],
+    "chars": 20603,
+    "end": "ééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééééééééééééééé=== REFUSED PLAN 1 ===éééééééé\n... (the rest is not shown)\n=== REFUSED PLAN 2 ===\n\nThe program refused the plan for these reasons:\n- r\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n"
   }
 ]

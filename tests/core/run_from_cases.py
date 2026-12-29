@@ -197,6 +197,20 @@ effects:
       - {type: prompt, name: check, template: "check {{prime.plan.generated.iter_0.p2.value}}"}
   - {type: prompt, name: z, template: "z"}
 """
+#: Its first two plans are refused, and the planner is asked again.
+REPAIRED_PLAN = """
+effects:
+  - {type: prompt, name: a, template: "a"}
+  - type: reflector
+    name: plan
+    prime_template: "Make it."
+    plan_from_step: propose
+    max_effects: 2
+    effects:
+      - {type: prompt, name: look, template: "look {{prime.a.value}}"}
+      - {type: prompt, name: propose, template: "PLAN at last"}
+  - {type: prompt, name: z, template: "z {{prime.plan.generated.iter_0.p2.value}}"}
+"""
 #: The second pass plans what ``PLANS`` has for WHAT, which never runs. In its place in the
 #: state is what the plan of the first pass left.
 SECOND_PLAN = """
@@ -211,6 +225,7 @@ effects:
         prime_template: "Make it."
         plan_from_step: propose
         max_effects: 2
+        max_repairs: 0
         effects:
           - {type: prompt, name: propose, template: "PLAN{{#meta.iterations}} WHAT{{/meta.iterations}}"}
   - {type: prompt, name: z, template: "z"}
@@ -289,6 +304,7 @@ DOCUMENTS = {
     "use": USE,
     "reflector": REFLECTOR,
     "reflector in a loop without a name": REFLECTOR_IN_AN_UNNAMED_LOOP,
+    "a plan that was refused twice": REPAIRED_PLAN,
 }
 #: The steps in the state of a document where no run can start: the reflector has
 #: planned once more since, and the state doesn't have what its planner read.
@@ -741,6 +757,8 @@ class Replies:
                     text = "yes"
         elif plan := next((PLANS[what][0] for what in PLANS if f"PLAN {what}" in prompt), None):
             text = plan
+        elif "PLAN at last" in prompt and "p3" not in prompt:
+            text = PLANS["of three" if "uuid" in prompt else "with a tool"][0]
         elif "PLAN" in prompt:
             text = (
                 "effects:\n"

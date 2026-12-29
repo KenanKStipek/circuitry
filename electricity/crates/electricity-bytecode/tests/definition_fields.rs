@@ -299,6 +299,11 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     );
     add(
         "ReflectorDefinition",
+        "max_repairs",
+        "effects::ReflectorOp::max_repairs",
+    );
+    add(
+        "ReflectorDefinition",
         "allow_tools",
         "effects::ReflectorOp::allow_tools",
     );

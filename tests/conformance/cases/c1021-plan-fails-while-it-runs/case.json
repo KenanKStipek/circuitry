@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1021",
+  "description": "A plan of which a step ran isn't refused, whatever its error says: the planner isn't asked again. (Here the step that fails is a `use` of a document that breaks the schema.)",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "failure",
+  "error_compare": "location"
+}

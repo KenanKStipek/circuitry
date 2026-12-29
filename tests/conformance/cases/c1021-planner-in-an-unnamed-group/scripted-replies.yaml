@@ -1,0 +1,10 @@
+prime.in_an_if.plan_it.inner.propose_steps:
+- text: "effects: ["
+  tokens_sent: 11
+  tokens_received: 21
+prime.in_a_loop.plan_it.inner.propose_steps:
+- text: |
+    effects:
+      - {type: tool, name: look, provider: telescope}
+  tokens_sent: 12
+  tokens_received: 22

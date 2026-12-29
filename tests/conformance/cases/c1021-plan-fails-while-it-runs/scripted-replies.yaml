@@ -1,0 +1,11 @@
+prime.plan_it.inner.propose_steps:
+- text: |
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+      - {type: use, name: child, path: broken.yml}
+  tokens_sent: 11
+  tokens_received: 21
+prime.plan_it.generated.iter_0.write:
+- text: Written.
+  tokens_sent: 12
+  tokens_received: 22

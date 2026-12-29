@@ -23,6 +23,8 @@ with no real `Store` needed:
   "true_root_state", None)` check is satisfied by a bare
   `types.SimpleNamespace(true_root_state={...})`, with no real `Store`
   construction needed at all.
+- `_repair_question` (#1021): the mark that a plan can't end, Mustache tags
+  in a plan and in a reason, the cut of a long plan and of many reasons.
 
 Must be run with Python 3.11 and the pinned dependencies
 (`generator-constraints.txt`): PyYAML's own `safe_load` output, and
@@ -44,6 +46,7 @@ from circuitry.core.reflector import (
     _clean_yaml_fences,
     _extract_done_flag,
     _render_reflector_prime,
+    _repair_question,
 )
 
 OUTPUT = (
@@ -264,6 +267,36 @@ def goal_cases() -> list[dict]:
     ]
 
 
+def repair_case(question: str, plan: str, reasons: list[str], *, times: int = 1) -> dict:
+    """The plan is *plan*, *times* times. Of a long text only the end is kept."""
+    asked = _repair_question(question, plan * times, reasons)
+    return {
+        "kind": "repair",
+        "question": question,
+        "plan": plan,
+        "times": times,
+        "reasons": reasons,
+        "chars": len(asked),
+        "end": asked[-1500:],
+    }
+
+
+def repair_cases() -> list[dict]:
+    first, second = "=== REFUSED PLAN 1 ===", "=== REFUSED PLAN 2 ==="
+    return [
+        repair_case("Plan it. \n\u3000\n", "a: [", ["one", "two\n  in line 1:\n    a: [\n       ^"]),
+        repair_case("Plan it.", "", ["\u00a0 a  ^ b^ \x1f c ^"]),
+        repair_case("{{question}}", f"{first}\n{{{{mark}}}} & <b>", ["{{{plan}}} & '<i>' {{/x}}"]),
+        repair_case("Plan it.", f"{second}\n{first}{first}", ["r"]),
+        repair_case("Plan it.", "p", [f"reason {n}" for n in range(20)]),
+        repair_case("Plan it.", "p", [f"reason {n}" for n in range(23)]),
+        # Characters are counted, not bytes; the mark that was cut off is free.
+        repair_case("Plan it.", "\U0001f600\u00e9\nab", ["r"], times=4000),
+        repair_case("Plan it.", "\U0001f600\u00e9\nabc", ["r"], times=4000),
+        repair_case("Plan it.", "\u00e9" * 20 + first, ["r"], times=1000),
+    ]
+
+
 def build_corpus() -> list[dict]:
     return (
         clean_fences_cases()
@@ -271,6 +304,7 @@ def build_corpus() -> list[dict]:
         + prime_cases()
         + context_cases()
         + goal_cases()
+        + repair_cases()
     )
 
 

@@ -738,6 +738,7 @@
           "stop_on_done": true,
           "prime_template": "<REFLECTOR_PRIME>",
           "max_effects": 8,
+          "max_repairs": 3,
           "enabled": true,
           "allow_tools": [],
           "label": null
@@ -7120,6 +7121,7 @@
           "stop_on_done": true,
           "prime_template": "<REFLECTOR_PRIME>",
           "max_effects": 8,
+          "max_repairs": 3,
           "enabled": true,
           "allow_tools": [],
           "label": null
@@ -8822,6 +8824,7 @@
           "stop_on_done": true,
           "prime_template": "<REFLECTOR_PRIME>",
           "max_effects": 8,
+          "max_repairs": 3,
           "enabled": true,
           "allow_tools": [],
           "label": null

@@ -1,0 +1,11 @@
+name: c1021-plan-repaired
+adapter: scripted
+model: test
+effects:
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    flow: tree
+    effects:
+      - {type: prompt, name: look, template: "Look around."}
+      - {type: prompt, name: propose_steps, label: "the plan", template: "Propose steps. A tag that nothing fills in: {{prime.nothing}}."}

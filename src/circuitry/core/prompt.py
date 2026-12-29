@@ -50,7 +50,7 @@ from ..reply_limit import PROMPT_TIMEOUT_SETTING, SetTimeout
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
 from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
-from .effect_identity import model_call
+from .effect_identity import call_path, model_call
 from .label import render_effect_label
 from .large_prompt import large_prompt_warning
 from .prompt_compose import (
@@ -71,6 +71,11 @@ logger = logging.getLogger(__name__)
 #: ``--json``, ``--live-state``, and a model's wall of "maybe" is only useful
 #: as a diagnostic, not reproduced in full.
 _RAW_REPLY_CAP_CHARS = 2000
+
+
+#: Where ``runtime_config`` has, by its path, the prompt that writes a reflector's plan.
+#: What it asked, as it was sent, goes there: a refused plan is asked for again with it.
+PLAN_QUESTIONS_KEY = "_plan_questions"
 
 
 class SchemaValidationError(ValueError):
@@ -884,6 +889,10 @@ class PromptRuntime:
             if self.defn.on_error == "fail":
                 raise
             return
+
+        questions = self.runtime_config.get(PLAN_QUESTIONS_KEY)
+        if questions is not None and (path := call_path(store, self.defn.name)) in questions:
+            questions[path] = prompt_sent
 
         # Resolved once, ahead of the meta block that reports it: a per-effect
         # ``model:`` always wins over the run's default, and dispatch further

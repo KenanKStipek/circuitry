@@ -1,0 +1,22 @@
+{"v":1,"seq":0,"ts":"2026-12-29T10:31:35.722Z","ev":"run_start","run_id":"a05bcee7-b50f-4e7c-adf1-b0a06ec61f01","orchestration":"orchestration.yml","label":"c1021-plan-repairs-limited","config":"config.json","engine":"cof 0.4.1","pid":31278}
+{"v":1,"seq":1,"ts":"2026-12-29T10:31:35.723Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T10:31:35.723Z","ev":"start","id":1,"path":"prime.around"}
+{"v":1,"seq":3,"ts":"2026-12-29T10:31:35.724Z","ev":"start","id":2,"path":"prime.around.plan_it"}
+{"v":1,"seq":4,"ts":"2026-12-29T10:31:35.724Z","ev":"start","id":3,"path":"prime.around.plan_it.inner"}
+{"v":1,"seq":5,"ts":"2026-12-29T10:31:35.724Z","ev":"start","id":4,"path":"prime.around.plan_it.inner.propose_steps"}
+{"v":1,"seq":6,"ts":"2026-12-29T10:31:35.729Z","ev":"end","id":4,"path":"prime.around.plan_it.inner.propose_steps","ok":true,"ms":5,"tokens_sent":11,"tokens_received":21}
+{"v":1,"seq":7,"ts":"2026-12-29T10:31:35.729Z","ev":"end","id":3,"path":"prime.around.plan_it.inner","ok":true,"ms":5}
+{"v":1,"seq":8,"ts":"2026-12-29T10:31:35.730Z","ev":"start","id":5,"path":"prime.around.plan_it.generated.iter_0"}
+{"v":1,"seq":9,"ts":"2026-12-29T10:31:35.731Z","ev":"end","id":5,"path":"prime.around.plan_it.generated.iter_0","ok":false,"ms":2,"error":"Inline orchestration validation failed:\n  - effects[1].name: '2nd' does not match '^[A-Za-z_][A-Za-z0-9_]*$'\n  - effects[2].body: value should be non-empty"}
+{"v":1,"seq":10,"ts":"2026-12-29T10:31:35.731Z","ev":"start","id":6,"path":"prime.around.plan_it.inner"}
+{"v":1,"seq":11,"ts":"2026-12-29T10:31:35.731Z","ev":"start","id":7,"path":"prime.around.plan_it.inner.propose_steps"}
+{"v":1,"seq":12,"ts":"2026-12-29T10:31:35.736Z","ev":"end","id":7,"path":"prime.around.plan_it.inner.propose_steps","ok":true,"ms":4,"tokens_sent":12,"tokens_received":22}
+{"v":1,"seq":13,"ts":"2026-12-29T10:31:35.736Z","ev":"end","id":6,"path":"prime.around.plan_it.inner","ok":true,"ms":4}
+{"v":1,"seq":14,"ts":"2026-12-29T10:31:35.736Z","ev":"start","id":8,"path":"prime.around.plan_it.generated.iter_0"}
+{"v":1,"seq":15,"ts":"2026-12-29T10:31:35.739Z","ev":"end","id":8,"path":"prime.around.plan_it.generated.iter_0","ok":false,"ms":2,"error":"prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, "}
+{"v":1,"seq":16,"ts":"2026-12-29T10:31:35.739Z","ev":"end","id":2,"path":"prime.around.plan_it","ok":false,"ms":15,"error":"2 plans were refused. The last one: generated_exec_failed: use 'iter_0' -> inline: prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, por"}
+{"v":1,"seq":17,"ts":"2026-12-29T10:31:35.739Z","ev":"end","id":1,"path":"prime.around","ok":false,"ms":15,"error":"around.plan_it: 2 plans were refused. The last one: generated_exec_failed: use 'iter_0' -> inline: prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping,"}
+{"v":1,"seq":18,"ts":"2026-12-29T10:31:35.739Z","ev":"start","id":9,"path":"prime.after"}
+{"v":1,"seq":19,"ts":"2026-12-29T10:31:35.739Z","ev":"end","id":9,"path":"prime.after","ok":true,"ms":0}
+{"v":1,"seq":20,"ts":"2026-12-29T10:31:35.739Z","ev":"end","id":0,"path":"prime","ok":true,"ms":16}
+{"v":1,"seq":21,"ts":"2026-12-29T10:31:35.739Z","ev":"run_end","ok":true}

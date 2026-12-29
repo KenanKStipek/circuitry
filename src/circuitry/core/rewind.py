@@ -1031,11 +1031,21 @@ class _Planning:
     records: int
 
 
+def _asks_again(plan: Mapping[str, Any]) -> bool:
+    """Whether the run ended while the planner was asked again for a refused *plan*."""
+    got_on = any(plan.get(name) for name in ("error", "stop", "plan_text"))
+    return bool(plan.get("repairs")) and not got_on
+
+
 def _planning(effect: ReflectorDefinition, node: dict[str, Any]) -> _Planning:
     plans = [plan if isinstance(plan, dict) else {} for plan in _plans(node)]
     first = max((n for n, plan in enumerate(plans) if plan.get("i") == 0), default=0)
     error = str(_meta(node).get("error") or "")
-    if effect_completed_ok(node.get(effect.inner.name)) or error.startswith("inner_failed"):
+    if (
+        effect_completed_ok(node.get(effect.inner.name))
+        or error.startswith("inner_failed")
+        or (plans and _asks_again(plans[-1]))
+    ):
         # It has a record. One of an older version may have none.
         last = max(first, len(plans) - 1)
         return _Planning(first=first, iteration=last - first, records=last)

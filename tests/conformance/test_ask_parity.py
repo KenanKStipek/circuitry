@@ -91,7 +91,8 @@ def planned(
     replies = [{"text": yaml.safe_dump(plan), "tokens_sent": 1, "tokens_received": 1} for plan in plans]
     inner = {"type": "prompt", "name": "propose_steps", "template": "x"}
     reflector = {
-        "type": "reflector", "name": "plan", "prime_template": "Plan it.", "effects": [*before, inner], **keys,
+        "type": "reflector", "name": "plan", "prime_template": "Plan it.", "max_repairs": 0,
+        "effects": [*before, inner], **keys,
     }  # fmt: skip
     scripted = {"replies_file": "replies.yml"}
     return {

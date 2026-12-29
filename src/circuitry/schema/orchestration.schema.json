@@ -695,6 +695,12 @@
           "minimum": 1,
           "description": "Alias for max_effects."
         },
+        "max_repairs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "How often the plan step is asked again when its plan is refused before any of its steps ran, with the reasons. Default 3. 0: a refused plan fails the reflector at once."
+        },
         "prime_template": {
           "type": "string",
           "description": "Custom prime template for reflector planning. Overrides the built-in REFLECTOR_PRIME_V1."

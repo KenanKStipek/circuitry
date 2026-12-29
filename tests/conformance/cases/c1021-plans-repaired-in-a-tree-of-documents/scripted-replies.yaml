@@ -1,0 +1,63 @@
+prime.files.iter_0.work.plan_it.inner.propose_steps:
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: first, template: "This never runs."}
+      - {type: prompt, name: 2nd, template: "Nor does this."}
+      - {type: loop, name: again, each: {in: input.a, as: a}, body: []}
+  tokens_sent: 11
+  tokens_received: 21
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 12
+  tokens_received: 22
+- text: |
+    effects:
+      - {type: tool, name: look, provider: telescope}
+  tokens_sent: 13
+  tokens_received: 23
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 14
+  tokens_received: 24
+prime.files.iter_0.work.plan_it.generated.iter_0.write:
+- text: Written 0 0.
+  tokens_sent: 15
+  tokens_received: 25
+prime.files.iter_0.work.plan_it.generated.iter_1.write:
+- text: Written 0 1.
+  tokens_sent: 16
+  tokens_received: 26
+prime.files.iter_1.work.plan_it.inner.propose_steps:
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 17
+  tokens_received: 27
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: first, template: "This never runs."}
+      - {type: prompt, name: 2nd, template: "Nor does this."}
+      - {type: loop, name: again, each: {in: input.a, as: a}, body: []}
+  tokens_sent: 18
+  tokens_received: 28
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 19
+  tokens_received: 29
+prime.files.iter_1.work.plan_it.generated.iter_0.write:
+- text: Written 1 0.
+  tokens_sent: 20
+  tokens_received: 30
+prime.files.iter_1.work.plan_it.generated.iter_1.write:
+- text: Written 1 1.
+  tokens_sent: 21
+  tokens_received: 31
