@@ -1,11 +1,12 @@
 //! The folder in which the questions of a run wait (`tests/ask/test_folder.py`).
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, hold, let_go, send, waiting_runs_in,
+    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, hold, let_go, questions_dir_of, send,
+    waiting_runs_in,
 };
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
@@ -381,4 +382,27 @@ run.close()
     }
     assert!(run.wait().unwrap().success());
     assert!(place.is_empty());
+}
+
+#[test]
+fn the_folder_of_another_environment_is_named_by_its_own_variables() {
+    let home = std::env::temp_dir().join("home");
+    let of = |variables: &[(&str, PathBuf)]| {
+        let of = |name: &str| variables.iter().find(|(it, _)| *it == name);
+        questions_dir_of(Some(&home), |name| Some(of(name)?.1.clone().into())).unwrap()
+    };
+    let usual = home.join(".local").join("state");
+    let within = |state: &Path| state.join("circuitry").join("questions");
+    assert_eq!(of(&[]), within(&usual));
+    let state = home.join("elsewhere");
+    assert_eq!(of(&[("XDG_STATE_HOME", state.clone())]), within(&state));
+    // One that isn't whole counts for nothing.
+    assert_eq!(of(&[("XDG_STATE_HOME", "state".into())]), within(&usual));
+    let own = home.join("q");
+    let both = [
+        ("XDG_STATE_HOME", state),
+        ("CIRCUITRY_QUESTIONS_DIR", own.clone()),
+    ];
+    assert_eq!(of(&both), own);
+    assert!(questions_dir_of(None, |_| None).is_err());
 }
