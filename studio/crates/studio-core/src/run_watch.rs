@@ -35,6 +35,8 @@ pub struct Source {
     pub end: Option<RunEnd>,
     /// The Studio started it.
     pub note: Option<Note>,
+    /// How many questions its folder says are open, for a run that was found by them.
+    pub asks: u32,
 }
 
 impl Source {
@@ -47,7 +49,13 @@ impl Source {
             started_at: Some(run.note.started_at.clone()),
             end: None,
             note: Some(run.note.clone()),
+            asks: 0,
         }
+    }
+
+    /// It has written no files that anybody knows of.
+    pub fn is_known_by_its_questions(&self) -> bool {
+        self.asks > 0 && !crate::run_list::has_files(&self.files)
     }
 }
 
@@ -166,6 +174,10 @@ impl Watched {
         let note = self.source.note.as_ref();
         if self.source.end.is_some() || note.is_some_and(|note| note.ended_at.is_some()) {
             return false;
+        }
+        if self.source.is_known_by_its_questions() {
+            // Its folder is looked at each second, and it isn't there without its run.
+            return true;
         }
         if self.process.is_none() {
             let said = self.reader.model.run_start_pid();

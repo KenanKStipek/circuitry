@@ -1,6 +1,7 @@
 //! Circuitry Studio without its window: what the app knows and does, tested by itself. The Tauri
 //! shell (`app/src-tauri`) turns it into commands for the page.
 
+pub mod answer_form;
 mod before_run;
 pub mod changes;
 mod cleaned_up;
@@ -15,6 +16,7 @@ pub mod models;
 pub mod own_electricity;
 pub mod places;
 pub mod project;
+pub mod questions;
 pub mod run_detail;
 mod run_document;
 mod run_folder;
