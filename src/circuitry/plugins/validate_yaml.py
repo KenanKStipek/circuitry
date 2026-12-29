@@ -156,7 +156,10 @@ def _adapters(runtime: dict[str, Any]) -> dict[str, Any]:
 
 def _setting_errors(runtime: dict[str, Any]) -> list[str]:
     """What is wrong with the settings in the document's own ``runtime:``."""
-    from ..cli.complexity_config import ComplexityConfigError, resolve_complexity_settings
+    from ..cli.complexity_config import (
+        ComplexityConfigError,
+        resolve_complexity_settings,
+    )
     from ..core.concurrency import parse_concurrency_groups, parse_max_concurrency
     from ..core.parsed_stdout import parsed_stdout_errors
     from ..core.prompt_record import prompt_sent_errors

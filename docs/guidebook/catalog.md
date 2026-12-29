@@ -104,12 +104,12 @@ A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows h
 | `exiftool` | reads and writes metadata of media files | `shell` |
 | `ffmpeg` | converts video and audio | `shell` |
 | `html_extract` | picks parts out of HTML |  |
-| `imagemagick` | edits pictures | `shell` |
+| `imagemagick` | edits pictures, and makes one of a PDF's page | `shell` |
 | `mediainfo` | describes a media file | `shell` |
 | `ocr` | reads the text in a picture | `shell` |
 | `pandoc` | converts documents | `shell` |
 | `pdf_extract` | reads the text of a PDF | `fs-read` |
-| `pdf_render` | makes a PDF | `shell` |
+| `pdf_render` | makes a PDF of HTML | `shell` |
 | `xml` | reads and queries XML |  |
 
 ### Meaning and decisions
