@@ -2,6 +2,7 @@
 //! each with its place, and those names that nothing has (#1086, #1110).
 
 use crate::finding::{Code, Correction, Finding};
+use crate::use_children::absorbs;
 use electricity_bytecode::adapter_names::ADAPTER_NAMES;
 use electricity_bytecode::plugin_names::PLUGIN_NAMES;
 use electricity_value::difflib::only_close_name;
@@ -9,22 +10,35 @@ use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
 
-struct PlacedEffect<'a> {
-    effect: &'a Dict,
+/// A step, with its places.
+pub struct PlacedEffect<'a> {
+    pub(crate) effect: &'a Dict,
     /// As the sentences spell it: `effects[0].then[1]`.
-    place: &'a str,
+    pub(crate) place: &'a str,
     /// The names on the way to it: `prime.checks.lint`.
-    named_path: &'a str,
+    pub named_path: &'a str,
     /// The place of the `use` step whose `inline:` text it is in, where
     /// `place` begins anew.
-    inline_in: Option<&'a str>,
+    pub(crate) inline_in: Option<&'a str>,
+    /// An `on_error`, its own or one around it, lets the run go on without it.
+    pub(crate) is_absorbed: bool,
 }
 
-fn get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
+pub(crate) fn get<'a>(dict: &'a Dict, key: &str) -> Option<&'a Value> {
     dict.get(&Value::Str(key.to_string()))
 }
 
-fn normalized(value: Option<&Value>) -> Option<String> {
+/// `core/provider_names.py::absorbs_its_failure`.
+fn absorbs_its_failure(effect: &Dict) -> bool {
+    let kind = normalized(get(effect, "type")).unwrap_or_default();
+    let on_error = normalized(get(effect, "on_error")).unwrap_or_default();
+    match kind.as_str() {
+        "tool" => matches!(on_error.as_str(), "skip" | "continue"),
+        kind => absorbs(kind, &on_error),
+    }
+}
+
+pub(crate) fn normalized(value: Option<&Value>) -> Option<String> {
     let text = py_strip(value?.as_str()?).to_lowercase();
     (!text.is_empty()).then_some(text)
 }
@@ -36,6 +50,7 @@ fn each_effect(
     place: &str,
     named_path: &str,
     inline_in: Option<&str>,
+    is_absorbed: bool,
     look_at: &mut dyn FnMut(&PlacedEffect<'_>),
 ) {
     // An empty list, too, leaves the word to `steps`.
@@ -65,23 +80,35 @@ fn each_effect(
                 Some(name) if !name.is_empty() => format!("{named_path}.{name}"),
                 _ => named_path.to_string(),
             };
+            let absorbs = is_absorbed || absorbs_its_failure(effect);
             look_at(&PlacedEffect {
                 effect,
                 place: &at,
                 named_path: &own,
                 inline_in,
+                is_absorbed: absorbs,
             });
             let is_use = normalized(get(effect, "type")).as_deref() == Some("use");
             match get(effect, "inline").and_then(Value::as_str) {
                 Some(inline) if is_use => {
                     let child = electricity_yaml::load_yaml(inline).ok();
                     if let Some(child) = child.as_ref().and_then(Value::as_dict) {
-                        each_effect(child, "", &own, inline_in.or(Some(&at)), look_at);
+                        let inline_in = inline_in.or(Some(&at));
+                        each_effect(child, "", &own, inline_in, absorbs, look_at);
                     }
                 }
-                _ => each_effect(effect, &at, &own, inline_in, look_at),
+                _ => each_effect(effect, &at, &own, inline_in, absorbs, look_at),
             }
         }
+    }
+}
+
+/// `core/provider_names.py::placed_effects`: every step of *document*, and of
+/// the text of an `inline:` as far as that can be read before its tags are
+/// filled in.
+pub(crate) fn placed_effects(document: &Value, look_at: &mut dyn FnMut(&PlacedEffect<'_>)) {
+    if let Some(document) = document.as_dict() {
+        each_effect(document, "", "prime", None, false, look_at);
     }
 }
 
@@ -93,7 +120,7 @@ fn each_unknown_tool(
     let Some(document) = document.as_dict() else {
         return;
     };
-    each_effect(document, "", "prime", None, &mut |placed| {
+    each_effect(document, "", "prime", None, false, &mut |placed| {
         if normalized(get(placed.effect, "type")).as_deref() != Some("tool") {
             return;
         }
@@ -181,7 +208,7 @@ pub(crate) fn misspelled_adapters(document: &Value, runtime: Option<&Value>) -> 
     if let Some(name) = top {
         found.extend(misspelled_adapter(name, name, "adapter", &known));
     }
-    each_effect(document, "", "prime", None, &mut |placed| {
+    each_effect(document, "", "prime", None, false, &mut |placed| {
         let is_prompt = normalized(get(placed.effect, "type")).as_deref() == Some("prompt");
         if placed.inline_in.is_some() || !is_prompt {
             return;

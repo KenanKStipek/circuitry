@@ -32,7 +32,7 @@ def test_every_step_has_the_place_that_the_other_sentences_give_it() -> None:
         ],
         "finally": [step],
     }
-    assert [found[1:] for found in placed_effects(document)] == [
+    assert [found[1:4] for found in placed_effects(document)] == [
         ("effects[0]", "prime.l", None),
         ("effects[0].body[0]", "prime.l.a", None),
         ("effects[1]", "prime", None),

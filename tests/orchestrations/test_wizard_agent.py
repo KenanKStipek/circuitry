@@ -32,6 +32,8 @@ from circuitry.core.lint import (
     DEPRECATED_FLOW_ALIASES,
 )
 from circuitry.core.primes import WIZARD_PRIME_V1
+from circuitry.plugins.tool_page import tool_brief
+from circuitry.plugins.tool_params import params_of
 from circuitry.plugins.validate_yaml import ValidateYamlPlugin
 
 WIZARD_PATH = Path("src/circuitry/curation/agents/wizard.yml")
@@ -166,7 +168,7 @@ class ScriptedAdapter:
 
 
 def _interpretation(
-    *, intent: str = "Summarize an article.", ready: bool = True
+    *, intent: str = "Summarize an article.", ready: bool = True, tools: tuple[str, ...] = ()
 ) -> str:
     return json.dumps(
         {
@@ -174,6 +176,7 @@ def _interpretation(
             "unknowns": [],
             "ready_to_draft": ready,
             "reason": "The goal is concrete enough to draft.",
+            "tools": list(tools),
         }
     )
 
@@ -352,6 +355,142 @@ def test_draft_turn_carries_conversation_and_draft_into_the_prompts() -> None:
     assert "[user] It should also translate the summary." in drafted
     assert "[wizard] Into which language?" in drafted
     assert "effects: []" in drafted
+
+
+# ── What the tools take ─────────────────────────────────────────────────────
+
+TOOL_PARAMS_TITLE = "=== THE TOOLS THAT YOU NAMED ==="
+
+SAVES_A_COMMIT = """\
+effects:
+  - type: tool
+    name: last
+    provider: git
+    params: {args: [log, "-1"]}
+  - type: tool
+    name: save
+    provider: fs
+    params: {mode: write, path: last.txt, content: {from: prime.last.value}}
+"""
+
+
+def _tools_described(prompt: str) -> list[str]:
+    """The tools whose parameters *prompt* has, each as its table has them."""
+    if TOOL_PARAMS_TITLE not in prompt:
+        return []
+    section = prompt.split(TOOL_PARAMS_TITLE, 1)[1].split("\n=== ", 1)[0]
+    found = re.findall(r"^(\w+): ", section, re.MULTILINE)
+    for tool in found:
+        assert tool_brief(tool, params_of(tool)) in section
+    return found
+
+
+def test_the_interpreting_step_gets_every_tool_with_its_purpose() -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+
+    _run_turn(adapter)
+
+    (prompt,) = adapter.prompts_matching(INTERPRET_MARKER)
+    purposes = _prime_section("TOOLS BY PURPOSE").split("\n", 1)[1].strip()
+    assert purposes in prompt
+
+
+def test_the_draft_gets_the_params_of_the_tools_that_were_named() -> None:
+    """Of those alone, and none for a name that no tool has."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SAVES_A_COMMIT, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("git", "commits", "fs"))]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["fs", "git"]
+
+
+def test_the_draft_gets_the_params_of_eight_tools_at_most() -> None:
+    named = ("git", "fs", "csv", "json", "http", "pandoc", "ocr", "xml", "slack", "notion")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=named)]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert set(_tools_described(prompt)) == set(named[:8])
+
+
+def test_a_turn_without_tools_has_no_word_of_them() -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+
+    _run_turn(adapter)
+
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert TOOL_PARAMS_TITLE not in prompt
+
+
+@pytest.mark.parametrize("always_draft", [True, False])
+def test_the_tools_of_an_earlier_draft_are_described_too(always_draft: bool) -> None:
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Revised.", yaml_text=SAVES_A_COMMIT, done=True)]
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("csv",))]
+
+    _run_turn(adapter, draft=SAVES_A_COMMIT, always_draft=always_draft)
+
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["csv", "fs", "git"]
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ["provider: github", 'provider: "github"', "provider:  'github'", '"provider": "github"'],
+)
+def test_the_tools_of_a_draft_are_found_however_it_writes_them(provider: str) -> None:
+    """And `git` isn't one of them, though the name begins with it."""
+    step = f"  - {{type: tool, name: a, {provider}, params: {{mode: get_repo, repo: ada/notes}}}}\n"
+    wrong = "effects:\n" + step.replace("repo:", "rpo:")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Revised.", yaml_text=wrong, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text="effects:\n" + step, done=True)],
+    )
+
+    result = _run_turn(adapter, draft="effects:\n" + step)
+
+    assert result.ok, result.error
+    (prompt,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(prompt) == ["github"]
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert _tools_described(repair) == ["github"]
+
+
+def test_a_wrong_param_is_repaired_with_the_params_of_the_drafts_tools() -> None:
+    """Of the ones that were named, and of those that the draft uses."""
+    wrong = SAVES_A_COMMIT.replace("content:", "text:")
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=wrong, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=SAVES_A_COMMIT, done=True)],
+    )
+    adapter.replies[INTERPRET_MARKER] = [_interpretation(tools=("git",))]
+
+    result = _run_turn(adapter)
+
+    assert result.ok, result.error
+    (draft,) = adapter.prompts_matching(DRAFT_MARKER)
+    assert _tools_described(draft) == ["git"]
+    (repair,) = adapter.prompts_matching(REPAIR_MARKER)
+    assert _tools_described(repair) == ["fs", "git"]
+    assert "the tool 'fs' needs 'content', a text, in mode 'write'." in repair
+    out = _turn_output(result)
+    assert out["valid"] is True
+    assert out["warnings"] == []
 
 
 # ── The revision loop ────────────────────────────────────────────────────────
@@ -768,7 +907,7 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
     assert loop["while"]["mode"] == "cel"
     assert loop["max_iterations"] >= 1
     body_names = [e["name"] for e in loop["body"]]
-    assert body_names == ["respond", "check", "kept"]
+    assert body_names == ["wanted", "wanted_params", "respond", "check", "kept"]
 
 
 def test_done_gate_is_deterministic() -> None:
@@ -1123,12 +1262,179 @@ def test_prime_teaches_allow_tools_where_the_schema_has_it() -> None:
     assert having == {"UseEffect", "ReflectorEffect"}
     assert "allow_tools" in use
     assert "allow_tools: [web_fetch]. The default is none." in reflector
+    assert "`ask` always has to be named there" in " ".join(reflector.split())
 
 
-def test_prime_says_what_a_run_cannot_do_yet() -> None:
-    section = _prime_section("NOT POSSIBLE YET")
-    assert "A run that waits for a person" in section
-    assert "Say so in `say`" in section
+ASK_CASE = Path("tests/conformance/cases/wizard-rules-ask-loop/orchestration.yml")
+
+
+def _ask_example() -> str:
+    """The document in ASKING A PERSON, as a file has it."""
+    section = _prime_section("ASKING A PERSON")
+    example = section.split("Until the person is content:\n", 1)[1].split("\n- ", 1)[0]
+    return "".join(f"{line.removeprefix('  ')}\n" for line in example.splitlines())
+
+
+def _run_text(text: str, tmp_path: Path, **request: Any) -> RunResult:
+    document = tmp_path / "doc.yml"
+    document.write_text(text, encoding="utf-8")
+    return run(
+        RunRequest(
+            orchestration_path=document,
+            state_path=None,
+            out_path=None,
+            dry_run=False,
+            validate_only=False,
+            config=CircuitryConfig(default_adapter="scripted", default_model="test"),
+            skip_preflight=True,
+            **request,
+        )
+    )
+
+
+def test_prime_no_longer_says_that_a_run_cannot_ask() -> None:
+    assert "NOT POSSIBLE" not in WIZARD_PRIME_V1
+    section = _prime_section("ASKING A PERSON")
+    assert "DURING the run" in section
+    assert "`default` in every field and a `countdown`" in section
+
+
+def test_the_example_of_a_question_is_valid_and_runs_on_both_engines() -> None:
+    """The conformance case runs the example's steps, so it has to be the same."""
+    verdict = ValidateYamlPlugin().execute(params={"yaml": _ask_example()}).value
+    assert (verdict["ok"], verdict["errors"], verdict["warnings"]) == (True, [], [])
+    case = yaml.safe_load(ASK_CASE.read_text(encoding="utf-8"))
+    assert case["effects"] == yaml.safe_load(_ask_example())["effects"]
+
+
+def test_the_example_of_a_question_gives_the_answer_to_the_next_prompt(tmp_path: Path) -> None:
+    adapter = ScriptedAdapter(replies={"Write a post": ["First <b>", "Second"]})
+    answers = [{"what": "change", "change": "Shorter & clearer"}, {"what": "good"}]
+    result = _run_text(
+        _ask_example(),
+        tmp_path,
+        adapter=adapter,
+        initial_state={"topic": "bees & hives"},
+        answers={"prime.review.answer": answers},
+    )
+    first, second = adapter.prompts
+    assert "Your last version" not in first
+    assert "about bees & hives." in second
+    assert "Your last version: First <b>" in second
+    assert "Change this in it: Shorter & clearer" in second
+    assert result.state["prime"]["post"]["value"] == "Second"
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("      min_iterations: 1\n", ""),
+        ("'change'\"}", "'change'\", max_iterations: 50}"),
+        ("state.prime.answer", "prime.answer"),
+    ],
+    ids=["no min_iterations", "max_iterations in while", "prime in cel"],
+)
+def test_prime_warns_of_what_breaks_a_loop_around_a_question(
+    right: str, wrong: str, tmp_path: Path
+) -> None:
+    """What the `loop` primitive and CEL tell the model not to write is refused,
+    or ends the loop before its first question."""
+    loop = _prime_section("THE NINE PRIMITIVES")
+    loop = loop[loop.index("\n4) loop ") : loop.index("\n5) tool ")]
+    assert "beside it, never in it" in loop and "it needs min_iterations: 1" in loop
+    right = right.removeprefix("  ")
+    broken = _ask_example().replace(right, wrong)
+    assert broken != _ask_example()
+    if wrong:
+        assert not ValidateYamlPlugin().execute(params={"yaml": broken}).value["ok"]
+        return
+    adapter = ScriptedAdapter(replies={})
+    result = _run_text(
+        broken, tmp_path, adapter=adapter, initial_state={"topic": "bees"}, no_ask=True
+    )
+    assert result.state["prime"]["review"]["value"]["iterations"] == 0
+    assert adapter.prompts == []
+
+
+def test_prime_makes_doing_nothing_the_default_before_what_cannot_be_undone() -> None:
+    """A default counts without a person: with `--no-ask`, after a countdown, and in
+    runs from the SDK, MCP or `cof tui`."""
+    section = " ".join(_prime_section("ASKING A PERSON").split())
+    assert "Before such a step the default is the option that does nothing" in section
+    assert "going on as the default if that does nothing that can't be taken back" in section
+
+
+def test_prime_says_which_empty_answers_a_condition_finds(tmp_path: Path) -> None:
+    section = " ".join(_prime_section("ASKING A PERSON").split())
+    assert "No condition can tell that a text wasn't answered" in section
+    assert "size(...) == 0 finds that" in section
+    fields = {
+        "text": {"required": False},
+        "list": {"type": "array", "options": ["a", "b"], "required": False},
+    }
+    form = {"type": "tool", "name": "form", "provider": "ask", "params": {"fields": fields}}
+    tests = {
+        "text_is_null": "state.prime.form.value.text == null",
+        "list_is_empty": "size(state.prime.form.value.list) == 0",
+    }
+    found = [
+        {
+            "type": "if", "name": name, "if": {"mode": "cel", "expr": expr},
+            "then": [{"type": "yield", "name": "said", "template": "yes"}],
+        }
+        for name, expr in tests.items()
+    ]  # fmt: skip
+    result = _run_text(yaml.safe_dump({"effects": [form, *found]}), tmp_path, no_ask=True)
+    said = {name: "said" in result.state["prime"][name] for name in tests}
+    assert said == {"text_is_null": False, "list_is_empty": True}
+
+
+def test_the_example_of_a_json_prompt_names_every_key_of_its_schema() -> None:
+    """The schema isn't in the prompt, so a template that leaves the keys to it gets
+    others, and the reply is refused."""
+    section = _prime_section("THE NINE PRIMITIVES")
+    section = section[section.index("\n1) prompt ") : section.index("\n2) dynamic ")]
+    example = section[section.index("     - type: prompt") : section.index("   Most models never see")]
+    (step,) = yaml.safe_load(example)
+    assert step["schema"]["required"] == ["title"]
+    for key in step["schema"]["properties"]:
+        assert f'"{key}": ' in step["template"]
+    assert "with every key" in section
+
+
+def test_prime_says_where_two_braces_change_a_text(tmp_path: Path) -> None:
+    rule = " ".join(_prime_section("STATE PATHS").split())
+    assert "In a tool's params and a use's inputs, two braces turn & < > and quotes into HTML" in rule
+    text = "a < b & c"
+    steps = [
+        {"type": "yield", "name": "shown", "template": "{{input.text}}"},
+        *(
+            {
+                "type": "tool", "name": name, "provider": "json",
+                "params": {"mode": "stringify", "input": value},
+            }
+            for name, value in {
+                "two": "{{input.text}}", "three": "{{{input.text}}}", "given": {"from": "input.text"},
+            }.items()
+        ),
+    ]  # fmt: skip
+    result = _run_text(yaml.safe_dump({"effects": steps}), tmp_path, initial_state={"text": text})
+    values = {name: result.state["prime"][name]["value"] for name in ("shown", "two", "three", "given")}
+    kept = json.dumps(text)
+    assert values == {"shown": text, "two": '"a &lt; b &amp; c"', "three": kept, "given": kept}
+
+
+def test_prime_shows_a_way_on_after_a_step_that_failed(tmp_path: Path) -> None:
+    """HOUSE STYLE's expression takes the place of a value that a skipped step hasn't."""
+    house_style = _prime_section("HOUSE STYLE")
+    (way_on,) = re.findall(r'^  "(has\(state\.prime\.look\..*)"$', house_style, re.MULTILINE)
+    look = {
+        "type": "tool", "name": "look", "provider": "json", "params": {"input": "{"},
+        "on_error": "skip",
+    }  # fmt: skip
+    found = {"type": "tool", "name": "found", "provider": "cel", "params": {"expr": way_on}}
+    result = _run_text(yaml.safe_dump({"effects": [look, found]}), tmp_path)
+    assert result.state["prime"]["found"]["value"] == []
 
 
 def test_prime_forbids_fences_and_multiple_documents() -> None:

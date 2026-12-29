@@ -626,7 +626,7 @@ PARAMS = ToolParams(
         Param("questions", "mapping", "What to decide. Each question has a name of its own, and a `type`: `noul` (yes, no, or not known), `choice` (one of several), or `score` (a level). It also has `instructions`, and `criteria` that say what each answer means.", needed=True),
         Param("state", "any", "What to decide about."),
         Param("state_file", "text", "The path of a file with what to decide about. A `.json` file is read as data.", trusted_only="A document from a library can only read the files of its own project. One that isn't a file itself, such as a plan that a model makes during a run, can't use it."),
-        Param("within", "text", "The full path of a folder that `state_file` has to be in. `params_json` can't set it.", only_with=When("state_file"), needed_with=When("state_file"), trusted_only="For a document from a library, it has to be in the document's own project."),
+        Param("within", "text", "The full path of a folder that `state_file` has to be in. `params_json` can't set it.", only_with=When("state_file", refused=True), needed_with=When("state_file"), trusted_only="For a document from a library, it has to be in the document's own project."),
     ),
     one_of=(OneOf(("state", "state_file")),),
     setup="It needs a server that can do this, whose address is in your config as `runtime.plugins.systemone.base_url`.",

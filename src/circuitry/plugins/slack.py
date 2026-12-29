@@ -29,8 +29,8 @@ PARAMS = ToolParams(
     takes=(
         Param("channel", "text", "Which channel: its id, such as `C0123456`. To post, its name (`#general`) is enough.", modes=("post_message", "history"), needed=True),
         Param("text", "text", "The message.", modes=("post_message",), needed=True),
-        Param("thread_ts", "text", "Answers in the thread of the message with this `ts`.", modes=("post_message",), default_about="a new message"),
-        Param("blocks", "list[mapping]", "The message with a layout, in the form that Slack's Block Kit has for it.", modes=("post_message",), default_about="only `text`"),
+        Param("thread_ts", "text", "Answers in the thread of the message with this `ts`.", modes=("post_message",), default_about="a new message", leaves_out=True),
+        Param("blocks", "list[mapping]", "The message with a layout, in the form that Slack's Block Kit has for it.", modes=("post_message",), default_about="only `text`", leaves_out=True, any_entries=True),
         Param("limit", "int", "How many to give at most.", modes=("list_channels", "history"), default_about="100 with `list_channels`, 50 with `history`"),
     ),
     extra="slack",

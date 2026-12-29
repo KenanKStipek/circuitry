@@ -322,8 +322,8 @@ PARAMS = ToolParams(
         Param("table", "text", "The table. Another name for `target`.", modes=("select", "create")),
         Param("record", "text", "The record. Another name for `target`.", modes=("select", "upsert", "delete")),
         Param("data", "mapping", "What to write in the record.", modes=("create", "upsert"), needed=True),
-        Param("namespace", "text", "Which namespace.", default_about="the one in your config; without one, it is needed"),
-        Param("database", "text", "Which database.", default_about="the one in your config; without one, it is needed"),
+        Param("namespace", "text", "Which namespace.", default_about="the one in your config; without one, it is needed", leaves_out=True),
+        Param("database", "text", "Which database.", default_about="the one in your config; without one, it is needed", leaves_out=True),
     ),
     one_of=(
         OneOf(("target", "record", "table"), modes=("select",), more="first", same=True),

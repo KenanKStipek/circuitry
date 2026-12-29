@@ -26,7 +26,7 @@ effects:
     while: {mode: cel, expr: "state.prime.test.value != 'passed'"}
     body:
       - {type: prompt, name: write, template: "Write it."}
-      - {type: tool, name: test, provider: shell}
+      - {type: tool, name: test, provider: shell, params: {command: ls}}
   # Asked first, with two ways back from its last step.
   - type: loop
     name: queue

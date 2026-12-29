@@ -26,7 +26,7 @@ use crate::finding::{Code, Finding, messages};
 use crate::{
     CheckOptions, CheckReport, CompileError, DocumentOrigin, DocumentText, Entry, RunCheckError,
     child_check, compile_document, compose, cycles, digest, groups, library, lint, load,
-    load_document, provider_names, structural, structural_errors,
+    load_document, provider_names, structural, structural_errors, tool_param_check,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::number_text::{py_float_of_text, py_int_of_text};
@@ -859,6 +859,14 @@ pub(crate) fn check_document(
     };
     let siblings = compose::tree_sibling_warnings(document, origin, &program.prompts);
     checked.warnings.extend(siblings);
+
+    // After the compiler, as some tools have sentences of their own there.
+    let params = tool_param_check::tool_param_findings(document, &|_| false);
+    checked.warnings.extend(params.warnings);
+    if !params.errors.is_empty() {
+        checked.errors = params.errors;
+        return checked;
+    }
 
     // The first of these that finds something is what is reported.
     let merged_runtime = merged_runtime_block(options, document);

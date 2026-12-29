@@ -2356,6 +2356,13 @@ pub async fn run_orchestration_with_config(
         }
     }
 
+    let of_profile = profile.as_ref().map(|profile| &profile.effects);
+    let wrong_params =
+        electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document, of_profile);
+    if !wrong_params.is_empty() {
+        fail!(electricity_compiler::RunCheckError::Structural(wrong_params).to_string());
+    }
+
     // Resolved before the refusal walker below needs it (whether
     // this run's own effective config enables complexity decomposition
     // isn't a property of

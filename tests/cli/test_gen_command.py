@@ -335,7 +335,7 @@ def test_gen_drafts_through_the_wizards_repair_loop(tmp_path: Path) -> None:
                     "intent": "Greet the user.",
                     "unknowns": [],
                     "ready_to_draft": True,
-                    "reason": "Concrete.",
+                    "reason": "Concrete.", "tools": [],
                 }
             ),
             DECIDE_MARKER: "yes",
@@ -365,7 +365,7 @@ def test_gen_writes_nothing_when_the_wizards_repairs_all_fail(tmp_path: Path) ->
                     "intent": "Greet the user.",
                     "unknowns": [],
                     "ready_to_draft": True,
-                    "reason": "Concrete.",
+                    "reason": "Concrete.", "tools": [],
                 }
             ),
             REPAIR_MARKER: _turn_reply(INVALID_DRAFT),
@@ -390,7 +390,7 @@ def test_gen_says_once_what_the_repairs_left(tmp_path: Path) -> None:
     """The draft is written: a warning doesn't make it invalid."""
     wrong_path = VALID_DRAFT.replace("template: Hi", "template: Hi {{prime.nobody.value}}")
     interpretation = {
-        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete."
+        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete.", "tools": []
     }
     adapter = ScriptedAdapter(
         replies={
@@ -418,7 +418,7 @@ def test_gen_says_that_the_model_could_not_be_asked_for_a_repair(tmp_path: Path)
     """The draft is valid and written. No check of the file can know of the call."""
     wrong_path = VALID_DRAFT.replace("template: Hi", "template: Hi {{prime.nobody.value}}")
     interpretation = {
-        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete."
+        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete.", "tools": []
     }
 
     class NoRepairs(ScriptedAdapter):

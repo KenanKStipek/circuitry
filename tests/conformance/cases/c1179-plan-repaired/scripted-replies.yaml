@@ -1,0 +1,14 @@
+prime.plan_it.inner.propose_steps:
+- text: |
+    done: false
+    effects:
+      - {type: tool, name: page, provider: http, params: {address: "https://example.com", verb: GET}}
+      - {type: tool, name: save, provider: fs, params: {mode: save, path: page.txt, content: Hello}}
+  tokens_sent: 11
+  tokens_received: 21
+- text: |
+    done: false
+    effects:
+      - {type: tool, name: page, provider: json, params: {mode: parse, input: '{"title": "Hello"}'}}
+  tokens_sent: 12
+  tokens_received: 22

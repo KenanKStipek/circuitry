@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1179",
+  "description": "A plan with params that a tool refuses is refused before its first step, each mistake with the names on the way to its step.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "error_compare": "exact"
+}

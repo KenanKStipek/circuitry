@@ -1,0 +1,11 @@
+name: c1179-params-left-out
+effects:
+  - {type: tool, name: other_mode, provider: json, params: {input: "[1]", indent: 2, zzz: 1}}
+  - {type: tool, name: with_another, provider: uuid, params: {version: 5, namespace: dns, name: a, hexx: true}}
+  - {type: tool, name: goes_on, provider: hash, on_error: skip, params: {input: [a]}}
+  - type: dynamic
+    name: around
+    on_error: continue
+    effects:
+      - {type: tool, name: in_it, provider: fs, params: {mode: open, path: a}}
+  - {type: yield, name: after, template: "still here"}

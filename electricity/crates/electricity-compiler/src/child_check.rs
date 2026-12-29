@@ -12,6 +12,7 @@ use crate::use_children::{
 };
 use crate::{
     DocumentOrigin, compile_document, document_text, groups, library, project_root, provider_names,
+    tool_param_check,
 };
 use electricity_value::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -262,13 +263,17 @@ impl ChildCheck<'_> {
     }
 
     fn look_for_tools(&mut self, document: &Value, path: &Path, tolerant: bool) {
-        let unknown = messages(provider_names::unknown_tool_findings(document));
-        self.report_all(tolerant, path, unknown);
+        let mut wrong = provider_names::unknown_tool_findings(document);
+        if wrong.is_empty() {
+            wrong = tool_param_check::tool_param_findings(document, &|_| false).errors;
+        }
+        self.report_all(tolerant, path, messages(wrong));
     }
 
     /// A library's document, and what it uses in turn, belongs to somebody
-    /// else: only a tool that no computer has is looked for in it. One that
-    /// isn't there is preflight's to report.
+    /// else: only a tool that no computer has is looked for in it, and `params`
+    /// that its tool refuses (#1179). One that isn't there is preflight's to
+    /// report.
     fn check_entry(&mut self, child: &NamedChild, folder: Option<&Path>, came_in: Option<&Path>) {
         let Ok(registry) = Registry::from_runtime(self.runtime) else {
             return;

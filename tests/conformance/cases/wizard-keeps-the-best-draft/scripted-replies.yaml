@@ -1,26 +1,26 @@
 prime.first.turn.interpret:
-- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear."}'
+- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear.", "tools": []}'
 prime.first.turn.decide.respond:
 - text: '{"say": "First.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
 - text: '{"say": "Second.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 - text: '{"say": "Third.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 - text: '{"say": "Fourth.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 prime.second.turn.interpret:
-- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear."}'
+- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear.", "tools": []}'
 prime.second.turn.decide.respond:
 - text: '{"say": "First.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
 - text: '{"say": "Second.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Say more: {{prime.greting.value}}\"}\n", "done": true}'
 - text: '{"say": "Third.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 - text: '{"say": "Fourth.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 prime.valid_offline.turn.interpret:
-- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear."}'
+- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear.", "tools": []}'
 prime.valid_offline.turn.decide.respond:
 - text: '{"say": "First.", "yaml": "effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}\n", "done": true}'
 - error:
     kind: connection
     message: no network
 prime.invalid_offline.turn.interpret:
-- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear."}'
+- text: '{"intent": "Greet somebody.", "unknowns": [], "ready_to_draft": true, "reason": "Clear.", "tools": []}'
 prime.invalid_offline.turn.decide.respond:
 - text: '{"say": "First.", "yaml": "effects:\n  - {type: prompt, name: longer}\n", "done": true}'
 - error:

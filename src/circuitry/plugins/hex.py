@@ -21,7 +21,7 @@ PARAMS = ToolParams(
     takes=(
         Param("input", "text", "The text to encode, or the digits to decode.", needed=True),
         Param("encoding", "text", "The character encoding of the plain text.", default="utf-8"),
-        Param("separator", "text", "One character to put between every two digits, such as `:`.", modes=("encode",), default_about="none"),
+        Param("separator", "text", "One character to put between every two digits, such as `:`.", modes=("encode",), default_about="none", takes_too=("number",)),
     ),
     example="""
 - type: tool

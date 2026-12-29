@@ -1,0 +1,17 @@
+name: c1179-plan-refused
+effects:
+  - type: reflector
+    name: planner
+    max_iterations: 1
+    plan_from_step: plan
+    allow_tools: [fs, clock]
+    effects:
+      - type: yield
+        name: plan
+        template: |
+          effects:
+            - {type: tool, name: first, provider: clock, params: {format: "never runs"}}
+            - type: dynamic
+              name: rest
+              effects:
+                - {type: tool, name: page, provider: fs, params: {mode: open, file: notes.txt}}

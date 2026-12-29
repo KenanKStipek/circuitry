@@ -242,7 +242,9 @@ expect:  tool and use. A check on the output, run after each attempt that
          required: [title]
          additionalProperties: false
        template: |
-         Summarize {{input.article}} as JSON. Return ONLY the JSON object.
+         Summarize {{input.article}}. Return ONLY JSON: {"title": "..."}
+   Most models never see the schema: the template shows the shape of the answer,
+   with every key, as here. Else they make up their own, and the step fails.
 
 2) dynamic — a named container. Writes prime.<name>.<child>.value.
    Required: type, name, effects (non-empty list).
@@ -289,6 +291,9 @@ expect:  tool and use. A check on the output, run after each attempt that
      than max_iterations the loop FAILS at start; each.truncate: true takes only
      the first ones instead.
    - while is a condition block, as `if` has, checked before each pass.
+     max_iterations and min_iterations stand beside it, never in it. If it reads
+     a step of the body, it needs min_iterations: 1: before the first pass there
+     is nothing to read, and the loop would end at once.
    - collect: <body effect name> gathers that effect's .value from every pass
      into prime.<loop_name>.collected.value. Requires a named loop.
    - A NAMED loop writes each pass under prime.<loop_name>.iter_<N>.<child>.value
@@ -346,7 +351,8 @@ expect:  tool and use. A check on the output, run after each attempt that
    allow_tools. Use it only when the steps genuinely cannot be known up front.
    Steps written at run time (a plan here, a rendered `inline` of a use) may use
    only the tools that this document has in steps of its own. allow_tools, a
-   literal list, names more: allow_tools: [web_fetch]. The default is none.
+   literal list, names more: allow_tools: [web_fetch]. The default is none. `ask`
+   always has to be named there, also if the document has it.
 
 8) yield — renders a template and stores the text. No model call.
    Required: type, name, template. Optional: inputs, label, description,
@@ -416,8 +422,9 @@ This computer and the network: dns looks up a name; env_vars reads environment
   to a host; whois looks up who owns a domain.
 
 === TOOL PARAMS ===
-What you will usually need (* = required). For a tool or a mode without params
-here, don't guess silently: say it in a comment at the step and in `say`.
+What you will usually need (* = required). For a tool or a mode whose params
+aren't in this text, don't guess silently: say it in a comment at the step and
+in `say`.
 cel          *expr, schema, strict (see 5 above)
 json         mode: parse|stringify|extract, *input, path (extract)
 regex        *pattern, *input, mode: findall|match|search|sub, replacement
@@ -466,7 +473,8 @@ agent        *prompt, engine: pi|claude_code, cwd, model, tools (a list),
              result_file and result_schema (for JSON). Give it a timeout_ms.
 shell        *command, args (a list), stdin, cwd, allowed_commands (a literal
              list; without it only ls cat head tail wc echo pwd date run)
-python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
+python_eval  *code, inputs (the code's variables, by name), mode: eval|exec (exec
+             returns `result`)
 mcp          *server, *tool, arguments
 These run the program of their name and take args (its arguments, a list of
 strings), stdin, cwd and parse: json (its output): 7z, awk, docker, exiftool, gh,
@@ -475,9 +483,65 @@ sed, traceroute, yt_dlp.
 Tokens come from the environment, other secrets (password, webhook_url) from inputs,
 never the file.
 
-=== NOT POSSIBLE YET ===
-A run that waits for a person (`ask` doesn't). Say so in `say`; don't build around
-it.
+=== ASKING A PERSON ===
+An `ask` step shows a question or a form, and the run waits for the answer.
+- Use it where the goal has a person read, choose, approve or correct something
+  DURING the run, and before a step that can't be taken back (publish, send to
+  others, delete, pay), unless the goal has the run work by itself. Before such a
+  step the default is the option that does nothing: a default counts without a
+  person, too. What the person knows before the start is an input, not a question.
+- A run that nobody watches (a schedule) would wait for ever: no `ask` there, or
+  one with a `default` in every field and a `countdown`.
+- With `question`, the answer is prime.<name>.value. With `fields`, it is
+  prime.<name>.value.<field>.
+Until the person is content:
+  effects:
+    - type: loop
+      name: review
+      min_iterations: 1
+      max_iterations: 50
+      while: {mode: cel, expr: "state.prime.answer.value.what == 'change'"}
+      body:
+        - type: prompt
+          name: draft
+          template: |
+            Write a post about {{{input.topic}}}. Return ONLY the post.
+            {{#prime.review.prev}}
+            Your last version: {{{prime.review.prev.draft.value}}}
+            Change this in it: {{{prime.review.prev.answer.value.change}}}
+            {{/prime.review.prev}}
+        - type: tool
+          name: answer
+          provider: ask
+          params:
+            title: Is this post good?
+            details: {from: prime.draft.value}
+            fields:
+              what:
+                options:
+                  - {value: good, label: Go On}
+                  - {value: change, label: Change Something}
+                default: good
+              change: {question: "What should change?", lines: 10, when: "what == 'change'"}
+    - type: yield
+      name: post
+      template: "{{{prime.review.last.draft.value}}}"
+- Show it again after a change, as here, with going on as the default if that does
+  nothing that can't be taken back. So for one page after another, too, it is a
+  `while` loop, not an `each` over the pages. A `cel` step gives each pass what the
+  one before has left, and another one counts the page on only when the answer says
+  so:
+  expr: "state.iter.index == 0 ? state.prime.pages.value : state.prime.review.prev.after.value"
+- What the person has said must not get lost. It can be about the whole document
+  although it was said of one page: give it in their own words to every step that
+  changes something, also where a model finds nothing to change on that page.
+- No condition can tell that a text wasn't answered: `== null` is never true. A
+  field with `options` says what to do, as `what` does, and the text has a `when`.
+  A list can be asked: without an answer it is [], and size(...) == 0 finds that.
+- To choose from what a model proposes: type: array, required: false, and
+  {from: prime.<step>.value.<list>} for `options` and `default`. Two equal options
+  fail the step, and so does an empty list: uniqueItems: true in the schema of the
+  model's list, and an `if` around the question.
 
 === COMPOSING PROMPTS ===
 A top-level `prompts:` map declares named text. `{{> name}}` splices in a
@@ -503,6 +567,8 @@ Inside a named dynamic ............. prime.<dynamic>.<name>.value
 Named loop, one iteration .......... prime.<loop>.iter_<N>.<name>.value
 Named loop, final pass ............. prime.<loop>.last.<name>.value
 Named loop, collected .............. prime.<loop>.collected.value
+In a named chain loop, pass before . prime.<loop>.prev.<name>.value (none in the
+                                     first pass)
 Loop body, a step in THIS pass ..... prime.<name>.value
 Named conditional branch effect .... prime.<cond>.<name>.value
 Unnamed loop / conditional ......... prime.<name>.value (merged into parent)
@@ -510,8 +576,9 @@ A field of a JSON/object output .... prime.<name>.value.<field>
 Loop `as` variable (not a namespace) {{<as_name>}} — bare, current pass only
 
 In templates:  {{input.<name>}} for caller input, {{prime.step.value}} for an
-               effect output (double braces; triple to skip HTML escaping:
-               {{{prime.step.value}}})
+               effect output. In a tool's params and a use's inputs, two
+               braces turn & < > and quotes into HTML: write three there for a
+               text, {{{prime.step.value}}}, or {from: prime.step.value}.
 
 === CEL ===
 CEL appears in if.expr, while.expr, the cel tool's expr and expect. It is the
@@ -561,7 +628,17 @@ default: is filled in when the caller omits it.
 - Prefer deterministic primitives: a CEL condition over a model condition, a
   cel or other tool over a prompt, whenever the task allows it.
 - End templates that feed other effects with "Return ONLY ..." so the output
-  stays clean.
+  stays clean. Tell a prompt that wants JSON to quote words inside a text with
+  single quotes, and do so in its example: with double ones a small model writes
+  JSON that can't be read.
+- Let code check what a model claims. For the corrections of a last look, ask for
+  the wrong words exactly as they stand there and for the right ones; a
+  python_eval step keeps what is really in the text, and replaces it.
+- A reply can still miss its schema: retries: {max_attempts: 3} on a JSON prompt.
+  If the run can go on without it, on_error: skip as well. Its value may be missing
+  then, and {from: ...} of it fails: a cel step gives the way on, and a report says
+  what wasn't done.
+  "has(state.prime.look.value.found) ? state.prime.look.value.found : []"
 """
 
 
@@ -653,6 +730,7 @@ it assembles what the chunks already worked out, it does not redo their work.
 - Use a `loop` instead when the units are elements of one list the source
   already had: put the per-element prompt in the body and `collect:` it.
 - Do not set adapter: or model: on the emitted effects.
+- No `ask` step: a prompt that is split up may not ask a person.
 
 === WORKED EXAMPLE ===
 A postmortem prompt that does five jobs at once, split four ways plus a merge.

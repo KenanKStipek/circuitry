@@ -100,6 +100,7 @@ def _document_errors(
     from ..capability_gate import LIBRARY_ROOT_KEY
     from ..core.lint import splitting_merge_warnings
     from ..core.provider_names import misspelled_adapters, unknown_tool_findings
+    from ..core.tool_param_check import tool_param_findings
 
     # The same gate ``cof run`` and ``use: inline`` apply, so a draft this tool
     # passes is one the runtime will load.
@@ -125,6 +126,11 @@ def _document_errors(
         except Exception as exc:
             return [f"Compile error: {exc}"]
         warnings += tree_sibling_warnings(orch, declared=compiled.prompts)
+
+    params = tool_param_findings(orch)
+    warnings += params.warnings
+    if params.errors:
+        return list(params.errors)
 
     merged = _runtime_of_a_run(orch, runtime)
     warnings += splitting_merge_warnings(orch, merged)

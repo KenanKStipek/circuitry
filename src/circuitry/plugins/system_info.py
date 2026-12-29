@@ -24,7 +24,7 @@ PARAMS = ToolParams(
     group="This computer and the network",
     about="Describes the machine.",
     takes=(
-        Param("sections", "list[text]", "What to tell about. What kind of system it is, is always there.", values=_DEFAULT_SECTIONS, default=_DEFAULT_SECTIONS),
+        Param("sections", "list[text]", "What to tell about. What kind of system it is, is always there.", values=_DEFAULT_SECTIONS, default=_DEFAULT_SECTIONS, any_value=True),
     ),
     extra="psutil",
     example="""

@@ -24,10 +24,10 @@ PARAMS = ToolParams(
     default_mode="parse",
     takes=(
         Param("input", "text | list", "With `parse`, the CSV text, or the path of a file (see `from_path`). With `write`, the rows: a list of mappings, or a list of lists.", needed=True),
-        Param("delimiter", "text", "The character between two cells.", default=","),
+        Param("delimiter", "text", "The character between two cells.", default=",", takes_too=("number",)),
         Param("has_header", "bool", "The first row has the names of the columns, and each row becomes a mapping. With `false`, each row is a list.", modes=("parse",), default=True),
         Param("from_path", "bool", "`input` is the path of a file to read.", modes=("parse",), default=False),
-        Param("header", "list[text]", "The names of the columns, in their order.", modes=("write",), default_about="the names in the rows, when they are mappings; otherwise no header"),
+        Param("header", "list[text]", "The names of the columns, in their order.", modes=("write",), default_about="the names in the rows, when they are mappings; otherwise no header", takes_too=("text", "mapping"), any_entries=True),
     ),
     example="""
 - type: tool

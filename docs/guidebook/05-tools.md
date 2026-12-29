@@ -513,6 +513,19 @@ For now, feed the agent bugs only. An issue without an error message leaves `fac
     args: [config, color.ui, off]
 ```
 
+**A parameter that the tool doesn't have.** You write `methd` for `method`, or you give `notion` a `title` because it sounds right. Circuitry knows what each tool takes, and `cof check` compares:
+
+```
+Invalid
+ - effects[0]: the tool 'notion' needs 'properties', a mapping,
+   in mode 'create_page'.
+Warning: effects[0]: the tool 'notion' has no parameter 'title':
+it is ignored. In mode 'create_page' it takes 'mode', 'parent_id',
+'data_source_id' and 'properties'.
+```
+
+What the tool would refuse is an error, and the run doesn't begin. What it would only ignore is a warning. Values that are filled in later, with `{from: ...}` or `{{...}}`, can't be checked before there is a run. To see what a tool takes, ask for `cof info tool:notion`.
+
 **A document from somebody else asks for permission.** A document that you run by its path may use every tool. One from a library has to ask you first, and names what it wants to do. Chapter 12 explains it.
 
 ## In short

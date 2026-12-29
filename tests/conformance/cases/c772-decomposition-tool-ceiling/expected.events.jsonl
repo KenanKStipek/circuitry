@@ -1,44 +1,44 @@
-{"v":1,"seq":0,"ts":"2026-12-29T06:18:00.286Z","ev":"run_start","run_id":"556ae4e9-3a1e-41ee-adf1-d7494405bab8","orchestration":"orchestration.yml","label":"c772-decomposition-tool-ceiling","config":"config.json","engine":"cof 0.4.1","pid":83467}
-{"v":1,"seq":1,"ts":"2026-12-29T06:18:00.292Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-29T06:18:00.294Z","ev":"start","id":1,"path":"prime.over_ceiling"}
-{"v":1,"seq":3,"ts":"2026-12-29T06:18:00.545Z","ev":"start","id":2,"path":"prime.over_ceiling.plan"}
-{"v":1,"seq":4,"ts":"2026-12-29T06:18:00.558Z","ev":"end","id":2,"path":"prime.over_ceiling.plan","ok":true,"ms":14}
-{"v":1,"seq":5,"ts":"2026-12-29T06:18:00.558Z","ev":"start","id":3,"path":"prime.over_ceiling.check"}
-{"v":1,"seq":6,"ts":"2026-12-29T06:18:00.568Z","ev":"end","id":3,"path":"prime.over_ceiling.check","ok":true,"ms":9}
-{"v":1,"seq":7,"ts":"2026-12-29T06:18:00.568Z","ev":"start","id":4,"path":"prime.over_ceiling.fits"}
-{"v":1,"seq":8,"ts":"2026-12-29T06:18:00.569Z","ev":"end","id":4,"path":"prime.over_ceiling.fits","ok":true,"ms":1}
-{"v":1,"seq":9,"ts":"2026-12-29T06:18:00.569Z","ev":"start","id":5,"path":"prime.over_ceiling.kept"}
-{"v":1,"seq":10,"ts":"2026-12-29T06:18:00.569Z","ev":"end","id":5,"path":"prime.over_ceiling.kept","ok":true,"ms":0}
-{"v":1,"seq":11,"ts":"2026-12-29T06:18:00.570Z","ev":"decision","path":"prime.over_ceiling","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with awk"}],"state.input.max_chunks":5}}
-{"v":1,"seq":12,"ts":"2026-12-29T06:18:00.570Z","ev":"start","id":6,"path":"prime.over_ceiling.failed_call"}
-{"v":1,"seq":13,"ts":"2026-12-29T06:18:00.571Z","ev":"end","id":6,"path":"prime.over_ceiling.failed_call","ok":true,"ms":1}
-{"v":1,"seq":14,"ts":"2026-12-29T06:18:00.571Z","ev":"decision","path":"prime.over_ceiling","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {program: \"{print}\", args: []}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {program: \"{print}\", args: []}"},"state.prime.failed_call.value":[]}}
-{"v":1,"seq":15,"ts":"2026-12-29T06:18:00.571Z","ev":"start","id":7,"path":"prime.over_ceiling.result_path"}
-{"v":1,"seq":16,"ts":"2026-12-29T06:18:00.571Z","ev":"end","id":7,"path":"prime.over_ceiling.result_path","ok":true,"ms":0}
-{"v":1,"seq":17,"ts":"2026-12-29T06:18:00.571Z","ev":"start","id":8,"path":"prime.over_ceiling.done"}
-{"v":1,"seq":18,"ts":"2026-12-29T06:18:00.571Z","ev":"end","id":8,"path":"prime.over_ceiling.done","ok":true,"ms":0}
-{"v":1,"seq":19,"ts":"2026-12-29T06:18:00.664Z","ev":"end","id":1,"path":"prime.over_ceiling","ok":true,"ms":371}
-{"v":1,"seq":20,"ts":"2026-12-29T06:18:00.667Z","ev":"start","id":9,"path":"prime.within_ceiling"}
-{"v":1,"seq":21,"ts":"2026-12-29T06:18:00.736Z","ev":"start","id":10,"path":"prime.within_ceiling.plan"}
-{"v":1,"seq":22,"ts":"2026-12-29T06:18:00.762Z","ev":"end","id":10,"path":"prime.within_ceiling.plan","ok":true,"ms":26}
-{"v":1,"seq":23,"ts":"2026-12-29T06:18:00.762Z","ev":"start","id":11,"path":"prime.within_ceiling.check"}
-{"v":1,"seq":24,"ts":"2026-12-29T06:18:00.802Z","ev":"end","id":11,"path":"prime.within_ceiling.check","ok":true,"ms":40}
-{"v":1,"seq":25,"ts":"2026-12-29T06:18:00.805Z","ev":"start","id":12,"path":"prime.within_ceiling.fits"}
-{"v":1,"seq":26,"ts":"2026-12-29T06:18:00.812Z","ev":"end","id":12,"path":"prime.within_ceiling.fits","ok":true,"ms":7}
-{"v":1,"seq":27,"ts":"2026-12-29T06:18:00.812Z","ev":"start","id":13,"path":"prime.within_ceiling.kept"}
-{"v":1,"seq":28,"ts":"2026-12-29T06:18:00.812Z","ev":"end","id":13,"path":"prime.within_ceiling.kept","ok":true,"ms":0}
-{"v":1,"seq":29,"ts":"2026-12-29T06:18:00.813Z","ev":"decision","path":"prime.within_ceiling","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with json"}],"state.input.max_chunks":5}}
-{"v":1,"seq":30,"ts":"2026-12-29T06:18:00.813Z","ev":"start","id":14,"path":"prime.within_ceiling.failed_call"}
-{"v":1,"seq":31,"ts":"2026-12-29T06:18:00.813Z","ev":"end","id":14,"path":"prime.within_ceiling.failed_call","ok":true,"ms":0}
-{"v":1,"seq":32,"ts":"2026-12-29T06:18:00.814Z","ev":"decision","path":"prime.within_ceiling","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: json\n    params: {mode: parse, input: \"\\\"merged\\\"\"}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: json\n    params: {mode: parse, input: \"\\\"merged\\\"\"}"},"state.prime.failed_call.value":[]}}
-{"v":1,"seq":33,"ts":"2026-12-29T06:18:00.814Z","ev":"start","id":15,"path":"prime.within_ceiling.result_path"}
-{"v":1,"seq":34,"ts":"2026-12-29T06:18:00.814Z","ev":"end","id":15,"path":"prime.within_ceiling.result_path","ok":true,"ms":0}
-{"v":1,"seq":35,"ts":"2026-12-29T06:18:00.814Z","ev":"start","id":16,"path":"prime.within_ceiling.done"}
-{"v":1,"seq":36,"ts":"2026-12-29T06:18:00.814Z","ev":"end","id":16,"path":"prime.within_ceiling.done","ok":true,"ms":0}
-{"v":1,"seq":37,"ts":"2026-12-29T06:18:00.818Z","ev":"start","id":17,"path":"prime.within_ceiling.a"}
-{"v":1,"seq":38,"ts":"2026-12-29T06:18:00.818Z","ev":"end","id":17,"path":"prime.within_ceiling.a","ok":true,"ms":0}
-{"v":1,"seq":39,"ts":"2026-12-29T06:18:00.818Z","ev":"start","id":18,"path":"prime.within_ceiling.merge"}
-{"v":1,"seq":40,"ts":"2026-12-29T06:18:00.818Z","ev":"end","id":18,"path":"prime.within_ceiling.merge","ok":true,"ms":0}
-{"v":1,"seq":41,"ts":"2026-12-29T06:18:00.818Z","ev":"end","id":9,"path":"prime.within_ceiling","ok":true,"ms":151}
-{"v":1,"seq":42,"ts":"2026-12-29T06:18:00.818Z","ev":"end","id":0,"path":"prime","ok":true,"ms":526}
-{"v":1,"seq":43,"ts":"2026-12-29T06:18:00.818Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T13:47:20.927Z","ev":"run_start","run_id":"81c77776-d076-4cb1-a752-5ac268806088","orchestration":"orchestration.yml","label":"c772-decomposition-tool-ceiling","config":"config.json","engine":"cof 0.4.1","pid":54387}
+{"v":1,"seq":1,"ts":"2026-12-29T13:47:20.928Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T13:47:20.930Z","ev":"start","id":1,"path":"prime.over_ceiling"}
+{"v":1,"seq":3,"ts":"2026-12-29T13:47:21.105Z","ev":"start","id":2,"path":"prime.over_ceiling.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T13:47:21.107Z","ev":"end","id":2,"path":"prime.over_ceiling.plan","ok":true,"ms":2}
+{"v":1,"seq":5,"ts":"2026-12-29T13:47:21.107Z","ev":"start","id":3,"path":"prime.over_ceiling.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T13:47:21.111Z","ev":"end","id":3,"path":"prime.over_ceiling.check","ok":true,"ms":4}
+{"v":1,"seq":7,"ts":"2026-12-29T13:47:21.111Z","ev":"start","id":4,"path":"prime.over_ceiling.fits"}
+{"v":1,"seq":8,"ts":"2026-12-29T13:47:21.112Z","ev":"end","id":4,"path":"prime.over_ceiling.fits","ok":true,"ms":1}
+{"v":1,"seq":9,"ts":"2026-12-29T13:47:21.112Z","ev":"start","id":5,"path":"prime.over_ceiling.kept"}
+{"v":1,"seq":10,"ts":"2026-12-29T13:47:21.112Z","ev":"end","id":5,"path":"prime.over_ceiling.kept","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2026-12-29T13:47:21.113Z","ev":"decision","path":"prime.over_ceiling","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with awk"}],"state.input.max_chunks":5}}
+{"v":1,"seq":12,"ts":"2026-12-29T13:47:21.113Z","ev":"start","id":6,"path":"prime.over_ceiling.failed_call"}
+{"v":1,"seq":13,"ts":"2026-12-29T13:47:21.113Z","ev":"end","id":6,"path":"prime.over_ceiling.failed_call","ok":true,"ms":0}
+{"v":1,"seq":14,"ts":"2026-12-29T13:47:21.114Z","ev":"decision","path":"prime.over_ceiling","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {args: [\"{print}\"]}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: awk\n    params: {args: [\"{print}\"]}"},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":15,"ts":"2026-12-29T13:47:21.114Z","ev":"start","id":7,"path":"prime.over_ceiling.result_path"}
+{"v":1,"seq":16,"ts":"2026-12-29T13:47:21.114Z","ev":"end","id":7,"path":"prime.over_ceiling.result_path","ok":true,"ms":0}
+{"v":1,"seq":17,"ts":"2026-12-29T13:47:21.114Z","ev":"start","id":8,"path":"prime.over_ceiling.done"}
+{"v":1,"seq":18,"ts":"2026-12-29T13:47:21.114Z","ev":"end","id":8,"path":"prime.over_ceiling.done","ok":true,"ms":0}
+{"v":1,"seq":19,"ts":"2026-12-29T13:47:21.231Z","ev":"end","id":1,"path":"prime.over_ceiling","ok":true,"ms":302}
+{"v":1,"seq":20,"ts":"2026-12-29T13:47:21.232Z","ev":"start","id":9,"path":"prime.within_ceiling"}
+{"v":1,"seq":21,"ts":"2026-12-29T13:47:21.291Z","ev":"start","id":10,"path":"prime.within_ceiling.plan"}
+{"v":1,"seq":22,"ts":"2026-12-29T13:47:21.369Z","ev":"end","id":10,"path":"prime.within_ceiling.plan","ok":true,"ms":79}
+{"v":1,"seq":23,"ts":"2026-12-29T13:47:21.369Z","ev":"start","id":11,"path":"prime.within_ceiling.check"}
+{"v":1,"seq":24,"ts":"2026-12-29T13:47:21.376Z","ev":"end","id":11,"path":"prime.within_ceiling.check","ok":true,"ms":7}
+{"v":1,"seq":25,"ts":"2026-12-29T13:47:21.377Z","ev":"start","id":12,"path":"prime.within_ceiling.fits"}
+{"v":1,"seq":26,"ts":"2026-12-29T13:47:21.379Z","ev":"end","id":12,"path":"prime.within_ceiling.fits","ok":true,"ms":2}
+{"v":1,"seq":27,"ts":"2026-12-29T13:47:21.379Z","ev":"start","id":13,"path":"prime.within_ceiling.kept"}
+{"v":1,"seq":28,"ts":"2026-12-29T13:47:21.380Z","ev":"end","id":13,"path":"prime.within_ceiling.kept","ok":true,"ms":1}
+{"v":1,"seq":29,"ts":"2026-12-29T13:47:21.382Z","ev":"decision","path":"prime.within_ceiling","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"do a"},{"name":"merge","job":"merge with json"}],"state.input.max_chunks":5}}
+{"v":1,"seq":30,"ts":"2026-12-29T13:47:21.382Z","ev":"start","id":14,"path":"prime.within_ceiling.failed_call"}
+{"v":1,"seq":31,"ts":"2026-12-29T13:47:21.383Z","ev":"end","id":14,"path":"prime.within_ceiling.failed_call","ok":true,"ms":1}
+{"v":1,"seq":32,"ts":"2026-12-29T13:47:21.383Z","ev":"decision","path":"prime.within_ceiling","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: json\n    params: {mode: parse, input: \"\\\"merged\\\"\"}"},"state.prime.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"\\\"chunk-a\\\"\"}\n  - type: tool\n    name: merge\n    provider: json\n    params: {mode: parse, input: \"\\\"merged\\\"\"}"},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":33,"ts":"2026-12-29T13:47:21.384Z","ev":"start","id":15,"path":"prime.within_ceiling.result_path"}
+{"v":1,"seq":34,"ts":"2026-12-29T13:47:21.384Z","ev":"end","id":15,"path":"prime.within_ceiling.result_path","ok":true,"ms":0}
+{"v":1,"seq":35,"ts":"2026-12-29T13:47:21.384Z","ev":"start","id":16,"path":"prime.within_ceiling.done"}
+{"v":1,"seq":36,"ts":"2026-12-29T13:47:21.389Z","ev":"end","id":16,"path":"prime.within_ceiling.done","ok":true,"ms":5}
+{"v":1,"seq":37,"ts":"2026-12-29T13:47:21.412Z","ev":"start","id":17,"path":"prime.within_ceiling.a"}
+{"v":1,"seq":38,"ts":"2026-12-29T13:47:21.412Z","ev":"end","id":17,"path":"prime.within_ceiling.a","ok":true,"ms":0}
+{"v":1,"seq":39,"ts":"2026-12-29T13:47:21.412Z","ev":"start","id":18,"path":"prime.within_ceiling.merge"}
+{"v":1,"seq":40,"ts":"2026-12-29T13:47:21.413Z","ev":"end","id":18,"path":"prime.within_ceiling.merge","ok":true,"ms":0}
+{"v":1,"seq":41,"ts":"2026-12-29T13:47:21.413Z","ev":"end","id":9,"path":"prime.within_ceiling","ok":true,"ms":181}
+{"v":1,"seq":42,"ts":"2026-12-29T13:47:21.413Z","ev":"end","id":0,"path":"prime","ok":true,"ms":484}
+{"v":1,"seq":43,"ts":"2026-12-29T13:47:21.413Z","ev":"run_end","ok":true}

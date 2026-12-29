@@ -90,7 +90,7 @@ add({
         "    name: fetch\n"
         "    provider: shell\n"
         "    params:\n"
-        "      cmd: 'echo {{input.name}}'\n"
+        "      command: 'echo {{input.name}}'\n"
         "      allowed_commands: ['echo']\n"
         "    retries:\n"
         "      max_attempts: 3\n"
@@ -108,7 +108,7 @@ add({
         "    name: fetch\n"
         "    provider: shell\n"
         "    params:\n"
-        "      count: {from: 'input.n', default: 1}\n"
+        "      command: {from: 'input.command', default: ls}\n"
     )},
     "entry": "doc.yml",
 })
@@ -123,6 +123,7 @@ add({
         "    params:\n"
         "      yes: 1\n"
         "      mode: parse\n"
+        "      input: x\n"
     )},
     "entry": "doc.yml",
 })
@@ -151,6 +152,7 @@ add({
         "      1: one\n"
         "      '2': two\n"
         "      mode: parse\n"
+        "      input: x\n"
     )},
     "entry": "doc.yml",
 })
@@ -961,6 +963,7 @@ add(doc(text=(
     "  - type: tool\n"
     "    name: x\n"
     "    provider: shell\n"
+    "    params: {command: ls}\n"
     "    expect:\n"
     "      mode: model\n"
     "      template: |\n"
@@ -1172,12 +1175,12 @@ add({
         "  - type: tool\n"
         "    name: x\n"
         "    provider: shell\n"
-        "    params: {cmd: 'echo hi'}\n"
+        "    params: {command: 'echo hi'}\n"
         "  - type: tool\n"
         "    name: reader\n"
         "    provider: shell\n"
         "    params:\n"
-        "      cmd: 'echo {{x.value}}'\n"
+        "      command: 'echo {{x.value}}'\n"
     )},
     "entry": "doc.yml",
 })
@@ -1195,12 +1198,12 @@ add({
         "      - type: tool\n"
         "        name: x\n"
         "        provider: shell\n"
-        "        params: {cmd: 'echo hi'}\n"
+        "        params: {command: 'echo hi'}\n"
         "  - type: tool\n"
         "    name: reader\n"
         "    provider: shell\n"
         "    params:\n"
-        "      cmd: 'echo {{x.value}}'\n"
+        "      command: 'echo {{x.value}}'\n"
     )},
     "entry": "doc.yml",
 })
@@ -1273,6 +1276,7 @@ add(doc(text=(
     "  - type: tool\n"
     "    name: x\n"
     "    provider: shell\n"
+    "    params: {command: ls}\n"
     "    timeout_ms: 0\n"
 )))
 CASES[-1]["name"] = "tool_timeout_ms_zero_is_kept_not_absent"
@@ -1302,7 +1306,7 @@ CASES[-1]["name"] = "dynamic_max_concurrency_zero_is_kept_not_absent"
 
 def _timeout_case(name: str, effect_type: str, timeout_ms: str, *, loop: bool = False) -> None:
     body = (
-        "    name: x\n    provider: shell\n" if effect_type == "tool" else "    name: x\n    template: hi\n"
+        "    name: x\n    provider: shell\n    params: {command: ls}\n" if effect_type == "tool" else "    name: x\n    template: hi\n"
     )
     effect = f"  - type: {effect_type}\n{body}    timeout_ms: {timeout_ms}\n"
     if loop:
@@ -1779,6 +1783,7 @@ add({
         "  - type: tool\n"
         "    name: fetch\n"
         "    provider: shell\n"
+        "    params: {command: ls}\n"
         "    group: io\n"
         "  - type: loop\n"
         "    name: it\n"

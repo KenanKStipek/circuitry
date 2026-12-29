@@ -64,6 +64,7 @@ from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
 from .store.store import replace_node
+from .tool_param_check import tool_param_errors, tool_param_findings
 from .yaml_load import load_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -2137,6 +2138,19 @@ class UseRuntime:
                     # bytes that digest already hashed.
                         file_cache=file_cache,
                     )
+                    # After the compiler, as some tools have sentences of their
+                    # own there, and before the first step (#1179).
+                    if meta["inline"]:
+                        wrong_params = tool_param_errors(child_orch)
+                        if wrong_params:
+                            self.refused = wrong_params
+                            raise ValueError("; ".join(wrong_params))
+                    elif found := tool_param_findings(child_orch).errors:
+                        raise ValueError(
+                            f"Orchestration {label} validation failed:\n"
+                            + "\n".join(f"  - {e}" for e in found)
+                        )
+
                     from ..ask.questions import asks_itself
 
                     # A step of this run can have written it.

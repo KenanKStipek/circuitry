@@ -1,0 +1,19 @@
+name: c1179-validate-yaml
+effects:
+  - type: tool
+    name: refused
+    provider: validate_yaml
+    params:
+      yaml: |
+        effects:
+          - {type: tool, name: a, provider: notion, params: {mode: create_page, parent_id: x, title: y}}
+          - {type: tool, name: b, provider: gcalendar, params: {mode: create-event, summary: x, start: 5}}
+  - type: tool
+    name: left_out
+    provider: validate_yaml
+    params:
+      yaml: |
+        effects:
+          - {type: tool, name: a, provider: fs, params: {path: x, content: y, encodng: z}}
+          - {type: tool, name: b, provider: rss, params: {url: x, limit: many}}
+          - {type: tool, name: c, provider: fs, on_error: skip, params: {mode: open, path: x}}

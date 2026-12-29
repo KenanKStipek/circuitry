@@ -14,7 +14,8 @@ in these tables is an error, and the other way round.
 
 The rules of the wizard (`WIZARD_PRIME_V1` in `src/circuitry/core/primes.py`) have
 the same words for each tool. They are written there from here, and the whole text
-of the rules into the two orchestrations that send it to a model.
+of the rules into the two orchestrations that send it to a model. `agents/wizard.yml`
+gets what every tool takes, too.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from circuitry.adapters.factory import ADAPTER_REGISTRY  # noqa: E402
 from circuitry.cli import man_pages  # noqa: E402
 from circuitry.default_models import CHOOSES_ITS_OWN_MODEL, DEFAULT_MODELS  # noqa: E402
 from circuitry.plugins.capabilities import CAPABILITIES, capabilities_of  # noqa: E402
+from circuitry.plugins.tool_page import tool_brief  # noqa: E402
 from circuitry.plugins.tool_params import ToolParams, tools_by_group  # noqa: E402
 
 ADAPTERS: dict[str, dict[str, str]] = {
@@ -320,6 +322,35 @@ def _replaced(pattern: str, text: str, by: str) -> str:
     return new
 
 
+def wizard_tool_texts() -> dict[str, str]:
+    """The declared prompts of the wizard that say what tools there are, and what
+    each one takes: only of those that `wanted`, a step of its own, has found."""
+    briefs = [
+        f"{{{{#{name}}}}}\n{tool_brief(name, table)}\n{{{{/{name}}}}}\n"
+        for tools in tools_by_group().values()
+        for name, table in tools.items()
+    ]
+    wanted = "prime.turn.decide.wanted.value"
+    return {
+        "tools_by_purpose": tools_by_purpose() + "\n",
+        "tool_params": f"{{{{#{wanted}}}}}\n{''.join(briefs)}{{{{/{wanted}}}}}\n",
+    }
+
+
+def _with_tool_names(document: str) -> str:
+    """The wizard with the names of all tools where it looks for those it needs."""
+    names = ", ".join(f"'{name}'" for tools in tools_by_group().values() for name in tools)
+
+    def listed(found: re.Match[str]) -> str:
+        lines = textwrap.wrap(f"[{names}]", 80, break_on_hyphens=False)
+        return "".join(f"{found[1]}{line}\n" for line in lines) + found[2]
+
+    new, times = re.subn(r"( +)\[[^\[\]]*\]\n( +\.filter\(tool, )", listed, document)
+    if times != 2:
+        sys.exit(f"the wizard looks for tools {times} times, not twice")
+    return new
+
+
 def wizard_rules() -> dict[Path, str]:
     """The module with the rules, and the two orchestrations with a copy of them."""
     primes = SOURCE / "core" / "primes.py"
@@ -335,6 +366,7 @@ def wizard_rules() -> dict[Path, str]:
         and ast.unparse(node.targets[0]) == "WIZARD_PRIME_V1"
     )
     written = {primes: module}
+    in_wizard = wizard_tool_texts()
     for name in ("wizard", "decompose"):
         path = SOURCE / "curation" / "agents" / f"{name}.yml"
         document = path.read_text(encoding="utf-8")
@@ -347,6 +379,13 @@ def wizard_rules() -> dict[Path, str]:
             document,
             textwrap.indent(rules, indent),
         )
+    wizard = SOURCE / "curation" / "agents" / "wizard.yml"
+    document = written[wizard]
+    for name, text in in_wizard.items():
+        document = _replaced(
+            rf"(\n  {name}: \|\n)(?:    [^\n]*\n|\n)*()", document, textwrap.indent(text, " " * 4)
+        )
+    written[wizard] = _with_tool_names(document)
     return written
 
 

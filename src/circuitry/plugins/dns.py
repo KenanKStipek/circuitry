@@ -25,8 +25,8 @@ PARAMS = ToolParams(
     about="Looks up a name.",
     takes=(
         Param("domain", "text", "The name, such as `example.com`. One that isn't there gives an empty list.", needed=True),
-        Param("type", "text", "What to ask for: `A` and `AAAA` are addresses, `MX` the mail servers, `TXT` notes, and there are `CNAME`, `NS`, `SOA`, `SRV`, `PTR` and `CAA`.", default="A"),
-        Param("nameservers", "list[text]", "Who to ask, by their addresses, such as `1.1.1.1`.", default_about="the ones your computer uses"),
+        Param("type", "text", "What to ask for: `A` and `AAAA` are addresses, `MX` the mail servers, `TXT` notes, and there are `CNAME`, `NS`, `SOA`, `SRV`, `PTR` and `CAA`.", default="A", takes_too=("any",)),
+        Param("nameservers", "list[text]", "Who to ask, by their addresses, such as `1.1.1.1`.", default_about="the ones your computer uses", leaves_out=True, any_entries=True),
     ),
     extra="dns",
     example="""
