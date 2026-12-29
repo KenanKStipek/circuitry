@@ -1,11 +1,13 @@
-//! The keys that a document can have, with what each one means, from the schema that a check goes
-//! by. The editor completes with them.
+//! The keys that a document can have, with what each one means, from the schema and the tools' table
+//! that a check goes by. The editor completes with them.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
+
+use crate::tool_vocabulary::{ToolParam, tool_vocabulary};
 
 const SCHEMA: &str = include_str!(
     "../../../../electricity/crates/electricity-schema/schema/orchestration.schema.json"
@@ -19,15 +21,35 @@ pub struct Key {
     /// A step or a document isn't complete without it.
     pub required: bool,
     /// The texts that can be its value, if it can only be one of a few.
-    pub values: Vec<String>,
+    pub values: Vec<KeyValue>,
     /// The keys that its value has, or each item of its list: their name in the vocabulary.
     pub keys: Option<String>,
     /// Whether its value is a list.
     pub list: bool,
+    /// What else there is to say of a tool's parameter.
+    pub param: Option<ToolParam>,
+}
+
+/// One of the few that a key's value can be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeyValue {
+    /// As one writes it in the document.
+    pub text: String,
+    /// What it is for. Most of them don't say it.
+    pub about: Option<String>,
+}
+
+impl<T: Into<String>> From<T> for KeyValue {
+    fn from(text: T) -> KeyValue {
+        KeyValue {
+            text: text.into(),
+            about: None,
+        }
+    }
 }
 
 /// The keys of the document (`document`), of any step (`step`), of each type of step (`loop`), and of
-/// what is in them (`loop.while`).
+/// what is in them (`loop.while`), and the parameters of each tool (`tool.params.fs`).
 pub fn vocabulary() -> BTreeMap<String, Vec<Key>> {
     let schema: Value = serde_json::from_str(SCHEMA).unwrap_or_else(|error| {
         // A test reads it, so it can't be wrong in an app that was built.
@@ -53,9 +75,10 @@ pub fn vocabulary() -> BTreeMap<String, Vec<Key>> {
         name: "type".to_string(),
         about: Some("What kind of step it is.".to_string()),
         required: true,
-        values: kinds.clone(),
+        values: kinds.iter().map(KeyValue::from).collect(),
         keys: None,
         list: false,
+        param: None,
     };
     for kind in &kinds {
         for key in found.sets.get_mut(kind).into_iter().flatten() {
@@ -65,6 +88,13 @@ pub fn vocabulary() -> BTreeMap<String, Vec<Key>> {
         }
     }
     found.sets.insert("step".to_string(), vec![of_any]);
+    let of_tools = tool_vocabulary();
+    for key in found.sets.get_mut("tool").into_iter().flatten() {
+        if key.name == "provider" {
+            key.values = of_tools.tools.clone();
+        }
+    }
+    found.sets.extend(of_tools.sets);
     found.sets
 }
 
@@ -107,6 +137,7 @@ impl<'s> Reader<'s> {
                     values,
                     keys,
                     list,
+                    param: None,
                 }
             })
             .collect();
@@ -114,7 +145,7 @@ impl<'s> Reader<'s> {
     }
 
     /// The keys and the texts that a value can have, whichever of its forms has some.
-    fn inside(&mut self, set: &str, schema: &'s Value) -> (Option<String>, Vec<String>) {
+    fn inside(&mut self, set: &str, schema: &'s Value) -> (Option<String>, Vec<KeyValue>) {
         let steps = self.definition("EffectDef");
         let forms = ["oneOf", "anyOf"]
             .iter()
@@ -134,10 +165,10 @@ impl<'s> Reader<'s> {
                 self.read(set, form);
                 keys = Some(set.to_string());
             }
-            values.extend(texts(form));
+            values.extend(texts(form).into_iter().map(KeyValue::from));
         }
         if is_a(schema, "boolean") {
-            values.extend(["true".to_string(), "false".to_string()]);
+            values.extend(["true", "false"].map(KeyValue::from));
         }
         (keys, values)
     }
@@ -153,7 +184,7 @@ fn texts(schema: &Value) -> Vec<String> {
     one.into_iter().chain(texts_in(&schema["enum"])).collect()
 }
 
-fn texts_in(list: &Value) -> Vec<String> {
+pub(crate) fn texts_in(list: &Value) -> Vec<String> {
     let items = list.as_array().into_iter().flatten();
     items
         .filter_map(|item| item.as_str().map(str::to_string))
@@ -188,13 +219,13 @@ mod tests {
             "yield",
             "report",
         ] {
-            assert!(kinds.iter().any(|known| known == kind), "{kind}");
+            assert!(kinds.contains(&kind.into()), "{kind}");
             assert_eq!(key(kind, "type").values, kinds);
         }
         assert_eq!(key("loop", "while").keys.as_deref(), Some("loop.while"));
         assert_eq!(
             key("loop.while", "mode").values,
-            ["model", "cel", "decision"]
+            ["model", "cel", "decision"].map(KeyValue::from)
         );
         assert_eq!(key("loop", "body").keys.as_deref(), Some("step"));
         assert!(key("loop", "max_iterations").about.is_some());

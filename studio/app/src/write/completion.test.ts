@@ -1,8 +1,9 @@
-import { Text } from "@codemirror/state";
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type { Vocabulary } from "../core/core";
 import recorded from "../core/recorded-vocabulary.json";
-import { aroundOf } from "./completion";
+import { aroundOf, completions } from "./completion";
 
 const vocabulary = recorded.vocabulary as Vocabulary;
 
@@ -32,5 +33,29 @@ describe("the keys that fit at a place", () => {
 
   it("aren't guessed under a key that takes anything", () => {
     expect(at("effects:\n  - type: prompt\n    inputs:\n      ¦\n")).toBeNull();
+  });
+});
+
+/** What is offered at the `¦` in a text, as if somebody asked for it there. */
+function offered(text: string) {
+  const place = text.indexOf("¦");
+  const state = EditorState.create({ doc: text.replace("¦", "") });
+  const complete = completions(
+    () => vocabulary,
+    () => null,
+  );
+  return complete(new CompletionContext(state, place, true))?.options ?? [];
+}
+
+describe("the tools that a step can name", () => {
+  it("are all offered, each with what it does", () => {
+    const tools = offered("effects:\n  - type: tool\n    provider: ¦\n");
+    expect(tools.length).toBeGreaterThan(70);
+    expect(tools.find(({ label }) => label === "notion")).toMatchObject({ info: "Reads and writes Notion." });
+    expect(tools.every(({ info }) => info)).toBe(true);
+  });
+
+  it("aren't offered to a step of another type", () => {
+    expect(offered("effects:\n  - type: prompt\n    provider: ¦\n")).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
+import type { KeyValue_Serialize } from "../core/bindings";
 import type { Inspection, LastRun, Vocabulary } from "../core/core";
 import { quoted } from "../flow/decision-words";
 import { foundIn, stepAt } from "./found";
@@ -75,6 +76,12 @@ export function aroundOf(text: Text, place: number, vocabulary: Vocabulary): Aro
 const DETAIL = 44;
 const cut = (text: string) => (text.length > DETAIL ? `${text.slice(0, DETAIL - 1).trimEnd()}…` : text);
 
+const valueOption = ({ text, about }: KeyValue_Serialize): Completion => ({
+  label: text,
+  type: "value",
+  ...(about ? { info: about } : {}),
+});
+
 const inText = (name: string) => name === "BlockLiteralContent" || name === "QuotedLiteral";
 
 /** What one can write here: a key, one of its values, or the path of something in the state. */
@@ -128,7 +135,7 @@ export function completions(
     if (value) {
       const values = known.find(({ name }) => name === around.key)?.values ?? [];
       if (values.length === 0) return null;
-      return { from: pos - value[1]!.length, options: values.map((label) => ({ label, type: "value" })), validFor: /^[\w-]*$/ };
+      return { from: pos - value[1]!.length, options: values.map(valueOption), validFor: /^[\w-]*$/ };
     }
     const hasValue = /^[\w-]*:/.test(line.text.slice(pos - line.from));
     const options = known

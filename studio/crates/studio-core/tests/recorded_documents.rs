@@ -106,6 +106,25 @@ fn the_pages_recorded_documents_are_these() {
     assert_recorded("recorded-edits.json", &edited_documents());
 }
 
+/// The tools whose parameters the page's tests need. All of them would be most of the recording.
+const RECORDED_TOOLS: [&str; 9] = [
+    "7z",
+    "ask",
+    "email_smtp",
+    "fs",
+    "http",
+    "notion",
+    "regex",
+    "tar",
+    "uuid",
+];
+
+fn is_recorded(set: &str) -> bool {
+    let tool = set.strip_prefix("tool.params.");
+    let name = tool.and_then(|tool| tool.split('.').next());
+    name.is_none_or(|name| RECORDED_TOOLS.contains(&name))
+}
+
 /// The keys and the examples, as the page's stand-in for the app answers with them.
 #[test]
 fn the_pages_recorded_vocabulary_is_this() {
@@ -113,8 +132,10 @@ fn the_pages_recorded_vocabulary_is_this() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../app/src/core/recorded-vocabulary.json"
     );
+    let mut vocabulary = studio_core::vocabulary::vocabulary();
+    vocabulary.retain(|set, _| is_recorded(set));
     let now = serde_json::json!({
-        "vocabulary": studio_core::vocabulary::vocabulary(),
+        "vocabulary": vocabulary,
         "examples": studio_core::examples::all(),
         "empty": studio_core::examples::EMPTY,
     });
