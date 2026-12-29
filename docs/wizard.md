@@ -175,12 +175,13 @@ It writes `{ok, errors, warnings, yaml}`:
 
 - `errors` is what [`cof check`](orchestration-reference.md#what-cof-check-and-cof-run-reject)
   calls an error about the document, in the same words. That includes a tool that
-  doesn't exist, a `name:` that can't be read, a `group:` that no
+  doesn't exist, [a parameter that a tool would refuse](orchestration-reference.md#tool-params-checked),
+  a `name:` that can't be read, a `group:` that no
   `concurrency_groups` defines, and a `use` with a `ref` that no library of the
   run has. `ok` is true when there is none. One is missing: an alias in the
   document's own `runtime.adapters` that names no built-in adapter.
 - `warnings` is what `cof check` warns about: a path that no step writes, a key
-  that is ignored, a misspelled adapter, an old spelling. They never change `ok`.
+  or a tool's parameter that is ignored, a misspelled adapter, an old spelling. They never change `ok`.
 - `yaml` echoes the cleaned document that was actually validated — that is what a
   revision prompt feeds back to the model, and what the wizard hands to the host.
 
