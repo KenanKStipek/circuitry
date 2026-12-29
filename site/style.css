@@ -63,7 +63,7 @@ section { margin-top: clamp(4.5rem, 9vw, 7.5rem); }
 .film { position: relative; display: block; border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 30px 80px rgb(0 0 0 / .5), 0 0 120px rgb(99 230 190 / .08); overflow: hidden; background: #000; color: var(--text); text-decoration: none; }
 .film img, .film video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; }
 .play { position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: .65rem; font-weight: 600; line-height: 1; color: var(--ground); background: var(--teal); border-radius: 8px; padding: .9rem 1.3rem; white-space: nowrap; }
-.film.tall { max-width: 24rem; margin-inline: auto; } .film.tall video { aspect-ratio: 9/16; }
+.film.tall { max-width: 24rem; margin-inline: auto; } .film.tall video { aspect-ratio: 9/16; max-height: 100vh; max-height: 100svh; }
 .film:hover .play { background: #8df0d3; } .play svg { width: .9rem; height: .9rem; }
 
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; margin-top: 2.8rem; }
@@ -112,17 +112,18 @@ footer nav { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; } footer a { col
   .hero { grid-template-columns: 1fr; } .loop { max-width: 17rem; margin-inline: auto; }
   .three { grid-template-columns: 1fr; } .three > div { grid-row: auto; grid-template-rows: none; } .three > div + div { margin-top: 2.6rem; } .card { max-width: 30rem; }
 }
+@media (max-width: 46rem) { .top .download .for { display: none; } }
 @media (max-width: 40rem) {
-  .top nav { gap: 1rem; font-size: .95rem; } .top nav > .on-page { display: none; } .lockup { height: 1.95rem; }
+  .top { gap: .75rem; } .top nav { gap: .8rem; font-size: .95rem; } .top nav > .on-page { display: none; } .lockup { height: 1.95rem; }
   .install { flex-direction: column; align-items: stretch; padding: .9rem; } .install button { padding-block: .85rem; }
   .get a { flex: 1 1 100%; }
-  .top .download .down, .top .download .for { display: none; } .top .download .go, .top .download summary { padding-inline: .85rem; gap: .4rem; } .start .download { width: 100%; } .start .small { flex-basis: 100%; } .start .small > * { display: inline; } .download .go { flex: 1; justify-content: center; } .download details:only-child { flex: 1; } .download details:only-child summary { justify-content: center; } .hero .download ul { width: 100%; max-width: none; }
+  .top .download .down { display: none; } .top .download .go, .top .download summary { padding-inline: .85rem; gap: .4rem; } .start .download { width: 100%; } .start .small { flex-basis: 100%; } .start .small > * { display: inline; } .download .go { flex: 1; justify-content: center; } .download details:only-child { flex: 1; } .download details:only-child summary { justify-content: center; } .hero .download ul { width: 100%; max-width: none; }
   .book { grid-template-columns: 1fr; } .book img { max-width: 10rem; }
 }
 @media (max-width: 40rem) and (orientation: portrait) { .film { max-width: 24rem; margin-inline: auto; } .film img { aspect-ratio: 9/16; } .play { bottom: 13%; } }
 @media (max-width: 40rem) and (orientation: landscape) { .play { position: static; transform: none; display: flex; justify-content: center; border-radius: 0; } }
-@media (max-width: 22rem) { .top nav > a:not(.to-download) { display: none; } .lockup { height: 1.9rem; } }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (max-width: 23rem) { .top nav > a:not(.to-download) { display: none; } .lockup { height: 1.9rem; } .hero .download .go { padding-inline: .8rem; font-size: 1.05rem; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .download .more { transition: none; } }
 
 /* Each drawing plays once when it is seen, and again when the pointer comes to it. As it stands above, it is how it ends. */
 @media (prefers-reduced-motion: no-preference) {

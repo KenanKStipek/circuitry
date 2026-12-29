@@ -6,8 +6,9 @@
   bar.removeAttribute("id");
   link.replaceWith(bar);
 
-  // An iPad says that it is a Mac. On a phone or a tablet there is nothing to install, so the button stays the list.
-  const hand = /Android|iPhone|iPad|iPod|Mobile|CrOS/i.test(agent) || (/^mac/i.test(platform) && navigator.maxTouchPoints > 1);
+  // On a phone or a tablet there is nothing to install, so the button stays the list. An iPad says that it is a Mac, and a
+  // large Android tablet that it is a Linux computer.
+  const hand = /Android|iPhone|iPad|iPod|Mobile|CrOS/i.test(agent) || (navigator.maxTouchPoints > 1 && /^mac|^linux (arm|aarch)/i.test(navigator.platform || platform));
   const system = hand ? "" : /^win/i.test(platform) ? "windows" : /^mac/i.test(platform) ? "macos" : /linux/i.test(platform + agent) ? "linux" : "";
   const name = { windows: "Windows", macos: "macOS", linux: "Linux" }[system];
 
@@ -16,8 +17,10 @@
   const show = (arm) => {
     for (const place of [box, bar]) {
       const rows = [...place.querySelectorAll(`[data-system="${system}"]`)], details = place.querySelector("details"), summary = place.querySelector("summary");
-      // On Linux only some browsers say which one it is. A wrong package helps nobody: then the button opens the list.
-      const row = rows.length > 1 ? rows.find((it) => it.dataset.distro?.split(" ").some((word) => agent.toLowerCase().includes(word))) : rows[0];
+      // On Linux only some browsers say which one it is, and there are packages for two kinds of processor. A wrong one helps nobody:
+      // then the button opens the list.
+      const known = (it) => /x86_64|amd64|aarch64|arm64/i.test(agent + platform) && it.dataset.distro?.split(" ").some((word) => agent.toLowerCase().includes(word));
+      const row = system === "linux" ? rows.find(known) : rows[0];
       for (const it of rows) it.classList.add("mine");
       place.querySelector("ul").prepend(...rows);
       const file = row && ((arm && row.querySelector(".arm")) || row.querySelector("a"));
@@ -45,12 +48,12 @@
 
   // The list closes when something is chosen, with Escape, and when one looks elsewhere.
   const lists = document.querySelectorAll('details[name="download"]');
-  const close = (list) => { list.open = false; };
+  const close = (list) => { list.open = false; }, back = (list) => { close(list); list.querySelector("summary").focus(); };
   for (const list of lists) {
     list.addEventListener("toggle", () => { if (list.open) list.querySelector("ul").scrollIntoView({ block: "nearest" }); });
-    list.addEventListener("click", (event) => { if (event.target.closest("ul a")) close(list); });
+    list.addEventListener("click", (event) => { if (event.target.closest("ul a")) back(list); });
     list.addEventListener("focusout", (event) => { if (event.relatedTarget && !list.contains(event.relatedTarget)) close(list); });
   }
   document.addEventListener("pointerdown", (event) => { for (const list of lists) if (list.open && !list.contains(event.target)) close(list); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") for (const list of lists) if (list.open) { close(list); list.querySelector("summary").focus(); } });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") for (const list of lists) if (list.open) back(list); });
 })();

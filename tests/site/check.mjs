@@ -36,6 +36,8 @@ const VISITORS = [
   { who: "Ubuntu", agent: "X11; Ubuntu; Linux x86_64", platform: "Linux x86_64", says: "Download for Linux", file: "linux-x86_64.deb" },
   { who: "Fedora on Arm", agent: "X11; Fedora; Linux aarch64", platform: "Linux aarch64", says: "Download for Linux", file: "linux-aarch64.rpm" },
   { who: "a Linux that doesn't say which", agent: "X11; Linux x86_64", platform: "Linux x86_64", says: "Download for Linux", first: "Debian, Ubuntu" },
+  { who: "Ubuntu on a processor without a package", agent: "X11; Ubuntu; Linux riscv64", platform: "Linux riscv64", says: "Download for Linux", first: "Debian, Ubuntu" },
+  { who: "an Android tablet that asks for the pages of a computer", agent: "X11; Linux x86_64", platform: "Linux armv81", touch: 5, says: "Download", first: "macOS" },
   { who: "an iPhone", agent: "iPhone; CPU iPhone OS 19_1 like Mac OS X", platform: "iPhone", touch: 5, says: "Download", first: "macOS" },
   { who: "an iPad", agent: "Macintosh; Intel Mac OS X 10_15_7", platform: "MacIntel", touch: 5, says: "Download", first: "macOS" },
   { who: "an Android phone", agent: "Linux; Android 16; Pixel 10", platform: "Linux armv81", touch: 5, hints: { platform: "Android", architecture: "" }, says: "Download", first: "macOS" },
@@ -55,6 +57,7 @@ async function downloads(browser, name) {
     }, [platform, touch, hints]);
     const page = await context.newPage();
     page.on("pageerror", (error) => wrong.push(`${where}: ${error.message}`));
+    await page.route("https://github.com/**", (route) => route.fulfill({ status: 204 })); // like a download: the page stays
     await page.goto(home, { waitUntil: "networkidle" });
     for (const place of [".top", ".hero"]) {
       const go = page.locator(`${place} .go`), summary = page.locator(`${place} summary`), list = page.locator(`${place} .download ul`);
@@ -70,6 +73,11 @@ async function downloads(browser, name) {
       await page.keyboard.press("Escape");
       if (await list.isVisible()) wrong.push(`${where}: ${place}, Escape doesn't close the list`);
       if (!(await summary.evaluate((it) => it === document.activeElement))) wrong.push(`${where}: ${place}, Escape loses the place`);
+      await page.keyboard.press("Enter");
+      await list.locator("a").first().focus();
+      await page.keyboard.press("Enter");
+      if (await list.isVisible()) wrong.push(`${where}: ${place}, the list stays when something is chosen`);
+      if (!(await summary.evaluate((it) => it === document.activeElement))) wrong.push(`${where}: ${place}, choosing with the keyboard loses the place`);
       await summary.click();
       await page.locator("h1").click();
       if (await list.isVisible()) wrong.push(`${where}: ${place}, a click elsewhere doesn't close the list`);
@@ -77,6 +85,16 @@ async function downloads(browser, name) {
     await page.locator(".hero summary").click();
     await page.locator(".top summary").click();
     if ((await page.locator("details[open]").count()) !== 1) wrong.push(`${where}: two lists are open`);
+    // The bar fits at every width, also where a window is narrow or enlarged.
+    await page.keyboard.press("Escape");
+    for (const width of [1280, 900, 768, 740, 730, 700, 683, 660, 641, 640, 500, 390, 375, 368, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const over = await page.evaluate(() => {
+        const bar = document.querySelector(".top"), box = bar.getBoundingClientRect();
+        return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, bar.querySelector(".download").getBoundingClientRect().right - box.right);
+      });
+      if (over > 1) wrong.push(`${where}: at ${width} px the bar is ${Math.round(over)} px too wide`);
+    }
     await context.close();
   }
 }
@@ -96,6 +114,11 @@ async function films(browser, name) {
     if ((await video.locator("track").count()) !== (tall ? 0 : 1)) wrong.push(`${where}: captions twice, or not at all`);
     for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(100);
     if (!asked.length || asked.some((it) => it !== `circuitry-in-90-seconds${tall ? "-vertical" : ""}.mp4`)) wrong.push(`${where}: asked for ${asked.join(", ") || "nothing"}`);
+    if (tall) {
+      await page.setViewportSize({ width: height, height: width });
+      const turned = await video.boundingBox();
+      if (turned.height > width + 1) wrong.push(`${where}: ${Math.round(turned.height)} px high after the phone is turned`);
+    }
     await page.close();
   }
 }
