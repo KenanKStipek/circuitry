@@ -148,7 +148,9 @@ takes, for each tool that the model has named, comes from the prompt `tool_param
 `agents/wizard.yml`, and counts more. Of what is in neither, the model is told to say
 in a comment and in `say` that it isn't sure of it. Every `while` loop gets
 a `max_iterations`, and so does a loop over a list whose length somebody else
-decides.
+decides. Where the goal has a person read, choose, approve or correct something
+during the run, and before a step that can't be taken back, the draft asks with
+[`ask`](plugins/ask.md). If you say that the run works by itself, it doesn't.
 
 The wizard YAML embeds the text verbatim so the file stands alone. The list of
 tools, and what each one takes, come from [the tools' own tables](tools.md), by

@@ -1352,6 +1352,41 @@ def test_prime_warns_of_what_breaks_a_loop_around_a_question(
     assert adapter.prompts == []
 
 
+def test_the_example_of_a_json_prompt_names_every_key_of_its_schema() -> None:
+    """The schema isn't in the prompt, so a template that leaves the keys to it gets
+    others, and the reply is refused."""
+    section = _prime_section("THE NINE PRIMITIVES")
+    section = section[section.index("\n1) prompt ") : section.index("\n2) dynamic ")]
+    example = section[section.index("     - type: prompt") : section.index("   Most models never see")]
+    (step,) = yaml.safe_load(example)
+    assert step["schema"]["required"] == ["title"]
+    for key in step["schema"]["properties"]:
+        assert f'"{key}": ' in step["template"]
+    assert "with every key" in section
+
+
+def test_prime_says_where_two_braces_change_a_text(tmp_path: Path) -> None:
+    rule = " ".join(_prime_section("STATE PATHS").split())
+    assert "In a tool's params and a use's inputs, two braces turn & < > and quotes into HTML" in rule
+    text = "a < b & c"
+    steps = [
+        {"type": "yield", "name": "shown", "template": "{{input.text}}"},
+        *(
+            {
+                "type": "tool", "name": name, "provider": "json",
+                "params": {"mode": "stringify", "input": value},
+            }
+            for name, value in {
+                "two": "{{input.text}}", "three": "{{{input.text}}}", "given": {"from": "input.text"},
+            }.items()
+        ),
+    ]  # fmt: skip
+    result = _run_text(yaml.safe_dump({"effects": steps}), tmp_path, initial_state={"text": text})
+    values = {name: result.state["prime"][name]["value"] for name in ("shown", "two", "three", "given")}
+    kept = json.dumps(text)
+    assert values == {"shown": text, "two": '"a &lt; b &amp; c"', "three": kept, "given": kept}
+
+
 def test_prime_shows_a_way_on_after_a_step_that_failed(tmp_path: Path) -> None:
     """HOUSE STYLE's expression takes the place of a value that a skipped step hasn't."""
     house_style = _prime_section("HOUSE STYLE")
