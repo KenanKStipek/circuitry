@@ -187,7 +187,8 @@ impl ToolPlugin for FfmpegPlugin {
             }
         };
 
-        let flags = py_strip(&get("flags").map(Value::py_str).unwrap_or_default()).to_string();
+        let flags = get("flags").filter(|flags| crate::subprocess_tool::is_truthy(flags));
+        let flags = py_strip(&flags.map(Value::py_str).unwrap_or_default()).to_string();
 
         let extra_inputs: Vec<String> = match get("extra_inputs") {
             Some(value) if crate::subprocess_tool::is_truthy(value) => match value {

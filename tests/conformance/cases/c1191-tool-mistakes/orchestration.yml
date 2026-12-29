@@ -15,6 +15,14 @@ effects:
     provider: ffmpeg
     params: {input: a.mp4, output: a.png, vf_drawtext: {text: hi}, flags: "-frames:v 1"}
   - type: tool
+    name: null_flags_and_graph
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, filter_complex: hflip, flags: null}
+  - type: tool
+    name: no_flags_and_drawtext
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, vf_drawtext: {text: hi}, flags: {from: input.no_flags, default: null}}
+  - type: tool
     name: filter_twice
     provider: ffmpeg
     on_error: continue

@@ -474,7 +474,9 @@ impl Step<'_> {
             return None;
         }
         if when.values.is_empty() {
-            return Some(self.is_given(&when.param));
+            // What the run fills in can turn out to be nothing.
+            let is_open = written.is_some_and(|value| self.is_open(value));
+            return (!is_open).then(|| self.is_given(&when.param));
         }
         let value = written.or(other.default.as_ref())?;
         if self.is_open(value) {

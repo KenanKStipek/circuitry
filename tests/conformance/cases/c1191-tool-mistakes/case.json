@@ -1,6 +1,6 @@
 {
   "spec_case": "issue #1191 (ffmpeg, gpg and http refuse a mistake before they do anything, or take the value)",
-  "description": "`ffmpeg` and `gpg` are small scripts in `fakes/` that print their arguments. What is wrong comes from an input, so that no check sees it before the run. `flags` go behind a filter, and are refused when they have one of their own; `gpg` needs its `input`, says where the file beside it is, and doesn't replace `there.txt.asc`; `http` refuses a `parse` that doesn't exist without a request (the server sees two), and takes an empty one as `auto`.",
+  "description": "`ffmpeg` and `gpg` are small scripts in `fakes/` that print their arguments. What is wrong comes from an input, so that no check sees it before the run. `flags` go behind a filter, add nothing when they are `null`, and are refused when they have one of their own; `gpg` needs its `input`, says where the file beside it is, and doesn't replace `there.txt.asc`; `http` refuses a `parse` that doesn't exist without a request (the server sees two), and takes an empty one as `auto`.",
   "engines": ["python", "electricity"],
   "expect": "success",
   "mock_http_fixture": "mock-http.yaml",

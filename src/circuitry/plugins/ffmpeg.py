@@ -164,7 +164,7 @@ class FfmpegPlugin:
         if not output_path or not isinstance(output_path, str):
             raise ValueError("FfmpegPlugin requires params['output'] as a non-empty string.")
 
-        flags = str(params.get("flags", "")).strip()
+        flags = str(params.get("flags") or "").strip()
         extra_inputs: list[Any] = params.get("extra_inputs") or []
         filter_complex: str | None = params.get("filter_complex")
         map_out: str | None = params.get("map")

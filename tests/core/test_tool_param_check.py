@@ -110,6 +110,15 @@ def test_nothing_is_said_of_what_the_run_fills_in() -> None:
     assert said("cel", {}) == said("ask", {}) == []
 
 
+def test_nothing_is_said_of_what_goes_with_a_value_that_the_run_fills_in() -> None:
+    email = {"host": "a", "from_addr": "b", "to": "c", "body": "d"}
+    needs = "error: the tool 'email_smtp' needs 'password', a text, with 'username'."
+    assert said("email_smtp", email | {"username": "ada"}) == [needs]
+    # Without a name, the email is sent without a login.
+    for username in ("{{input.user}}", {"from": "input.user", "default": None}):
+        assert said("email_smtp", email | {"username": username}) == []
+
+
 def test_a_sentence_never_shows_a_secret() -> None:
     secret = "hunter2"
     for tool in PLUGIN_REGISTRY:

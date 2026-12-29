@@ -363,7 +363,8 @@ class _Step:
         if value is not None and _is_nothing(value) and other.kind != "bool":
             return None
         if not when.values:
-            return self.is_given(when.param)
+            # What the run fills in can turn out to be nothing.
+            return None if self.is_open(value) else self.is_given(when.param)
         if value is None:
             value = None if other.default is NO_DEFAULT else other.default
         if value is None or self.is_open(value):

@@ -508,6 +508,7 @@ REFUSED = [
     ("system_info", "sections: [cpu, cpus]"),
     ("playwright", "url: x, mode: steps"),
     ("email_smtp", "host: a, from_addr: b, to: c, body: d, username: e"),
+    ("vector_search", "mode: add, collection: a, documents: [b], ids: c, embeddings: d, metadatas: e"),
     ("gpg", "recipient: a, inptu: b"),
     ("gpg", "mode: verify, signature: a"),
     ("gpg", "mode: sign, from_path: true"),
@@ -552,6 +553,8 @@ NOT_WRONG = [
     ("gpg", "recipient: a, input: ''"),
     ("gpg", "mode: verify, signature: a, from_path: true"),
     ("email_smtp", "host: a, from_addr: b, to: c, body: d, username: '', password: ''"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, username: '{{input.user}}'"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, username: {from: input.user, default: null}"),
     ("agent", "prompt: x, thinking: low, engine: '{{input.engine}}', tools: []"),
     # Empty, `false` or 0: many tools take it as if it weren't there.
     ("agent", "prompt: x, engine: claude_code, thinking: ''"),

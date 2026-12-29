@@ -6640,7 +6640,6 @@
             "add"
           ],
           "default_about": "made up",
-          "leaves_out": true,
           "any_entries": true
         },
         {
@@ -6653,8 +6652,7 @@
           "modes": [
             "add"
           ],
-          "default_about": "computed with a small model, which is downloaded the first time",
-          "leaves_out": true
+          "default_about": "computed with a small model, which is downloaded the first time"
         },
         {
           "name": "metadatas",
@@ -6667,7 +6665,6 @@
             "add"
           ],
           "default_about": "none",
-          "leaves_out": true,
           "any_entries": true
         },
         {

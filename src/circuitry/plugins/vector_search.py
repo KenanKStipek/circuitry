@@ -40,8 +40,14 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
         request: dict[str, Any] = {"documents": list(documents)}
         for name in ("ids", "embeddings", "metadatas"):
             entries = params.get(name)
-            if not isinstance(entries, list):
+            if entries is None:
                 continue
+            if not isinstance(entries, list):
+                raise ValueError(
+                    f"vector_search add: params[{name!r}] must be a list, got "
+                    f"{type(entries).__name__}. A template gives a text; "
+                    "{from: <path>} passes a list as it is."
+                )
             if name == "embeddings" and entries and not isinstance(entries[0], list):
                 entries = [entries]  # The vector of the one document.
             if len(entries) != len(documents):
@@ -100,9 +106,9 @@ PARAMS = ToolParams(
         Param("collection", "text", "The name of the collection. It is made when it isn't there.", needed=True),
         Param("persist_path", "text", "The folder that the collections are kept in.", default=_DEFAULT_PERSIST, takes_too=("any",)),
         Param("documents", "list[text]", "The texts to add.", modes=("add",), needed=True),
-        Param("ids", "list[text]", "A name for each of the `documents`, in the same order and as many.", modes=("add",), default_about="made up", leaves_out=True, any_entries=True),
-        Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time", leaves_out=True),
-        Param("metadatas", "list[mapping]", "Facts about each of the `documents`, which `where` can then ask for.", modes=("add",), default_about="none", leaves_out=True, any_entries=True),
+        Param("ids", "list[text]", "A name for each of the `documents`, in the same order and as many.", modes=("add",), default_about="made up", any_entries=True),
+        Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time"),
+        Param("metadatas", "list[mapping]", "Facts about each of the `documents`, which `where` can then ask for.", modes=("add",), default_about="none", any_entries=True),
         Param("query_text", "text", "What to look for.", modes=("query",)),
         Param("query_embedding", "list[number]", "What to look for, as a vector.", modes=("query",), any_entries=True),
         Param("top_k", "int", "How many to give at most, the closest first.", modes=("query",), default=5),

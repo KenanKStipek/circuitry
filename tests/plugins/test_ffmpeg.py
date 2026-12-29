@@ -546,6 +546,31 @@ def test_ffmpeg_flags_go_behind_the_filter(
     assert captured == [[_FFMPEG_PATH, "-y", "-i", "a.mp4", *expected, "b.png"]]
 
 
+@pytest.mark.parametrize("nothing", [None, "", " \n", False, 0, [], {}])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"filter_complex": "hflip"}, ["-filter_complex", "hflip"]),
+        ({"vf_drawtext": {"text": "hi"}}, ["-vf", 'drawtext=text="hi"']),
+        ({}, []),
+    ],
+)
+def test_ffmpeg_flags_that_are_nothing_add_nothing(
+    given: dict[str, Any], expected: list[str], nothing: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        captured.append(cmd)
+        return FakeProc(returncode=0)
+
+    monkeypatch.setattr("subprocess.Popen", fake_run)
+    FfmpegPlugin().execute(
+        params={"input": "a.mp4", "output": "b.png", **given, "flags": nothing}
+    )
+    assert captured == [[_FFMPEG_PATH, "-y", "-i", "a.mp4", *expected, "b.png"]]
+
+
 @pytest.mark.parametrize(
     "option", ["-vf", "-filter:v", "-filter:v:0", "-filter", "-filter_complex", "-lavfi", "-/vf"]
 )
