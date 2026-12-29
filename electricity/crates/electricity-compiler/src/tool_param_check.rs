@@ -246,7 +246,9 @@ impl Step<'_> {
                 continue;
             }
             if Some(&param.name) == table.mode_param.as_ref() {
-                self.value(param, value);
+                if !is_nothing(value) {
+                    self.value(param, value);
+                }
             } else if !param.modes.is_empty() && mode.name.is_none() {
                 continue;
             } else if !param.counts_in(mode.name) {
@@ -482,12 +484,13 @@ impl Step<'_> {
     }
 
     fn more_than_one(&mut self, group: &OneOf) {
-        // One that is true or false only counts when it is true.
+        // One that is true or false only counts when it is true, and one that
+        // the run fills in can turn out to be nothing.
         let counts = |name: &&String| {
             let is_bool = self.table.param(name).is_some_and(Param::is_bool);
             self.param(name).is_some_and(|value| match is_bool {
                 true => *value == Value::Bool(true),
-                false => !is_nothing(value),
+                false => !is_nothing(value) && !self.is_open(value),
             })
         };
         let names: Vec<&String> = group.names.iter().filter(counts).collect();

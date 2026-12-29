@@ -211,7 +211,8 @@ class _Step:
             elif value is None or self.is_open(value) or self.has_params_json:
                 continue
             elif param.name == self.table.mode_param and self.table.modes:
-                self._value(param, value)
+                if not _is_nothing(value):
+                    self._value(param, value)
             elif param.modes and mode.name is None:
                 continue
             elif not param.counts_in(mode.name):
@@ -376,11 +377,13 @@ class _Step:
         return f" when {when.param!r} is {_listed(when.values, 'or')}"
 
     def _more_than_one(self, group: OneOf) -> None:
-        # One that is true or false only counts when it is true.
+        # One that is true or false only counts when it is true, and one that the
+        # run fills in can turn out to be nothing.
         given = [
             name
             for name in group.names
             if not _is_nothing(self.params.get(name))
+            and not self.is_open(self.params[name])
             and (self.known[name].kind != "bool" or self.params[name] is True)
         ]
         if len(given) < 2 or group.more == "all":

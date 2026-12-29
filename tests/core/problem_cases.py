@@ -518,6 +518,7 @@ LEFT_OUT = [
     ("slack", "channel: a, text: b, blocks: x, thread_ts: 1.5"),
     ("vector_search", "collection: a, query_text: x, query_embedding: [1], ids: [a]"),
     ("7z", "args: [a], arg: b, '{{x}}': c"),
+    ("surrealdb", "mode: select, target: '{{input.t}}', record: 'a:b', table: c"),
 ]
 
 #: Nothing is wrong with these, or nobody knows it yet.
@@ -550,6 +551,20 @@ NOT_WRONG = [
     ("fs", "path: a, encoding: false"),
     ("uuid", "version: 0"),
     ("service", "action: start, name: a, command: [ls], cwd: 2026"),
+    ("slack", "mode: false, channel: a, text: b"),
+    ("github", "mode: 0, repo: a/b"),
+    ("gdrive", "mode: []"),
+    # Two that exclude each other, or of which one overrides the other: what is
+    # filled in can turn out to be nothing.
+    ("http", "url: x, method: POST, json: {from: input.data, default: null}, body: {from: input.text, default: null}"),
+    ("http", "url: x, method: POST, json: {a: 1}, body: {from: input.text, default: null}"),
+    ("webhook", "url: x, json: {from: input.data, default: null}, data: {from: input.text, default: null}"),
+    ("s3", "mode: put, bucket: b, key: k, content: {from: input.text, default: null}, path: y"),
+    ("weather", "json: true, format: '{{input.format}}'"),
+    ("weather", "json: {from: input.json}, format: x"),
+    ("surrealdb", "mode: select, target: '{{input.t}}', record: 'a:b'"),
+    ("surrealdb", "mode: select, target: 'a', record: '{{input.r}}'"),
+    ("ffmpeg", "input: a, output: b, filter_complex: '{{input.filter}}', flags: [-an]"),
 ]
 
 ABSORBED = """effects:

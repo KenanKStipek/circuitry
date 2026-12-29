@@ -1139,7 +1139,7 @@ def _steps_with_nothing_in_one(tool: str, mode: str | None) -> Iterator[dict[str
     """Steps with nothing in a parameter, in the one that decides over it, or in
     another one of those that it belongs together with."""
     table = TABLES[tool]
-    for value, param in itertools.product(NOTHING, table.takes):
+    for value, param in itertools.product(NOTHING, table.params):
         if not param.counts_in(mode):
             continue
         given = _with(tool, mode, param)
