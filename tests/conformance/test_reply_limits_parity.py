@@ -285,6 +285,19 @@ def test_a_silent_coding_agent_is_stopped(
     assert f"'error': {error!r}," in state["meta"]["error"]
 
 
+def test_a_coding_agent_goes_on_for_as_long_as_it_writes(
+    engine: list[str], tmp_path: Path
+) -> None:
+    fake = tmp_path / "pi"
+    fake.write_text("#!/bin/sh\nfor i in 1 2 3 4 5 6; do sleep 0.2; echo '{}'; done\nexit 3\n")
+    fake.chmod(0o755)
+    code, state = _ask(
+        engine, tmp_path, adapter="pi", settings={"binary": str(fake)}, limits="0.7,0.7,0.7"
+    )
+    assert code == 1
+    assert "'error': 'pi exited with code 3" in state["meta"]["error"]
+
+
 @pytest.mark.parametrize(("sent", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
 def test_a_signal_ends_the_wait_for_the_first_byte_at_once(
     sent: signal.Signals, code: int, engine: list[str], serve: Any, tmp_path: Path
