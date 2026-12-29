@@ -21,6 +21,7 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
     status_is_retryable,
 )
+from ..ask.step import REFUSED_STEP_KEYS, is_ask, refused_step_keys
 from ..capability_gate import (
     LIBRARY_ROOT_KEY,
     as_the_document_reads_it,
@@ -33,6 +34,7 @@ from ..output import console as _console
 from ..output import live_region as _live_region
 from ..plugins._subprocess import GenericSubprocessTool, ParseFailure, ProcessExitError
 from ..plugins.agent import AgentPlugin
+from ..plugins.ask import AskPlugin
 from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
 from ..plugins.ffmpeg import FfmpegPlugin
@@ -887,7 +889,9 @@ class ToolRuntime:
 
         # Retry policy: per-tool config, or one attempt (#273) — same key
         # names and backoff curve as prompts (core.prompt.RetryPolicyDef).
-        if self.defn.retries is not None:
+        asks = is_ask(self.defn.provider)
+        # A question is asked once: another attempt would take another answer.
+        if self.defn.retries is not None and not asks:
             max_attempts = max(1, self.defn.retries.max_attempts)
             backoff_ms = self.defn.retries.backoff_ms
         else:
@@ -1035,6 +1039,13 @@ class ToolRuntime:
                         prompt_file_unread = True
                         raise
 
+                if asks:
+                    # A profile may have switched the step to `ask`.
+                    refused = refused_step_keys(
+                        [key for key in REFUSED_STEP_KEYS if getattr(self.defn, key) is not None]
+                    )
+                    if refused:
+                        raise ValueError("; ".join(problem.message for problem in refused))
                 # Render top-level prompt/model, then merge with params (params take precedence)
                 top_level: dict[str, Any] = {}
                 declared = declared_prompts(self.runtime_config)
@@ -1216,7 +1227,7 @@ class ToolRuntime:
                     limiter.acquire(
                         group=self.defn.group, on_wait=_on_wait, on_acquired=_on_acquired
                     )
-                    if limiter is not None
+                    if limiter is not None and not asks
                     else nullcontext()
                 )
 
@@ -1290,7 +1301,9 @@ class ToolRuntime:
                         self.runtime_config if users_server else None
                     )
                     with live_cm, hidden, output_limited_to(output_limit):
-                        if isinstance(plugin, CelPlugin):
+                        if isinstance(plugin, AskPlugin):
+                            result = plugin.answer(params=plugin_params, step=self.defn.name)
+                        elif isinstance(plugin, CelPlugin):
                             result = plugin.evaluate(params=plugin_params, ctx=ctx)
                         elif isinstance(plugin, HttpPlugin):
                             result = plugin.execute(

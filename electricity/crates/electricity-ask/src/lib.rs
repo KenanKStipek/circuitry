@@ -11,10 +11,12 @@
 
 mod answers;
 mod form;
+mod step;
 mod texts;
 
 pub use answers::{check_answer, default_answer};
 pub use form::{Form, ReadOptions, Reading, read_form};
+pub use step::{REFUSED_STEP_KEYS, refused_step_keys};
 pub use texts::{one_line, several_lines};
 
 /// A mistake in a form, or in an answer to one.

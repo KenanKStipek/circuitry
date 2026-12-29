@@ -711,6 +711,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "electricity-ask"
+version = "0.4.1"
+dependencies = [
+ "chrono",
+ "electricity-cel",
+ "electricity-json",
+ "electricity-value",
+]
+
+[[package]]
 name = "electricity-bytecode"
 version = "0.4.1"
 dependencies = [
@@ -735,6 +745,7 @@ dependencies = [
 name = "electricity-compiler"
 version = "0.4.1"
 dependencies = [
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-cel",
  "electricity-config",

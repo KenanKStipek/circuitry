@@ -809,15 +809,18 @@ def _decomposition_allowed_providers(runtime_config: Mapping[str, Any]) -> froze
     """The tool-provider ceiling a decomposition plan runs under (#772): the
     enclosing context's own limits unchanged when it already has any,
     otherwise its providers plus ``DECOMPOSITION_SAFE_PROVIDERS`` (see
-    :func:`_check_generated_tool_ceiling`'s doc comment).
+    :func:`_check_generated_tool_ceiling`'s doc comment). The plan never asks
+    a person, also where the document around it may.
     """
     from ..generated_doc import (
+        ASK_PROVIDER,
         DECOMPOSITION_SAFE_PROVIDERS,
         GENERATED_DOCUMENT_IS_GENERATED_KEY,
         GENERATED_DOCUMENT_PROVIDERS_KEY,
     )
 
     enclosing = frozenset(runtime_config.get(GENERATED_DOCUMENT_PROVIDERS_KEY) or ())
+    enclosing -= {ASK_PROVIDER}
     if runtime_config.get(GENERATED_DOCUMENT_IS_GENERATED_KEY):
         return enclosing
     return enclosing | DECOMPOSITION_SAFE_PROVIDERS

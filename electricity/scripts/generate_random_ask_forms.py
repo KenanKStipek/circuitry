@@ -23,7 +23,7 @@ GOLDEN = ROOT / "electricity/crates/electricity-ask/tests/golden/random_forms.js
 
 NAMES = ["a", "b", "what", "size", "int", "type", "in", "_x1", "min", "timestamp", "list", "has", "null", "1a"]
 WORDS = ["publish", "Publish", "stop", "Stop Here", "a, b", "a", "", "  ", "yes", "no", "x" * 90, "ß", "İ", "ΑΣ",
-         "‮a\x07b", "one\ntwo", "🚀".encode("utf-16", "surrogatepass").decode("utf-16"), "null"]
+         "\u202ea\x07b", "one\ntwo", "🚀".encode("utf-16", "surrogatepass").decode("utf-16"), "null"]
 NUMBERS = [0, 1, 2, 3, -1, 1.0, 2.5, 7, 1e16, 1e-7, 2**63, 10**30, 100000.0]
 NUMBER_TEXTS = ["1", "2", " 3 ", "1_0", "1__0", "2.5", "1e3", ".5", "5.", "+4", "-0", "١", "１", "inf", "nan", "0x1", "1e400"]
 WHENS = ["{0} == 'publish'", "{0} != null", "{0}", "{0} > 1", "{0} == 1", "!({0} == 'a') && {1} == null", "size({0}) > 1",

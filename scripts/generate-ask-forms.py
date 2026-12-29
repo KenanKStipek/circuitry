@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from circuitry.ask.form import Problem, check_answer, read_form
-from circuitry.core.tool import param_reference
+from circuitry.ask.step import known_when_it_runs
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests" / "ask" / "forms.json"
@@ -197,10 +197,6 @@ class Disk:
         return HOME
 
 
-def known_later(value: Any) -> bool:
-    return param_reference(value) is not None or (isinstance(value, str) and "{{" in value)
-
-
 def _problems(problems: list[Problem]) -> list[dict[str, Any]]:
     return [{k: v for k, v in vars(problem).items() if v is not None} for problem in problems]
 
@@ -209,7 +205,7 @@ def looked_at(params: dict[str, Any], answers: list[Any]) -> dict[str, Any]:
     """One entry of the corpus: the form as ``cof check`` sees it and as the
     run makes it, and each answer to it."""
     entry: dict[str, Any] = {"params": params}
-    checked = read_form(params, step="go", is_open=known_later)
+    checked = read_form(params, step="go", is_open=known_when_it_runs)
     entry["check"] = {"errors": _problems(checked.problems), "without_default": checked.without_default}
     made = read_form(params, step="go", places=Disk())
     if made.form is None:

@@ -481,6 +481,7 @@ name = "electricity-compiler"
 version = "0.4.1"
 dependencies = [
  "chrono",
+ "electricity-ask",
  "electricity-bytecode",
  "electricity-cel",
  "electricity-config",

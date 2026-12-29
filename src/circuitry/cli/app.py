@@ -1373,7 +1373,7 @@ def run_cmd(
         None, "--allow-capabilities",
         help=(
             "Comma-separated capabilities "
-            "(shell,python_eval,fs-write,fs-read,network,env) to "
+            "(shell,python_eval,fs-write,fs-read,network,env,ask) to "
             "approve for this run without prompting — a scripted/CI escape hatch for "
             "a use: ref: child that needs fresh consent. Not persisted; see `cof trust` "
             "to approve a document permanently."
@@ -2181,7 +2181,7 @@ def run_library_cmd(
         None, "--allow-capabilities",
         help=(
             "Comma-separated capabilities "
-            "(shell,python_eval,fs-write,fs-read,network,env) to "
+            "(shell,python_eval,fs-write,fs-read,network,env,ask) to "
             "approve for this run without prompting — a scripted/CI escape hatch. "
             "Not persisted; see `cof trust` to approve a document permanently."
         ),

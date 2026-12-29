@@ -1,0 +1,24 @@
+tool go 2:11-2:13 [effects[0]] 2:5-22:20
+    state prime.go
+    field name 2:5-2:9 = 2:11-2:13
+    field type 3:5-3:9 = 3:11-3:15
+    field provider 4:5-4:13 = 4:15-4:18
+    field timeout_ms 5:5-5:15 = 5:17-5:18
+    field group 6:5-6:10 = 6:12-6:15
+    field params 7:5-7:11 = 8:7-22:20
+    limit timeout_ms 5 5:17-5:18
+    reads input.x 9:19-9:26 in effects[0].params.details -> -
+undeclared input x - 9:19-9:26
+Error MisplacedKey [effects[0].timeout_ms] 5:5-5:15 Tool effect 'go' (ask) at 'prime.effects[0]': an 'ask' step takes no 'timeout_ms': it waits as long as it takes; 'countdown' in its params sets a time
+Error MisplacedKey [effects[0].group] 6:5-6:10 Tool effect 'go' (ask) at 'prime.effects[0]': an 'ask' step takes no 'group': it takes no place from other steps
+Error UnknownKey [effects[0].params.titel] 8:7-8:12 Tool effect 'go' (ask) at 'prime.effects[0]': params: unknown key 'titel'. Did you mean 'title'?
+  fix 8:7-8:12 "title"
+Error UnknownKey [effects[0].params.fields.what.requird] 13:11-13:18 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.what: unknown key 'requird'. Did you mean 'required'?
+  fix 13:11-13:18 "required"
+Error InvalidParams [effects[0].params.fields.what.options] 12:20-12:36 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.what.options: has both texts and true or false: put quotes around all of them, such as 'yes' and 'no' (YAML reads yes, no, on and off as true and false)
+Error UnknownKey [effects[0].params.fields.other.options[1].lable] 17:26-17:31 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.other.options[1]: unknown key 'lable'. Did you mean 'label'?
+  fix 17:26-17:31 "label"
+Error InvalidParams [effects[0].params.fields.when.when] 19:17-19:29 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.when.when: can't be read as an expression, such as "what == 'change'"
+Error InvalidParams [effects[0].params.fields.why.lines] 22:18-22:20 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.lines: must be 1 to 50, not 60
+Error InvalidParams [effects[0].params.fields.why.format] 21:19-21:27 Tool effect 'go' (ask) at 'prime.effects[0]': params.fields.why.format: there is no 'password', because answers are saved with the run: put a secret in runtime.secrets
+unsupported Tool "ask" [effects[0].provider] 4:15-4:18 electricity <version> is a preview and can't run this orchestration: prime.go is a tool effect with provider "ask"; use `cof run` instead

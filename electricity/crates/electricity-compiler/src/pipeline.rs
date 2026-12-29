@@ -853,7 +853,7 @@ pub(crate) fn check_document(
     let program = match compile(document) {
         Ok(program) => &*checked.program.insert(program),
         Err(err) => {
-            checked.errors = vec![err.into_finding()];
+            checked.errors = err.into_findings();
             return checked;
         }
     };

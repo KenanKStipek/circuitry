@@ -2514,7 +2514,7 @@ def _validate(
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:
-        return {"ok": False, "errors": [finding_of(e)], "warnings": lint_warnings}
+        return {"ok": False, "errors": finding_of(e).by_place(), "warnings": lint_warnings}
 
 
 def runtime_of_a_run(
