@@ -83,9 +83,9 @@ PARAMS = ToolParams(
         Param("data_source_id", "text", "Which data source, by its id. Only a database with several of them needs it. It takes notion-client 2.6 or later.", modes=("query_database", "create_page")),
         Param("page_id", "text", "Which page, by its id.", modes=("get_page",), needed=True),
         Param("properties", "mapping", "What to write in each column, in the form that Notion's API has for it.", modes=("create_page",), needed=True),
-        Param("query", "text", "What the title has in it.", modes=("search",), default_about="everything"),
-        Param("filter", "mapping", "Which rows to give, in the form that Notion's API has for it.", modes=("query_database",), default_about="all of them"),
-        Param("sorts", "list[mapping]", "In what order, in the form that Notion's API has for it.", modes=("query_database",), default_about="Notion's own"),
+        Param("query", "text", "What the title has in it.", modes=("search",), default_about="everything", leaves_out=True),
+        Param("filter", "mapping", "Which rows to give, in the form that Notion's API has for it.", modes=("query_database",), default_about="all of them", leaves_out=True),
+        Param("sorts", "list[mapping]", "In what order, in the form that Notion's API has for it.", modes=("query_database",), default_about="Notion's own", leaves_out=True, any_entries=True),
         Param("page_size", "int", "How many to give at most; Notion allows 100.", modes=("query_database", "search"), default=100),
     ),
     one_of=(

@@ -34,6 +34,9 @@ KINDS: dict[str, str] = {
     "any": "anything",
 }
 
+#: The kinds of values that a document can have, for :attr:`Param.takes_too`.
+VALUE_KINDS: tuple[str, ...] = ("text", "number", "bool", "list", "mapping", "any")
+
 #: What the tools are for, in the order that a person reads them.
 GROUPS: tuple[str, ...] = (
     "Values and text",
@@ -68,6 +71,9 @@ class When:
 
     param: str
     values: tuple[Any, ...] = ()
+    #: Otherwise the tool refuses the step. Without this, it leaves the
+    #: parameter out.
+    refused: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,9 +97,20 @@ class Param:
     values: tuple[Any, ...] = ()
     #: Whether upper and lower case are the same in *values*.
     any_case: bool = False
+    #: Whether the tool takes any other value without a word.
+    any_value: bool = False
     #: Whether a number, or true or false, can also be a text, as a template
     #: gives it: ``"5"``, ``"false"``.
     text_too: bool = True
+    #: The kinds of values, from :data:`VALUE_KINDS`, that the tool takes beside
+    #: *kind*, as it makes what it needs of them: ``any`` for all. True or false
+    #: can be any, unless *text_too* is false.
+    takes_too: tuple[str, ...] | None = None
+    #: What becomes of a value that is none of these: the tool leaves it out.
+    #: Without this, it refuses the step.
+    leaves_out: bool = False
+    #: Whether what is in a list can be of any kind.
+    any_entries: bool = False
     #: It only counts then.
     only_with: When | None = None
     #: It has to be there then.
@@ -108,6 +125,13 @@ class Param:
     @property
     def kinds(self) -> tuple[str, ...]:
         return tuple(self.kind.split(" | "))
+
+    @property
+    def also_takes(self) -> tuple[str, ...]:
+        """*takes_too*, or what it is where the table doesn't say it."""
+        if self.takes_too is not None:
+            return self.takes_too
+        return ("any",) if self.kind == "bool" and self.text_too else ()
 
     def counts_in(self, mode: str | None) -> bool:
         return not self.modes or mode in self.modes

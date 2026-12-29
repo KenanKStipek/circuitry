@@ -1,0 +1,19 @@
+name: c1179-params-json-empty
+interface: {inputs: {thinking: {type: string, default: ""}, mode: {type: string, default: ""}}}
+effects:
+  - type: tool
+    name: empty
+    provider: agent
+    timeout_ms: 20000
+    params: {prompt: "Say it.", trust_project_settings: true, transcript: scratch/transcript.log}
+    params_json: '{"engine": "claude_code", "thinking": "{{input.thinking}}", "permission_mode": "{{input.mode}}"}'
+  - type: tool
+    name: given
+    provider: agent
+    on_error: continue
+    params: {prompt: "Say it."}
+    params_json: '{"engine": "claude_code", "thinking": "low{{input.thinking}}"}'
+  - type: tool
+    name: remove_scratch
+    provider: fs
+    params: {mode: delete, path: scratch, recursive: true}

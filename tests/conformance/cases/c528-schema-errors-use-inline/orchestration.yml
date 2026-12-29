@@ -7,5 +7,5 @@ effects:
         - name: iter_0
           type: tool
           provider: json
-          params: {}
+          params: {input: x}
         - type: bogus

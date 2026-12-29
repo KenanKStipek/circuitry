@@ -53,6 +53,7 @@ from ..core.document_check import (
 from ..core.lint import lint_orchestration
 from ..core.prompt_files import document_folder
 from ..core.runtime_plugins import load_plugins
+from ..core.tool_param_check import tool_param_findings
 from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
 from ..preflight import CheckResult, call_check
 
@@ -532,6 +533,9 @@ def validate_report(
                 declared=_root_def.prompts,
             )
         )
+        param_findings = tool_param_findings(orch)
+        issues += [ValidationIssue("compile", error) for error in param_findings.errors]
+        warnings += tuple(param_findings.warnings)
 
     try:
         cycle = detect_cycles(

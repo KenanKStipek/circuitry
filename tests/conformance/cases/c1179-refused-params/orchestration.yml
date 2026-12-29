@@ -1,0 +1,11 @@
+name: c1179-refused-params
+effects:
+  - {type: tool, name: first, provider: clock, params: {format: "never runs"}}
+  - {type: tool, name: mode, provider: fs, params: {mode: open, file: notes.txt}}
+  - {type: tool, name: slip, provider: fs, params: {pth: notes.txt}}
+  - {type: tool, name: missing, provider: notion, params: {mode: create_page, title: a, content: b}}
+  - {type: tool, name: kind, provider: hash, params: {input: [a], algorithm: sha265}}
+  - {type: tool, name: entry, provider: agent, params: {prompt: a, engine: pi, permission_mode: plan, extra_args: [-n, 5]}}
+  - {type: tool, name: with_another, provider: uuid, params: {version: 5, namespace: dns}}
+  - {type: tool, name: both, provider: webhook, params: {url: a, json: 1, data: 2}}
+  - {type: use, name: child, inline: "effects: [{type: tool, name: deep, provider: hash}]"}

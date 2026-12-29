@@ -94,19 +94,24 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
 ```
 
 1. **interpret** — reads the transcript and reports the intent, what is still
-   unknown, and whether it could draft right now. Separate from the answer so the
-   branch below has something concrete to weigh.
+   unknown, whether it could draft right now, and which of Circuitry's tools the
+   orchestration will need, the most important first. The first eight count.
+   Separate from the answer so the branch below has something concrete to weigh.
 2. **decide** — a model conditional. One question, or a draft? The prompt is
    biased toward drafting: a draft the human can react to beats an interrogation.
    With the input `always_draft: true` (what `cof gen` sets) the model is not
    asked: the turn goes straight to the draft branch.
 3. **Question branch** — emits the question. Its schema pins `yaml` to `null`
    and `done` to `false`, so a question turn cannot end the session.
-4. **Draft branch** — emits `{say, yaml, done}`, then validates the YAML with the
+4. **Draft branch** — looks up what those tools take, and those that an earlier
+   draft already uses (`wanted`, `wanted_params`), so that the model writes their
+   parameters from the tools' own tables and doesn't guess them. It emits
+   `{say, yaml, done}`, then validates the YAML with the
    `validate_yaml` tool (YAML parse → the structural checks `cof check` runs →
    compiler).
 5. **Revision loop** — while the draft has errors **or warnings**, feed them and
-   the exact document back for repair and re-validate. Bounded at 3 passes. The
+   the exact document back for repair and re-validate, with what the tools of the
+   draft take. Bounded at 3 passes. The
    human never sees the drafts in between. A repair never makes things worse: the
    turn hands over the valid draft with the fewest warnings, and of equals the
    later, with what the wizard said of that one (`kept`). Only if no draft was
@@ -138,17 +143,18 @@ Two design notes worth keeping in mind if you edit the file:
 drafting prompts carry: the nine primitives, the naming rules, the state-path
 grammar, the interface block, and the tools. It names every built-in tool with
 what it is for, and says to prefer one over a `shell` command that does the same.
-For about fifty tools it has the parameters; for the others, the model is told to
-say in a comment and in `say` that it isn't sure of them. Every `while` loop gets
+For about fifty tools it has the parameters that are usually needed. All that a tool
+takes, for each tool that the model has named, comes from the prompt `tool_params` in
+`agents/wizard.yml`, and counts more. Of what is in neither, the model is told to say
+in a comment and in `say` that it isn't sure of it. Every `while` loop gets
 a `max_iterations`, and so does a loop over a list whose length somebody else
 decides.
 
 The wizard YAML embeds the text verbatim so the file stands alone. The list of
-tools comes from the table in `scripts/generate-guidebook-appendices.py`, which
-also makes the guidebook's [list of the tools](guidebook/catalog.md). After a
-change to that table or to the text, run the script: it writes the list, and the
-text into both orchestrations that use it (`--check` says whether they are up to
-date). `tests/orchestrations/test_wizard_agent.py` guards the copies against
+tools, and what each one takes, come from [the tools' own tables](tools.md), by
+`scripts/generate-guidebook-appendices.py`. After a change to such a table or to the
+text, run the script: it writes the list, the prompt `tool_params`, and the text into
+both orchestrations that use it (`--check` says whether they are up to date). `tests/orchestrations/test_wizard_agent.py` guards the copies against
 drift, and checks the prime against `orchestration.schema.json` and against the
 parameters that the tools read.
 
@@ -175,12 +181,13 @@ It writes `{ok, errors, warnings, yaml}`:
 
 - `errors` is what [`cof check`](orchestration-reference.md#what-cof-check-and-cof-run-reject)
   calls an error about the document, in the same words. That includes a tool that
-  doesn't exist, a `name:` that can't be read, a `group:` that no
+  doesn't exist, [a parameter that a tool would refuse](orchestration-reference.md#tool-params-checked),
+  a `name:` that can't be read, a `group:` that no
   `concurrency_groups` defines, and a `use` with a `ref` that no library of the
   run has. `ok` is true when there is none. One is missing: an alias in the
   document's own `runtime.adapters` that names no built-in adapter.
 - `warnings` is what `cof check` warns about: a path that no step writes, a key
-  that is ignored, a misspelled adapter, an old spelling. They never change `ok`.
+  or a tool's parameter that is ignored, a misspelled adapter, an old spelling. They never change `ok`.
 - `yaml` echoes the cleaned document that was actually validated — that is what a
   revision prompt feeds back to the model, and what the wizard hands to the host.
 

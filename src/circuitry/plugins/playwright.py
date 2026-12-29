@@ -78,7 +78,7 @@ PARAMS = ToolParams(
         Param("steps", "list[mapping]", "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.", modes=("steps",), default_about="nothing to do"),
         Param("browser", "text", "Which browser to use.", values=_VALID_BROWSERS, any_case=True, default="chromium"),
         Param("headless", "bool", "Runs the browser without a window.", default=True),
-        Param("user_agent", "text", "What the browser says that it is.", default_about="the browser's own"),
+        Param("user_agent", "text", "What the browser says that it is.", default_about="the browser's own", leaves_out=True),
     ),
     extra="playwright",
     setup="Get the browser once with `playwright install chromium`.",

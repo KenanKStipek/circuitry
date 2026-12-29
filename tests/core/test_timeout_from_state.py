@@ -28,7 +28,7 @@ from circuitry.plugins.base import ToolResult
 
 
 def _tool(name: str = "call", **fields: Any) -> dict[str, Any]:
-    return {"type": "tool", "name": name, "provider": "shell", "params": {}, **fields}
+    return {"type": "tool", "name": name, "provider": "shell", "params": {"command": "ls"}, **fields}
 
 
 def _prompt(name: str = "ask", **fields: Any) -> dict[str, Any]:

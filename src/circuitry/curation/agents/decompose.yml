@@ -415,8 +415,9 @@ effects:
           to a host; whois looks up who owns a domain.
 
         === TOOL PARAMS ===
-        What you will usually need (* = required). For a tool or a mode without params
-        here, don't guess silently: say it in a comment at the step and in `say`.
+        What you will usually need (* = required). For a tool or a mode whose params
+        aren't in this text, don't guess silently: say it in a comment at the step and
+        in `say`.
         cel          *expr, schema, strict (see 5 above)
         json         mode: parse|stringify|extract, *input, path (extract)
         regex        *pattern, *input, mode: findall|match|search|sub, replacement

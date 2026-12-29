@@ -176,7 +176,7 @@ def test_an_error_is_shown_as_it_is(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     shown = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
-    assert "Error: prime.t: json: unknown mode '[/tmp/out]'" in shown
+    assert "'mode' of the tool 'json' can't be '[/tmp/out]'." in shown
 
 
 @pytest.mark.parametrize("piped", [False, True])

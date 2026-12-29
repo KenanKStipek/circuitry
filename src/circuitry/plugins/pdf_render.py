@@ -29,7 +29,7 @@ PARAMS = ToolParams(
         Param("input", "text", "The HTML to make it from, or the path of a file (see `from_path`).", needed=True),
         Param("output", "text", "The path of the new PDF.", needed=True),
         Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
-        Param("base_url", "text", "Where the pictures and styles are that the HTML names without an address. `wkhtmltopdf` doesn't use it.", default_about="beside the HTML file"),
+        Param("base_url", "text", "Where the pictures and styles are that the HTML names without an address. `wkhtmltopdf` doesn't use it.", default_about="beside the HTML file", leaves_out=True),
     ),
     programs=_CANDIDATES,
     electricity=True,

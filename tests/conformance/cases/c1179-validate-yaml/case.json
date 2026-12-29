@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1179",
+  "description": "validate_yaml says what a check says about the params of a tool step.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

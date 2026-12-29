@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1179",
+  "description": "What params_json brings is checked when the step runs, before the tool is called and without a retry, in the words that a check has; what the tool leaves out is a warning in meta.warnings, but not a name that the document itself has, as a check says that one.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issues #1179 and #1021",
+  "description": "A plan with made-up parameters of `http` and `fs` is refused before its first step. The planner is asked again, with a line for each mistake, and its second plan runs.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

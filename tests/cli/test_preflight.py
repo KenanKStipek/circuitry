@@ -1093,7 +1093,7 @@ def test_preflight_skip_adapter_check_still_runs_tool_preflight(tmp_path: Path) 
         "adapter: openai\n"
         "effects:\n"
         "  - {type: prompt, name: g, template: x}\n"
-        "  - {type: tool, name: t, provider: ffmpeg, params: {}}\n",
+        "  - {type: tool, name: t, provider: ffmpeg, params: {input: a.wav, output: b.mp3}}\n",
     )
     cfg = CircuitryConfig()
     results = preflight(p, cfg, skip_adapter_check=True)
@@ -1120,7 +1120,7 @@ def test_run_with_injected_adapter_still_runs_tool_preflight(
         "orch.yml",
         "effects:\n"
         "  - {type: prompt, name: g, template: x}\n"
-        "  - {type: tool, name: t, provider: ffmpeg, params: {}}\n",
+        "  - {type: tool, name: t, provider: ffmpeg, params: {input: a.wav, output: b.mp3}}\n",
     )
     cfg = CircuitryConfig()
     monkeypatch.setattr("shutil.which", lambda _n: None)

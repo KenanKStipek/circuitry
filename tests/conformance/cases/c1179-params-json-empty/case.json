@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1179",
+  "description": "A parameter that params_json renders to nothing (an optional input that wasn't given) is as if it weren't there: the agent runs with an empty thinking, which only the other engine takes. With something in it, the step is refused before the agent starts.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

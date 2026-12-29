@@ -1,6 +1,6 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:34:00.117Z","ev":"run_start","run_id":"cfcccc7d-a34f-46f2-a258-f79d06480cbe","orchestration":"orchestration.yml","label":"yield-params-json-escaping","config":null,"engine":"cof 0.1.0","pid":16528}
-{"v":1,"seq":1,"ts":"2026-11-10T03:34:00.119Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-11-10T03:34:00.119Z","ev":"start","id":1,"path":"prime.escaped"}
-{"v":1,"seq":3,"ts":"2026-11-10T03:34:00.119Z","ev":"end","id":1,"path":"prime.escaped","ok":true,"ms":0}
-{"v":1,"seq":4,"ts":"2026-11-10T03:34:00.119Z","ev":"end","id":0,"path":"prime","ok":true,"ms":0}
-{"v":1,"seq":5,"ts":"2026-11-10T03:34:00.119Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T13:47:20.934Z","ev":"run_start","run_id":"680d7fe2-63f0-443f-bff7-a2e010db8fb6","orchestration":"orchestration.yml","label":"yield-params-json-escaping","config":null,"engine":"cof 0.4.1","pid":54388}
+{"v":1,"seq":1,"ts":"2026-12-29T13:47:20.936Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T13:47:20.936Z","ev":"start","id":1,"path":"prime.escaped"}
+{"v":1,"seq":3,"ts":"2026-12-29T13:47:20.937Z","ev":"end","id":1,"path":"prime.escaped","ok":true,"ms":0,"warnings":["the tool 'json' has no parameter 'extra': it is ignored. In mode 'stringify' it takes 'mode', 'input' and 'indent'."]}
+{"v":1,"seq":4,"ts":"2026-12-29T13:47:20.937Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1}
+{"v":1,"seq":5,"ts":"2026-12-29T13:47:20.937Z","ev":"run_end","ok":true}

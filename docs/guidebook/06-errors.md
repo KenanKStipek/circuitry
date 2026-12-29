@@ -208,7 +208,7 @@ Some things that need cleaning up are programs that keep running, a small web se
 
 The cheapest error is the one that comes before the first step. `cof run` checks two things at the start.
 
-The first is the document. A misspelled key, a step without a name, a template with a brace too few, two steps with the same name: the run doesn't begin.
+The first is the document. A misspelled key, a step without a name, a template with a brace too few, two steps with the same name, a tool without a parameter that it needs: the run doesn't begin.
 
 The second is everything that the document will need. A program that isn't installed or a key that isn't set would otherwise stop you after ten minutes of work. `cof check` looks at both, too, without a run:
 

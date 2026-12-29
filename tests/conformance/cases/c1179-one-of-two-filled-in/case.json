@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1179",
+  "description": "Two parameters that exclude each other, both filled in when the step runs: nothing is said about them before the run, because one can turn out to be nothing, and then the step runs. Where both are there, the tool refuses them.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "cli_args": ["-e", "url=http://127.0.0.1:__MOCK_HTTP_PORT__/notes"]
+}

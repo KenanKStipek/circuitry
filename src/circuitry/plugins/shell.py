@@ -61,7 +61,7 @@ PARAMS = ToolParams(
     takes=(
         Param("command", "text", "The name of the program, without a path. It has to be in `allowed_commands`.", needed=True),
         *(param for param in COMMAND_PARAMS if param.name != "args"),
-        Param("args", "list[text]", "What comes after the program, one text for each word. There is no shell, so `|`, `>` and `*` mean nothing special.", default_about="nothing"),
+        Param("args", "list[text]", "What comes after the program, one text for each word. There is no shell, so `|`, `>` and `*` mean nothing special.", default_about="nothing", any_entries=True),
         Param("allowed_commands", "list[text]", "The programs that the step may run, in place of the default ones. Your config can allow fewer, never more. Write them out: a template, a `{from: ...}` and `params_json` can't set them.", default=_DEFAULT_ALLOWED, trusted_only="A plan that a model makes during a run can only name programs that your config or a `shell` step of your own document allows."),
     ),
     electricity=True,

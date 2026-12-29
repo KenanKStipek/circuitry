@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn compile_false_skips_the_compiler() {
-        let yaml = "effects:\n  - {type: tool, name: a, provider: json}\n  - {type: tool, name: a, provider: json}\n";
+        let yaml = "effects:\n  - {type: tool, name: a, provider: clock}\n  - {type: tool, name: a, provider: clock}\n";
         let with_compile = run(params(vec![("yaml", Value::Str(yaml.to_string()))]))
             .await
             .unwrap();
