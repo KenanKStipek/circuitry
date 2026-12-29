@@ -1,0 +1,214 @@
+{
+ "input": {},
+ "runtime": {
+  "last_run": {
+   "run_id": "6687e3e9-1ad5-4242-8dbe-9cc4231e1af5",
+   "orchestration_path": "texts.yml",
+   "document_hash": "6ef28f097a07231ebad94ffe56df8bc321a1ad7a82a3ae569c2918a444dab7ae",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-29T13:03:54.668542+00:00",
+   "completed_at": "2026-12-29T13:03:55.363431+00:00",
+   "totals": {
+    "wall_time_s": 0.6975996671244502,
+    "effects_run": 12,
+    "tokens_sent": 725,
+    "tokens_received": 110,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "6687e3e9-1ad5-4242-8dbe-9cc4231e1af5",
+ "_timestamp": "20261229_130354",
+ "prime": {
+  "value": true,
+  "meta": {
+   "created_at": "2026-12-29T13:03:54.675719+00:00",
+   "completed_at": "2026-12-29T13:03:55.363389+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "texts": {
+   "value": true,
+   "meta": {
+    "iterations": [
+     {
+      "i": 0,
+      "plan_from_step": "propose_steps",
+      "done": false,
+      "stop": false,
+      "parsed": {
+       "effects": [
+        {
+         "type": "prompt",
+         "name": "notes",
+         "template": "Write the release notes."
+        },
+        {
+         "type": "prompt",
+         "name": "post",
+         "template": "Announce it: {{prime.notes.value}}"
+        }
+       ]
+      },
+      "error": null,
+      "plan_text": "done: false\neffects:\n  - {type: prompt, name: notes, template: \"Write the release notes.\"}\n  - {type: prompt, name: post, template: \"Announce it: {{prime.notes.value}}\"}",
+      "repairs": [
+       {
+        "plan_text": "done: false\neffects:\n  - {type: use, name: notes, path: notes.yml}",
+        "error": "generated_exec_failed: use 'iter_0' -> inline: Use effect 'notes': path 'notes.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative)."
+       },
+       {
+        "plan_text": "done: false\neffects:\n  - {type: prompt, name: notes, template: \"Write the release notes.\" \"}",
+        "error": "parse_failed: while scanning a quoted scalar\n  in \"<unicode string>\", line 3, column 70:\n     ... ate: \"Write the release notes.\" \"}\n                                         ^\nfound unexpected end of stream\n  in \"<unicode string>\", line 3, column 72:\n     ... e: \"Write the release notes.\" \"}\n                                         ^"
+       }
+      ]
+     }
+    ],
+    "error": null,
+    "completed_at": "2026-12-29T13:03:55.363340+00:00"
+   },
+   "generated": {
+    "iter_0": {
+     "value": null,
+     "meta": {
+      "created_at": "2026-12-29T13:03:55.098239+00:00",
+      "completed_at": "2026-12-29T13:03:55.363189+00:00",
+      "orchestration": null,
+      "inline": true,
+      "resolved_path": null,
+      "validation_errors": null,
+      "error": null,
+      "child_errors": null,
+      "inputs": {},
+      "orchestration_sha256": "703c7b005d0b94449e09183165273736960ec199fab19f5e4484a7441a218570"
+     },
+     "notes": {
+      "value": "Durations with minutes are read again.",
+      "meta": {
+       "created_at": "2026-12-29T13:03:55.103361+00:00",
+       "completed_at": "2026-12-29T13:03:55.238308+00:00",
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Write the release notes.",
+       "prompt_sent_sha256": "1ecb2f90256eac628d5d29728e3fe4f0977a761b9a5d1e2d5f1690cfdf2d232b",
+       "prompt_chars": 24,
+       "tokens_sent": 33,
+       "tokens_received": 8,
+       "tokens_sent_total": 33,
+       "tokens_received_total": 8,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "scripted",
+         "model": "scripted-model",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 33,
+         "tokens_received": 8
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null
+      }
+     },
+     "post": {
+      "value": "1h30m works again.",
+      "meta": {
+       "created_at": "2026-12-29T13:03:55.238509+00:00",
+       "completed_at": "2026-12-29T13:03:55.362931+00:00",
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Announce it: Durations with minutes are read again.",
+       "prompt_sent_sha256": "51376005851b1d5a5e7240e8b8ebddaf23b62bca77848e7a3c1b1adb9ed78f61",
+       "prompt_chars": 51,
+       "tokens_sent": 47,
+       "tokens_received": 6,
+       "tokens_sent_total": 47,
+       "tokens_received_total": 6,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "scripted",
+         "model": "scripted-model",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 47,
+         "tokens_received": 6
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null
+      }
+     }
+    }
+   },
+   "inner": {
+    "value": true,
+    "meta": {
+     "created_at": "2026-12-29T13:03:54.675923+00:00",
+     "completed_at": "2026-12-29T13:03:55.096277+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "tokens_sent": null,
+     "tokens_received": null,
+     "error": null,
+     "flow": "chain",
+     "dry_run": false,
+     "labels": null
+    },
+    "propose_steps": {
+     "value": "done: false\neffects:\n  - {type: prompt, name: notes, template: \"Write the release notes.\"}\n  - {type: prompt, name: post, template: \"Announce it: {{prime.notes.value}}\"}",
+     "meta": {
+      "created_at": "2026-12-29T13:03:54.964325+00:00",
+      "completed_at": "2026-12-29T13:03:55.096016+00:00",
+      "adapter": "scripted",
+      "model": "scripted-model",
+      "model_reason": "default",
+      "prompt_type": "text",
+      "prompt_sent": "CRITICAL: The next system will parse your response as YAML. If you include ANY markdown (like **bold**, *italics*, backticks, or headings), parsing fails.\nDo not output any '*' characters except as plain text INSIDE a YAML quoted string.\nNever use *, **, backticks, headings, or bullet prose outside YAML.\nEvery line must be valid YAML.\nPlan the texts of the release.\n\nWhich texts are missing?\n\n=== YOUR LAST PLAN WAS REFUSED ===\nYou answered the request above. The program refused the plan that you wrote.\nNo step of that plan ran.\n\nThe refused plan is between the two lines \"=== REFUSED PLAN 1 ===\".\n=== REFUSED PLAN 1 ===\ndone: false\neffects:\n  - {type: prompt, name: notes, template: \"Write the release notes.\" \"}\n=== REFUSED PLAN 1 ===\n\nThe program refused the plan for these reasons:\n- while scanning a quoted scalar in \"<unicode string>\", line 3, column 70: ... ate: \"Write the release notes.\" \"} found unexpected end of stream in \"<unicode string>\", line 3, column 72: ... e: \"Write the release notes.\" \"}\n\nTASK:\n- Write a new plan for the same goal.\n- Do not make the errors in the list again.\n- If a document or a tool does not exist, do not use it. Do not guess a different name.\n- Obey all the rules above.\n- Output YAML only. Do not explain your corrections.\n",
+      "prompt_sent_sha256": "088ca0974b6f2c39f895eae65ab214dd67548fb18ee980720dfaca1f2d58e2fb",
+      "prompt_chars": 1272,
+      "tokens_sent": 265,
+      "tokens_received": 41,
+      "tokens_sent_total": 265,
+      "tokens_received_total": 41,
+      "error": null,
+      "dry_run": false,
+      "fallback_attempts": [
+       {
+        "adapter": "scripted",
+        "model": "scripted-model",
+        "status": "succeeded",
+        "error": null,
+        "tokens_sent": 265,
+        "tokens_received": 41
+       }
+      ],
+      "fallback_recovered": false,
+      "waiting_for": null
+     }
+    }
+   }
+  }
+ }
+}

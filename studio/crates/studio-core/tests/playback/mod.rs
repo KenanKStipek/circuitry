@@ -172,6 +172,10 @@ impl Recording {
         if !ended && let Some(plans) = then.get_mut("meta").and_then(|it| it.get_mut("iterations"))
         {
             let plans = plans.as_array_mut().unwrap();
+            if plans.iter().any(|plan| plan.get("repairs").is_some()) {
+                self.repairs_so_far(plans, path, now);
+                return Some(Value::Object(then));
+            }
             // The engine tells of a plan when its steps have run.
             let runs = format!("{path}.generated.iter_");
             let ends = self.events.iter().filter(|(at, event)| {
@@ -181,6 +185,34 @@ impl Recording {
             plans.truncate(ends.count());
         }
         Some(Value::Object(then))
+    }
+
+    /// A refused plan is told of when the planner is asked again, and the next one when it is there.
+    fn repairs_so_far(&self, plans: &mut Vec<Value>, reflector: &str, now: Instant) {
+        let inner = format!("{reflector}.inner");
+        let count = |kind: &str| {
+            let events = self.events.iter().filter(|(at, event)| {
+                *at <= now && event["path"] == inner.as_str() && event["ev"] == kind
+            });
+            events.count()
+        };
+        let (mut asked, mut answered) = (count("start"), count("end"));
+        plans.retain_mut(|plan| {
+            let repairs = plan["repairs"].as_array().map_or(0, Vec::len);
+            let (began, is_there) = (asked, answered > repairs);
+            asked = asked.saturating_sub(repairs + 1);
+            answered = answered.saturating_sub(repairs + 1);
+            if is_there {
+                return true;
+            }
+            if began < 2 {
+                return false;
+            }
+            plan["repairs"].as_array_mut().unwrap().truncate(began - 1);
+            plan["parsed"] = Value::Null;
+            plan["plan_text"] = json!("");
+            true
+        });
     }
 
     /// The state keeps the last time of a step that ran more than once at one place.
@@ -206,12 +238,14 @@ impl Recording {
         }
         node["meta"]["created_at"] = json!(started[nth].to_rfc3339());
         node["meta"]["completed_at"] = json!(ended[nth].to_rfc3339());
-        let plans = format!(
-            "/{}/meta/iterations/{nth}/plan_text",
-            reflector.replace('.', "/")
-        );
-        if let Some(text) = self.state.pointer(&plans) {
-            node["value"] = text.clone();
+        let plans = format!("/{}/meta/iterations", reflector.replace('.', "/"));
+        let plans = self.state.pointer(&plans).and_then(Value::as_array);
+        let plans = plans.into_iter().flatten().flat_map(|plan| {
+            let refused = plan["repairs"].as_array();
+            refused.into_iter().flatten().chain([plan])
+        });
+        if let Some(plan) = plans.skip(nth).next() {
+            node["value"] = plan["plan_text"].clone();
         }
     }
 

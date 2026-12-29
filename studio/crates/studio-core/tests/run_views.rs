@@ -277,6 +277,44 @@ fn a_plan_that_was_refused_is_kept_beside_the_one_after_it() {
 }
 
 #[test]
+fn each_plan_that_was_refused_and_asked_for_again_is_one_of_its_own() {
+    let mut player = Player::new("repaired");
+    let asked = |event: &serde_json::Value| {
+        event["path"] == "prime.texts.inner.propose_steps" && event["ev"] == "start"
+    };
+    let first = player.recording.when(asked);
+    // The third question is being answered.
+    let third = |event: &serde_json::Value| asked(event) && event["id"] == 8;
+    let third = player.recording.when(third);
+    assert!(player.at(first).view().written.is_empty());
+    let view = player.at(third).view();
+    assert_eq!(view.written.len(), 2);
+    assert_eq!((view.passes[0].now, view.passes[0].of), (1, None));
+
+    let end = player.end().view();
+    let [missing, unread, ran] = &end.written[..] else {
+        panic!("{:?}", end.written);
+    };
+    assert_eq!([missing, unread], [&view.written[0], &view.written[1]]);
+    assert!(missing.refused.as_ref().unwrap().contains("notes.yml"));
+    assert!(unread.refused.as_ref().unwrap().contains("quoted scalar"));
+    assert_eq!((ran.steps.len(), &ran.refused), (2, &None));
+    let passes: Vec<_> = end.written.iter().map(|plan| &*plan.pass).collect();
+    assert_eq!(passes, ["plan 1", "plan 2", "plan 3"]);
+    // Each has the time of its own answer.
+    assert!(missing.at < unread.at && unread.at < ran.at);
+    assert!(ran.at.unwrap() > third as u32);
+    let [refused, broken, checked] = &story(&end)[1..4] else {
+        panic!("{:?}", story(&end));
+    };
+    assert!(refused.starts_with("texts · plan 1 · refused: generated_exec_failed: "));
+    assert!(broken.starts_with("texts · plan 2 · refused: parse_failed: "));
+    assert_eq!(*checked, "texts · 2 new steps, checked");
+    assert!(end.story.iter().all(|line| line.sign != StorySign::Failed));
+    assert_eq!((end.passes[0].now, end.run.status), (1, RunStatus::Ended));
+}
+
+#[test]
 fn a_run_without_events_has_its_decisions_from_its_state() {
     let mut player = Player::new("handled");
     let end = *player.recording.moments().last().unwrap();

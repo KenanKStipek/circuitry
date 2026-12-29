@@ -1,0 +1,12 @@
+# The first two plans of the model can't run. It is asked again each time, with the reasons.
+adapter: scripted
+model: scripted-model
+effects:
+  - type: reflector
+    name: texts
+    max_effects: 4
+    prime_template: "Plan the texts of the release."
+    effects:
+      - type: prompt
+        name: propose_steps
+        template: "Which texts are missing?"
