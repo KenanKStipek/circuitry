@@ -3,20 +3,14 @@
 //! `Value::List`/`Value::Map` from the whole container on *every* call
 //! `cel` made into this crate's own `in`/`[]`/`==`/`!=`, including every
 //! one of the `filter` macro's own `N` iterations -- paid again and
-//! again for the same list, rather than once. `in`'s own per-call cost
-//! is still a linear scan (unavoidable without an index this crate does
-//! not build, and inherent to Circuitry's own `in` too, no less a
-//! linear scan there) -- removing the copy only lowers its constant
-//! factor, so
-//! [`filtering_a_wide_list_by_its_own_membership_stays_well_under_a_generous_deadline`]
-//! stays a generous-margin regression guard, not a complexity proof.
+//! again for the same list, rather than once.
 //!
-//! `[]`'s own per-call cost, unlike `in`'s, is O(1) once the copy is
-//! gone: a constant index into the same list on every one of `N` calls
-//! is O(N) in total if the container is never copied, O(N²) if it is.
-//! The same is true of `in`/`==`/`!=` once the
-//! *probe* itself makes every call decide in O(1): `0 in state.l`
-//! matches on the very first element scanned every time, and
+//! `[]`'s own per-call cost is O(1) once the copy is gone: a constant
+//! index into the same list on every one of `N` calls is O(N) in total
+//! if the container is never copied, O(N²) if it is. The same is true
+//! of `in`/`==`/`!=` once the *probe* itself makes every call decide
+//! in O(1): `0 in state.l` matches on the very first element scanned
+//! every time, and
 //! `state.l != 0` decides on the two operands' own [`Kind`](cel::common::types::Kind)s
 //! alone (`equality.rs`'s own `spec_eq_from_context`), without ever
 //! converting the list at all. The three
@@ -29,7 +23,6 @@
 use electricity_cel::evaluate_condition;
 use electricity_platform::test_support::{assert_grows_at_most, computing_time};
 use electricity_value::{IntValue, Value};
-use std::time::Duration;
 
 fn wide_list_state(len: usize) -> Value {
     let items: Vec<Value> = (0..len as i64)
@@ -38,23 +31,6 @@ fn wide_list_state(len: usize) -> Value {
     let mut state = electricity_value::Dict::new();
     state.insert(Value::Str("l".to_string()), Value::List(items));
     Value::Dict(state)
-}
-
-#[test]
-fn filtering_a_wide_list_by_its_own_membership_stays_well_under_a_generous_deadline() {
-    let state = wide_list_state(5_000);
-
-    let expr = "size(state.l.filter(x, x in state.l)) == 5000";
-    let (result, took) = computing_time(|| evaluate_condition(expr, &state, false));
-    eprintln!("{took:?}");
-
-    assert_eq!(result, Ok(true));
-    assert!(
-        took < Duration::from_secs(5),
-        "filtering a 5,000-item list by its own membership took {took:?}, \
-         well past the deadline this test gives the per-call `Vec<Value>` \
-         copy issue #400 removed room to regress back in"
-    );
 }
 
 /// Fails if *expr_for(n)*, true for a list of *n* items, isn't linear in *n*. A

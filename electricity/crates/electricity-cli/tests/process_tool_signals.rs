@@ -253,7 +253,7 @@ fn wait_until_running(home: &TempHome) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if Instant::now() >= deadline {
-            panic!("electricity never wrote --live-state within 10s");
+            panic!("electricity never wrote --live-state within 30s");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -265,7 +265,7 @@ fn shell_sleep_doc(sleep_secs: u64) -> String {
          \x20 - name: s\n\
          \x20   type: tool\n\
          \x20   provider: shell\n\
-         \x20   timeout_ms: 30000\n\
+         \x20   timeout_ms: 120000\n\
          \x20   params:\n\
          \x20     command: sh\n\
          \x20     allowed_commands: [sh]\n\
@@ -367,7 +367,7 @@ fn a_finally_shell_step_still_spawns_after_the_run_is_cancelled() {
              \x20 - name: s\n\
              \x20   type: tool\n\
              \x20   provider: shell\n\
-             \x20   timeout_ms: 30000\n\
+             \x20   timeout_ms: 120000\n\
              \x20   params:\n\
              \x20     command: sleep\n\
              \x20     allowed_commands: [sleep]\n\

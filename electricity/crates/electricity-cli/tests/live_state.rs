@@ -584,7 +584,7 @@ fn sigint_during_a_running_tool_clears_its_meta_live() {
         }
         assert!(
             Instant::now() < deadline,
-            "`prime.slow_awk.meta.live` never appeared within 10s"
+            "`prime.slow_awk.meta.live` never appeared within 30s"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

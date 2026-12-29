@@ -857,7 +857,7 @@ effects:
   - type: tool
     name: work
     provider: shell
-    params: {command: sleep, args: ['20'], allowed_commands: [sleep]}
+    params: {command: sleep, args: ['90'], allowed_commands: [sleep]}
 finally:
   - type: tool
     name: tidy
@@ -1404,7 +1404,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
         &file,
-        text.replace("\"seconds\": \"0\"", "\"seconds\": \"20\""),
+        text.replace("\"seconds\": \"0\"", "\"seconds\": \"90\""),
     )
     .unwrap();
     let nothing = TryWith::default();
@@ -2440,7 +2440,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
     page.run_to_its_end(&first);
     let folder = desk.places.studio_state.join("runs").join(&first);
     let state = std::fs::read_to_string(folder.join("state.json")).unwrap();
-    let longer = state.replace("\"seconds\": \"0\"", "\"seconds\": \"20\"");
+    let longer = state.replace("\"seconds\": \"0\"", "\"seconds\": \"90\"");
     assert_ne!(longer, state);
     std::fs::write(folder.join("state.json"), longer).unwrap();
     let id = page.try_step(&first, "prime.said", &TryWith::default());

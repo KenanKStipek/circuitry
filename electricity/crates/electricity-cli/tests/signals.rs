@@ -166,7 +166,7 @@ fn wait_until_running(home: &TempHome) {
     while !path.exists() {
         if std::time::Instant::now() >= deadline {
             panic!(
-                "electricity never wrote its own first --live-state at {} within 10s",
+                "electricity never wrote its own first --live-state at {} within 30s",
                 path.display()
             );
         }
@@ -199,7 +199,7 @@ fn wait_until_started(home: &TempHome, paths: &[&str]) -> serde_json::Value {
         }
         if std::time::Instant::now() >= deadline {
             panic!(
-                "{} never showed {paths:?} running within 10s: {text}",
+                "{} never showed {paths:?} running within 30s: {text}",
                 path.display()
             );
         }
@@ -219,7 +219,7 @@ fn wait_for_file(path: &Path) {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if std::time::Instant::now() >= deadline {
-            panic!("{} never appeared within 10s", path.display());
+            panic!("{} never appeared within 30s", path.display());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -449,7 +449,7 @@ fn a_double_sighup_still_exits_129_cleanly() {
 fn a_sigint_and_a_sighup_at_once_still_run_finally() {
     const DOC: &str = "\
 effects:
-  - {name: slow, type: tool, provider: sleep, params: {seconds: 30}}
+  - {name: slow, type: tool, provider: sleep, params: {seconds: 90}}
 finally:
   - {name: cleanup, type: tool, provider: json, params: {mode: parse, input: \"1\"}}
 ";
@@ -536,7 +536,7 @@ effects:
       - name: first
         type: tool
         provider: sleep
-        params: {seconds: 30}
+        params: {seconds: 90}
       - name: second
         type: tool
         provider: fail
@@ -611,7 +611,7 @@ effects:
         - name: slow
           type: tool
           provider: sleep
-          params: {seconds: 30}
+          params: {seconds: 90}
 finally:
   - name: cleanup
     type: tool
@@ -1272,7 +1272,7 @@ mod what_a_run_waits_for {
     /// The signal comes in the body, and the secret is one of `finally:`.
     fn in_a_finally(home: &TempHome) -> TestChild {
         let document = format!(
-            "effects:\n  - {{name: slow, type: tool, provider: sleep, params: {{seconds: 30}}}}\n\
+            "effects:\n  - {{name: slow, type: tool, provider: sleep, params: {{seconds: 90}}}}\n\
              finally:\n  - {STEP}\n"
         );
         let child = with_a_secret(home, &document);

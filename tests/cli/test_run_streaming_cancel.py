@@ -24,10 +24,9 @@ from _signal_test_support import _diagnose_and_fail, _pid_alive, _sandboxed_env
 _FIXTURE = Path(__file__).parent / "_fixtures" / "run_streaming_prompt.py"
 
 #: How long the mock server's handler blocks mid-response after its first
-#: chunk -- long enough that curl is still reading when SIGINT lands,
-#: short enough to bound this test's own worst case if cancellation ever
-#: regressed (never an unbounded hang).
-_STALL_SECONDS = 15.0
+#: chunk. Longer than every wait below: once it is over, the connection
+#: closes and a curl that nothing has killed ends by itself.
+_STALL_SECONDS = 90.0
 
 
 class _StallingOllamaHandler(http.server.BaseHTTPRequestHandler):

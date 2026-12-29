@@ -3163,10 +3163,10 @@ mod imp {
                 params(vec![
                     ("action", Value::from("start")),
                     ("name", Value::from(waiting_name.as_str())),
-                    ("command", Value::from("sleep 30")),
+                    ("command", Value::from("sleep 90")),
                     ("shell", Value::from(true)),
                     ("ready", Value::from(1)),
-                    ("ready_timeout_ms", Value::from(30_000)),
+                    ("ready_timeout_ms", Value::from(120_000)),
                     ("grace_ms", Value::from(2_000)),
                 ]),
                 &the_call,

@@ -862,7 +862,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
         config_path = case_dir / "config.json"
         _write_config(config_path, state_dir)
         marker = case_dir / "sigterm-seen"
-        script = f"trap 'touch {marker} ; exit 0' TERM; sleep 20"
+        script = f"trap 'touch {marker} ; exit 0' TERM; sleep 90"
         _write_orchestration(
             doc_path,
             {
@@ -873,7 +873,7 @@ def test_a_start_cancelled_while_waiting_for_ready_tears_the_group_down_graceful
                 # Nothing ever listens here, so the run is still waiting
                 # for `ready` when the signal below arrives.
                 "ready": 1,
-                "ready_timeout_ms": 30_000,
+                "ready_timeout_ms": 120_000,
                 "grace_ms": 2_000,
             },
         )
@@ -1095,13 +1095,13 @@ def test_sigint_during_a_waiting_start_and_a_locked_stop_does_not_hang(
                                     "params": {
                                         "action": "start",
                                         "name": "cx",
-                                        "command": "sleep 30",
+                                        "command": "sleep 90",
                                         "shell": True,
                                         # Nothing ever listens here, so A
                                         # is still waiting for `ready`
                                         # when the signal below arrives.
                                         "ready": 1,
-                                        "ready_timeout_ms": 30_000,
+                                        "ready_timeout_ms": 120_000,
                                         "grace_ms": 2_000,
                                     },
                                 },

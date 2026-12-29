@@ -184,11 +184,10 @@ def test_watcher_sets_the_cancellation_flag_from_a_signal_delivered_to_a_worker_
         poller = threading.Thread(target=_poll_for_cancellation, args=(token,))
         poller.start()
         signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-        # Outlasts the poller's own window -- the main thread's `join()`
-        # below cannot return, and so cannot run its own handler, until
-        # this thread does.
-        time.sleep(7.0)
-        poller.join(timeout=10.0)
+        # Outlasts the poller, which gives up by itself -- the main
+        # thread's `join()` below cannot return, and so cannot run its own
+        # handler, until this thread does.
+        poller.join()
 
     try:
         with sigterm_as_interrupt():
@@ -198,7 +197,7 @@ def test_watcher_sets_the_cancellation_flag_from_a_signal_delivered_to_a_worker_
                 args=(token,),
             )
             worker.start()
-            worker.join(timeout=20.0)
+            worker.join(timeout=60.0)
             # Drains a real SIGINT this main thread is still delayed in
             # noticing under heavy CPU contention: CPython only ever
             # services a signal's pending Python-level handler the next

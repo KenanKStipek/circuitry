@@ -480,10 +480,9 @@ fn tab_focuses_the_detail_pane_and_down_scrolls_it_while_the_list_stays() {
 /// A run this `osi` launched has a registry entry while it's live --
 /// named by its own document and run directory in bare `osi`'s own
 /// non-TTY list too -- and that entry is gone once the run ends.
-/// Every wait here (two 20s pattern waits, a 10s poll, a 10s wait for
-/// `Ended`, a 30s exit wait) is its own named step with its own cap;
-/// none of them is a bare sleep, and none shares a cap with any
-/// other.
+/// Every wait here (for a pattern, a step, the entry, `Ended`, the exit)
+/// is its own named step with its own cap of half a minute; none of them
+/// is a bare sleep, and none shares a cap with any other.
 #[test]
 fn a_launched_run_is_in_the_registry_while_live_and_keeps_its_entry_with_its_end() {
     if !e2e_enabled() {
@@ -530,7 +529,7 @@ fn a_launched_run_is_in_the_registry_while_live_and_keeps_its_entry_with_its_end
     let runs_dir = home.path().join("runs");
     // The entry is written once `run_start` is known, not instantly
     // at spawn -- polled rather than slept for a fixed delay, capped
-    // at the 10s deadline just below (this step's own cap, not an
+    // at the 30s deadline just below (this step's own cap, not an
     // overall one shared with any other wait in this test).
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut entries = Vec::new();

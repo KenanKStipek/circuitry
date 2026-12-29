@@ -125,7 +125,7 @@ fn wait_until_started(home: &TempHome, paths: &[&str]) {
         }
         if std::time::Instant::now() >= deadline {
             panic!(
-                "{} never showed {paths:?} running within 10s: {}",
+                "{} never showed {paths:?} running within 30s: {}",
                 path.display(),
                 fs::read_to_string(&path).unwrap_or_default()
             );
@@ -159,7 +159,7 @@ effects:
       - name: step
         type: tool
         provider: sleep
-        params: {seconds: 30}
+        params: {seconds: 90}
 finally:
   - name: cleanup
     type: tool
@@ -249,7 +249,7 @@ effects:
       - name: step
         type: tool
         provider: sleep
-        params: {seconds: 30}
+        params: {seconds: 90}
 finally:
   - name: cleanup
     type: tool

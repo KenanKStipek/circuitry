@@ -33,9 +33,9 @@ from . import harness
 _POLL_DEADLINE_SECONDS = 20.0
 _POLL_INTERVAL_SECONDS = 0.1
 #: How long the mock server's handler waits for a semaphore file before
-#: giving up -- generous for a loaded machine, far short of an unbounded
-#: hang.
-_HOLD_DEADLINE_SECONDS = 20.0
+#: giving up. Longer than every wait below: once it gives up, the connection
+#: closes and a curl that nothing has killed ends by itself.
+_HOLD_DEADLINE_SECONDS = 90.0
 
 
 def _sse(obj: dict[str, Any]) -> bytes:

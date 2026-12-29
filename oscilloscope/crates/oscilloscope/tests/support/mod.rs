@@ -909,7 +909,7 @@ pub fn assert_no_new_osi_dirs(before: &std::collections::HashSet<PathBuf>) {
 
 pub fn assert_no_leftover_process(needle: &Path) {
     // A process can take a moment to go after osi exits, longer on a
-    // loaded machine: poll for up to 10 s rather than sleep a fixed
+    // loaded machine: poll for up to 30 s rather than sleep a fixed
     // 300 ms and fail a process that is still on its way out.
     let deadline = Instant::now() + Duration::from_secs(30);
     let found = loop {

@@ -103,7 +103,9 @@ def test_walking_every_view_stays_responsive(run_app: Any) -> None:
     """Tab all the way round the views; no single hop may stall."""
 
     async def scenario(pilot: Pilot[Any]) -> Took:
-        return max([await _time_of(pilot, "tab") for _ in range(len(VIEWS) + 1)])
+        hops = [await _time_of(pilot, "tab") for _ in range(len(VIEWS) + 1)]
+        # The two maxima may be of different views.
+        return Took(max(hop.computing for hop in hops), max(hop.by_the_clock for hop in hops))
 
     _assert_next_frame(lambda: run_app(scenario, size=(100, 30)), "one of the views")
 

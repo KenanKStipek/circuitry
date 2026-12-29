@@ -588,7 +588,7 @@ effects:
         provider: shell
         params:
           command: bash
-          args: ["-c", "touch {started}; exec sleep 30"]
+          args: ["-c", "touch {started}; exec sleep 90"]
           allowed_commands: ["bash"]
     finally:
       - type: tool

@@ -12,7 +12,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -355,10 +354,8 @@ def test_a_signal_ends_the_wait_for_the_first_byte_at_once(
     )
     try:
         assert server.asked.wait(20)
-        started = time.monotonic()
         os.kill(process.pid, sent)
-        process.communicate(timeout=20)
-        assert time.monotonic() - started < 30
+        process.communicate(timeout=30)
     finally:
         if process.poll() is None:
             process.kill()

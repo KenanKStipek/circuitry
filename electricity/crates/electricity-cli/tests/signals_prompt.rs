@@ -283,7 +283,7 @@ fn wait_until_running(home: &TempHome) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         if Instant::now() >= deadline {
-            panic!("electricity never wrote its own first --live-state within 10s");
+            panic!("electricity never wrote its own first --live-state within 30s");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
