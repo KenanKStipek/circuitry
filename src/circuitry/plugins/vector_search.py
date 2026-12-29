@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult, _as_int
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, OneOf, Param, ToolParams
 
 _DEFAULT_PERSIST = "./.chromadb"
@@ -31,30 +31,19 @@ def _client(persist_path: str) -> Any:
     return chromadb.PersistentClient(path=str(persist_dir))
 
 
-def _given(params: dict[str, Any], name: str, kind: type, *, mode: str) -> Any:
-    """``params[name]``, a list or a mapping as *kind* says, or ``None`` where it
-    isn't there. One of another kind is an error: without a filter, more would be
-    found or deleted than was meant."""
-    value = params.get(name)
-    if value is not None and not isinstance(value, kind):
-        wanted = "list" if kind is list else "mapping"
-        raise ValueError(
-            f"vector_search {mode}: params[{name!r}] must be a {wanted}, got "
-            f"{type(value).__name__}. A template gives a text; "
-            f"{{from: <path>}} passes a {wanted} as it is."
-        )
-    return value
-
-
 def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
     """What to give the collection's method of the same name as *mode*."""
+
+    def given(name: str, kind: type) -> Any:
+        return _of_kind(params.get(name), kind, param=f"vector_search {mode}: params[{name!r}]")
+
     if mode == "add":
         documents = params.get("documents")
         if not isinstance(documents, list) or not all(isinstance(d, str) for d in documents):
             raise ValueError("vector_search add: params['documents'] must be list[str].")
         request: dict[str, Any] = {"documents": list(documents)}
         for name in ("ids", "embeddings", "metadatas"):
-            entries = _given(params, name, list, mode=mode)
+            entries = given(name, list)
             if entries is None:
                 continue
             if name == "embeddings" and entries and not isinstance(entries[0], list):
@@ -71,7 +60,7 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
     if mode == "query":
         top_k = _as_int(params.get("top_k"), param="vector_search: params['top_k']")
         request = {"n_results": top_k or 5}
-        where = _given(params, "where", dict, mode=mode)
+        where = given("where", dict)
         if where is not None:
             request["where"] = where
         if isinstance(params.get("query_text"), str):
@@ -87,8 +76,8 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
 
     if mode == "delete":
         request = {}
-        ids = _given(params, "ids_to_delete", list, mode=mode)
-        where = _given(params, "where", dict, mode=mode)
+        ids = given("ids_to_delete", list)
+        where = given("where", dict)
         if ids is not None:
             request["ids"] = [str(i) for i in ids]
         if where is not None:

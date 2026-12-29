@@ -11,6 +11,7 @@ use crate::run_processes::temporary_folder;
 use crate::subprocess_tool::{check_binary, process_exit, run_command, temp_dir_error};
 use crate::{CheckResult, ErrorCause, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::structural::py_class_name;
 use electricity_platform::errors::strerror;
 use electricity_platform::private_files::private;
 use electricity_value::pycompat::py_strip;
@@ -161,6 +162,28 @@ fn checked_input(params: &Value, mode: &str, from_path: bool) -> Result<Option<S
     }
 }
 
+/// `plugins/base.py::_of_kind` for a text: `None` where there is nothing.
+fn text_param<'a>(
+    params: &'a Value,
+    key: &str,
+    what: &str,
+) -> Result<Option<&'a String>, ToolError> {
+    match get(params, key) {
+        None | Some(Value::None) => Ok(None),
+        Some(Value::Str(text)) => Ok(Some(text).filter(|text| !text.is_empty())),
+        Some(other) => {
+            let hint = match other {
+                Value::List(_) | Value::Dict(_) => String::new(),
+                _ => format!(" Put {what} in quotes."),
+            };
+            Err(value_error(format!(
+                "gpg: params['{key}'] must be a text, got {}.{hint}",
+                py_class_name(other)
+            )))
+        }
+    }
+}
+
 fn required(params: &Value, mode: &str, key: &str) -> Result<String, ToolError> {
     match get(params, key) {
         Some(Value::Str(text)) if !text.is_empty() => Ok(text.clone()),
@@ -205,7 +228,7 @@ impl ToolPlugin for GpgPlugin {
             }
             "decrypt" => cmd.add(&["--decrypt"]),
             "sign" => {
-                if let Some(Value::Str(signer)) = text("signer") {
+                if let Some(signer) = text_param(&params, "signer", "the key's id")? {
                     cmd.add(&["--local-user", signer]);
                 }
                 cmd.add(&[if detached { "--detach-sign" } else { "--sign" }]);
@@ -215,8 +238,13 @@ impl ToolPlugin for GpgPlugin {
             }
         }
         let input = checked_input(&params, &mode, from_path)?;
-        let output = match (text("output"), &input) {
-            (Some(Value::Str(path)), _) => Some(path.clone()),
+        let output = match get(&params, "output") {
+            // It has no result to write.
+            Some(other) if mode == "verify" && !matches!(other, Value::Str(_)) => None,
+            _ => text_param(&params, "output", "it")?,
+        };
+        let output = match (output, &input) {
+            (Some(path), _) => Some(path.clone()),
             (_, Some(source)) if from_path && matches!(mode.as_str(), "encrypt" | "sign") => {
                 Some(file_beside(source, armor, detached)?)
             }

@@ -1359,6 +1359,12 @@ MISTAKES: list[tuple[str, dict[str, Any], str]] = [
     ("email_smtp", {"username": "ada", "password": ""}, r"params\['username'\] needs params\['password'\]"),
     ("ffmpeg", {"filter_complex": "null", "flags": "-an -vf null"}, r"filter of its own, '-vf', beside params\['filter_complex'\]"),
     ("ffmpeg", {"vf_drawtext": {"text": "a"}, "flags": "-lavfi null"}, r"'-lavfi', beside params\['vf_drawtext'\]"),
+    ("ffmpeg", {"vf_drawtext": "hi"}, r"params\['vf_drawtext'\] must be a mapping, got str\. A template .* passes a mapping"),
+    ("ffmpeg", {"filter_complex": "null", "vf_drawtext": ["hi"]}, r"params\['vf_drawtext'\] must be a mapping, got list"),
+    ("gdrive", {"mode": "list", "query": ["report"]}, r"params\['query'\] must be a text, got list\.$"),
+    ("gdrive", {"mode": "upload", "path": "notes.txt", "parent_id": 12}, r"params\['parent_id'\] must be a text, got int\. Put it in quotes"),
+    ("github", {"mode": "create_issue", "title": "a", "labels": "bug"}, r"params\['labels'\] must be a list, got str\. A template"),
+    ("github", {"mode": "create_issue", "title": "a", "labels": {"bug": 1}}, r"params\['labels'\] must be a list, got dict"),
     ("github", {"mode": "create_issue", "title": " "}, r"requires params\['title'\]"),
     ("github", {"mode": "get_pull", "number": 0}, r"requires params\['number'\]"),
     ("github", {"mode": "get_pull", "number": "many"}, r"params\['number'\] must be a whole number"),
@@ -1369,12 +1375,18 @@ MISTAKES: list[tuple[str, dict[str, Any], str]] = [
     ("gpg", {"mode": "decrypt"}, r"gpg decrypt: params\['input'\] required"),
     ("gpg", {"mode": "sign", "input": None}, r"gpg sign: params\['input'\] required"),
     ("gpg", {"mode": "verify", "signature": "a"}, r"gpg verify: params\['input'\] required"),
+    ("gpg", {"mode": "sign", "input": "a", "signer": 0x12345678}, r"params\['signer'\] must be a text, got int\. Put the key's id in quotes\."),
+    ("gpg", {"mode": "sign", "input": "a", "signer": ["ada"]}, r"params\['signer'\] must be a text, got list\.$"),
+    ("gpg", {"mode": "decrypt", "input": "a", "output": 2026}, r"params\['output'\] must be a text, got int\. Put it in quotes\."),
+    ("gpg", {"mode": "sign", "input": "a", "from_path": True, "output": False}, r"params\['output'\] must be a text, got bool"),
     ("html_extract", {"input": "<a>", "selector": "a", "limit": "many"}, r"params\['limit'\] must be a whole number"),
     ("http", {"parse": "yaml"}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 'yaml'"),
     ("http", {"parse": 5}, r"params\['parse'\] must be one of 'auto', 'json', 'text', got 5"),
     ("http", {"params": "id=5"}, r"params\['params'\] must be a mapping, got str"),
     ("http", {"method": "DELETE", "params": [["id", 5]]}, r"params\['params'\] must be a mapping, got list"),
     ("linear", {"mode": "list_issues", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("linear", {"mode": "list_issues", "team": 7}, r"params\['team'\] must be a text, got int"),
+    ("linear", {"mode": "list_issues", "state": ["Done"]}, r"params\['state'\] must be a text, got list"),
     ("playwright", {"mode": "steps"}, "a list with at least one step"),
     ("playwright", {"mode": "steps", "steps": []}, "a list with at least one step"),
     ("playwright", {"mode": "steps", "steps": "click"}, "a list with at least one step"),
@@ -1387,6 +1399,8 @@ MISTAKES: list[tuple[str, dict[str, Any], str]] = [
     ("rss", {"limit": "many"}, r"params\['limit'\] must be a whole number"),
     ("rss", {"limit": "1.5"}, r"params\['limit'\] must be a whole number"),
     ("slack", {"mode": "history", "channel": "a", "limit": "many"}, r"params\['limit'\] must be a whole number"),
+    ("slack", {"channel": "a", "text": "b", "thread_ts": 1700000000.123400}, r"params\['thread_ts'\] must be a text, got float\. Put it in quotes"),
+    ("slack", {"channel": "a", "text": "b", "blocks": "[]"}, r"params\['blocks'\] must be a list, got str"),
     ("system_info", {"sections": ["cpu", "memry"]}, r"params\['sections'\] can only have .*'memry'"),
     ("vector_search", {"mode": "add", "documents": ["a", "b"], "ids": ["1"]}, r"params\['ids'\] needs one entry for each of the 2 documents, got 1"),
     ("vector_search", {"mode": "add", "documents": ["a"], "ids": []}, "got 0"),
@@ -1485,6 +1499,38 @@ def test_http_takes_params_that_a_template_leaves_empty(nothing: Any, outside: O
     needed = _needed("http", None)
     assert _run("http", needed | {"params": nothing}, outside).error is None
     assert outside.given[0][0] == needed["url"]
+
+
+#: What each did before with an empty text, as a template can give it.
+EMPTY_TEXTS = [
+    ("ffmpeg", {}, "vf_drawtext", None),
+    ("gdrive", {"mode": "list"}, "query", "'q': ''|q=''"),
+    ("gdrive", {"mode": "upload", "path": "notes.txt"}, "parent_id", "'parents': \\[''\\]"),
+    ("github", {"mode": "create_issue", "title": "a"}, "labels", None),
+    ("gpg", {"mode": "sign", "input": "a"}, "signer", None),
+    ("gpg", {"mode": "decrypt", "input": "a"}, "output", None),
+    ("linear", {"mode": "list_issues"}, "team", "'team': {'key': {'eq': ''}}"),
+    ("linear", {"mode": "list_issues"}, "state", "'state': {'name': {'eq': ''}}"),
+    ("slack", {"channel": "a", "text": "b"}, "thread_ts", "thread_ts=''"),
+    ("slack", {"channel": "a", "text": "b"}, "blocks", None),
+]
+
+
+@pytest.mark.parametrize(("tool", "params", "name", "sent"), EMPTY_TEXTS)
+def test_an_empty_text_stays_what_it_was(
+    tool: str, params: dict[str, Any], name: str, sent: str | None, outside: Outside
+) -> None:
+    needed = _needed(tool, None) if not TABLES[tool].modes else {}
+    needed |= {"repo": "ada/notes"} if tool == "github" else {}
+    without, null, empty = (
+        _run(tool, needed | params | given, outside) for given in ({}, {name: None}, {name: ""})
+    )
+    assert without.error is null.error is empty.error is None
+    assert without.seen == null.seen
+    if sent is None:
+        assert empty.seen == without.seen
+    else:
+        assert re.search(sent, empty.seen) and not re.search(sent, without.seen)
 
 
 def test_vector_search_deletes_only_what_both_match(outside: Outside) -> None:

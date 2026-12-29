@@ -14,6 +14,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use electricity_compiler::prompt_files::{followed, leads_into};
+use electricity_compiler::structural::py_class_name;
 use electricity_platform::paths::{canonical, is_whole, stays_here};
 use electricity_platform::private_files;
 use electricity_value::pycompat::py_strip;
@@ -967,7 +968,7 @@ fn parse_params(
         Some(other) if crate::subprocess_tool::is_truthy(other) => {
             return Err(value_error(format!(
                 "HttpPlugin: params['params'] must be a mapping, got {}.",
-                other.type_name()
+                py_class_name(other)
             )));
         }
         _ => None,

@@ -23,7 +23,7 @@ from ..core.cancellation import run_tracked, temporary_folder
 from ..core.output_limit import OutputLimitExceeded
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, check_binary, resolve_binary
-from .base import ToolResult, _as_bool
+from .base import ToolResult, _as_bool, _of_kind
 from .tool_params import Mode, Param, ToolParams, When
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
@@ -147,9 +147,9 @@ PARAMS = ToolParams(
     takes=(
         Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: \"\"`.", needed=("encrypt", "decrypt", "sign"), needed_with=When("from_path", (False,)), takes_too=("any",)),
         Param("from_path", "bool", "`input` is the path of a file, and so is `signature`.", default=False),
-        Param("output", "text", "The file to write the result to. One that is there is replaced. The step's `value` is then its path.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails", leaves_out=True),
+        Param("output", "text", "The file to write the result to. One that is there is replaced. The step's `value` is then its path.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails"),
         Param("recipient", "text", "Who can read it: the name, address or id of their key.", modes=("encrypt",), needed=True),
-        Param("signer", "text", "Whose key to sign with.", modes=("sign",), default_about="your default key", leaves_out=True),
+        Param("signer", "text", "Whose key to sign with.", modes=("sign",), default_about="your default key"),
         Param("armor", "bool", "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.", modes=("encrypt", "sign"), default=True),
         Param("detached", "bool", "Gives only the signature, without what was signed.", modes=("sign",), default=False),
         Param("signature", "text", "The signature, or the path of its file (see `from_path`).", modes=("verify",), needed=True),
@@ -207,8 +207,10 @@ class GpgPlugin:
         elif mode == "decrypt":
             cmd += ["--decrypt"]
         elif mode == "sign":
-            signer = params.get("signer")
-            if isinstance(signer, str) and signer:
+            signer = _of_kind(
+                params.get("signer"), str, param="gpg: params['signer']", what="the key's id"
+            )
+            if signer:
                 cmd += ["--local-user", signer]
             cmd += ["--detach-sign"] if detached else ["--sign"]
         else:  # verify
@@ -218,6 +220,8 @@ class GpgPlugin:
 
         payload = _checked_input(params, mode=mode, from_path=from_path)
         output_path = params.get("output")
+        if mode != "verify":  # It has no result to write.
+            output_path = _of_kind(output_path, str, param="gpg: params['output']")
         if not isinstance(output_path, str) or not output_path:
             output_path = None
         if from_path and output_path is None and mode in ("encrypt", "sign"):

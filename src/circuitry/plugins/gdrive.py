@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult, _as_int
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/drive",)
@@ -48,11 +48,11 @@ PARAMS = ToolParams(
     ),
     default_mode="list",
     takes=(
-        Param("query", "text", "Which files, in Drive's own search language, such as `name contains 'report'`.", modes=("list",), default_about="all that the account can see", leaves_out=True),
+        Param("query", "text", "Which files, in Drive's own search language, such as `name contains 'report'`.", modes=("list",), default_about="all that the account can see"),
         Param("page_size", "int", "How many files to give at most.", modes=("list",), default=50),
         Param("path", "text", "The path of the file to upload.", modes=("upload",), needed=True),
         Param("name", "text", "What to call it in Drive.", modes=("upload",), default_about="its own name", takes_too=("any",)),
-        Param("parent_id", "text", "The id of the folder in Drive to put it in.", modes=("upload",), default_about="the top folder", leaves_out=True),
+        Param("parent_id", "text", "The id of the folder in Drive to put it in.", modes=("upload",), default_about="the top folder"),
         Param("mime_type", "text", "What kind of file it is, such as `application/pdf`.", modes=("upload",), default_about="found out from its name", leaves_out=True),
         Param("file_id", "text", "Which file: the `id` that `list` gives.", modes=("download", "delete"), needed=True),
         Param("destination", "text", "The path to save the file at.", modes=("download",), needed=True),
@@ -94,16 +94,21 @@ class GDrivePlugin:
             MediaIoBaseDownload,
         )
 
-        service = _service(int(timeout_seconds))
         mode = str(params.get("mode") or "list").lower()
+        query = parent_id = None
+        if mode == "list":
+            query = _of_kind(params.get("query"), str, param="gdrive: params['query']")
+        elif mode == "upload":
+            parent_id = _of_kind(params.get("parent_id"), str, param="gdrive: params['parent_id']")
+        service = _service(int(timeout_seconds))
 
         if mode == "list":
             kwargs: dict[str, Any] = {
                 "pageSize": _as_int(params.get("page_size"), param="gdrive: params['page_size']") or 50,
                 "fields": "files(id,name,mimeType,size,modifiedTime,parents)",
             }
-            if isinstance(params.get("query"), str):
-                kwargs["q"] = params["query"]
+            if query is not None:
+                kwargs["q"] = query
             response = service.files().list(**kwargs).execute()
             value: Any = response.get("files") or []
 
@@ -113,8 +118,8 @@ class GDrivePlugin:
                 raise ValueError("gdrive upload requires params['path'].")
             local = Path(path).expanduser()
             metadata: dict[str, Any] = {"name": params.get("name") or local.name}
-            if isinstance(params.get("parent_id"), str):
-                metadata["parents"] = [params["parent_id"]]
+            if parent_id is not None:
+                metadata["parents"] = [parent_id]
             mime = params.get("mime_type")
             media = MediaFileUpload(
                 str(local), mimetype=str(mime) if isinstance(mime, str) else None

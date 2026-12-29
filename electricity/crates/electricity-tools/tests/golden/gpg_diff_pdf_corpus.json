@@ -138,22 +138,9 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
-    "value": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
-    "raw": {
-     "mode": "encrypt",
-     "args": [
-      "--batch",
-      "--yes",
-      "--quiet",
-      "--armor",
-      "--recipient",
-      "a@x",
-      "--encrypt"
-     ]
-    },
-    "stdout": "--batch\n--yes\n--quiet\n--armor\n--recipient\na@x\n--encrypt\n",
-    "stderr": "note: PLACEHOLDER-ONE\n",
-    "exit_code": 0
+    "error": "ValueError",
+    "message": "gpg: params['output'] must be a text, got int. Put it in quotes.",
+    "exit_code": null
    }
   },
   {
@@ -401,7 +388,7 @@
    "timeout": 60,
    "answer": {
     "error": "ValueError",
-    "message": "gpg: the result would replace '<root>/there.txt.asc', which is already there. Say in params['output'] where to write it.",
+    "message": "gpg: params['output'] must be a text, got int. Put it in quotes.",
     "exit_code": null
    }
   },
@@ -882,6 +869,53 @@
    "folder": "first",
    "timeout": 60,
    "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['signer'] must be a text, got int. Put the key's id in quotes.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "input": "x",
+    "signer": 0
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['signer'] must be a text, got int. Put the key's id in quotes.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "input": "x",
+    "signer": [
+     "a@x"
+    ]
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['signer'] must be a text, got list.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "input": "x",
+    "signer": ""
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
     "value": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
     "raw": {
      "mode": "sign",
@@ -894,6 +928,119 @@
      ]
     },
     "stdout": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "input": "x",
+    "signer": null
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
+    "raw": {
+     "mode": "sign",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--armor",
+      "--sign"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--armor\n--sign\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "input": "x",
+    "signer": 1.5,
+    "output": 7
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['signer'] must be a text, got float. Put the key's id in quotes.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "sign",
+    "output": 7
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg sign: params['input'] required. An empty text has to be written: input: \"\".",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "output": false
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['output'] must be a text, got bool. Put it in quotes.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "output": {
+     "a": "b"
+    }
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "error": "ValueError",
+    "message": "gpg: params['output'] must be a text, got dict.",
+    "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "decrypt",
+    "input": "x",
+    "output": ""
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": "--batch\n--yes\n--quiet\n--decrypt\n",
+    "raw": {
+     "mode": "decrypt",
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--decrypt"
+     ]
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--decrypt\n",
     "stderr": "note: PLACEHOLDER-ONE\n",
     "exit_code": 0
    }
@@ -998,6 +1145,35 @@
     "error": "ValueError",
     "message": "gpg verify: params['input'] required. An empty text has to be written: input: \"\".",
     "exit_code": null
+   }
+  },
+  {
+   "provider": "gpg",
+   "params": {
+    "mode": "verify",
+    "signature": "SIG",
+    "input": "x",
+    "output": 7,
+    "signer": 7
+   },
+   "folder": "first",
+   "timeout": 60,
+   "answer": {
+    "value": true,
+    "raw": {
+     "args": [
+      "--batch",
+      "--yes",
+      "--quiet",
+      "--verify",
+      "<temp>/sig.asc",
+      "<temp>/data.txt"
+     ],
+     "binary": "<root>/first/gpg"
+    },
+    "stdout": "--batch\n--yes\n--quiet\n--verify\n<temp>/sig.asc\n[SIG]\n<temp>/data.txt\n[x]\n",
+    "stderr": "note: PLACEHOLDER-ONE\n",
+    "exit_code": 0
    }
   },
   {

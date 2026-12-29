@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult, _as_int
+from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, Param, ToolParams
 
 
@@ -63,7 +63,7 @@ PARAMS = ToolParams(
         Param("limit", "int", "How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer.", modes=("list_issues", "list_pulls"), default=50),
         Param("title", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
         Param("body", "text", "The text of the new issue, in Markdown.", modes=("create_issue",), default="", takes_too=("any",)),
-        Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none", takes_too=("text", "mapping"), any_entries=True),
+        Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none", any_entries=True),
         Param("number", "int", "The number of the pull request.", modes=("get_pull",), needed=True),
     ),
     extra="github",
@@ -97,7 +97,10 @@ def _request(mode: str, params: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(title, str) or not title.strip():
             raise ValueError("github create_issue requires params['title'].")
         body = str(params.get("body") or "")
-        return {"title": title, "body": body, "labels": list(params.get("labels") or [])}
+        labels = _of_kind(
+            params.get("labels"), list, param="github: params['labels']", empty_text=True
+        )
+        return {"title": title, "body": body, "labels": labels or []}
     if mode == "get_pull":
         number = _as_int(params.get("number"), param="github: params['number']")
         if number is None or number <= 0:

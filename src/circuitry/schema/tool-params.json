@@ -2026,8 +2026,7 @@
             "mapping"
           ],
           "about": "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.",
-          "needed": false,
-          "leaves_out": true
+          "needed": false
         },
         {
           "name": "map",
@@ -2385,8 +2384,7 @@
           "modes": [
             "list"
           ],
-          "default_about": "all that the account can see",
-          "leaves_out": true
+          "default_about": "all that the account can see"
         },
         {
           "name": "page_size",
@@ -2436,8 +2434,7 @@
           "modes": [
             "upload"
           ],
-          "default_about": "the top folder",
-          "leaves_out": true
+          "default_about": "the top folder"
         },
         {
           "name": "mime_type",
@@ -2744,10 +2741,6 @@
             "create_issue"
           ],
           "default_about": "none",
-          "takes_too": [
-            "text",
-            "mapping"
-          ],
           "any_entries": true
         },
         {
@@ -2853,8 +2846,7 @@
             "decrypt",
             "sign"
           ],
-          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails",
-          "leaves_out": true
+          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails"
         },
         {
           "name": "recipient",
@@ -2877,8 +2869,7 @@
           "modes": [
             "sign"
           ],
-          "default_about": "your default key",
-          "leaves_out": true
+          "default_about": "your default key"
         },
         {
           "name": "armor",
@@ -3866,8 +3857,7 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "all teams",
-          "leaves_out": true
+          "default_about": "all teams"
         },
         {
           "name": "state",
@@ -3879,8 +3869,7 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "any status",
-          "leaves_out": true
+          "default_about": "any status"
         },
         {
           "name": "limit",
@@ -5925,8 +5914,7 @@
           "modes": [
             "post_message"
           ],
-          "default_about": "a new message",
-          "leaves_out": true
+          "default_about": "a new message"
         },
         {
           "name": "blocks",
@@ -5939,7 +5927,6 @@
             "post_message"
           ],
           "default_about": "only `text`",
-          "leaves_out": true,
           "any_entries": true
         },
         {

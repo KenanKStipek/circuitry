@@ -23,7 +23,7 @@ from typing import Any
 from ..cli.redaction import redact
 from ..core.output_limit import limited_requests
 from ..preflight import CheckResult
-from .base import ToolResult, _as_bool, _as_int, http_error_excerpt
+from .base import ToolResult, _as_bool, _as_int, _of_kind, http_error_excerpt
 from .tool_params import Mode, Param, ToolParams
 
 _LINEAR_ENDPOINT = "https://api.linear.app/graphql"
@@ -52,8 +52,8 @@ PARAMS = ToolParams(
     takes=(
         Param("query", "text", "The request, in GraphQL.", modes=("query",), needed=True),
         Param("variables", "mapping", "The values for the variables in the request.", modes=("query",), default_about="none", takes_too=("any",)),
-        Param("team", "text", "Only the issues of this team, by its key, such as `ENG`.", modes=("list_issues",), default_about="all teams", leaves_out=True),
-        Param("state", "text", "Only issues with this status, such as `In Progress`.", modes=("list_issues",), default_about="any status", leaves_out=True),
+        Param("team", "text", "Only the issues of this team, by its key, such as `ENG`.", modes=("list_issues",), default_about="all teams"),
+        Param("state", "text", "Only issues with this status, such as `In Progress`.", modes=("list_issues",), default_about="any status"),
         Param("limit", "int", "How many issues to give at most.", modes=("list_issues",), default=50),
         Param("fail_on_error", "bool", "Fails the step when Linear answers with an error. With `false` the step goes on, and `value` is `null`.", default=True),
     ),
@@ -98,10 +98,12 @@ class LinearPlugin:
         variables: Any
         if mode == "list_issues":
             filter_obj: dict[str, Any] = {}
-            if isinstance(params.get("team"), str):
-                filter_obj["team"] = {"key": {"eq": params["team"]}}
-            if isinstance(params.get("state"), str):
-                filter_obj["state"] = {"name": {"eq": params["state"]}}
+            team = _of_kind(params.get("team"), str, param="linear: params['team']")
+            if team is not None:
+                filter_obj["team"] = {"key": {"eq": team}}
+            state = _of_kind(params.get("state"), str, param="linear: params['state']")
+            if state is not None:
+                filter_obj["state"] = {"name": {"eq": state}}
             variables = {
                 "first": _as_int(params.get("limit"), param="linear: params['limit']") or 50,
                 "filter": filter_obj or None,

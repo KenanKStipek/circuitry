@@ -9,6 +9,7 @@ use crate::process::{self, ProcError, RunOpts};
 use crate::subprocess_tool::{merged_env, resolve_plugin_binary};
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::structural::py_class_name;
 use electricity_value::pycompat::{py_strip, shlex_quote, shlex_split};
 use electricity_value::{Dict, Value};
 use std::time::Duration;
@@ -201,8 +202,16 @@ impl ToolPlugin for FfmpegPlugin {
         };
 
         let vf_drawtext_dict: Option<&Dict> = match get("vf_drawtext") {
-            Some(Value::Dict(d)) if !d.is_empty() => Some(d),
-            _ => None,
+            Some(Value::Dict(d)) => Some(d).filter(|d| !d.is_empty()),
+            None | Some(Value::None) => None,
+            Some(Value::Str(text)) if text.is_empty() => None,
+            Some(other) => {
+                return Err(value_error(format!(
+                    "ffmpeg params['vf_drawtext'] must be a mapping, got {}. A template gives \
+                     a text; {{from: <path>}} passes a mapping as it is.",
+                    py_class_name(other)
+                )));
+            }
         };
 
         check_safe(&input_path, "input")?;

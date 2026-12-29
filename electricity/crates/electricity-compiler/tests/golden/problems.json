@@ -8386,7 +8386,7 @@
     "name": "parameters that tools refuse, or leave out",
     "entry": "a.yml",
     "files": {
-      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {mode: open, file: notes.txt}}\n  - {type: tool, name: s1, provider: FS, params: {mode: WRITE, path: a, contnt: x, 'enc-oding': y}}\n  - {type: tool, name: s2, provider: fs, params: {mode: 5, path: a}}\n  - {type: tool, name: s3, provider: fs, params: {path: null}}\n  - {type: tool, name: s4, provider: fs, params: {path: 2024-01-01, 3: x, true: y}}\n  - {type: tool, name: s5, provider: notion, params: {title: x, content: y, mode: create_page}}\n  - {type: tool, name: s6, provider: notion, params: {mode: query_database, databse_id: x}}\n  - {type: tool, name: s7, provider: uuid, params: {version: 5}}\n  - {type: tool, name: s8, provider: uuid, params: {version: '5', namespace: dns}}\n  - {type: tool, name: s9, provider: uuid, params: {version: 2}}\n  - {type: tool, name: s10, provider: gzip, params: {input: a, from_path: 'true'}}\n  - {type: tool, name: s11, provider: gcalendar, params: {mode: create_event, summary: s, start: 1, end: [x]}}\n  - {type: tool, name: s12, provider: agent, params: {prompt: x, engine: pi, permission_mode: plan, trust_project_settings: 1}}\n  - {type: tool, name: s13, provider: agent, params: {prompt: {a: b}, engine: cloude_code, env: x, tools: [a, null]}}\n  - {type: tool, name: s14, provider: web_search, params: {query: x, engine: searxng, include_domains: [a.b], query_param: z}}\n  - {type: tool, name: s15, provider: web_search, params: {query: x, recency: days}}\n  - {type: tool, name: s16, provider: http, params: {url: x, json: 1, body: x, headers: x, redirects: Never}}\n  - {type: tool, name: s17, provider: weather, params: {json: true, format: x}}\n  - {type: tool, name: s18, provider: weather, params: {json: false, format: x}}\n  - {type: tool, name: s19, provider: regex, params: {pattern: a, input: b, flags: [ignorecase, NO]}}\n  - {type: tool, name: s20, provider: regex, params: {pattern: a, input: b, mode: sub, count: many}}\n  - {type: tool, name: s21, provider: service, params: {actoin: stop, name: a}}\n  - {type: tool, name: s22, provider: service, params: {action: start, name: [a], command: [], ports: [80, x]}}\n  - {type: tool, name: s23, provider: s3, params: {mode: put, bucket: b, key: k}}\n  - {type: tool, name: s24, provider: s3, params: {mode: put, bucket: b, key: k, content: x, path: y}}\n  - {type: tool, name: s25, provider: surrealdb, params: {mode: select}}\n  - {type: tool, name: s26, provider: mcp, params: {server: s, operation: cal}}\n  - {type: tool, name: s27, provider: mcp, params: {server: s}}\n  - {type: tool, name: s28, provider: systemone, params: {model: m, questions: {a: {type: noul, instructions: x}}, state: x, timeout: 1}}\n  - {type: tool, name: s29, provider: rss, params: {url: x, limit: 9999999999999999999999999999999999999999999999999999999999999999999999x, max_output_mbs: 1}}\n  - {type: tool, name: s30, provider: http, params: {url: x, parse: yaml}}\n  - {type: tool, name: s31, provider: github, params: {repo: a/b, mode: list_issues, state: merged}}\n  - {type: tool, name: s32, provider: comfyui, params: {prompt: x, image_output: file}}\n  - {type: tool, name: s33, provider: system_info, params: {sections: [cpu, cpus]}}\n  - {type: tool, name: s34, provider: playwright, params: {url: x, mode: steps}}\n  - {type: tool, name: s35, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: e}}\n  - {type: tool, name: s36, provider: vector_search, params: {mode: add, collection: a, documents: [b], ids: c, embeddings: d, metadatas: e}}\n  - {type: tool, name: s37, provider: vector_search, params: {mode: delete, collection: a, ids_to_delete: [b], where: c}}\n  - {type: tool, name: s38, provider: vector_search, params: {collection: a, query_text: b, where: [c]}}\n  - {type: tool, name: s39, provider: http, params: {url: x, method: DELETE, params: id=5}}\n  - {type: tool, name: s40, provider: gpg, params: {recipient: a, inptu: b}}\n  - {type: tool, name: s41, provider: gpg, params: {mode: verify, signature: a}}\n  - {type: tool, name: s42, provider: gpg, params: {mode: sign, from_path: true}}\n  - {type: tool, name: s43, provider: hash, params: {input: x, algorithm: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé}}\n"
+      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {mode: open, file: notes.txt}}\n  - {type: tool, name: s1, provider: FS, params: {mode: WRITE, path: a, contnt: x, 'enc-oding': y}}\n  - {type: tool, name: s2, provider: fs, params: {mode: 5, path: a}}\n  - {type: tool, name: s3, provider: fs, params: {path: null}}\n  - {type: tool, name: s4, provider: fs, params: {path: 2024-01-01, 3: x, true: y}}\n  - {type: tool, name: s5, provider: notion, params: {title: x, content: y, mode: create_page}}\n  - {type: tool, name: s6, provider: notion, params: {mode: query_database, databse_id: x}}\n  - {type: tool, name: s7, provider: uuid, params: {version: 5}}\n  - {type: tool, name: s8, provider: uuid, params: {version: '5', namespace: dns}}\n  - {type: tool, name: s9, provider: uuid, params: {version: 2}}\n  - {type: tool, name: s10, provider: gzip, params: {input: a, from_path: 'true'}}\n  - {type: tool, name: s11, provider: gcalendar, params: {mode: create_event, summary: s, start: 1, end: [x]}}\n  - {type: tool, name: s12, provider: agent, params: {prompt: x, engine: pi, permission_mode: plan, trust_project_settings: 1}}\n  - {type: tool, name: s13, provider: agent, params: {prompt: {a: b}, engine: cloude_code, env: x, tools: [a, null]}}\n  - {type: tool, name: s14, provider: web_search, params: {query: x, engine: searxng, include_domains: [a.b], query_param: z}}\n  - {type: tool, name: s15, provider: web_search, params: {query: x, recency: days}}\n  - {type: tool, name: s16, provider: http, params: {url: x, json: 1, body: x, headers: x, redirects: Never}}\n  - {type: tool, name: s17, provider: weather, params: {json: true, format: x}}\n  - {type: tool, name: s18, provider: weather, params: {json: false, format: x}}\n  - {type: tool, name: s19, provider: regex, params: {pattern: a, input: b, flags: [ignorecase, NO]}}\n  - {type: tool, name: s20, provider: regex, params: {pattern: a, input: b, mode: sub, count: many}}\n  - {type: tool, name: s21, provider: service, params: {actoin: stop, name: a}}\n  - {type: tool, name: s22, provider: service, params: {action: start, name: [a], command: [], ports: [80, x]}}\n  - {type: tool, name: s23, provider: s3, params: {mode: put, bucket: b, key: k}}\n  - {type: tool, name: s24, provider: s3, params: {mode: put, bucket: b, key: k, content: x, path: y}}\n  - {type: tool, name: s25, provider: surrealdb, params: {mode: select}}\n  - {type: tool, name: s26, provider: mcp, params: {server: s, operation: cal}}\n  - {type: tool, name: s27, provider: mcp, params: {server: s}}\n  - {type: tool, name: s28, provider: systemone, params: {model: m, questions: {a: {type: noul, instructions: x}}, state: x, timeout: 1}}\n  - {type: tool, name: s29, provider: rss, params: {url: x, limit: 9999999999999999999999999999999999999999999999999999999999999999999999x, max_output_mbs: 1}}\n  - {type: tool, name: s30, provider: http, params: {url: x, parse: yaml}}\n  - {type: tool, name: s31, provider: github, params: {repo: a/b, mode: list_issues, state: merged}}\n  - {type: tool, name: s32, provider: comfyui, params: {prompt: x, image_output: file}}\n  - {type: tool, name: s33, provider: system_info, params: {sections: [cpu, cpus]}}\n  - {type: tool, name: s34, provider: playwright, params: {url: x, mode: steps}}\n  - {type: tool, name: s35, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: e}}\n  - {type: tool, name: s36, provider: vector_search, params: {mode: add, collection: a, documents: [b], ids: c, embeddings: d, metadatas: e}}\n  - {type: tool, name: s37, provider: vector_search, params: {mode: delete, collection: a, ids_to_delete: [b], where: c}}\n  - {type: tool, name: s38, provider: vector_search, params: {collection: a, query_text: b, where: [c]}}\n  - {type: tool, name: s39, provider: http, params: {url: x, method: DELETE, params: id=5}}\n  - {type: tool, name: s40, provider: gpg, params: {mode: sign, input: a, signer: 0x12345678}}\n  - {type: tool, name: s41, provider: gpg, params: {mode: decrypt, input: a, output: [b]}}\n  - {type: tool, name: s42, provider: ffmpeg, params: {input: a, output: b, vf_drawtext: c}}\n  - {type: tool, name: s43, provider: github, params: {repo: a/b, mode: create_issue, title: c, labels: bug}}\n  - {type: tool, name: s44, provider: linear, params: {mode: list_issues, team: 7}}\n  - {type: tool, name: s45, provider: linear, params: {mode: list_issues, state: [a]}}\n  - {type: tool, name: s46, provider: gdrive, params: {mode: list, query: 5}}\n  - {type: tool, name: s47, provider: gdrive, params: {mode: upload, path: a, parent_id: 5}}\n  - {type: tool, name: s48, provider: slack, params: {channel: a, text: b, thread_ts: 1700000000.123400}}\n  - {type: tool, name: s49, provider: slack, params: {channel: a, text: b, blocks: x}}\n  - {type: tool, name: s50, provider: gpg, params: {recipient: a, inptu: b}}\n  - {type: tool, name: s51, provider: gpg, params: {mode: verify, signature: a}}\n  - {type: tool, name: s52, provider: gpg, params: {mode: sign, from_path: true}}\n  - {type: tool, name: s53, provider: hash, params: {input: x, algorithm: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé}}\n"
     },
     "problems": [
       {
@@ -8830,38 +8830,118 @@
         "fix": null
       },
       {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[40]: 'signer' of the tool 'gpg' has to be a text, not a number.",
+        "document_path": "effects[40].params.signer",
+        "span": "41:82@3908-41:92@3918",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[41]: 'output' of the tool 'gpg' has to be a text, not a list.",
+        "document_path": "effects[41].params.output",
+        "span": "42:85@4006-42:88@4009",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[42]: 'vf_drawtext' of the tool 'ffmpeg' has to be a mapping, not a text.",
+        "document_path": "effects[42].params.vf_drawtext",
+        "span": "43:89@4101-43:90@4102",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[43]: 'labels' of the tool 'github' has to be a list of texts, not a text.",
+        "document_path": "effects[43].params.labels",
+        "span": "44:104@4209-44:107@4212",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[44]: 'team' of the tool 'linear' has to be a text, not a number.",
+        "document_path": "effects[44].params.team",
+        "span": "45:80@4295-45:81@4296",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[45]: 'state' of the tool 'linear' has to be a text, not a list.",
+        "document_path": "effects[45].params.state",
+        "span": "46:81@4380-46:84@4383",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[46]: 'query' of the tool 'gdrive' has to be a text, not a number.",
+        "document_path": "effects[46].params.query",
+        "span": "47:74@4460-47:75@4461",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[47]: 'parent_id' of the tool 'gdrive' has to be a text, not a number.",
+        "document_path": "effects[47].params.parent_id",
+        "span": "48:89@4553-48:90@4554",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[48]: 'thread_ts' of the tool 'slack' has to be a text, not a number.",
+        "document_path": "effects[48].params.thread_ts",
+        "span": "49:86@4643-49:103@4660",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[49]: 'blocks' of the tool 'slack' has to be a list of mappings, not a text.",
+        "document_path": "effects[49].params.blocks",
+        "span": "50:83@4746-50:84@4747",
+        "fix": null
+      },
+      {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[40]: the tool 'gpg' has no parameter 'inptu' — did you mean 'input', which it needs?",
-        "document_path": "effects[40].params.inptu",
-        "span": "41:66@3892-41:71@3897",
+        "message": "effects[50]: the tool 'gpg' has no parameter 'inptu' — did you mean 'input', which it needs?",
+        "document_path": "effects[50].params.inptu",
+        "span": "51:66@4816-51:71@4821",
         "fix": [
-          "41:66@3892-41:71@3897",
+          "51:66@4816-51:71@4821",
           "input"
         ]
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[41]: the tool 'gpg' needs 'input', a text, when 'from_path' is false.",
-        "document_path": "effects[41].params",
-        "span": "42:51@3954-42:79@3982",
+        "message": "effects[51]: the tool 'gpg' needs 'input', a text, when 'from_path' is false.",
+        "document_path": "effects[51].params",
+        "span": "52:51@4878-52:79@4906",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[42]: the tool 'gpg' needs 'input', a text, in mode 'sign'.",
-        "document_path": "effects[42].params",
-        "span": "43:51@4035-43:80@4064",
+        "message": "effects[52]: the tool 'gpg' needs 'input', a text, in mode 'sign'.",
+        "document_path": "effects[52].params",
+        "span": "53:51@4959-53:80@4988",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[43]: 'algorithm' of the tool 'hash' can't be 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé...'. It can be 'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha3_256', 'sha3_512', 'blake2b' or 'blake2s'.",
-        "document_path": "effects[43].params.algorithm",
-        "span": "44:74@4140-44:144@4280",
+        "message": "effects[53]: 'algorithm' of the tool 'hash' can't be 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé...'. It can be 'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha3_256', 'sha3_512', 'blake2b' or 'blake2s'.",
+        "document_path": "effects[53].params.algorithm",
+        "span": "54:74@5064-54:144@5204",
         "fix": null
       },
       {
@@ -8940,7 +9020,7 @@
     "name": "parameters that tools leave out",
     "entry": "a.yml",
     "files": {
-      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {path: a, content: x, recursive: true, zzz: 1, encodng: utf-8, max_output_mbs: 1}}\n  - {type: tool, name: s1, provider: http, params: {url: x, within: /a, overwrite: true}}\n  - {type: tool, name: s2, provider: ffmpeg, params: {input: a, output: b, flags: c, vf_drawtext: {text: x}, filter_complex: z, vf_drawtxt: x}}\n  - {type: tool, name: s3, provider: dns, params: {domain: x, nameservers: 9.9.9.9}}\n  - {type: tool, name: s4, provider: comfyui, params: {prompt: x, mdl: x}}\n  - {type: tool, name: s5, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, password: e}}\n  - {type: tool, name: s6, provider: uuid, params: {namespace: dns, name: a}}\n  - {type: tool, name: s7, provider: gzip, params: {input: a, output: b}}\n  - {type: tool, name: s8, provider: slack, params: {channel: a, text: b, blocks: x, thread_ts: 1.5}}\n  - {type: tool, name: s9, provider: vector_search, params: {collection: a, query_text: x, query_embedding: [1], ids: [a]}}\n  - {type: tool, name: s10, provider: 7z, params: {args: [a], arg: b, '{{x}}': c}}\n  - {type: tool, name: s11, provider: surrealdb, params: {mode: select, target: '{{input.t}}', record: 'a:b', table: c}}\n"
+      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {path: a, content: x, recursive: true, zzz: 1, encodng: utf-8, max_output_mbs: 1}}\n  - {type: tool, name: s1, provider: http, params: {url: x, within: /a, overwrite: true}}\n  - {type: tool, name: s2, provider: ffmpeg, params: {input: a, output: b, flags: c, vf_drawtext: {text: x}, filter_complex: z, vf_drawtxt: x}}\n  - {type: tool, name: s3, provider: dns, params: {domain: x, nameservers: 9.9.9.9}}\n  - {type: tool, name: s4, provider: comfyui, params: {prompt: x, mdl: x}}\n  - {type: tool, name: s5, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, password: e}}\n  - {type: tool, name: s6, provider: uuid, params: {namespace: dns, name: a}}\n  - {type: tool, name: s7, provider: gzip, params: {input: a, output: b}}\n  - {type: tool, name: s8, provider: vector_search, params: {collection: a, query_text: x, query_embedding: [1], ids: [a]}}\n  - {type: tool, name: s9, provider: 7z, params: {args: [a], arg: b, '{{x}}': c}}\n  - {type: tool, name: s10, provider: surrealdb, params: {mode: select, target: '{{input.t}}', record: 'a:b', table: c}}\n"
     },
     "problems": [
       {
@@ -9070,51 +9150,35 @@
         "fix": null
       },
       {
-        "code": "wrong-type",
+        "code": "no-effect",
         "severity": "warning",
-        "message": "effects[8]: 'blocks' of the tool 'slack' has to be a list of mappings, not a text: it is ignored.",
-        "document_path": "effects[8].params.blocks",
-        "span": "9:82@880-9:83@881",
-        "fix": null
-      },
-      {
-        "code": "wrong-type",
-        "severity": "warning",
-        "message": "effects[8]: 'thread_ts' of the tool 'slack' has to be a text, not a number: it is ignored.",
-        "document_path": "effects[8].params.thread_ts",
-        "span": "9:96@894-9:99@897",
+        "message": "effects[8]: the tool 'vector_search' doesn't use 'ids' in mode 'query', only in 'add': it is ignored.",
+        "document_path": "effects[8].params.ids",
+        "span": "9:113@911-9:116@914",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "warning",
-        "message": "effects[9]: the tool 'vector_search' doesn't use 'ids' in mode 'query', only in 'add': it is ignored.",
-        "document_path": "effects[9].params.ids",
-        "span": "10:113@1013-10:116@1016",
-        "fix": null
-      },
-      {
-        "code": "no-effect",
-        "severity": "warning",
-        "message": "effects[9]: the tool 'vector_search' takes 'query_text' and then doesn't use 'query_embedding': it is ignored.",
-        "document_path": "effects[9].params.query_embedding",
-        "span": "10:91@991-10:106@1006",
+        "message": "effects[8]: the tool 'vector_search' takes 'query_text' and then doesn't use 'query_embedding': it is ignored.",
+        "document_path": "effects[8].params.query_embedding",
+        "span": "9:91@889-9:106@904",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[10]: the tool '7z' has no parameter 'arg': it is ignored. It takes 'args', 'cwd', 'stdin', 'parse' and 'allow_nonzero'.",
-        "document_path": "effects[10].params.arg",
-        "span": "11:62@1086-11:65@1089",
+        "message": "effects[9]: the tool '7z' has no parameter 'arg': it is ignored. It takes 'args', 'cwd', 'stdin', 'parse' and 'allow_nonzero'.",
+        "document_path": "effects[9].params.arg",
+        "span": "10:61@983-10:64@986",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "warning",
-        "message": "effects[11]: the tool 'surrealdb' takes 'record' and then doesn't use 'table': it is ignored.",
-        "document_path": "effects[11].params.table",
-        "span": "12:110@1217-12:115@1222",
+        "message": "effects[10]: the tool 'surrealdb' takes 'record' and then doesn't use 'table': it is ignored.",
+        "document_path": "effects[10].params.table",
+        "span": "11:110@1114-11:115@1119",
         "fix": null
       }
     ]

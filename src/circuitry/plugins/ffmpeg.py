@@ -16,7 +16,7 @@ from ._subprocess import (
     merged_env,
     resolve_plugin_binary,
 )
-from .base import ToolResult
+from .base import ToolResult, _of_kind
 from .tool_params import OneOf, Param, ToolParams
 
 _SHELL_METACHARACTERS = ("&&", "||", "|", ";", ">", "<", "`", "$(", "\n")
@@ -120,7 +120,7 @@ PARAMS = ToolParams(
         Param("flags", "text", "Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`.", default="", takes_too=("any",)),
         Param("extra_inputs", "list[text]", "The paths of more files to use, for instance a sound track.", default_about="none", takes_too=("text", "mapping"), any_entries=True),
         Param("filter_complex", "text", "A filter graph, in ffmpeg's own language."),
-        Param("vf_drawtext", "mapping", "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.", leaves_out=True),
+        Param("vf_drawtext", "mapping", "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`."),
         Param("map", "text", "Which picture or sound goes into the new file, such as `0:v`.", default_about="ffmpeg's own choice", takes_too=("any",)),
     ),
     one_of=(OneOf(("filter_complex", "vf_drawtext"), needed=False, more="first"),),
@@ -168,7 +168,9 @@ class FfmpegPlugin:
         extra_inputs: list[Any] = params.get("extra_inputs") or []
         filter_complex: str | None = params.get("filter_complex")
         map_out: str | None = params.get("map")
-        vf_drawtext: dict[str, Any] | None = params.get("vf_drawtext")
+        vf_drawtext: dict[str, Any] | None = _of_kind(
+            params.get("vf_drawtext"), dict, param="ffmpeg params['vf_drawtext']", empty_text=True
+        )
 
         # Safety checks
         _check_safe(input_path, "input")
@@ -192,7 +194,7 @@ class FfmpegPlugin:
         if filter_complex is not None:
             filter_param = "filter_complex"
             cmd += ["-filter_complex", filter_complex]
-        elif vf_drawtext and isinstance(vf_drawtext, dict):
+        elif vf_drawtext:
             filter_param = "vf_drawtext"
             cmd += ["-vf", _build_drawtext_filter(vf_drawtext)]
         if filter_param is not None and (own := _own_filter(args)) is not None:
