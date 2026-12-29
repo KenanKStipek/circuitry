@@ -39,6 +39,7 @@ from ..core.compiler import (
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
 from ..core.cycle_check import _walk_effects
+from ..core.disabled import DISABLED_META_KEY
 from ..core.document_check import (
     name_syntax_error,
     structural_errors,
@@ -65,6 +66,7 @@ from ..core.problems import finding_of, problems
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
+from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
 from ..core.resume import Cursor, drop_bad_writes
 from ..core.rewind import (
@@ -377,6 +379,11 @@ class RunResult:
     cleanup_effects: frozenset[str] = frozenset()
     # `--from`/`--set`: the paths of the steps of the earlier run that this one reused.
     reused_steps: list[str] = field(default_factory=list)
+    # How many effects ran, and how many `--from`/`--set` reused. Unlike
+    # `totals.effects_run` and `reused.effects` in the state, neither counts a
+    # document (the run's own, or a reflector's) or a disabled effect.
+    effects_ran: int = 0
+    effects_reused: int = 0
 
 
 def _declared_outputs(orch: dict[str, Any]) -> dict[str, str]:
@@ -517,6 +524,9 @@ class _TotalsAccumulator:
 
     def __init__(self) -> None:
         self.effects_run = 0
+        #: Those of ``effects_run`` that are steps: see ``RunResult.effects_ran``.
+        self.effects_ran = 0
+        self.documents = {"prime"}
         self.tokens_sent = 0
         self.tokens_received = 0
         self.tokens_cached_in: int | None = None
@@ -529,6 +539,8 @@ class _TotalsAccumulator:
             return
         if meta.get("completed_at"):
             self.effects_run += 1
+            if effect_path not in self.documents and not meta.get(DISABLED_META_KEY):
+                self.effects_ran += 1
         # The same keys, precedence and presence rule as this one effect's
         # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
@@ -1599,6 +1611,7 @@ def run(req: RunRequest) -> RunResult:
 
         if until is not None:
             runtime_config[STOP_AFTER_KEY] = until
+        runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,
@@ -1678,6 +1691,8 @@ def run(req: RunRequest) -> RunResult:
             declared_outputs=_declared_outputs(orch),
             cleanup_effects=_cleanup_effects(orch),
             reused_steps=rewound.steps if rewound is not None else [],
+            effects_ran=totals_accumulator.effects_ran,
+            effects_reused=rewound.effects if rewound is not None else 0,
         )
         return result
 
@@ -1833,6 +1848,7 @@ def run(req: RunRequest) -> RunResult:
             interrupted=interrupted,
             sigterm=sigterm,
             sighup=sighup,
+            effects_ran=totals_accumulator.effects_ran,
         )
         return result
     finally:
