@@ -325,10 +325,16 @@ class RunsScreen(ViewScreen):
             return None
 
     def _set_nodes(self, nodes: tuple[StateNode, ...]) -> None:
+        tree = self._widget("#runs-tree", Tree)
+        on_root = False
+        if tree is not None and tree.cursor_node is not None and self._state_nodes:
+            # A move of the cursor may not have been heard yet.
+            self._selected = str(tree.cursor_node.data or "")
+            on_root = tree.cursor_node is tree.root
         self._state_nodes = nodes
-        # Keep the cursor where it was across a live repaint; land it on the
-        # run's own namespace the first time there is one.
-        if nodes and find_node(nodes, self._selected) is None:
+        # Keep the cursor where it was across a live repaint, also on the root; land
+        # it on the run's own namespace the first time there is one.
+        if nodes and not on_root and find_node(nodes, self._selected) is None:
             self._selected = nodes[0].path
         elif not nodes:
             self._selected = ""
@@ -339,16 +345,18 @@ class RunsScreen(ViewScreen):
         tree = self._widget("#runs-tree", Tree)
         if tree is None:
             return
-        tree.clear()
-        tree.root.label = Text(self._root_label())
-        tree.root.data = ""
-        tree.root.expand()
-        placed: dict[str, Any] = {}
-        for node in self._state_nodes:
-            self._add(tree.root, node, placed)
-        target = placed.get(self._selected)
-        if target is not None:
-            tree.move_cursor(target)
+        # Nobody moves the cursor here, so the tree doesn't say so. It would be
+        # heard later, and take the place of what is selected by then.
+        with tree.prevent(Tree.NodeHighlighted):
+            tree.clear()
+            tree.root.label = Text(self._root_label())
+            tree.root.data = ""
+            tree.root.expand()
+            placed: dict[str, Any] = {}
+            for node in self._state_nodes:
+                self._add(tree.root, node, placed)
+            tree.get_node_at_line(0)  # The lines are built when one is asked for.
+            tree.move_cursor(placed.get(self._selected, tree.root))
 
     def _root_label(self) -> str:
         if self._mode == FILE and self._file is not None and self._file.path is not None:
@@ -396,8 +404,9 @@ class RunsScreen(ViewScreen):
 
     def on_tree_node_highlighted(self, event: Tree.NodeHighlighted[str]) -> None:
         event.stop()
-        self._selected = str(event.node.data or "")
-        self._refresh_detail()
+        if event.node is event.control.cursor_node:
+            self._selected = str(event.node.data or "")
+            self._refresh_detail()
 
     def on_tree_node_expanded(self, event: Tree.NodeExpanded[str]) -> None:
         event.stop()
