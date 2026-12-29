@@ -957,6 +957,7 @@ fn a_second_sigint_still_writes_no_export_even_though_an_instance_is_registered(
 
 /// What *wait* gives. A wait for something that electricity never does would hold
 /// the tests up for ever: after 30 seconds this one fails, and says *what* it was.
+#[cfg(unix)]
 fn within_30_seconds<T: Send + 'static>(
     what: &str,
     wait: impl FnOnce() -> T + Send + 'static,
