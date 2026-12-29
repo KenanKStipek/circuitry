@@ -2116,6 +2116,8 @@ class PromptRuntime:
         options = options or GenerateOptions()
 
         for adapter_name, model_name, model_is_built_in in attempts:
+            # The one before may have failed because the run was cancelled.
+            get_token().check()
             try:
                 adapter = self._resolve_adapter(adapter_name)
                 with self._live_attempt(

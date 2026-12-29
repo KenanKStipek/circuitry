@@ -79,6 +79,21 @@ export const tauriCore: Core = {
   runValues: (run, search) => commands.runValues(run, search),
   runValue: (run, id) => commands.runValue(run, id),
   runImage: (run, id, which) => commands.runImage(run, id, which),
+  beforeGoOn: (run, step, value) => commands.beforeGoOn(run, step, value),
+  goOn: (run, step, value, options) => commands.goOn(run, step, value, options),
+  earlierLine: (run) => commands.earlierLine(run),
+  tryStepOf: (run, step) => commands.tryStepOf(run, step),
+  models: (run) => commands.models(run),
+  beforeTry: (run, step, changed) => commands.beforeTry(run, step, changed),
+  tryStep: (run, step, changed, options) => commands.tryStep(run, step, changed, options),
+  tries: (run) => commands.tries(run),
+  async stopTry(id) {
+    await commands.stopTry(id);
+  },
+  async closeTry(id) {
+    await commands.closeTry(id);
+  },
+  keep: (run, step, changed, open) => commands.keep(run, step, changed, open),
   async onRunNews(hear) {
     await events.runNews.listen((event) => hear(event.payload));
   },
