@@ -149,7 +149,8 @@ derivation, same name matching — so `library/nested/deep.yml` is the entry
 Refresh re-downloads **only when the SHA moved**; when it matches the cached
 one the command reports `unchanged` and makes no content requests. A successful
 fetch is staged beside the live tree and swapped in when the index is rewritten,
-and superseded SHA directories are pruned.
+and superseded SHA directories are pruned. Nothing else in that folder is
+deleted, and a refresh fails if an `index.json` is there that isn't the cache's.
 
 Until the first refresh the source is simply empty, and commands print:
 
