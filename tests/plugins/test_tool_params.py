@@ -905,3 +905,6 @@ def test_a_tools_example_is_a_step_that_cof_check_takes(
     Path("step.yml").write_text(f"effects:\n{indent(table.example.strip(), '  ')}\n")
     checked = CliRunner().invoke(app, ["check", "--skip-preflight", "--json", "step.yml"])
     assert checked.exit_code == 0, checked.output
+    # One can show the text of an earlier step, which isn't there.
+    codes = {problem["code"] for problem in json.loads(checked.stdout)["problems"]}
+    assert codes <= {"unknown-state-path"}, checked.stdout
