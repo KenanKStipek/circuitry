@@ -86,7 +86,7 @@ def _build_anthropic(cfg: dict[str, Any], name: str = "anthropic") -> Adapter:
         name=name,
         base_url=cfg.get("base_url") or "https://api.anthropic.com",
         default_model=cfg.get("default_model") or AnthropicAdapter.default_model,
-        max_tokens=int(cfg.get("max_tokens") or 4096),
+        max_tokens=int(cfg.get("max_tokens") or AnthropicAdapter.max_tokens),
         api_key_env=resolve_api_key_env(
             cfg, default="ANTHROPIC_API_KEY", adapter_name=name, allow_empty=False
         ),

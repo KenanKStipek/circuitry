@@ -332,7 +332,8 @@ class AnthropicAdapter:
       - base_url: API base URL (defaults to https://api.anthropic.com)
       - default_model: Default model if not specified (defaults to its entry in
         circuitry.default_models)
-      - max_tokens: Maximum tokens to generate (defaults to 4096)
+      - max_tokens: Maximum tokens to generate, thinking included (defaults to
+        64000)
       - api_key_env: Name of the environment variable to read the key from
         (defaults to ANTHROPIC_API_KEY)
     """
@@ -355,7 +356,9 @@ class AnthropicAdapter:
     name: str = "anthropic"
     base_url: str = "https://api.anthropic.com"
     default_model: str = DEFAULT_MODELS["anthropic"]
-    max_tokens: int = 4096
+    #: What every model that the Claude API serves accepts. The models think
+    #: first, and that counts.
+    max_tokens: int = 64_000
     api_key_env: str = "ANTHROPIC_API_KEY"
     #: Whether this instance sends ``stream: true``; the instance-level
     #: override for ``runtime.adapters.<name>.stream: false``.
