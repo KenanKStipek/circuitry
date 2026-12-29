@@ -954,12 +954,19 @@ async fn resolve_detected_headers(
     detected: &IndexMap<String, electricity_bytecode::secrets::SecretRef>,
     runtime_config: &Value,
     token: &CancellationToken,
+    armed: bool,
     secrets: &mut electricity_tools::secrets::SecretValues,
 ) -> Result<Dict, electricity_tools::ToolError> {
     let mut new_headers = headers.clone();
     for (header_name, secret_ref) in detected {
         let resolved = secrets
-            .resolve(&secret_ref.name, &secret_ref.prefix, runtime_config, token)
+            .resolve(
+                &secret_ref.name,
+                &secret_ref.prefix,
+                runtime_config,
+                token,
+                armed,
+            )
             .await?;
         new_headers.insert(Value::Str(header_name.clone()), Value::Str(resolved));
     }
@@ -976,6 +983,7 @@ async fn resolve_env_secrets(
     provider: &str,
     runtime_config: &Value,
     token: &CancellationToken,
+    armed: bool,
     secrets: &mut electricity_tools::secrets::SecretValues,
 ) -> Result<Option<Value>, electricity_tools::ToolError> {
     let normalized = electricity_value::pycompat::py_strip(provider).to_lowercase();
@@ -1014,7 +1022,13 @@ async fn resolve_env_secrets(
     let mut new_env = env.clone();
     for (var, secret_ref) in refs {
         let resolved = secrets
-            .resolve(&secret_ref.name, &secret_ref.prefix, runtime_config, token)
+            .resolve(
+                &secret_ref.name,
+                &secret_ref.prefix,
+                runtime_config,
+                token,
+                armed,
+            )
             .await?;
         new_env.insert(var, Value::Str(resolved));
     }
@@ -1429,6 +1443,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                             detected,
                             run_ctx.runtime_config,
                             token,
+                            run_ctx.armed,
                             &mut dispatch_secrets,
                         )
                         .await
@@ -1466,6 +1481,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                         &tool.provider,
                         run_ctx.runtime_config,
                         token,
+                        run_ctx.armed,
                         &mut dispatch_secrets,
                     )
                     .await

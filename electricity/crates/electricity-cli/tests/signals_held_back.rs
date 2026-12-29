@@ -363,6 +363,39 @@ fn a_signal_while_a_secret_is_fetched_interrupts_the_step() {
     assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
 }
 
+/// The signal comes while the first of two adapters is asked. As in cof, `--out`
+/// has what there is, and the events, which a document's first step begins, don't.
+#[cfg(unix)]
+#[test]
+fn no_further_check_before_the_run() {
+    let model = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = model.local_addr().unwrap();
+    let document = "adapter: ollama\neffects:\n  - {run: a}\n  \
+         - {name: b, type: prompt, provider: second, template: hi}\n";
+    let run = Run::of("checks", &with_tools(document));
+    let config = format!(
+        r#"{{"default_model": "some", "runtime": {{"adapters": {{
+            "ollama": {{"base_url": "http://{address}"}},
+            "second": {{"adapter": "ollama", "base_url": "http://{address}"}}}}}}}}"#
+    );
+    fs::write(run.folder.join("config.json"), config).unwrap();
+    let started = run.start();
+    let (mut asked, _) = model.accept().unwrap();
+    signal_group(started.0.id(), 15);
+    std::io::Write::write_all(&mut asked, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+    drop(asked);
+    // An answer for a second one, so that it wouldn't wait.
+    model.set_nonblocking(true).unwrap();
+    let (code, summary) = run.ended(started);
+    assert_eq!(code, Some(143), "{summary}");
+    assert_eq!(summary["error"], "Interrupted (SIGTERM)");
+    assert!(model.accept().is_err(), "the second adapter was asked");
+    assert!(!run.folder.join("events.jsonl").exists());
+    let state: Value = serde_json::from_str(&run.text("out.json")).unwrap();
+    assert!(state["prime"].is_null() && state["runtime"]["last_run"]["completed_at"].is_string());
+    assert_eq!(run.text("tries"), "");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_finally_runs_whole_and_the_signal_counts_after_it() {

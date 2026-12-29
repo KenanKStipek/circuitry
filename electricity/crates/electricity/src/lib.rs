@@ -2479,8 +2479,17 @@ pub async fn run_orchestration_with_config(
         Err(err) => fail!(err),
     };
     preflight_results.extend(
-        preflight::run_preflight(&loaded.document, preflight_runtime.as_ref(), &adapters).await,
+        preflight::run_preflight(
+            &loaded.document,
+            preflight_runtime.as_ref(),
+            &adapters,
+            token,
+        )
+        .await,
     );
+    if token.is_set() {
+        fail!(electricity_vm::VmError::Cancelled.to_string());
+    }
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();

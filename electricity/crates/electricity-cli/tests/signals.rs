@@ -954,3 +954,353 @@ fn a_second_sigint_still_writes_no_export_even_though_an_instance_is_registered(
          even though the register hook already ran"
     );
 }
+
+/// A run that is over: what is left to write, and to whom a signal goes then.
+#[cfg(unix)]
+mod after_the_run {
+    use super::*;
+    use std::ffi::CString;
+    use std::io::{Read, Write};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    /// Longer than what a pipe holds.
+    fn long_state(home: &TempHome) -> (PathBuf, PathBuf) {
+        let long = "x".repeat(300_000);
+        let document = format!("effects:\n  - {{name: a, type: yield, template: {long}}}\n");
+        (
+            home.write("config.json", "{}"),
+            home.write("doc.yml", &document),
+        )
+    }
+
+    fn command(home: &TempHome, args: &[&Path]) -> Command {
+        let mut command = Command::new(bin());
+        only_home(&mut command, &home.path);
+        command.args(args).current_dir(&home.path);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        own_group(&mut command);
+        command
+    }
+
+    /// Waits until there is something to read, and leaves it there.
+    fn wait_for_output(child: &TestChild) {
+        let mut ready = libc::pollfd {
+            fd: child.child.stdout.as_ref().unwrap().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, which `child` keeps open.
+        assert_eq!(unsafe { libc::poll(&mut ready, 1, 30_000) }, 1);
+    }
+
+    #[test]
+    fn a_signal_ends_electricity_while_nobody_reads_the_state() {
+        for signum in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            let home = TempHome::new("unread-state");
+            let (config, document) = long_state(&home);
+            let mut child = TestChild {
+                child: command(&home, &[&config, &document]).spawn().unwrap(),
+            };
+            wait_for_output(&child);
+            child.send(signum);
+            let status = child.wait_timeout(Duration::from_secs(1));
+            assert_eq!(status.expect("it goes on").signal(), Some(signum));
+        }
+    }
+
+    #[test]
+    fn a_hangup_that_nohup_ignores_stays_ignored() {
+        let home = TempHome::new("nohup-state");
+        let (config, document) = long_state(&home);
+        let mut command = command(&home, &[&config, &document]);
+        // SAFETY: `signal` may be called between a fork and an exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        let mut child = TestChild {
+            child: command.spawn().unwrap(),
+        };
+        wait_for_output(&child);
+        child.send(libc::SIGHUP);
+        let mut state = String::new();
+        let stdout = child.child.stdout.as_mut().unwrap();
+        stdout.read_to_string(&mut state).unwrap();
+        serde_json::from_str::<serde_json::Value>(&state).unwrap();
+        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(status.code(), Some(0));
+    }
+
+    /// A pipe with a name: who writes to it waits for who reads.
+    fn named_pipe(home: &TempHome, name: &str) -> PathBuf {
+        let path = home.path.join(name);
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: the path ends in a zero.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        path
+    }
+
+    fn assert_interrupted(child: &mut TestChild) {
+        let status = child.wait_timeout(Duration::from_secs(10));
+        let mut summary = String::new();
+        let stdout = child.child.stdout.as_mut().unwrap();
+        stdout.read_to_string(&mut summary).unwrap();
+        assert_eq!(status.expect("it goes on").code(), Some(130), "{summary}");
+        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        assert_eq!(summary["error"], "Interrupted (Ctrl-C/SIGINT)");
+    }
+
+    #[test]
+    fn a_signal_while_out_is_written_leaves_it_whole() {
+        let home = TempHome::new("signal-in-out");
+        let (config, document) = long_state(&home);
+        let out = named_pipe(&home, "out.json");
+        let args = [&config, &document, Path::new("--out"), &out];
+        let mut child = TestChild {
+            child: command(&home, &args).spawn().unwrap(),
+        };
+        let mut out = fs::File::open(&out).unwrap();
+        let mut state = vec![0; 10];
+        out.read_exact(&mut state).unwrap();
+        child.send(libc::SIGINT);
+        out.read_to_end(&mut state).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        assert_eq!(
+            state["prime"]["a"]["value"].as_str().unwrap().len(),
+            300_000
+        );
+        assert_interrupted(&mut child);
+    }
+
+    #[test]
+    fn a_signal_while_the_leftover_replies_are_written_leaves_them_whole() {
+        let home = TempHome::new("signal-in-export");
+        let (config, document) = long_state(&home);
+        let replies = home.write("replies.yaml", LEFTOVER_EXPORT_FIXTURE);
+        let export = named_pipe(&home, "export.json");
+        let (events, out) = (home.path.join("events.jsonl"), home.path.join("out.json"));
+        let mut args = vec![config.as_path(), &document, Path::new("--out"), &out];
+        args.extend([Path::new("--events"), &events]);
+        let mut command = command(&home, &args);
+        command.env("ELECTRICITY_TEST_SCRIPTED_REGISTER_REPLIES_FILE", replies);
+        command.env("CIRCUITRY_TEST_SCRIPTED_LEFTOVER_REPLIES_FILE", &export);
+        let mut child = TestChild {
+            child: command.spawn().unwrap(),
+        };
+        wait_for_the_runs_end(&events);
+        // It is on its way to the pipe, or waits there for its reader.
+        std::thread::sleep(Duration::from_millis(200));
+        child.send(libc::SIGINT);
+        assert_export_has_the_fixtures_full_counts(&export);
+        assert_interrupted(&mut child);
+        assert!(out.exists());
+    }
+
+    fn wait_for_the_runs_end(events: &Path) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !fs::read_to_string(events).is_ok_and(|text| text.contains("run_end")) {
+            assert!(std::time::Instant::now() < deadline, "the run never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A run whose output goes to a pipe that is full. It has written `--out`, and
+    /// waits with its summary for somebody who reads.
+    fn waits_with_its_summary(home: &TempHome) -> (TestChild, fs::File) {
+        let mut ends = [0; 2];
+        // SAFETY: two new descriptors, each owned by one file from here on.
+        let (reader, mut writer) = unsafe {
+            assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
+            for end in ends {
+                libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            (
+                fs::File::from_raw_fd(ends[0]),
+                fs::File::from_raw_fd(ends[1]),
+            )
+        };
+        // SAFETY: plain calls on a descriptor that `writer` keeps open.
+        let blocks = |flag: i32| unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, flag) };
+        blocks(libc::O_NONBLOCK);
+        while (&writer).write(b" ").is_ok() {}
+        blocks(0);
+        writer.flush().unwrap();
+
+        let (config, document) = long_state(home);
+        let (events, out) = (home.path.join("events.jsonl"), home.path.join("out.json"));
+        let mut args = vec![config.as_path(), &document, Path::new("--out"), &out];
+        args.extend([Path::new("--events"), &events]);
+        let mut command = command(home, &args);
+        command.stdout(writer);
+        let child = TestChild {
+            child: command.spawn().unwrap(),
+        };
+        wait_for_the_runs_end(&events);
+        std::thread::sleep(Duration::from_millis(200));
+        (child, reader)
+    }
+
+    #[test]
+    fn a_signal_while_the_summary_is_written_leaves_it_whole_and_counts() {
+        let home = TempHome::new("signal-in-summary");
+        let (mut child, mut reader) = waits_with_its_summary(&home);
+        child.send(libc::SIGINT);
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        let status = child.wait_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(status.code(), Some(130));
+    }
+
+    #[test]
+    fn a_second_signal_ends_a_summary_that_nobody_reads() {
+        let home = TempHome::new("unread-summary");
+        let (mut child, _reader) = waits_with_its_summary(&home);
+        child.send(libc::SIGINT);
+        child.send(libc::SIGTERM);
+        let status = child.wait_timeout(Duration::from_secs(5));
+        let code = status.expect("it goes on").code();
+        assert!(matches!(code, Some(130 | 143)), "{code:?}");
+    }
+}
+
+/// Programs of `runtime.secrets`, and the checks before a run.
+#[cfg(unix)]
+mod what_a_run_waits_for {
+    use super::*;
+
+    /// A run whose `shell` gets a secret from a program that notes the pids of
+    /// itself and of one that it starts, and waits for the file `go`.
+    fn with_a_secret(home: &TempHome, document: &str) -> TestChild {
+        let script = "echo $$ > pids; sleep 60 & echo $! >> pids; touch started; \
+             echo SEK''RET; echo SEK''RET >&2; until [ -e go ]; do sleep 0.02; done; kill $!";
+        let config = serde_json::json!({"runtime": {
+            "secrets": {"one": {"command": ["sh", "-c", script]}},
+            "plugins": {"shell": {"env": {"A": {"secret": "one"}}}}}});
+        let config = home.write("config.json", &config.to_string());
+        let document = home.write("doc.yml", document);
+        let mut command = Command::new(bin());
+        only_home(&mut command, &home.path);
+        command.env("PATH", std::env::var("PATH").unwrap_or_default());
+        command.args([&config, &document]).current_dir(&home.path);
+        command.args(["--out", "out.json", "--events", "events.jsonl"]);
+        command.args(["--live-state", "live-state.json"]);
+        command.stdout(fs::File::create(home.path.join("stdout")).unwrap());
+        command.stderr(fs::File::create(home.path.join("stderr")).unwrap());
+        own_group(&mut command);
+        TestChild {
+            child: command.spawn().unwrap(),
+        }
+    }
+
+    const STEP: &str = "{name: a, type: tool, provider: shell, on_error: continue, params: \
+         {command: touch, args: [ran], allowed_commands: [touch]}}";
+
+    /// Nothing is left of the secret's program, and nothing tells what it printed.
+    fn assert_no_trace(home: &TempHome) {
+        for pid in fs::read_to_string(home.path.join("pids")).unwrap().lines() {
+            let pid: i32 = pid.parse().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            // SAFETY: signal 0 only asks whether the process is there.
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                assert!(std::time::Instant::now() < deadline, "{pid} still runs");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        for name in [
+            "out.json",
+            "events.jsonl",
+            "live-state.json",
+            "stdout",
+            "stderr",
+        ] {
+            let text = fs::read_to_string(home.path.join(name)).unwrap_or_default();
+            assert!(!text.contains("SEKRET"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_first_signal_ends_a_secrets_program() {
+        let home = TempHome::new("secret");
+        let mut child = with_a_secret(&home, &format!("effects:\n  - {STEP}\n"));
+        wait_for_file(&home.path.join("started"));
+        child.send(libc::SIGINT);
+        let status = child.wait_timeout(Duration::from_secs(10));
+        assert_eq!(status.expect("it goes on").code(), Some(130));
+        assert_no_trace(&home);
+        assert!(!home.path.join("ran").exists());
+        let state = fs::read_to_string(home.path.join("out.json")).unwrap();
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
+    }
+
+    /// The signal comes in the body, and the secret is one of `finally:`.
+    fn in_a_finally(home: &TempHome) -> TestChild {
+        let document = format!(
+            "effects:\n  - {{name: slow, type: tool, provider: sleep, params: {{seconds: 30}}}}\n\
+             finally:\n  - {STEP}\n"
+        );
+        let child = with_a_secret(home, &document);
+        wait_until_started(home, &["prime.slow"]);
+        child.send(libc::SIGINT);
+        wait_for_file(&home.path.join("started"));
+        child
+    }
+
+    #[test]
+    fn a_signal_from_before_leaves_the_secret_of_a_finally_alone() {
+        let home = TempHome::new("secret-finally");
+        let mut child = in_a_finally(&home);
+        home.write("go", "");
+        let status = child.wait_timeout(Duration::from_secs(10));
+        assert_eq!(status.expect("it goes on").code(), Some(130));
+        assert!(home.path.join("ran").exists());
+        assert_no_trace(&home);
+    }
+
+    #[test]
+    fn a_second_signal_ends_the_secrets_program_of_a_finally() {
+        let home = TempHome::new("secret-second");
+        let mut child = in_a_finally(&home);
+        child.send(libc::SIGINT);
+        let status = child.wait_timeout(Duration::from_secs(10));
+        assert_eq!(status.expect("it goes on").code(), Some(130));
+        assert!(!home.path.join("ran").exists() && !home.path.join("out.json").exists());
+        assert_no_trace(&home);
+    }
+
+    #[test]
+    fn a_signal_ends_the_wait_for_an_adapter_before_the_run() {
+        // It takes the question, and never answers.
+        let model = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = model.local_addr().unwrap();
+        for (signum, code) in [
+            (libc::SIGINT, 130),
+            (libc::SIGTERM, 143),
+            (libc::SIGHUP, 129),
+        ] {
+            let home = TempHome::new("adapter-check");
+            let config = format!(
+                r#"{{"runtime": {{"adapters": {{"ollama": {{"base_url": "http://{address}"}}}}}}}}"#
+            );
+            let config = home.write("config.json", &config);
+            let document = format!("adapter: ollama\neffects:\n  - {STEP}\n");
+            let document = home.write("doc.yml", &document);
+            let out = home.path.join("out.json");
+            let mut child = spawn(&home, &config, &document, &["--out", out.to_str().unwrap()]);
+            let _asked = model.accept().unwrap();
+            child.send(signum);
+            let status = child.wait_timeout(Duration::from_secs(10));
+            assert_eq!(status.expect("it goes on").code(), Some(code));
+            let state = fs::read_to_string(&out).unwrap();
+            let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+            // The check gives up after two seconds by itself.
+            let took = &state["runtime"]["last_run"]["totals"]["wall_time_s"];
+            assert!(took.as_f64().unwrap() < 2.0, "{took}");
+            assert!(state["prime"].is_null(), "{state}");
+        }
+    }
+}
