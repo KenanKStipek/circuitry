@@ -146,7 +146,7 @@ def test_a_real_interrupt_leaves_meta_live_in_place(
 
     thread = threading.Thread(target=_call)
     thread.start()
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 30
 
     def _live_session_id() -> str | None:
         node = store.state.get("x", {})

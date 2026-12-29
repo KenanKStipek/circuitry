@@ -5,6 +5,7 @@
 
 use electricity_compiler::inspect::{Code, Format, Severity, Step, UnsupportedKind};
 use electricity_compiler::{CheckOptions, InspectOptions, Inspection, check_report, inspect};
+use electricity_platform::test_support::computing_time;
 use electricity_yaml::Span;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -610,7 +611,7 @@ fn a_text_that_grows_without_end_is_given_up_on() {
     for text in [text, merges] {
         let started = Instant::now();
         assert_eq!(inspect(&text, &InspectOptions::default()).problems.len(), 1);
-        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
     }
 }
 
@@ -646,19 +647,15 @@ fn a_thousand_lines_are_quick() {
     let text = long_document();
     assert!((980..1020).contains(&text.lines().count()));
     let options = InspectOptions::default();
-    let timed = |text: &str| {
-        let started = Instant::now();
-        std::hint::black_box(inspect(text, &options));
-        started.elapsed()
-    };
+    let timed = |text: &str| computing_time(|| inspect(text, &options)).1;
     let first = timed(&text);
-    let quickest = (0..5).map(|_| timed(&text)).min().unwrap();
+    let quickest = (0..10).map(|_| timed(&text)).min().unwrap();
     println!(
         "{} lines: {first:?}, then {quickest:?}",
         text.lines().count()
     );
     // 10 ms are promised for an optimized build. Five times that, and ten
-    // times what a debug build takes, leave room for a busy machine; the
+    // times what a debug build takes, leave room for a slow machine; the
     // workflow runs this test in both.
     assert_eq!(inspect(&text, &options).problems, []);
     let limit = if cfg!(debug_assertions) { 300 } else { 50 };

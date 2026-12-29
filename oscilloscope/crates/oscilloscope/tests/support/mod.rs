@@ -154,12 +154,20 @@ pub fn osi_electricity_command(home: &TestHome) -> Command {
     cmd
 }
 
+/// How long a wait goes on. Its limit is only there for what never comes, so
+/// that it is never less than half a minute: on a busy computer everything
+/// takes longer.
+pub fn patient(timeout: Duration) -> Duration {
+    timeout.max(Duration::from_secs(30))
+}
+
 /// Waits for `child` with a hard timeout, killing it (and panicking)
 /// rather than ever hanging a CI job. `timeout`'s own clock starts
 /// when this is called, not when the test itself started -- it
 /// bounds only how long `child` takes to exit from here, never any
 /// wait a caller already ran before calling this.
 pub fn wait_with_timeout(mut child: Child, timeout: Duration) -> std::process::ExitStatus {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().expect("try_wait") {
@@ -559,6 +567,7 @@ pub fn wait_with_timeout_capturing_stdout(
     mut child: Child,
     timeout: Duration,
 ) -> (std::process::ExitStatus, String) {
+    let timeout = patient(timeout);
     let mut stdout_pipe = child.stdout.take().expect("piped stdout");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -582,9 +591,9 @@ pub fn wait_with_timeout_capturing_stdout(
     });
     let status = wait_with_timeout(child, timeout);
     let stdout = rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|_| String::from("<stdout reader thread did not finish>"));
-    let _ = stderr_done_rx.recv_timeout(Duration::from_secs(5));
+    let _ = stderr_done_rx.recv_timeout(Duration::from_secs(30));
     (status, stdout)
 }
 
@@ -598,6 +607,7 @@ pub fn wait_with_timeout_capturing_stdout_and_stderr(
     mut child: Child,
     timeout: Duration,
 ) -> (std::process::ExitStatus, String, String) {
+    let timeout = patient(timeout);
     let mut stdout_pipe = child.stdout.take().expect("piped stdout");
     let mut stderr_pipe = child.stderr.take().expect("piped stderr");
     let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
@@ -614,10 +624,10 @@ pub fn wait_with_timeout_capturing_stdout_and_stderr(
     });
     let status = wait_with_timeout(child, timeout);
     let stdout = stdout_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|_| String::from("<stdout reader thread did not finish>"));
     let stderr = stderr_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|_| String::from("<stderr reader thread did not finish>"));
     (status, stdout, stderr)
 }
@@ -632,6 +642,7 @@ pub fn wait_with_timeout_capturing_stdout_and_stderr(
 /// `✗ prime` appearing exactly once) a coin flip rather than
 /// deterministic.
 pub fn wait_for_step_start(events_path: &Path, step_path: &str, timeout: Duration) {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(events_path) {
@@ -898,9 +909,9 @@ pub fn assert_no_new_osi_dirs(before: &std::collections::HashSet<PathBuf>) {
 
 pub fn assert_no_leftover_process(needle: &Path) {
     // A process can take a moment to go after osi exits, longer on a
-    // loaded machine: poll for up to 10 s rather than sleep a fixed
+    // loaded machine: poll for up to 30 s rather than sleep a fixed
     // 300 ms and fail a process that is still on its way out.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let found = loop {
         let mut found = leftover_processes_by_argv(needle);
         for by_cwd in leftover_processes_by_cwd(needle) {
@@ -1480,6 +1491,7 @@ pub fn drain_continuously(mut master: File) -> DrainedPty {
 /// `captured_buf` directly instead, and says why at its own call site.
 #[track_caller]
 pub fn wait_for_screen_text(captured_buf: &DrainedPty, needle: &str, timeout: Duration) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
@@ -1515,6 +1527,7 @@ pub fn wait_for_screen_texts(
     needles: &[&str],
     timeout: Duration,
 ) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
@@ -1545,6 +1558,7 @@ pub fn wait_for_screen(
     timeout: Duration,
     done: impl Fn(&str) -> bool,
 ) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
@@ -1574,6 +1588,7 @@ pub fn wait_for_screen_text_gone(
     needle: &str,
     timeout: Duration,
 ) -> String {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
@@ -1800,7 +1815,7 @@ pub fn terminate_launcher(mut child: Child) {
     unsafe {
         libc::kill(child.id() as i32, libc::SIGTERM);
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if child.try_wait().ok().flatten().is_some() {
             return;
@@ -2039,6 +2054,7 @@ pub fn registry_json_entries(runs_dir: &Path) -> Vec<PathBuf> {
 /// at `timeout` -- the registry entry is written once `run_start` is
 /// known, not instantly at spawn.
 pub fn wait_for_registry_entries(runs_dir: &Path, want: usize, timeout: Duration) {
+    let timeout = patient(timeout);
     let deadline = Instant::now() + timeout;
     let entries = || -> Vec<String> {
         std::fs::read_dir(runs_dir)

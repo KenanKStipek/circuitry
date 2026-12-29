@@ -121,7 +121,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _wait_until(predicate: Any, timeout: float = 10.0) -> bool:
+def _wait_until(predicate: Any, timeout: float = 30.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -1346,7 +1346,7 @@ def test_a_killed_pytest_run_leaves_no_server_running(tmp_path: Path, target: st
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=10)
 
-        assert _wait_until(lambda: not any(_group_alive(pgid) for pgid in pgids), timeout=10), (
+        assert _wait_until(lambda: not any(_group_alive(pgid) for pgid in pgids), timeout=30), (
             f"a process group is still alive after the killed run: {sorted(pgids)}"
         )
     finally:

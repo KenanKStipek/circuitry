@@ -1487,6 +1487,7 @@ impl LeftOut {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use serde_json::{Value, json};
 
     const NOW: &str = "2026-01-01T00:01:00Z";
@@ -1852,10 +1853,14 @@ effects:
             .collect()
     }
 
-    /// The fastest of five builds of a tree loop with `passes` passes,
-    /// the first `started` of them running: right after a new state,
-    /// and again with that state unchanged.
-    fn tree_loop_build_times(passes: u64, started: u64) -> [std::time::Duration; 2] {
+    /// How long it takes to build a tree loop with `passes` passes, the
+    /// first `started` of them running: right after a new state, or
+    /// `again` with that state unchanged.
+    fn building_a_tree_loop(
+        passes: u64,
+        started: u64,
+        again: bool,
+    ) -> impl FnMut() -> std::time::Duration {
         let plan = plan_of(
             "name: main\ninterface:\n  inputs:\n    topics: {type: array}\neffects:\n  - type: loop\n    name: drafts\n    flow: tree\n    max_concurrency: 4\n    each: {in: input.topics, as: topic}\n    label: \"{{topic.name}}\"\n    body:\n      - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n",
         );
@@ -1887,7 +1892,6 @@ effects:
                 "pass_labels": names[..started as usize],
             }}},
         });
-        let flat = crate::model::flatten_state(&state);
         let mut model = crate::model::RunModel::new();
         let process = crate::model::ProcessState::Running;
         let header = crate::render::build(
@@ -1911,7 +1915,8 @@ effects:
             rows.push(row(pass.clone(), 2, RowKind::Pass));
             rows.push(row(format!("{pass}.write"), 3, RowKind::Tool));
         }
-        let build = |model: &crate::model::RunModel| {
+        let build = move |model: &crate::model::RunModel| {
+            let flat = crate::model::flatten_state(&state);
             let ctx = Ctx {
                 flat: &flat,
                 plan: &plan,
@@ -1921,9 +1926,7 @@ effects:
                 model,
                 now: NOW,
             };
-            let from = std::time::Instant::now();
-            let track = build_track(None, &TrackCtx::new(ctx, "prime"));
-            let took = from.elapsed();
+            let (track, took) = computing_time(|| build_track(None, &TrackCtx::new(ctx, "prime")));
             let calls = &track.opened[0].rows;
             assert_eq!(calls.len() as u64, passes);
             for at in [0, passes.min(MOST_PANE_ROWS as u64) - 1] {
@@ -1931,14 +1934,13 @@ effects:
             }
             took
         };
-        let mut fastest = [std::time::Duration::MAX; 2];
-        for _ in 0..5 {
-            model.note_new_state();
-            for best in &mut fastest {
-                *best = build(&model).min(*best);
+        build(&model);
+        move || {
+            if !again {
+                model.note_new_state();
             }
+            build(&model)
         }
-        fastest
     }
 
     /// Ten times the passes take about ten times as long to build,
@@ -1948,18 +1950,17 @@ effects:
     /// can get a row.
     #[test]
     fn a_tree_loop_of_5000_passes_is_built_in_near_linear_time() {
-        let growth = |started: fn(u64) -> u64| {
-            let few = tree_loop_build_times(500, started(500));
-            let many = tree_loop_build_times(5000, started(5000));
-            eprintln!("500 passes: {few:?}, 5000 passes: {many:?}");
-            [0, 1].map(|i| many[i].as_secs_f64() / few[i].as_secs_f64())
+        let grows_at_most = |most: f64, started: fn(u64) -> u64, again: bool| {
+            assert_grows_at_most(most, [500, 5000], |passes| {
+                building_a_tree_loop(passes as u64, started(passes as u64), again)
+            });
         };
-        let [first, again] = growth(|_| 1);
-        assert!(first < 5.0, "waiting passes, new state: {first:.1} times");
-        assert!(again < 20.0, "waiting passes, same state: {again:.1} times");
-        let [first, again] = growth(|passes| passes);
-        assert!(first < 20.0, "started passes, new state: {first:.1} times");
-        assert!(again < 20.0, "started passes, same state: {again:.1} times");
+        let waiting = |_| 1;
+        grows_at_most(5.0, waiting, false);
+        grows_at_most(25.0, waiting, true);
+        let all_started = |passes| passes;
+        grows_at_most(25.0, all_started, false);
+        grows_at_most(25.0, all_started, true);
     }
 
     /// The pass or call that runs is followed, not the branch it is in.

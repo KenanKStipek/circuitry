@@ -72,7 +72,7 @@ def _live_meta(path: Path) -> dict[str, Any] | None:
     return node.get("meta", {}).get("live")
 
 
-def _wait_for(predicate: Any, *, timeout: float = 15.0) -> Any:
+def _wait_for(predicate: Any, *, timeout: float = 30.0) -> Any:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = predicate()
@@ -82,7 +82,7 @@ def _wait_for(predicate: Any, *, timeout: float = 15.0) -> Any:
     raise AssertionError("condition never became true within the timeout")
 
 
-def _wait_for_live_meta(live: Path, *, tool_calls: int, timeout: float = 15.0) -> dict[str, Any]:
+def _wait_for_live_meta(live: Path, *, tool_calls: int, timeout: float = 30.0) -> dict[str, Any]:
     def _check() -> dict[str, Any] | None:
         meta = _live_meta(live)
         return meta if meta is not None and meta["tool_calls"] == tool_calls else None
@@ -91,7 +91,7 @@ def _wait_for_live_meta(live: Path, *, tool_calls: int, timeout: float = 15.0) -
 
 
 def _wait_for_live_meta_matching(
-    live: Path, predicate: Any, *, timeout: float = 15.0
+    live: Path, predicate: Any, *, timeout: float = 30.0
 ) -> dict[str, Any]:
     def _check() -> dict[str, Any] | None:
         meta = _live_meta(live)

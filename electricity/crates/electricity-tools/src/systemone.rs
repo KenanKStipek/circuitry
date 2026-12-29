@@ -2018,7 +2018,7 @@ mod tests {
             .await
             .unwrap();
         assert!(result.ok, "{:?}", result.stderr);
-        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let request = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         assert!(
             request.starts_with("POST /api/v1/systemone "),
             "request line: {request:?}"
@@ -2094,7 +2094,7 @@ mod tests {
         let message = result.stderr.unwrap();
         assert!(!message.contains(key), "leaked the key: {message}");
         assert!(message.contains("[redacted]"), "{message}");
-        let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let request = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         assert!(
             request.contains(&format!("Authorization: Bearer {key}")),
             "request: {request}"

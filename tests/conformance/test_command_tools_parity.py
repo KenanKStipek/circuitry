@@ -179,7 +179,7 @@ def _is_gone(pid: int) -> bool:
     return False
 
 
-def _wait_until(condition: Any, what: str, timeout: float = 20.0) -> None:
+def _wait_until(condition: Any, what: str, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
         assert time.monotonic() < deadline, f"{what} within {timeout}s"

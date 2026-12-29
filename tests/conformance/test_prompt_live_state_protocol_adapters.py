@@ -33,9 +33,9 @@ from . import harness
 _POLL_DEADLINE_SECONDS = 20.0
 _POLL_INTERVAL_SECONDS = 0.1
 #: How long the mock server's handler waits for a semaphore file before
-#: giving up -- generous for a loaded machine, far short of an unbounded
-#: hang.
-_HOLD_DEADLINE_SECONDS = 20.0
+#: giving up. Longer than every wait below: once it gives up, the connection
+#: closes and a curl that nothing has killed ends by itself.
+_HOLD_DEADLINE_SECONDS = 90.0
 
 
 def _sse(obj: dict[str, Any]) -> bytes:
@@ -218,7 +218,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _find_curl_child_pid(parent_pid: int, *, timeout: float = 20.0) -> int:
+def _find_curl_child_pid(parent_pid: int, *, timeout: float = 30.0) -> int:
     """Poll `ps` for a direct child of *parent_pid* named `curl` -- curl's
     own argv never carries the URL at all (`curl_support.py`'s whole
     point), so parentage is the only way to find it."""
@@ -356,7 +356,7 @@ def test_cancel_mid_stream_leaves_no_process_and_no_partial_value(
                 proc.wait(timeout=5)
         assert proc.returncode == 130, (proc.returncode, stdout, stderr)
 
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline and _pid_alive(curl_pid):
             time.sleep(0.05)
         assert not _pid_alive(curl_pid), f"curl pid {curl_pid} survived the SIGINT"

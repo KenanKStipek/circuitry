@@ -42,7 +42,7 @@ def mgr() -> RunManager:
                 pass
 
 
-def _wait_until(predicate, timeout: float = 2.0, interval: float = 0.01) -> bool:
+def _wait_until(predicate, timeout: float = 30.0, interval: float = 0.01) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -325,7 +325,7 @@ def test_parallel_loop_iterations(mgr: RunManager, tmp_path: Path) -> None:
         orchestration_path=p, initial_state={"items": ["w", "x", "y", "z"]},
     )
 
-    assert _wait_until(lambda: len(run.pending_prompts) == 4, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 4)
     pids = list(run.pending_prompts)
     for pid in pids:
         mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text=f"resp-{pid[:4]}")
@@ -372,13 +372,13 @@ def test_nested_parallel_tree_in_chain(mgr: RunManager, tmp_path: Path) -> None:
     mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text="pre-out")
 
     # Stage 2: 3 parallel branches
-    assert _wait_until(lambda: len(run.pending_prompts) == 3, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 3)
     branch_pids = list(run.pending_prompts)
     for bp in branch_pids:
         mgr.submit_response(run_id=run.run_id, prompt_id=bp, response_text=f"b-{bp[:4]}")
 
     # Stage 3: single post prompt
-    assert _wait_until(lambda: run.status == RunStatus.PAUSED and len(run.pending_prompts) == 1, timeout=2.0)
+    assert _wait_until(lambda: run.status == RunStatus.PAUSED and len(run.pending_prompts) == 1)
     post_pid = _single_pending_id(run, exclude=frozenset(branch_pids))
     assert run.pending_prompts[post_pid].prompt == "post"
     mgr.submit_response(run_id=run.run_id, prompt_id=post_pid, response_text="post-out")
@@ -484,7 +484,7 @@ def test_nested_tree_inside_a_use_child_reports_the_full_branch_count(
     """)
     run = mgr.start_run(orchestration_path=p)
 
-    assert _wait_until(lambda: len(run.pending_prompts) == 3, timeout=2.0), (
+    assert _wait_until(lambda: len(run.pending_prompts) == 3), (
         f"saw {len(run.pending_prompts)} of 3 expected branches"
     )
     prompts = {pp.prompt for pp in run.pending_prompts.values()}
@@ -531,7 +531,7 @@ def test_max_concurrency_caps_expected_pending_not_total_branches(
 
     first_pid = next(iter(run.pending_prompts))
     mgr.submit_response(run_id=run.run_id, prompt_id=first_pid, response_text="r1")
-    assert _wait_until(lambda: len(run.pending_prompts) == 2, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 2)
 
     for pid in list(run.pending_prompts):
         mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text="r")
@@ -563,7 +563,7 @@ def test_cancel_while_paused(mgr: RunManager, tmp_path: Path) -> None:
     run = mgr.start_run(
         orchestration_path=p, initial_state={"items": ["a", "b"]},
     )
-    assert _wait_until(lambda: len(run.pending_prompts) == 2, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 2)
 
     pids_before_cancel = list(run.pending_prompts)
     mgr.cancel_run(run.run_id)
@@ -597,7 +597,7 @@ def test_runtime_error_propagates_to_failed(mgr: RunManager, tmp_path: Path) -> 
     """)
     run = mgr.start_run(orchestration_path=p)
 
-    assert _wait_until(lambda: run.status.is_terminal, timeout=3.0)
+    assert _wait_until(lambda: run.status.is_terminal)
     assert run.status == RunStatus.FAILED
     assert run.error
     assert run.pending_prompts == {}
@@ -923,7 +923,7 @@ def test_default_strict_rejects_non_claude_pin(mgr: RunManager, tmp_path: Path) 
             template: "hi"
     """)
     run = mgr.start_run(orchestration_path=p)  # override_model=False default
-    assert _wait_until(lambda: run.status.is_terminal, timeout=2.0)
+    assert _wait_until(lambda: run.status.is_terminal)
     assert run.status == RunStatus.FAILED
     assert "Claude-family" in (run.error or "")
 
@@ -1096,7 +1096,7 @@ def test_two_unnamed_tree_loops_in_a_row_complete_through_run_manager(
         orchestration_path=p, initial_state={"items": ["a", "b"]},
     )
 
-    assert _wait_until(lambda: len(run.pending_prompts) == 2, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 2)
     first_pids = list(run.pending_prompts)
     for pid in first_pids:
         mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text=f"r1-{pid[:4]}")
@@ -1151,7 +1151,7 @@ def test_unnamed_tree_loop_nested_inside_a_named_tree_loop_completes(
         initial_state={"items": ["a", "b"], "sub": ["1", "2"]},
     )
 
-    assert _wait_until(lambda: len(run.pending_prompts) == 4, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 4)
     for pid in list(run.pending_prompts):
         mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text=f"r-{pid[:4]}")
 
@@ -1240,7 +1240,7 @@ def test_use_child_named_tree_loop_dispatch_gets_the_namespaced_path_in_mcp(
 
     assert dispatch_paths == ["prime.sub.fan"]
 
-    assert _wait_until(lambda: len(run.pending_prompts) == 2, timeout=2.0)
+    assert _wait_until(lambda: len(run.pending_prompts) == 2)
     for pid in list(run.pending_prompts):
         mgr.submit_response(run_id=run.run_id, prompt_id=pid, response_text=f"r-{pid[:4]}")
 

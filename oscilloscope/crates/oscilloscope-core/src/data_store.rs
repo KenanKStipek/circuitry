@@ -1968,6 +1968,7 @@ fn push_json(
 mod tests {
     use super::*;
     use crate::model::{ProcessState, RunModel, flatten_state};
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use serde_json::json;
 
     fn lanes_dir() -> std::path::PathBuf {
@@ -3019,11 +3020,10 @@ mod tests {
         assert_eq!((none.lists[1].cursor, none.selected), (None, None));
     }
 
-    /// 2,000 stored values, half of them in a running loop's passes, and
-    /// a file written by each of their steps are listed well within a
-    /// redraw interval.
-    #[test]
-    fn a_store_of_2000_values_and_files_is_built_well_under_the_redraw_interval() {
+    /// How long it takes to list `values` stored values, half of them in a
+    /// running loop's passes, and a file written by each of their steps.
+    fn building_a_store_of(values: usize) -> impl FnMut() -> std::time::Duration {
+        let half = values / 2;
         let step = |value: String, second: usize| {
             json!({"value": value, "meta": {
                 "created_at": "2026-01-01T00:00:00Z",
@@ -3034,17 +3034,17 @@ mod tests {
         let mut prime = serde_json::Map::new();
         prime.insert("value".to_string(), Value::Null);
         prime.insert("meta".to_string(), json!({"completed_at": null}));
-        for i in 0..1000 {
+        for i in 0..half {
             prime.insert(format!("n{i}"), step(format!("ok{i}"), i));
         }
         let mut each = serde_json::Map::new();
         each.insert("value".to_string(), Value::Null);
         each.insert(
             "meta".to_string(),
-            json!({"completed_at": null, "progress": {"done": 1000, "total": 1200}}),
+            json!({"completed_at": null, "progress": {"done": half, "total": half + 200}}),
         );
-        for i in 0..1000 {
-            let pass = json!({"say": step(format!("said{i}"), 1000 + i)});
+        for i in 0..half {
+            let pass = json!({"say": step(format!("said{i}"), half + i)});
             each.insert(format!("iter_{i}"), pass);
         }
         prime.insert("each".to_string(), Value::Object(each));
@@ -3056,7 +3056,7 @@ mod tests {
             )
         };
         let mut doc = "name: d\neffects:\n".to_string();
-        for i in 0..1000 {
+        for i in 0..half {
             doc.push_str(&format!("  - {}", step(&format!("n{i}"))));
         }
         doc.push_str("  - type: loop\n    name: each\n    each: {in: input.items, as: item}\n    body:\n      - ");
@@ -3075,12 +3075,11 @@ mod tests {
             now,
             &[],
         );
-        let flat = flatten_state(&state);
-        let file_calls: FileCalls = (0..2000)
+        let file_calls: FileCalls = (0..values)
             .map(|i| {
-                let step = match i {
-                    0..1000 => format!("prime.n{i}"),
-                    _ => format!("prime.each.iter_{}.say", i - 1000),
+                let step = match i < half {
+                    true => format!("prime.n{i}"),
+                    false => format!("prime.each.iter_{}.say", i - half),
                 };
                 let call = FileCall {
                     target: format!("/w/file_{i}.txt"),
@@ -3090,47 +3089,44 @@ mod tests {
                 (step, vec![call])
             })
             .collect();
-        let build = || {
-            let start = std::time::Instant::now();
-            let screen = build_data_store(
-                &rendered.unfolded_rows,
-                &rendered.header,
-                &flat,
-                &plan,
-                &model,
-                Some(&state),
-                now,
-                &file_calls,
-                StoreView {
-                    follow: true,
-                    ..Default::default()
-                },
+        move || {
+            let flat = flatten_state(&state);
+            let (screen, took) = computing_time(|| {
+                build_data_store(
+                    &rendered.unfolded_rows,
+                    &rendered.header,
+                    &flat,
+                    &plan,
+                    &model,
+                    Some(&state),
+                    now,
+                    &file_calls,
+                    StoreView {
+                        follow: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            assert_eq!((screen.values, screen.files_in_all), (values, values));
+            let at = |name: &str| {
+                screen.lists[0]
+                    .rows
+                    .iter()
+                    .position(|r| r.name == name)
+                    .unwrap()
+            };
+            assert!(
+                at("each") < at("+ 200 waiting"),
+                "the loop lists its passes"
             );
-            (start.elapsed(), screen)
-        };
-        // The fastest of a few: the tests beside this one take the
-        // processor too.
-        let (elapsed, screen) = (0..5).map(|_| build()).min_by_key(|(t, _)| *t).unwrap();
-        assert_eq!((screen.values, screen.files_in_all), (2000, 2000));
-        let at = |name: &str| {
-            screen.lists[0]
-                .rows
-                .iter()
-                .position(|r| r.name == name)
-                .unwrap()
-        };
-        assert!(
-            at("each") < at("+ 200 waiting"),
-            "the loop lists its passes"
-        );
-        // A generous multiple of the 100ms `REDRAW_INTERVAL` in a debug
-        // build, the bound `render::build`'s own 2,000-node test uses: a
-        // shared runner can slow a wall-clock measurement without the
-        // code regressing, and this is here to catch a quadratic scan,
-        // not to pin a budget.
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "listing 2,000 values and files took {elapsed:?}, over 5x the 100ms REDRAW_INTERVAL"
-        );
+            took
+        }
+    }
+
+    /// Ten times the values and files take about ten times as long to list,
+    /// and up to a hundred times with a scan of them all for each one.
+    #[test]
+    fn a_store_of_2000_values_and_files_is_built_in_near_linear_time() {
+        assert_grows_at_most(20.0, [200, 2000], building_a_store_of);
     }
 }

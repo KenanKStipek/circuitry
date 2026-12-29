@@ -951,14 +951,14 @@ state rows are built from the one `flatten_state` call `render::build`
 already makes for the plan tree, not a second pass of its own; the
 Store screen's own list (§6.3e) is a further, separate pass,
 built only while the Store itself is on display.
-Measured against a synthetic 2,000-node state, one
-redraw stays well under `REDRAW_INTERVAL`
-(`render::tests::redraw_from_a_2000_node_state_stays_well_under_the_
-redraw_interval`). That measurement times `render::build` alone, which
-leaves out the ratatui draw itself and the Store's own further pass;
-`data_store::tests::a_store_of_2000_values_and_files_is_built_well_
-under_the_redraw_interval` times building the Store's list over the same
-scale separately, with 2,000 written files in it.
+Built from a synthetic state of 2,000 nodes, a redraw takes about ten
+times as long as from one of 200
+(`render::tests::a_redraw_from_a_2000_node_state_takes_near_linear_
+time`), and about 50 ms in a debug build. That measurement times
+`render::build` alone, which leaves out the ratatui draw itself and the
+Store's own further pass; `data_store::tests::a_store_of_2000_values_
+and_files_is_built_in_near_linear_time` times building the Store's list
+over the same scale separately, with 2,000 written files in it.
 
 The actual *draw* is a separate cap from the rebuild above
 (`REDRAW_INTERVAL`, 100ms, the same tick the icon's own trace moves by):

@@ -24,10 +24,9 @@ from _signal_test_support import _diagnose_and_fail, _pid_alive, _sandboxed_env
 _FIXTURE = Path(__file__).parent / "_fixtures" / "run_streaming_prompt.py"
 
 #: How long the mock server's handler blocks mid-response after its first
-#: chunk -- long enough that curl is still reading when SIGINT lands,
-#: short enough to bound this test's own worst case if cancellation ever
-#: regressed (never an unbounded hang).
-_STALL_SECONDS = 15.0
+#: chunk. Longer than every wait below: once it is over, the connection
+#: closes and a curl that nothing has killed ends by itself.
+_STALL_SECONDS = 90.0
 
 
 class _StallingOllamaHandler(http.server.BaseHTTPRequestHandler):
@@ -59,7 +58,7 @@ class _StallingOllamaHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def _find_child_pid(parent_pid: int, *, comm: str, timeout: float = 20.0) -> int:
+def _find_child_pid(parent_pid: int, *, comm: str, timeout: float = 30.0) -> int:
     """Poll `ps` for a direct child of *parent_pid* named *comm* -- curl's
     own pid, found by parentage rather than by anything on its argv (which
     never carries the URL at all, by design: `curl_support.py`'s whole
@@ -110,15 +109,16 @@ def test_sigint_during_a_streamed_reply_kills_curl_and_leaves_none_behind(
             env=_sandboxed_env(tmp_path),
             cwd=tmp_path,
         )
-        try:
-            curl_pid = _find_child_pid(proc.pid, comm="curl")
-        except TimeoutError:
-            _diagnose_and_fail(proc, timeout=20.0, label="curl never started", pid=proc.pid)
-            raise
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline and not marker.exists():
             time.sleep(0.05)
-        assert marker.exists(), "server never recorded the request"
+        if not marker.exists():
+            _diagnose_and_fail(
+                proc, timeout=30.0, label="server never recorded the request", pid=proc.pid
+            )
+        # Only now: before the request, the run also starts a `curl --version`,
+        # which ends by itself.
+        curl_pid = _find_child_pid(proc.pid, comm="curl")
 
         os.kill(proc.pid, signal.SIGINT)
         try:
@@ -130,7 +130,7 @@ def test_sigint_during_a_streamed_reply_kills_curl_and_leaves_none_behind(
 
         assert proc.returncode == 130, (proc.returncode, proc.stderr.read() if proc.stderr else "")
 
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline and _pid_alive(curl_pid):
             time.sleep(0.05)
         assert not _pid_alive(curl_pid), f"curl pid {curl_pid} survived the SIGINT"

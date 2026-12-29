@@ -16,6 +16,7 @@
 //! on. `MAX_SECTION_DEPTH` (64) keeps a render at the limit cheap
 //! rather than merely stack-safe.
 
+use electricity_platform::test_support::{assert_takes_at_most, computing_time};
 use electricity_template::{MAX_SECTION_DEPTH, Value, render_template, template_syntax_error};
 
 fn run_on_2mib_stack<F: FnOnce() + Send + 'static>(f: F) {
@@ -110,22 +111,29 @@ fn template_syntax_error_does_not_reject_a_too_deep_template() {
 
 /// A too-deep template is rejected during tokenizing, before
 /// `render_template` would ever reach the costly deep rendering walk --
-/// this asserts the specific, fast failure mode (a `Result::Err`
-/// returned promptly), not just "didn't hang", since a hang wouldn't
-/// show up as a test failure at all.
+/// so to reject one costs less than to render the deepest template that
+/// is allowed.
 #[test]
 fn rejection_is_cheap_even_though_rendering_at_this_depth_would_not_be() {
     let n = 400; // measured elsewhere in this module's docs at ~18s to render
-    let template = nested_template(n);
-    let ctx = nested_ctx(n);
-    let start = std::time::Instant::now();
-    let err = render_template(&template, &ctx, "t").unwrap_err();
-    assert!(err.is_too_deeply_nested(), "got: {err}");
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(1),
-        "rejecting an over-nested template took {:?}; it should fail at tokenize time, \
-         long before paying any rendering cost",
-        start.elapsed()
+    let render = |n: usize| {
+        let (template, ctx) = (nested_template(n), nested_ctx(n));
+        move || computing_time(|| render_template(&template, &ctx, "t"))
+    };
+    let (deepest, too_deep) = (render(MAX_SECTION_DEPTH), render(n));
+    assert_takes_at_most(
+        1.0,
+        || {
+            let (rendered, took) = deepest();
+            assert_eq!(rendered.unwrap(), "x");
+            took
+        },
+        || {
+            let (rejected, took) = too_deep();
+            let err = rejected.unwrap_err();
+            assert!(err.is_too_deeply_nested(), "got: {err}");
+            took
+        },
     );
 }
 

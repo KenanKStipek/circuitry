@@ -535,7 +535,7 @@ async fn dropping_the_send_future_aborts_the_connection() {
     // chance. Yielding first (still inside the async context) gives it
     // that chance before this test ever blocks the OS thread.
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let closed = closed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let closed = closed_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(
         closed,
         "the server should observe the client closing the connection"

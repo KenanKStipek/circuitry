@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from circuitry.adapters.base import GenerateResult
+from circuitry.core.cancellation import CancellationToken
 from circuitry.core.concurrency import (
     RUNTIME_CONFIG_KEY,
     RunConcurrencyLimiter,
@@ -27,7 +28,7 @@ from circuitry.core.store import Store
 from circuitry.core.tool import ToolDefinition, ToolRuntime
 from circuitry.plugins.base import ToolResult
 
-_JOIN_TIMEOUT = 10.0
+_JOIN_TIMEOUT = 30.0
 
 
 class _TrackingPlugin:
@@ -152,7 +153,7 @@ def test_tool_runtime_waiting_for_meta_is_visible_while_blocked(
     def watch() -> None:
         # Poll the second effect's node until it shows up waiting, or the
         # first effect finishes — whichever happens first.
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             node = store.state.get("second")
             if node is not None:
@@ -257,7 +258,7 @@ def test_prompt_runtime_waiting_for_meta_is_visible_while_blocked() -> None:
     seen_waiting: list[str | None] = []
 
     def watch() -> None:
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             node = store.state.get("second")
             if node is not None:
@@ -397,38 +398,41 @@ def test_tool_retry_releases_group_slot_during_backoff(
 
     monkeypatch.setattr("circuitry.plugins.factory.build_plugin", build_plugin)
 
-    backoff_ms = 300
+    second_is_done = threading.Event()
+    done_in_the_pause: list[bool] = []
+
+    def pause(self: CancellationToken, seconds: float) -> None:
+        done_in_the_pause.append(second_is_done.wait(timeout=_JOIN_TIMEOUT))
+
+    monkeypatch.setattr(CancellationToken, "sleep_or_raise", pause)
     retry_defn = ToolDefinition(
         name="retry_tool",
         provider="retry_provider",
         params={},
         group="gpu",
-        retries=RetryPolicyDef(max_attempts=2, backoff_ms=backoff_ms),
+        retries=RetryPolicyDef(max_attempts=2, backoff_ms=300),
     )
     second_defn = ToolDefinition(
         name="second_tool", provider="second_provider", params={}, group="gpu"
     )
-
-    second_elapsed: dict[str, float] = {}
 
     def run_retry() -> None:
         ToolRuntime(retry_defn, runtime_config=runtime_config).execute(store=store, ctx={})
 
     def run_second() -> None:
         assert attempt_failed.wait(timeout=_JOIN_TIMEOUT)
-        t0 = time.monotonic()
         ToolRuntime(second_defn, runtime_config=runtime_config).execute(store=store, ctx={})
-        second_elapsed["value"] = time.monotonic() - t0
+        second_is_done.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_retry = pool.submit(run_retry)
         f_second = pool.submit(run_second)
-        f_retry.result(timeout=_JOIN_TIMEOUT)
+        f_retry.result(timeout=2 * _JOIN_TIMEOUT)
         f_second.result(timeout=_JOIN_TIMEOUT)
 
-    # Well under backoff_ms: the second tool ran in the gap instead of
-    # blocking on the group slot the first attempt still held.
-    assert second_elapsed["value"] < (backoff_ms / 1000) / 2
+    # The second tool ran in the gap instead of blocking on the group slot
+    # the first attempt still held.
+    assert done_in_the_pause == [True]
     assert store.state["retry_tool"]["value"] == "done"
 
 
@@ -454,6 +458,8 @@ def test_tool_expect_model_mode_runs_after_group_slot_released(
     monkeypatch.setattr("circuitry.plugins.factory.build_plugin", build_plugin)
 
     expect_started = threading.Event()
+    second_is_done = threading.Event()
+    done_beside_expect: list[bool] = []
 
     class _SlowAdapter:
         name = "slow"
@@ -462,7 +468,7 @@ def test_tool_expect_model_mode_runs_after_group_slot_released(
             self, *, model: str, prompt: str, timeout_seconds: int = 120
         ) -> GenerateResult:
             expect_started.set()
-            time.sleep(0.2)
+            done_beside_expect.append(second_is_done.wait(timeout=_JOIN_TIMEOUT))
             return GenerateResult(text="yes", raw={"model": model})
 
     defn = ToolDefinition(
@@ -476,8 +482,6 @@ def test_tool_expect_model_mode_runs_after_group_slot_released(
         name="second_tool", provider="second_provider", params={}, group="gpu"
     )
 
-    second_elapsed: dict[str, float] = {}
-
     def run_first() -> None:
         ToolRuntime(
             defn, runtime_config=runtime_config, adapter=_SlowAdapter(), model="m"
@@ -485,17 +489,16 @@ def test_tool_expect_model_mode_runs_after_group_slot_released(
 
     def run_second() -> None:
         assert expect_started.wait(timeout=_JOIN_TIMEOUT)
-        t0 = time.monotonic()
         ToolRuntime(second_defn, runtime_config=runtime_config).execute(store=store, ctx={})
-        second_elapsed["value"] = time.monotonic() - t0
+        second_is_done.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_first = pool.submit(run_first)
         f_second = pool.submit(run_second)
-        f_first.result(timeout=_JOIN_TIMEOUT)
+        f_first.result(timeout=2 * _JOIN_TIMEOUT)
         f_second.result(timeout=_JOIN_TIMEOUT)
 
-    # Well under the adapter's 0.2s expect delay: the second tool ran
-    # while expect: was still in flight instead of waiting on it.
-    assert second_elapsed["value"] < 0.1
+    # The second tool ran while expect: was still in flight instead of
+    # waiting on it.
+    assert done_beside_expect == [True]
     assert store.state["first_tool"]["meta"]["expect"]["result"] is True

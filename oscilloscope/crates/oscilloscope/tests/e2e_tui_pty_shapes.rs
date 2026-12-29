@@ -26,7 +26,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use support::{
-    TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled, open_pty,
+    TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled, open_pty, patient,
     resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen,
     wait_for_step_start, wait_with_timeout, write_doc,
 };
@@ -125,6 +125,7 @@ fn totals_tokens(screen: &str) -> Option<f64> {
 /// Polls *events_path* until it carries a `run_end` line, bounded at
 /// *timeout*.
 fn wait_for_run_end(events_path: &Path, timeout: Duration) {
+    let timeout = patient(timeout);
     let start = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(events_path) {

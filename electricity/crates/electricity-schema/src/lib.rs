@@ -2388,6 +2388,7 @@ mod cel_schema_errors_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_platform::test_support::{assert_grows_at_most, computing_time};
     use serde_json::json;
 
     #[test]
@@ -2777,5 +2778,119 @@ mod tests {
                 );
             }
         }
+    }
+
+    // --- how the work of a check grows with the schema and the instance (PR #502)
+
+    /// Fails if *check_of* the second of *sizes*, a schema and an instance, takes
+    /// more than *most* times as long as that of the first. This is what
+    /// [`validate_prompt_schema`] does in a thread of its own, whose time isn't
+    /// that of the test's thread.
+    #[track_caller]
+    fn assert_check_grows_at_most(
+        most: f64,
+        sizes: [usize; 2],
+        valid: bool,
+        check_of: impl Fn(usize) -> (Value, Value),
+    ) {
+        assert_grows_at_most(most, sizes, |n| {
+            let (schema, instance) = check_of(n);
+            let [schema, instance] = [&schema, &instance].map(value_from_json);
+            move || {
+                let (result, took) =
+                    computing_time(|| validate_prompt_schema_impl(&schema, &instance));
+                assert_eq!(result == PromptSchemaCheck::Valid, valid, "{result:?}");
+                took
+            }
+        });
+    }
+
+    /// `anyOf` validated through a recursive `$ref` (a tree/list-shaped
+    /// schema's own natural encoding of "either a leaf or a nested
+    /// container") used to double this engine's own work at every level a
+    /// branch *failed* -- `schema_accepts` (a bare validity check) was
+    /// always immediately followed by a second, separate call re-evaluating
+    /// the identical branch/instance pair just to collect its violations --
+    /// recursively exponential in nesting depth once a document fails deep
+    /// enough (confirmed at 12/16 levels). A bare int at the bottom of the
+    /// nested arrays matches neither branch.
+    #[test]
+    fn deeply_nested_any_of_through_a_recursive_ref_stays_linear() {
+        let at_depth = |depth: usize| {
+            let schema = json!({
+                "$defs": {
+                    "n": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"$ref": "#/$defs/n"}},
+                        ],
+                    },
+                },
+                "$ref": "#/$defs/n",
+            });
+            (schema, (0..depth).fold(json!(1), |inner, _| json!([inner])))
+        };
+        assert_check_grows_at_most(10.0, [5, 30], false, at_depth);
+    }
+
+    /// *n* mutually-referencing `$defs`, each `{type: object, properties:
+    /// {c: {type: array, items: {anyOf: [$ref to every N0..N(n-1)]}}}}`,
+    /// root `$ref: N0`. `visited` used to be popped after each `$ref`
+    /// descent, so every simple path
+    /// through this complete-graph-like structure got re-walked from
+    /// scratch (factorial in *n*); ten of them took several seconds.
+    fn mutual_ref_schema(n: usize) -> Value {
+        let mut defs = serde_json::Map::new();
+        for i in 0..n {
+            let any_of: Vec<Value> = (0..n)
+                .map(|j| json!({"$ref": format!("#/$defs/N{j}")}))
+                .collect();
+            defs.insert(
+                format!("N{i}"),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "c": {"type": "array", "items": {"anyOf": any_of}}
+                    }
+                }),
+            );
+        }
+        json!({"$defs": defs, "$ref": "#/$defs/N0"})
+    }
+
+    #[test]
+    fn mutually_referencing_defs_are_each_walked_once() {
+        let check_of = |n| (mutual_ref_schema(n), json!({"c": [{"c": []}]}));
+        assert_check_grows_at_most(40.0, [4, 20], true, check_of);
+    }
+
+    /// A chain *depth* levels deep, each level's own two sibling properties
+    /// (`"a"`/`"b"`) both `$ref`-ing the *same* next level -- without
+    /// memoization, the number of simple paths through this DAG doubles
+    /// every level (`2^depth`), even though there are only `depth + 1`
+    /// distinct nodes to actually walk.
+    fn fan_out_chain_schema(depth: usize) -> Value {
+        let mut defs = serde_json::Map::new();
+        for i in 0..depth {
+            defs.insert(
+                format!("L{i}"),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "a": {"$ref": format!("#/$defs/L{}", i + 1)},
+                        "b": {"$ref": format!("#/$defs/L{}", i + 1)}
+                    }
+                }),
+            );
+        }
+        defs.insert(format!("L{depth}"), json!({"type": "object"}));
+        json!({"$defs": defs, "$ref": "#/$defs/L0"})
+    }
+
+    /// A few times the nodes, and millions of times the paths.
+    #[test]
+    fn a_fan_out_chain_is_walked_node_by_node_not_path_by_path() {
+        let check_of = |depth| (fan_out_chain_schema(depth), json!({}));
+        assert_check_grows_at_most(40.0, [4, 30], true, check_of);
     }
 }

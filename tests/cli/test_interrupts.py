@@ -163,7 +163,7 @@ def test_watcher_sets_the_cancellation_flag_from_a_signal_delivered_to_a_worker_
         # independent of the GIL, but it still has to acquire the GIL to
         # run `CancellationToken.request()`, which this process's other
         # threads are also contending for.
-        deadline = time.monotonic() + 6.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             if token.is_set():
                 observed_signum[0] = token.signum
@@ -184,11 +184,10 @@ def test_watcher_sets_the_cancellation_flag_from_a_signal_delivered_to_a_worker_
         poller = threading.Thread(target=_poll_for_cancellation, args=(token,))
         poller.start()
         signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-        # Outlasts the poller's own window -- the main thread's `join()`
-        # below cannot return, and so cannot run its own handler, until
-        # this thread does.
-        time.sleep(7.0)
-        poller.join(timeout=10.0)
+        # Outlasts the poller, which gives up by itself -- the main
+        # thread's `join()` below cannot return, and so cannot run its own
+        # handler, until this thread does.
+        poller.join()
 
     try:
         with sigterm_as_interrupt():
@@ -198,7 +197,7 @@ def test_watcher_sets_the_cancellation_flag_from_a_signal_delivered_to_a_worker_
                 args=(token,),
             )
             worker.start()
-            worker.join(timeout=20.0)
+            worker.join(timeout=60.0)
             # Drains a real SIGINT this main thread is still delayed in
             # noticing under heavy CPU contention: CPython only ever
             # services a signal's pending Python-level handler the next
@@ -574,7 +573,7 @@ def test_forked_child_sigterm_does_not_cancel_the_parent() -> None:
 
 
 @requires_fork
-def test_watcher_close_returns_promptly_while_a_forked_child_sleeps() -> None:
+def test_watcher_ends_while_a_forked_child_sleeps() -> None:
     """#404: a forked child also inherits both of
     `_SignalWatcher`'s own pipe fds -- a pipe only reports EOF to a
     reader once *every* copy of its write end, across every process, is
@@ -588,16 +587,22 @@ def test_watcher_close_returns_promptly_while_a_forked_child_sleeps() -> None:
     """
     child_pid: int | None = None
     try:
-        before = time.monotonic()
+        others = set(threading.enumerate())
         with sigterm_as_interrupt():
+            (watcher,) = [
+                thread
+                for thread in set(threading.enumerate()) - others
+                if thread.name == "circuitry-signal-watcher"
+            ]
             pid = os.fork()
             if pid == 0:
                 try:
-                    time.sleep(10.0)
+                    time.sleep(90.0)
                 finally:
                     os._exit(0)
             child_pid = pid
-        elapsed = time.monotonic() - before
+        # Its end, or that `join(timeout=5.0)` waited in vain.
+        watches_on = watcher.is_alive()
     finally:
         if child_pid is not None:
             try:
@@ -606,11 +611,11 @@ def test_watcher_close_returns_promptly_while_a_forked_child_sleeps() -> None:
                 pass
             os.waitpid(child_pid, 0)
 
-    assert elapsed < 1.0, (
-        f"sigterm_as_interrupt's own exit (which calls _SignalWatcher.close) "
-        f"took {elapsed:.2f}s with a sleeping forked child still alive -- its "
-        "own copies of the watcher's pipe fds must be closed in the child, "
-        "not just the parent"
+    assert not watches_on, (
+        "sigterm_as_interrupt's own exit (which calls _SignalWatcher.close) "
+        "left the watcher blocked on its pipe with a sleeping forked child "
+        "still alive -- its own copies of the watcher's pipe fds must be "
+        "closed in the child, not just the parent"
     )
 
 

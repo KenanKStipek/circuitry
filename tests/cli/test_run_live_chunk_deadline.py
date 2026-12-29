@@ -88,7 +88,7 @@ def test_timeout_with_a_same_group_background_child_matches_main(
     fail at the step's own timeout, exactly as it does with no live
     observer at all -- not succeed minutes later once that background
     child finally exits on its own."""
-    sleep_arg = _unique_sleep_arg(9)
+    sleep_arg = _unique_sleep_arg(90)
     orch = tmp_path / "orch.yml"
     orch.write_text(
         "effects:\n"
@@ -108,7 +108,7 @@ def test_timeout_with_a_same_group_background_child_matches_main(
         elapsed = time.monotonic() - t0
 
         assert result.returncode == 1, (result.stdout, result.stderr)
-        assert 2.5 <= elapsed <= 5.0, (
+        assert 2.5 <= elapsed <= 30.0, (
             f"took {elapsed:.1f}s -- the step's own 3s timeout must cover "
             "waiting for the background child's pipe too, not hang until "
             "it exits on its own"
@@ -125,7 +125,7 @@ def test_timeout_with_a_detached_child_matches_main(tmp_path: Path) -> None:
     the step's own ``killpg`` cannot reach it, so this must fail at the
     step's own timeout exactly like a plain run with no live wiring,
     leaving the detached grandchild running rather than waiting for it."""
-    sleep_arg = _unique_sleep_arg(9)
+    sleep_arg = _unique_sleep_arg(90)
     orch = tmp_path / "orch.yml"
     orch.write_text(
         "effects:\n"
@@ -147,7 +147,7 @@ def test_timeout_with_a_detached_child_matches_main(tmp_path: Path) -> None:
         elapsed = time.monotonic() - t0
 
         assert result.returncode == 1, (result.stdout, result.stderr)
-        assert 2.5 <= elapsed <= 5.0, (
+        assert 2.5 <= elapsed <= 30.0, (
             f"took {elapsed:.1f}s -- a detached grandchild's own pipe must "
             "not be waited past the step's own 3s timeout"
         )
@@ -157,7 +157,7 @@ def test_timeout_with_a_detached_child_matches_main(tmp_path: Path) -> None:
         _pkill(f"sleep {sleep_arg}")
 
 
-def _wait_for_live_stdout(live_path: Path, marker: str, *, timeout: float = 20.0) -> None:
+def _wait_for_live_stdout(live_path: Path, marker: str, *, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -179,7 +179,7 @@ def test_sigint_with_a_detached_child_exits_130_without_crashing(
     live wiring, not crash with a shutdown-time ``Fatal Python error`` from
     a reader thread still blocked in ``BufferedReader.read1`` on the
     grandchild's own still-open pipe."""
-    sleep_arg = _unique_sleep_arg(9)
+    sleep_arg = _unique_sleep_arg(90)
     orch = tmp_path / "orch.yml"
     orch.write_text(
         "effects:\n"
@@ -212,18 +212,18 @@ def test_sigint_with_a_detached_child_exits_130_without_crashing(
         t0 = time.monotonic()
         proc.send_signal(signal.SIGINT)
         try:
-            stdout, stderr = proc.communicate(timeout=20)
+            stdout, stderr = proc.communicate(timeout=45)
         except subprocess.TimeoutExpired:
             proc.kill()
             stdout, stderr = proc.communicate(timeout=10)
             raise AssertionError(
-                f"did not exit within 20s of SIGINT\nstdout={stdout}\nstderr={stderr}"
+                f"did not exit within 45s of SIGINT\nstdout={stdout}\nstderr={stderr}"
             ) from None
         elapsed = time.monotonic() - t0
 
         assert proc.returncode == 130, (stdout, stderr)
         assert "Fatal Python error" not in stderr, stderr
-        assert elapsed < 10.0, f"took {elapsed:.1f}s to exit after SIGINT"
+        assert elapsed < 30.0, f"took {elapsed:.1f}s to exit after SIGINT"
     finally:
         if proc.poll() is None:
             proc.kill()

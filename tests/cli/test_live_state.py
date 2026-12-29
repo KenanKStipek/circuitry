@@ -87,7 +87,7 @@ def test_write_live_state_does_not_follow_a_pre_created_symlink(tmp_path: Path) 
     assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
 
 
-def _wait_for(predicate: Any, timeout: float = 5.0) -> bool:
+def _wait_for(predicate: Any, timeout: float = 30.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
