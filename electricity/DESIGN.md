@@ -924,7 +924,8 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   host's process group, and a timeout there kills only the child, never the host's own group.
   In-flight network calls electricity holds open are cancelled where the client supports it;
   Circuitry does not cancel an in-flight MCP call, and electricity may, since the call's result is
-  discarded either way and state is unaffected;
+  discarded either way and state is unaffected. The program that a secret comes from
+  (`runtime.secrets.<name>.command`, or the Keychain's) is ended the same way (#1153);
 - a branch that has **not yet started** — a `dynamic flow: tree` branch, a tree-mode `each`
   pass — is never started, full stop, never merely left queued and run anyway;
 - a `TryFinally` region's `finally:` still runs, exactly as the unconditional-propagation rule
@@ -1202,10 +1203,24 @@ runs, and tells a first signal from a second. It can get its turn milliseconds l
 computer, so a handler beside tokio's marks the signal in that token itself: from then on no step,
 attempt, pass or question to a model starts, and the run ends as interrupted, also when the signal
 came with its last step (#1147). A step that fails once the signal is there was interrupted, as in
-Circuitry: its failure isn't recorded, and `--resume` runs it again. A failure from before the
-signal stays the run's own, with exit code `1` (#799). A signal that comes while the run's files are
-being written changes the exit code and the summary alone: `--out` and `run_end` can already say
-that the run finished, which its steps have. Windows has no such handler.
+Circuitry: its failure isn't recorded, and `--resume` runs it again. One that succeeds all the same
+keeps its result here, where Circuitry usually drops it: the reference promises neither. A failure
+from before the signal stays the run's own, with exit code `1` (#799).
+
+A signal during the checks before a run (preflight) ends the one that waits for its adapter, and no
+other one begins. The run ends as interrupted, with `--out` and the summary, and without `--events`
+or `--live-state`, which begin with the first step, as in Circuitry (#1153).
+
+A signal that comes while the run's files are being written changes the exit code and the summary
+alone: `--out` and `run_end` can already say that the run finished, which its steps have. One that
+comes with the summary itself changes the exit code alone. Then the signals go back to what they did
+before the run, so Ctrl-C ends electricity as it ends any program, and a SIGHUP that was ignored
+stays ignored. A state that is printed can be longer than what a pipe holds, and maybe nobody reads
+it. So there they go back once the files are written, just before the state is printed (#1153). On
+Windows this needs nothing of its own: there tokio's handler passes an event on once nobody waits
+for it.
+
+Windows has no handler that interrupts a running thread.
 There the thread that the system wakes for Ctrl+C, or for another program's request, marks the token
 before anything else, and what starts before that thread has its turn still starts. A **second**
 SIGINT/SIGTERM delivered while that stop-and-unwind sequence is still running (§6.5) ends the process
