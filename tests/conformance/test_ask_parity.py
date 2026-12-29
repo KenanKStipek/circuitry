@@ -83,13 +83,15 @@ effects:
 """
 
 
-def planned(*, own: Sequence[Any] = (), **keys: Any) -> Files:
-    """A reflector whose plan asks."""
-    plans = {"done": False, "effects": [GO]}, {"done": True, "effects": []}
+def planned(
+    *, own: Sequence[Any] = (), before: Sequence[Any] = (), plan: Sequence[Any] = (GO,), **keys: Any
+) -> Files:
+    """A reflector whose *plan* asks. *before* are its own steps before the one that plans."""
+    plans = {"done": False, "effects": list(plan)}, {"done": True, "effects": []}
     replies = [{"text": yaml.safe_dump(plan), "tokens_sent": 1, "tokens_received": 1} for plan in plans]
     inner = {"type": "prompt", "name": "propose_steps", "template": "x"}
     reflector = {
-        "type": "reflector", "name": "plan", "prime_template": "Plan it.", "effects": [inner], **keys,
+        "type": "reflector", "name": "plan", "prime_template": "Plan it.", "effects": [*before, inner], **keys,
     }  # fmt: skip
     scripted = {"replies_file": "replies.yml"}
     return {
@@ -114,6 +116,8 @@ def profiled(step: Any, **change: Any) -> Files:
     return {"doc.yml": document(step, runtime=runtime), "profiles/p.yml": {"effects": {"go": change}}}
 
 
+X = {"type": "yield", "name": "x", "template": "x"}
+TYPO = ask(question="Publish?", optoins=["publish", "stop"])
 OF_ANOTHER = {**GO, "provider": "json", "params": {"question": "Go?"}}
 TREE = {"runtime": {"max_concurrency": 1}}
 EXPECTS = {"mode": "cel", "expr": "value == 'publish'"}
@@ -189,6 +193,39 @@ RUNS: dict[str, tuple[Files, Any, Sequence[str]]] = {
     "a plan that may not ask": (planned(), {"prime.plan.generated.iter_0.go": "publish"}, ()),
     "a plan that may not ask, though its document does": (
         planned(own=[GO]), {"prime.go": "stop", "prime.plan.generated.iter_0.go": "publish"}, (),
+    ),
+    "no default in the own steps of a reflector": (
+        planned(own=[X], before=[GO], plan=[X]), None, ["--no-ask"],
+    ),
+    "a default in the own steps of a reflector": (
+        planned(before=[WITH_DEFAULT], plan=[X]), None, ["--no-ask"],
+    ),
+    "an answer for the own steps of a reflector": (
+        planned(before=[GO], plan=[X]), {"prime.plan.inner.go": ["publish", "stop"]}, ["--no-ask"],
+    ),
+    "no default in a document that the own steps of a reflector use": (
+        {
+            **planned(own=[X], before=[{"type": "use", "name": "deeper", "path": "deeper.yml"}], plan=[X]),
+            "deeper.yml": document(GO),
+        },
+        None,
+        ["--no-ask"],
+    ),
+    "a plan with a mistake in its form": (
+        planned(plan=[X, TYPO], allow_tools=["ask"]), None, ["--no-ask"],
+    ),
+    "a profile that makes a step in a loop ask, without a default": (
+        {"doc.yml": document(X, loop(OF_ANOTHER)), "profiles/p.yml": {"effects": {"all.go": {"provider": "ask"}}}},
+        None,
+        ["--profile", "p", "--no-ask", *ITEMS],
+    ),
+    "a profile that makes a step of a reflector ask, without a default": (
+        {
+            **planned(own=[X], before=[OF_ANOTHER], plan=[X]),
+            "profiles/p.yml": {"effects": {"plan.go": {"provider": "ask"}}},
+        },
+        None,
+        ["--profile", "p", "--no-ask"],
     ),
     "a profile that makes a step ask": (
         profiled(OF_ANOTHER, provider="ask"), {"prime.go": "yes"}, ["--profile", "p"],
@@ -399,6 +436,39 @@ def test_a_plan_asks_only_with_allow_tools(tmp_path: Path, electricity_binary: P
         assert error is None if says is None else says in error
 
 
+@pytest.mark.parametrize(
+    ("name", "step"),
+    [
+        ("no default in the own steps of a reflector", "prime.plan.inner.go"),
+        (
+            "no default in a document that the own steps of a reflector use",
+            "prime.plan.inner.deeper.go",
+        ),
+        ("a profile that makes a step in a loop ask, without a default", "prime.all.go"),
+        ("a profile that makes a step of a reflector ask, without a default", "prime.plan.inner.go"),
+    ],
+)
+def test_a_missing_default_is_found_before_the_first_step(
+    tmp_path: Path, electricity_binary: Path, name: str, step: str
+) -> None:
+    files, _, options = RUNS[name]
+    told = Engines(tmp_path, electricity_binary, files).both(*options)
+    assert f"these questions have no default: {step}. " in told["said"]["error"]
+    assert "x" not in told["state"].get("prime", {})
+
+
+def test_no_step_of_a_plan_with_a_mistake_in_its_form_runs(
+    tmp_path: Path, electricity_binary: Path
+) -> None:
+    files, _, options = RUNS["a plan with a mistake in its form"]
+    told = Engines(tmp_path, electricity_binary, files).both(*options)
+    assert "Did you mean 'options'?" in told["said"]["error"]
+    assert "prime.plan.generated.iter_0.x" not in told["events"]
+    plan = told["state"]["prime"]["plan"]
+    assert "x" not in plan["generated"]["iter_0"]
+    assert plan["inner"]["propose_steps"]["value"]
+
+
 def test_a_question_takes_no_place_from_other_steps(
     tmp_path: Path, electricity_binary: Path
 ) -> None:
@@ -421,6 +491,33 @@ def test_a_resumed_run_asks_nothing_twice(tmp_path: Path, electricity_binary: Pa
     (tmp_path / "saved.json").write_text(json.dumps(first["state"]), encoding="utf-8")
     second = engines.both("--state", "saved.json", "--resume", "x", "--no-ask")
     assert (second["code"], second["state"]["prime"]["go"]["value"]) == (0, "stop")
+
+
+@pytest.mark.parametrize(
+    ("files", "step"),
+    [
+        (
+            {"doc.yml": document(shell("then", "cat", "there"), **{"finally": [GO]})},
+            "prime.go",
+        ),
+        (
+            planned(before=[GO], plan=[shell("then", "cat", "there")], allow_tools=["shell"]),
+            "prime.plan.inner.go",
+        ),
+    ],
+    ids=["a finally", "the own steps of a reflector"],
+)
+def test_a_resumed_run_needs_a_default_for_what_it_asks_again(
+    tmp_path: Path, electricity_binary: Path, files: Files, step: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, files)
+    first = engines.both(*engines.answers({step: "stop"}))
+    assert first["code"] == 1
+    (tmp_path / "there").write_text("x", encoding="utf-8")
+    (tmp_path / "saved.json").write_text(json.dumps(first["state"]), encoding="utf-8")
+    second = engines.both("--state", "saved.json", "--resume", "x", "--no-ask")
+    assert f"these questions have no default: {step}. " in second["said"]["error"]
+    assert "prime.then" not in second["events"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGINT for one process")

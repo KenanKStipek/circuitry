@@ -111,6 +111,9 @@ MCP, a web service, `cof tui`, `electricity <config> <document>`) gets the
 defaults, unless the program that starts the run says otherwise
 (`RunRequest(answers=..., no_ask=False)`).
 
+`osi` and Circuitry Studio start a run with neither option for now, so a question
+fails there, even if it has a default.
+
 **The file** has the path of each step, as in `--events`, and its answer:
 
 ```yaml
@@ -139,14 +142,21 @@ prime.each.iter_2.go: stop
 
 **`--no-ask` looks first.** If a question has neither a default nor an answer,
 the run doesn't start, and says which. It looks into the documents that the
-document uses, too. Where an `on_error` takes the failure, it is a warning. The
-steps that a model writes during the run can't be seen beforehand: there, the
-step fails.
+document uses, too, and at a `reflector`'s own steps. Where an `on_error` takes
+the failure, it is a warning. Some things can't be seen beforehand, and there the
+step fails:
+
+- the steps that a model writes during the run,
+- how often a loop asks: an answer for one pass, or a list that is too short, looks
+  like enough.
 
 **With other options.** `--dry-run` asks nothing, and the value is `null`.
-`--resume` and `--from` don't ask again what they reuse. `--last` takes the same
-answers as the last run, from the same file. In a `finally:` after Ctrl-C,
-a question takes its default.
+`--resume` and `--from` don't ask again what they reuse, but a `finally:` always
+runs again. If `--from` starts inside a loop, a `reflector` or a document that is
+used, `--no-ask` also counts the questions in there that are answered already:
+give their answers with `--answers`. `--last` takes the same answers as the last
+run, from the same file. In a `finally:` after Ctrl-C, a question takes its
+default.
 
 ## On record
 

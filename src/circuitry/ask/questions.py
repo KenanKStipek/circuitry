@@ -43,6 +43,9 @@ class Question:
     is_single: bool
     #: Whether an ``on_error`` takes its failure.
     is_absorbed: bool
+    #: How many parts of ``path`` a resumed run looks at: if a step there has
+    #: finished, it doesn't ask again.
+    reused_to: int
 
     @property
     def shown(self) -> str:
@@ -54,6 +57,22 @@ class Questions:
     asked: list[Question] = field(default_factory=list)
     #: The steps whose own steps are only known when they run.
     unknown: list[tuple[str, ...]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _At:
+    """Where a list of steps is in its document."""
+
+    path: tuple[str, ...] = ()
+    #: The path that a profile has for it: without passes, and without ``inner``.
+    address: tuple[str, ...] = ()
+    is_absorbed: bool = False
+    #: ``reused_to`` of all questions in it. None: that of each is its own path.
+    reused_to: int | None = None
+
+    def runs_again(self) -> _At:
+        """For steps that a resumed run runs again, unless what they are in has finished."""
+        return self if self.reused_to is not None else replace(self, reused_to=len(self.path))
 
 
 class _Walk:
@@ -69,36 +88,52 @@ class _Walk:
     ) -> Questions:
         found = Questions()
 
-        def visit(effects: Any, path: tuple[str, ...], absorbed: bool) -> None:
+        def visit(effects: Any, at: _At) -> None:
             for effect in effects if isinstance(effects, list) else []:
                 if not isinstance(effect, dict):
                     continue
                 kind, name = _text_in(effect, "type").lower(), _text_in(effect, "name")
-                own = (*path, name) if name else path
+                named = (name,) if name else ()
                 on_error = _text_in(effect, "on_error").lower()
-                own_absorbed = absorbed or on_error in _ABSORBING.get(kind, ())
+                own = replace(
+                    at,
+                    path=(*at.path, *named),
+                    address=(*at.address, *named),
+                    is_absorbed=at.is_absorbed or on_error in _ABSORBING.get(kind, ()),
+                )
                 if kind == "tool":
-                    provider = self._providers.get(".".join(own)) if is_root else None
+                    provider = self._providers.get(".".join(own.address)) if is_root else None
                     if is_ask(provider or effect.get("provider")):
-                        found.asked.append(_question(effect, own, own_absorbed))
+                        found.asked.append(_question(effect, own))
                 elif kind == "reflector":
-                    found.unknown.append(own)
+                    found.unknown.append(own.path)
+                    # Its own steps run before each plan.
+                    inner = replace(own.runs_again(), path=(*own.path, "inner"))
+                    visit(effect.get("effects") or effect.get("steps"), inner)
                 elif kind == "use":
-                    self._add(found, self._used(effect, folder, came_in), own, own_absorbed)
+                    self._add(found, self._used(effect, folder, came_in), own)
                 else:
-                    inside = (*own, ANY_PASS) if kind == "loop" and name else own
-                    for children in _child_lists(effect):
-                        visit(children, inside, own_absorbed)
+                    passes = (ANY_PASS,) if kind == "loop" and name else ()
+                    inside = replace(own, path=(*own.path, *passes))
+                    *body, cleanup = _child_lists(effect)
+                    for children in body:
+                        visit(children, inside)
+                    visit(cleanup, inside.runs_again())
 
-        visit(document.get("effects") or document.get("steps"), (), False)
-        visit(document.get("finally"), (), False)
+        visit(document.get("effects") or document.get("steps"), _At())
+        visit(document.get("finally"), _At().runs_again())
         return found
 
     @staticmethod
-    def _add(to: Questions, used: Questions, path: tuple[str, ...], absorbed: bool) -> None:
-        to.unknown += [(*path, *below) for below in used.unknown]
+    def _add(to: Questions, used: Questions, at: _At) -> None:
+        to.unknown += [(*at.path, *below) for below in used.unknown]
         to.asked += [
-            replace(each, path=(*path, *each.path), is_absorbed=absorbed or each.is_absorbed)
+            replace(
+                each,
+                path=(*at.path, *each.path),
+                is_absorbed=at.is_absorbed or each.is_absorbed,
+                reused_to=len(at.path) + each.reused_to if at.reused_to is None else at.reused_to,
+            )
             for each in used.asked
         ]
 
@@ -147,16 +182,22 @@ def questions_of(
     folder, came_in = _start(root_path, came_in, registry=walk._registry, runtime=runtime)
     found = Questions()
     own = walk.document(document, folder, came_in, is_root=True)
-    walk._add(found, own, (root_name,), False)
+    walk._add(found, own, _At((root_name,)))
     return found
 
 
-def _question(effect: dict[str, Any], path: tuple[str, ...], absorbed: bool) -> Question:
+def _question(effect: dict[str, Any], at: _At) -> Question:
     params = effect.get("params")
     params = params if isinstance(params, dict) else {}
     has_params_json = effect.get("params_json") is not None
-    form = written_form(params, step=path[-1] if path else "", has_params_json=has_params_json)
-    return Question(path, tuple(form.without_default), "fields" not in params, absorbed)
+    form = written_form(params, step=at.path[-1] if at.path else "", has_params_json=has_params_json)
+    return Question(
+        at.path,
+        tuple(form.without_default),
+        is_single="fields" not in params,
+        is_absorbed=at.is_absorbed,
+        reused_to=len(at.path) if at.reused_to is None else at.reused_to,
+    )
 
 
 def unknown_answer(questions: Questions, answers: Answers) -> str | None:
@@ -191,7 +232,7 @@ def without_answer(
                 if question.without_default
                 and question.is_absorbed is absorbed
                 and answers.key_of(question.path) is None
-                and not _is_finished(finished, question.path)
+                and not _is_finished(finished, question.path[: question.reused_to])
             )
         )
         for absorbed in (False, True)

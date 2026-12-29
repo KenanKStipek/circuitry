@@ -159,7 +159,7 @@ def one_line(text: str) -> str:
             kept.append(" ")
         elif not _hidden_control(char):
             kept.append(char)
-    return " ".join("".join(kept).split(" ")).strip(" ")
+    return "".join(kept).strip(" ")
 
 
 def several_lines(text: str) -> str:

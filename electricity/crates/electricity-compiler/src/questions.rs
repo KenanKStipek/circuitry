@@ -29,6 +29,9 @@ struct Question {
     is_single: bool,
     /// Whether an `on_error` takes its failure.
     is_absorbed: bool,
+    /// How many parts of `path` a resumed run looks at: if a step there has
+    /// finished, it doesn't ask again.
+    reused_to: usize,
 }
 
 impl Question {
@@ -64,15 +67,43 @@ impl Questions {
         }
     }
 
-    fn add(&mut self, used: Questions, path: &[String], absorbed: bool) {
-        let below = |rest: Vec<String>| [path, &rest].concat();
+    fn add(&mut self, used: Questions, at: &At) {
+        let below = |rest: Vec<String>| [at.path.as_slice(), &rest].concat();
         self.unknown.extend(used.unknown.into_iter().map(below));
         self.asked
             .extend(used.asked.into_iter().map(|each| Question {
                 path: below(each.path),
-                is_absorbed: absorbed || each.is_absorbed,
+                is_absorbed: at.is_absorbed || each.is_absorbed,
+                reused_to: at.reused_to.unwrap_or(at.path.len() + each.reused_to),
                 ..each
             }));
+    }
+}
+
+/// Where a list of steps is in its document.
+#[derive(Debug, Clone, Default)]
+struct At {
+    path: Vec<String>,
+    /// The path that a profile has for it: without passes, and without `inner`.
+    address: Vec<String>,
+    is_absorbed: bool,
+    /// `reused_to` of all questions in it. None: that of each is its own path.
+    reused_to: Option<usize>,
+}
+
+impl At {
+    fn below(&self, part: &str) -> Self {
+        let mut below = self.clone();
+        below.path.push(part.to_string());
+        below
+    }
+
+    /// For steps that a resumed run runs again, unless what they are in has finished.
+    fn runs_again(self) -> Self {
+        At {
+            reused_to: self.reused_to.or(Some(self.path.len())),
+            ..self
+        }
     }
 }
 
@@ -100,7 +131,7 @@ pub fn questions_of(
     };
     let mut found = Questions::default();
     let own = walk.document(document, place);
-    found.add(own, &[root_name.to_string()], false);
+    found.add(own, &At::default().below(root_name));
     Ok(found)
 }
 
@@ -122,17 +153,17 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn document(&mut self, document: &Value, place: Place<'_>) -> Questions {
         let mut found = Questions::default();
-        for effects in [steps_of(document), dict_get(document, "finally")] {
-            self.effects(effects, &[], false, place, &mut found);
-        }
+        let at = At::default();
+        self.effects(steps_of(document), &at, place, &mut found);
+        let cleanup = dict_get(document, "finally");
+        self.effects(cleanup, &at.runs_again(), place, &mut found);
         found
     }
 
     fn effects(
         &mut self,
         effects: Option<&Value>,
-        path: &[String],
-        absorbed: bool,
+        at: &At,
         place: Place<'_>,
         found: &mut Questions,
     ) {
@@ -145,35 +176,44 @@ impl Walk<'_> {
             };
             let text = |field| trimmed_str_field(effect, field).unwrap_or_default();
             let (kind, name) = (text("type").to_lowercase(), text("name"));
-            let mut own = path.to_vec();
+            let mut own = at.clone();
             if !name.is_empty() {
-                own.push(name.to_string());
+                own = own.below(name);
+                own.address.push(name.to_string());
             }
             let on_error = text("on_error").to_lowercase();
-            let absorbed = absorbed
-                || absorbs(&kind, &on_error)
+            own.is_absorbed |= absorbs(&kind, &on_error)
                 || (kind == "tool" && matches!(on_error.as_str(), "skip" | "continue"));
             match kind.as_str() {
                 "tool" => {
-                    let given = place.providers.and_then(|given| given(&own.join(".")));
+                    let given = place
+                        .providers
+                        .and_then(|given| given(&own.address.join(".")));
                     let provider = given.unwrap_or_else(|| text("provider").to_string());
                     if electricity_value::pycompat::py_strip(&provider).to_lowercase() == "ask" {
-                        found.asked.push(question(effect, own, absorbed));
+                        found.asked.push(question(effect, own));
                     }
                 }
-                "reflector" => found.unknown.push(own),
+                "reflector" => {
+                    found.unknown.push(own.path.clone());
+                    // Its own steps run before each plan.
+                    let inner = own.runs_again().below("inner");
+                    self.effects(steps_of(value), &inner, place, found);
+                }
                 "use" => {
                     let used = self.used(effect, place);
-                    found.add(used, &own, absorbed);
+                    found.add(used, &own);
                 }
                 _ => {
                     if kind == "loop" && !name.is_empty() {
-                        own.push(ANY_PASS.to_string());
+                        own = own.below(ANY_PASS);
                     }
-                    self.effects(steps_of(value), &own, absorbed, place, found);
-                    for field in ["then", "else", "body", "finally"] {
-                        self.effects(dict_get(value, field), &own, absorbed, place, found);
+                    self.effects(steps_of(value), &own, place, found);
+                    for field in ["then", "else", "body"] {
+                        self.effects(dict_get(value, field), &own, place, found);
                     }
+                    let cleanup = dict_get(value, "finally");
+                    self.effects(cleanup, &own.runs_again(), place, found);
                 }
             }
         }
@@ -227,12 +267,12 @@ fn steps_of(document: &Value) -> Option<&Value> {
     effects.or_else(|| dict_get(document, "steps"))
 }
 
-fn question(effect: &Dict, path: Vec<String>, is_absorbed: bool) -> Question {
+fn question(effect: &Dict, at: At) -> Question {
     let get = |key: &str| effect.get(&Value::from(key));
     let empty = Dict::new();
     let params = get("params").and_then(Value::as_dict).unwrap_or(&empty);
     let options = ReadOptions {
-        step: path.last().map(String::as_str).unwrap_or_default(),
+        step: at.path.last().map(String::as_str).unwrap_or_default(),
         is_open: &known_when_it_runs,
         more_to_come: get("params_json").is_some_and(|value| !value.is_none()),
         places: None,
@@ -240,8 +280,9 @@ fn question(effect: &Dict, path: Vec<String>, is_absorbed: bool) -> Question {
     Question {
         without_default: read_form(params, &options).without_default,
         is_single: !params.contains_key(&Value::from("fields")),
-        is_absorbed,
-        path,
+        is_absorbed: at.is_absorbed,
+        reused_to: at.reused_to.unwrap_or(at.path.len()),
+        path: at.path,
     }
 }
 
@@ -304,7 +345,7 @@ pub fn without_answer(
             !it.without_default.is_empty()
                 && it.is_absorbed == absorbed
                 && !answers.has(&path)
-                && !(2..=path.len()).any(|end| is_finished(&path[..end]))
+                && !(2..=it.reused_to).any(|end| is_finished(&path[..end]))
         });
         let names = each_once(lacking.map(Question::named));
         (!names.is_empty()).then(|| {
