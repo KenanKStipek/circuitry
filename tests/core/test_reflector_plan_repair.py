@@ -378,7 +378,7 @@ def test_the_text_of_a_repair_is_in_simplified_technical_english() -> None:
     assert max(len(sentence.split()) for sentence in sentences) <= 20
     tasks = text.split("TASK:\n")[1].strip().splitlines()
     verbs = [line.split()[1] for line in tasks]
-    assert verbs == ["Write", "Correct", "Change", "Obey", "Output"]
+    assert verbs == ["Write", "Do", "If", "Obey", "Output"]
     assert "YAML only" in tasks[-1]
 
 

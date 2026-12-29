@@ -11,8 +11,8 @@ The program refused the plan for these reasons:
 {{reasons}}
 
 TASK:
-- Write the whole plan again.
-- Correct every error in the list.
-- Change as little as possible.
+- Write a new plan for the same goal.
+- Do not make the errors in the list again.
+- If a document or a tool does not exist, do not use it. Do not guess a different name.
 - Obey all the rules above.
 - Output YAML only. Do not explain your corrections.
