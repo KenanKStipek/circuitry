@@ -238,6 +238,8 @@ def test_a_countdown_when_the_computer_sleeps() -> None:
     assert countdown.remaining_ms == 50_000
     assert countdown.has_to_be_written(stands=True, wall=3710)
     assert not countdown.has_to_be_written(stands=True, wall=9999)
+    # It goes on: nothing is off yet, and a reader has to know.
+    assert countdown.has_to_be_written(stands=False, wall=3710)
 
 
 def test_what_runs_beside_a_question_is_no_pause() -> None:

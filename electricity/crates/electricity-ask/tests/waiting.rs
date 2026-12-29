@@ -21,6 +21,8 @@ fn a_countdown_when_the_computer_sleeps() {
     assert_eq!(countdown.remaining_ms(), 50_000);
     assert!(countdown.has_to_be_written(true, seconds(3710)));
     assert!(!countdown.has_to_be_written(true, seconds(9999)));
+    // It goes on: nothing is off yet, and a reader has to know.
+    assert!(countdown.has_to_be_written(false, seconds(3710)));
 }
 
 #[test]
