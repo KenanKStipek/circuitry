@@ -177,7 +177,26 @@ export function standInRuns(
       status: started.get(id)!.view.run.status,
       questions: started.get(id)!.view.run.questions,
     }));
-    return { ...recorded.list, lines: [...lines, ...over] };
+    // Of a run of a terminal without files nothing is known but its question.
+    const elsewhere = asked.flatMap(({ line }): RunLine[] => {
+      if (line.run !== null) return [];
+      const { run_name: name, document, asked_at } = line;
+      const nothing = {
+        model: null,
+        tokens: "0",
+        cost: null,
+        effects: "",
+        eta: null,
+        phases: [],
+        can_open: false,
+        can_stop: false,
+      };
+      const status = "waits" as const;
+      return [
+        { ...recorded.running, ...nothing, id: line.id.split("/")[0]!, name, document, status, started: asked_at, questions: 1 },
+      ];
+    });
+    return { ...recorded.list, lines: [...lines, ...elsewhere, ...over] };
   };
   const tellList = async () => {
     if (listShown) tell({ runs: await list() });
@@ -227,6 +246,7 @@ export function standInRuns(
     () => asked,
     (id) => {
       noLonger((question) => question === id);
+      void tellList();
       goesOn.get(id)?.();
       goesOn.delete(id);
     },

@@ -64,28 +64,32 @@ export function RunState(props: { run: RunView["run"] }) {
   );
 }
 
-/** `? Waits for You 3m12s`: the way to a question from wherever one is, unless its run is what one looks at. */
+/** `? Waits for You 3m12s`: the way to a question from wherever one is, unless it is in what one looks at. */
 export function QuestionsButton() {
   const studio = useStudio();
   const { answering, watching } = studio;
   const all = () => answering.questions();
   const isShown = () => {
+    // There they are on top of the list.
+    if (studio.screen() === "runs") return false;
     const run = ["flow", "store"].includes(studio.screen()) ? watching.run()?.run : undefined;
     return all().length > (run?.status === "waits" ? run.questions : 0);
   };
-  const words = () => {
-    if (all().length > 1) return `${all().length} Questions Wait for You`;
-    return `Waits for You ${waitText(watching.clock() - Date.parse(all()[0]?.asked_at ?? ""))}`;
-  };
+  const isOne = () => all().length === 1;
+  const words = () => (isOne() ? "Waits for You" : "Questions Wait for You");
+  const number = () => (isOne() ? waitText(watching.clock() - Date.parse(all()[0]!.asked_at)) : all().length);
   return (
     <Show when={isShown()}>
       <Button
         class="questions-button"
         title="Go to the question that has waited longest"
+        aria-label={isOne() ? words() : `${all().length} ${words()}`}
         aria-keyshortcuts="a"
         onClick={() => studio.nextQuestion()}
       >
-        <b>?</b> {words()}
+        <b>?</b>
+        <span class={{ "is-first": !isOne() }}>{number()}</span>
+        <span class="questions-words">{words()}</span>
       </Button>
     </Show>
   );
@@ -114,8 +118,9 @@ export function RunCounts() {
       {(status) => (
         <>
           <span class="faint">·</span>
-          <span class={["run-state", status().look]}>
-            {status().sign} {status().count} {status().word}
+          <span class={["run-state", status().look]} title={status().word}>
+            {status().sign} {status().count}{" "}
+            <span class="count-word">{status().count > 1 ? status().word.replace("Waits", "Wait") : status().word}</span>
           </span>
         </>
       )}

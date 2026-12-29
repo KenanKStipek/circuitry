@@ -80,8 +80,8 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   let store: Values | null = null;
   let listShown = false;
   let storeShown = false;
-  /** How many questions are open, of all runs. */
-  let waiting = 0;
+  /** The questions that are open, of all runs. The Runs screen has them above the runs. */
+  let waiting: string[] = [];
   let valueId: string | null = null;
   let searched = "";
   let lastPath: string | null = null;
@@ -112,7 +112,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   /** The clock only goes while something that it is for is on the page. */
   const keepTime = () => {
     const isListGoing = listShown && runs?.lines.some(({ group }) => group === "running");
-    const goes = isGoing(view?.run.status) || isListGoing || waiting > 0;
+    const goes = isGoing(view?.run.status) || isListGoing || waiting.length > 0;
     if (!goes) {
       clearInterval(ticking);
       ticking = undefined;
@@ -219,6 +219,12 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     goTo({ step: first.step, row: first.id });
   };
 
+  /** The keys of the Runs screen always have something to act on. */
+  const keepLine = () => {
+    const all = [...waiting, ...(runs?.lines.map(({ id }) => id) ?? [])];
+    setLine((id) => (id !== null && all.includes(id) ? id : (all[0] ?? null)));
+  };
+
   const goToWanted = () => {
     if (!wanted || wanted.run !== view?.run.id) return;
     const { row } = wanted;
@@ -231,15 +237,15 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   const hear = (news: RunNews) => {
     if (news.try) heardTry?.(news);
     else if (news.questions) {
-      waiting = news.questions.questions.length;
+      waiting = news.questions.questions.map(({ id }) => id);
       heardQuestions?.(news.questions);
+      keepLine();
     } else if (news.runs || news.runs_change) {
       runs =
         news.runs ?? applyRunListChange(runs ?? { totals: { runs: 0, tokens: "", cost: null }, lines: [] }, news.runs_change!);
       for (const { id, can_stop } of runs.lines) if (can_stop) own.add(id);
       setList(runs);
-      // The keys always have something to act on.
-      setLine((id) => (runs!.lines.some((line) => line.id === id) ? id : (runs!.lines[0]?.id ?? null)));
+      keepLine();
     } else if (news.run) {
       const isAnother = news.run.run.id !== view?.run.id;
       view = news.run;
@@ -319,7 +325,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     document,
     /** The runs, while they are shown. */
     list,
-    /** The selected one of them. */
+    /** The selected one of them, or of the questions above them. */
     line,
     selectLine: setLine,
     /** The step that is selected in the run, and which of its passes. */

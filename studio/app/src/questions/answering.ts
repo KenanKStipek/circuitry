@@ -43,13 +43,15 @@ export type AnsweringStart = {
   failed: (error: unknown) => void;
   /** Says something for a moment. */
   say: (text: string) => void;
+  /** Hears that the run has taken an answer from here, while its form is still on the page. */
+  taken?: () => void;
 };
 
 /**
  * The questions that runs ask on this computer, and the form of the one that is on the page. What somebody has
  * written into a form stays here, also while another one is shown.
  */
-export function createAnswering({ core, failed, say }: AnsweringStart) {
+export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
   let lines: QuestionLine[] = [];
   let wanted: string | null = null;
   const kept = new Map<string, Kept>();
@@ -167,8 +169,9 @@ export function createAnswering({ core, failed, say }: AnsweringStart) {
 
   const send = async () => {
     const one = wanted === null ? null : kept.get(wanted);
-    if (!one || one.isGone || one.sentNow === "sending") return;
-    if (!(await one.state.next()) || one.isGone) return;
+    const canSend = () => one !== null && one !== undefined && !one.isGone && one.sentNow !== "sending";
+    // Somebody can press twice before the core has looked at it.
+    if (!one || !canSend() || !(await one.state.next()) || !canSend()) return;
     one.state.stop();
     one.setSent("sending");
     try {
@@ -177,6 +180,7 @@ export function createAnswering({ core, failed, say }: AnsweringStart) {
         done.add(one.id);
         lines = lines.filter(({ id }) => id !== one.id);
         setQuestions(lines);
+        taken?.();
         forget(one.id);
       } else if (answer === "waits") {
         one.setSent("waits");

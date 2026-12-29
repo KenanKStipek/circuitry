@@ -81,7 +81,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const answering = createAnswering({ core, failed, say: (text) => toast(text) });
+  const answering = createAnswering({ core, failed, say: (text) => toast(text), taken: () => leaveForm() });
   const watching = createWatching({
     core,
     failed,
@@ -126,7 +126,11 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   /** Leaves the theme that is being changed, which has the whole window while it is. */
   const leaveTheme = (go: () => void) => leave([], own.edited(), go);
   const allFiles = () => writing.open().map(({ path }) => path);
+  /** Whether somebody has pressed a key or clicked since this screen was shown, or since they answered a question. */
+  let isBusy = false;
+  for (const does of ["keydown", "pointerdown"]) document.addEventListener(does, () => void (isBusy = true), true);
   const showTab = (next: Tab) => {
+    isBusy = false;
     setPreviewed(null);
     setDrawerOpen(false);
     setLastTab(next);
@@ -173,6 +177,21 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   };
   /** Somebody comes to answer, so the form has the keys once it is there. */
   let comesToAnswer = false;
+  /** The keys go back from the form to the rest of the screen. */
+  const leaveForm = () => {
+    isBusy = false;
+    const rest = screen() === "flow" ? document.querySelector<HTMLElement>(".run-outline, .drawing-box") : null;
+    if (rest) rest.focus({ preventScroll: true });
+    else (document.activeElement as HTMLElement | null)?.blur();
+  };
+  /** Opens a line of the Runs screen: a run, or a question above them. Of some runs nothing but their question is known. */
+  const openLine = async (id: string) => {
+    const all = answering.questions();
+    const line = watching.list()?.lines.find((line) => line.id === id);
+    const isOf = (question: string) => question.startsWith(`${id}/`);
+    const question = all.find((other) => other.id === id) ?? (line?.can_open ? undefined : all.find(({ id }) => isOf(id)));
+    await (question ? goToQuestion(question.id) : openRun(id));
+  };
   const goToQuestion = async (id: string) => {
     const line = answering.questions().find((line) => line.id === id);
     if (!line) return;
@@ -182,6 +201,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       showTab("flow");
     } else {
       setLineAsked(id);
+      watching.selectLine(id);
       showTab("runs");
     }
     // It can be on the page already.
@@ -294,6 +314,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       if (await watching.startAsked(inputs, engine)) showTab("flow");
     },
     openRun,
+    openLine,
     /** What the coding agents have, for every list of models. */
     models,
     modelsFor: (of: Parameters<Core["models"]>[0]) => core.models(of),
@@ -325,15 +346,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     takesQuestion() {
       const comes = comesToAnswer;
       comesToAnswer = false;
-      // One that comes up while nothing else has the keys gets them at once.
-      return comes || (watching.isNewQuestion(questionHere()) && document.activeElement === document.body);
+      // One that comes up gets them at once, unless somebody does something else here.
+      return comes || !isBusy || (watching.isNewQuestion(questionHere()) && document.activeElement === document.body);
     },
-    /** The keys go back from the form to the rest of the screen, and the question stays open. */
+    /** Somebody puts the question off: it stays open. */
     leaveQuestion() {
       if (screen() === "runs") setLineAsked(null);
-      const rest = screen() === "flow" ? document.querySelector<HTMLElement>(".run-outline, .drawing-box") : null;
-      if (rest) rest.focus({ preventScroll: true });
-      else (document.activeElement as HTMLElement | null)?.blur();
+      leaveForm();
     },
     stepHere,
     /** Opens the view for trying the step that is selected here. */

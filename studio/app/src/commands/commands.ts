@@ -112,7 +112,7 @@ export const COMMANDS: Command[] = [
     keys: "a",
     menu: "view",
     keyLine: "always",
-    when: (studio) => studio.answering.questions().length > (isAsked(studio) ? 1 : 0),
+    when: (studio) => studio.answering.questions().length > 0,
     run: (studio) => studio.nextQuestion(),
   },
   ...(["flow", "runs"] as const).flatMap((screen): Command[] => [
