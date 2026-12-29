@@ -41,8 +41,10 @@ const EACH_UNSEEN: Duration = Duration::from_secs(1);
 /// How long a run may take to end once it was told to a second time.
 const LAST_WAIT: Duration = Duration::from_secs(3);
 
+mod keep;
 mod tries;
 
+pub use keep::{Keep, KeptFile, OpenText};
 pub use tries::{TryInput, TryModel, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
 
 /// What the page is told, in this order: something whole, then its changes.
@@ -581,6 +583,12 @@ impl Runs {
             return Err(format!(
                 "{word} {version} is too old for the Studio: {}",
                 short_path(&engine.path, &self.computer.places.home)
+            ));
+        }
+        if from.is_some() && !engine.starts_from_a_step() {
+            let version = engine.version.as_deref().unwrap_or("this one");
+            return Err(format!(
+                "{word} {version} can't start from a step of an earlier run: that needs 0.4.0"
             ));
         }
         let inputs = inputs.iter();

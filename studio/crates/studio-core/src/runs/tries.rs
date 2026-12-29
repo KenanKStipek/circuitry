@@ -302,10 +302,7 @@ impl Earlier {
             return Ok(self.text.clone());
         }
         let place = self.place_in_the_document(step);
-        let place = place.ok_or(
-            "The document doesn't have this step itself: a model wrote it, or \
-                                 it is in a document that this one uses",
-        )?;
+        let place = place.ok_or_else(|| self.why_not_in_the_document(step))?;
         let document = &self.document;
         let mut text = self.text.clone();
         let now = self.prompt(&place);
@@ -355,7 +352,7 @@ impl Runs {
             document_step = earlier.place_in_the_document(step);
             let written = match &document_step {
                 Some(place) => earlier.prompt(place),
-                None => Err("The document doesn't have this step itself".to_string()),
+                None => Err(earlier.why_not_in_the_document(step)),
             };
             match written {
                 _ if !is_prompt => {}

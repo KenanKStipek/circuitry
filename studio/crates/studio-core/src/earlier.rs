@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use electricity_bytecode::Program;
+use electricity_compiler::inspect::{Format, UsedBy};
 use electricity_compiler::pipeline::{merged_runtime_block, post_state_checks, prepare_text};
 use electricity_compiler::{CheckOptions, DocumentText, file_cache};
 use electricity_config::{config_trust::config_digest, resolve_config_for_run};
@@ -225,8 +226,32 @@ impl Earlier {
 
     /// The step's own place in the document that ran, `effects[1].then[0].body[1]`.
     pub fn place_in_the_document(&self, step: &str) -> Option<String> {
-        let document = RunDocument::read(&self.text, &self.document);
+        self.place_in(&self.text, step)
+    }
+
+    /// The same in *text*, which is what the document is now.
+    pub fn place_in(&self, text: &str, step: &str) -> Option<String> {
+        let document = RunDocument::read(text, &self.document);
         Some(document.step(step, &self.state)?.document_path.clone())
+    }
+
+    /// Why it has no place there.
+    pub fn why_not_in_the_document(&self, step: &str) -> String {
+        let document = RunDocument::read(&self.text, &self.document);
+        let around = step.match_indices('.').map(|(at, _)| &step[..at]);
+        let mut around = around.filter_map(|path| document.step(path, &self.state));
+        let used = around.find_map(|it| it.uses.as_ref());
+        let is_file = |name: &str| Format::of(Path::new(name)).is_some();
+        match used.map(|used| (used.by, &used.document.text)) {
+            Some((UsedBy::Path | UsedBy::Orchestration, file)) if is_file(file) => {
+                format!("This step is in {file}, which the document uses. Change it there")
+            }
+            Some((UsedBy::Ref | UsedBy::Orchestration, name)) => format!(
+                "This step is in {name}, which the document uses, so it can't be changed here. \
+                 `cof eject {name}` makes a copy of your own"
+            ),
+            _ => "The document doesn't have this step itself: a model wrote it".to_string(),
+        }
     }
 
     /// What of it is reused, by the engine's own sum and by the steps it names.
@@ -431,7 +456,7 @@ fn json_text(value: &Value) -> String {
 }
 
 /// *sentence* with each path in it as the page shows it, `fix › pass 2 › review`.
-fn in_words(sentence: &str) -> String {
+pub fn in_words(sentence: &str) -> String {
     let words = sentence.split(' ').map(|word| {
         let path = word.trim_end_matches(['.', ',', ':', ';']);
         let Some(steps) = path.strip_prefix("prime.") else {

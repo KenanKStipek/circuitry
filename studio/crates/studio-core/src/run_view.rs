@@ -114,6 +114,8 @@ impl RunStatus {
 pub struct LastStep {
     /// Its place in the document as it was then: its `document_path`.
     pub step: String,
+    /// The row of its last pass: what a try of it, or a run that goes on from it, names.
+    pub row: String,
     pub name: String,
     pub kind: String,
     /// `3 passes · 21.1s`, and `13.4 kt · $0.05`.
@@ -924,6 +926,7 @@ impl<'a> Moment<'a> {
             let at = at.unwrap_or_else(|| {
                 let last = LastStep {
                     step: step.clone(),
+                    row: String::new(),
                     name: row.name.clone(),
                     kind: row.kind.clone(),
                     lines: Vec::new(),
@@ -934,6 +937,7 @@ impl<'a> Moment<'a> {
             });
             let (last, sum) = &mut steps[at];
             let (usd, unpriced) = self.price(&row.id);
+            last.row = row.id.clone();
             sum.passes += 1;
             sum.time += row.ended.map_or(0, |ended| ended - started);
             sum.tokens += self.tokens(&row.id).unwrap_or(0);
