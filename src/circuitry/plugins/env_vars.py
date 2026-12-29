@@ -34,7 +34,7 @@ PARAMS = ToolParams(
     takes=(
         Param("name", "text", "Which variable.", modes=("get",), needed=True),
         Param("default", "any", "What to give when it isn't set.", modes=("get",), default=None),
-        Param("prefix", "text", "Only variables whose name starts like this.", modes=("list",), default_about="all of them"),
+        Param("prefix", "text", "Only variables whose name starts like this.", modes=("list",), default_about="all of them", leaves_out=True),
         Param("include_secrets", "bool", "Shows the values of variables that look like a key or a password. Without it they are `***`.", modes=("list",), default=False),
     ),
     electricity=True,

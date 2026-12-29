@@ -18,6 +18,8 @@ def _when_json(when: When) -> dict[str, Any]:
     shown: dict[str, Any] = {"param": when.param}
     if when.values:
         shown["values"] = _plain(when.values)
+    if when.refused:
+        shown["refused"] = True
     return shown
 
 
@@ -37,8 +39,16 @@ def _param_json(param: Param) -> dict[str, Any]:
     if param.values:
         shown["values"] = _plain(param.values)
         shown["any_case"] = param.any_case
+    if param.any_value:
+        shown["any_value"] = True
     if not param.text_too:
         shown["text_too"] = False
+    if param.also_takes:
+        shown["takes_too"] = list(param.also_takes)
+    if param.leaves_out:
+        shown["leaves_out"] = True
+    if param.any_entries:
+        shown["any_entries"] = True
     if param.only_with is not None:
         shown["only_with"] = _when_json(param.only_with)
     if param.needed_with is not None:

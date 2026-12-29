@@ -682,6 +682,7 @@ def check_use_path_children(
     from .document_check import structural_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
     from .provider_names import unknown_tool_findings
+    from .tool_param_check import tool_param_findings
     from .use import (
         orchestration_not_found_message,
         path_not_found_message,
@@ -883,7 +884,7 @@ def check_use_path_children(
                     )
                     continue
 
-            report_unknown_tools(child_orch, resolved, effect_tolerant)
+            report_tools(child_orch, resolved, effect_tolerant)
             visit(
                 child_orch,
                 child_document_dir,
@@ -899,8 +900,8 @@ def check_use_path_children(
             if ref := _text_in(effect, "ref"):
                 visit_entry("ref", ref, document_dir, effect_tolerant, came_in)
 
-    def report_unknown_tools(orch: dict[str, Any], path: Path, tolerant: bool) -> None:
-        if errors := unknown_tool_findings(orch):
+    def report_tools(orch: dict[str, Any], path: Path, tolerant: bool) -> None:
+        if errors := unknown_tool_findings(orch) or tool_param_findings(orch).errors:
             report(
                 tolerant,
                 str(path),
@@ -912,7 +913,8 @@ def check_use_path_children(
         kind: str, value: str, folder: Path | None, tolerant: bool, came_in: Path | None
     ) -> None:
         """A library's document, and what it uses in turn, belongs to somebody
-        else: only a tool that no computer has is looked for in it (#1110).
+        else: only a tool that no computer has is looked for in it (#1110), and
+        ``params`` that its tool refuses (#1179).
         One that isn't there is preflight's to report."""
         try:
             registry = get_registry()
@@ -926,7 +928,7 @@ def check_use_path_children(
             return
         seen_entries.add((str(found.path), tolerant))
         entry = load_orch(found.named, file_cache=file_cache)
-        report_unknown_tools(entry, found.path, tolerant)
+        report_tools(entry, found.path, tolerant)
         for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
             named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
             kind, value = next((each for each in named if each[1]), ("", ""))

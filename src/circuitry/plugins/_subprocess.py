@@ -366,9 +366,9 @@ def run_binary(
 
 #: What every command tool takes, and most of what ``shell`` does.
 COMMAND_PARAMS: tuple[Param, ...] = (
-    Param("args", "list[text]", "What comes after the program, one text for each word.", needed=True),
-    Param("cwd", "text", "The folder to run it in.", default_about="the working folder"),
-    Param("stdin", "text", "A text to give to the program, as `|` does in a shell.", default_about="nothing"),
+    Param("args", "list[text]", "What comes after the program, one text for each word.", needed=True, any_entries=True),
+    Param("cwd", "text", "The folder to run it in.", default_about="the working folder", takes_too=("any",)),
+    Param("stdin", "text", "A text to give to the program, as `|` does in a shell.", default_about="nothing", takes_too=("any",)),
     Param("parse", "text", "With `json`, what the program prints is read as JSON, and that is the step's `value`.", values=("json",), any_case=True, default_about="`value` is the text"),
     Param("allow_nonzero", "bool", "Goes on when the program ends with an error. `meta.exit_code` has its number.", default=False),
 )

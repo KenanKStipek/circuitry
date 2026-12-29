@@ -162,7 +162,8 @@
             "list[text]"
           ],
           "about": "What to do (`a` packs, `x` unpacks, `l` lists), the archive, then the files.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -171,7 +172,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -180,7 +184,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -202,7 +209,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: pack\n  provider: 7z\n  params:\n    args: [\"a\", \"reports.7z\", \"reports\"]\n"
@@ -266,7 +276,8 @@
             "param": "engine",
             "values": [
               "pi"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -281,7 +292,8 @@
             "param": "engine",
             "values": [
               "claude_code"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -296,7 +308,8 @@
             "param": "engine",
             "values": [
               "claude_code"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -490,7 +503,8 @@
               "default": false,
               "text_too": false,
               "only_with": {
-                "param": "options"
+                "param": "options",
+                "refused": true
               }
             },
             {
@@ -506,7 +520,8 @@
                 "param": "type",
                 "values": [
                   "array"
-                ]
+                ],
+                "refused": true
               }
             },
             {
@@ -630,7 +645,8 @@
           ],
           "any_case": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -641,7 +657,8 @@
           "about": "What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false.",
           "needed": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           },
           "each": [
             {
@@ -689,7 +706,8 @@
           "default": false,
           "text_too": false,
           "only_with": {
-            "param": "options"
+            "param": "options",
+            "refused": true
           }
         },
         {
@@ -705,7 +723,8 @@
             "param": "type",
             "values": [
               "array"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -716,7 +735,8 @@
           "about": "How many lines there are to write a text in, 1 to 50. Not with `options`.",
           "needed": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -727,7 +747,8 @@
           "about": "The least that a number can be, or the fewest entries of an `array`.",
           "needed": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -738,7 +759,8 @@
           "about": "The most that a number can be, or the most entries of an `array`.",
           "needed": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -757,7 +779,8 @@
           ],
           "any_case": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -768,7 +791,8 @@
           "about": "The answer when nobody gives one. It has to be one that the field takes.",
           "needed": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         },
         {
@@ -781,7 +805,8 @@
           "default": true,
           "text_too": false,
           "only_with": {
-            "param": "question"
+            "param": "question",
+            "refused": true
           }
         }
       ],
@@ -814,7 +839,8 @@
             "list[text]"
           ],
           "about": "The `awk` program, then the files to read. Without a file it reads `stdin`.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -823,7 +849,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -832,7 +861,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -854,7 +886,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: second_words\n  provider: awk\n  params:\n    args: [\"{print $2}\"]\n    stdin: \"one two three\"\n"
@@ -913,7 +948,10 @@
           ],
           "about": "Uses `-` and `_` in place of `+` and `/`, and no `=` at the end, so that the result can stand in a web address.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: encoded\n  provider: base64\n  params:\n    mode: encode\n    input: \"Hello, world\"\n"
@@ -964,7 +1002,10 @@
           ],
           "about": "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.",
           "needed": false,
-          "default": "%Y-%m-%dT%H:%M:%S%z"
+          "default": "%Y-%m-%dT%H:%M:%S%z",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "timezone",
@@ -982,7 +1023,10 @@
           ],
           "about": "Gives the seconds since 1970 as a number. `format` then does nothing.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: today\n  provider: clock\n  params:\n    format: \"%Y-%m-%d\"\n    timezone: Europe/Berlin\n"
@@ -1002,7 +1046,10 @@
             "text"
           ],
           "about": "What the picture shows. It can also stand beside `params`, as the step's own `prompt`.",
-          "needed": true
+          "needed": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "model",
@@ -1011,7 +1058,10 @@
           ],
           "about": "Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`.",
           "needed": false,
-          "default_about": "the one in your config; without one, it is needed"
+          "default_about": "the one in your config; without one, it is needed",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "negative_prompt",
@@ -1020,7 +1070,10 @@
           ],
           "about": "What the picture should not show.",
           "needed": false,
-          "default": ""
+          "default": "",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "width",
@@ -1065,7 +1118,10 @@
           ],
           "about": "ComfyUI's name for the way to work on the picture.",
           "needed": false,
-          "default": "euler"
+          "default": "euler",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "scheduler",
@@ -1074,7 +1130,10 @@
           ],
           "about": "ComfyUI's name for how much to change in each step.",
           "needed": false,
-          "default": "normal"
+          "default": "normal",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "seed",
@@ -1084,7 +1143,8 @@
           "about": "The same number gives the same picture again.",
           "needed": false,
           "default_about": "a different one each time",
-          "text_too": false
+          "text_too": false,
+          "leaves_out": true
         },
         {
           "name": "reference_image",
@@ -1111,7 +1171,10 @@
           ],
           "about": "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.",
           "needed": false,
-          "default_about": "one that fits the parameters above"
+          "default_about": "one that fits the parameters above",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "image_output",
@@ -1127,6 +1190,8 @@
             "url"
           ],
           "any_case": false,
+          "any_value": true,
+          "leaves_out": true,
           "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."
         },
         {
@@ -1188,7 +1253,10 @@
           ],
           "about": "The character between two cells.",
           "needed": false,
-          "default": ","
+          "default": ",",
+          "takes_too": [
+            "number"
+          ]
         },
         {
           "name": "has_header",
@@ -1200,7 +1268,10 @@
           "modes": [
             "parse"
           ],
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "from_path",
@@ -1212,7 +1283,10 @@
           "modes": [
             "parse"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "header",
@@ -1224,7 +1298,12 @@
           "modes": [
             "write"
           ],
-          "default_about": "the names in the rows, when they are mappings; otherwise no header"
+          "default_about": "the names in the rows, when they are mappings; otherwise no header",
+          "takes_too": [
+            "text",
+            "mapping"
+          ],
+          "any_entries": true
         }
       ],
       "example": "- type: tool\n  name: rows\n  provider: csv\n  params:\n    mode: parse\n    input: people.csv\n    from_path: true\n"
@@ -1292,7 +1371,10 @@
           "modes": [
             "diff"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "to_path",
@@ -1304,7 +1386,10 @@
           "modes": [
             "diff"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "context",
@@ -1328,7 +1413,10 @@
           "modes": [
             "diff"
           ],
-          "default": "a"
+          "default": "a",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "to_label",
@@ -1340,7 +1428,10 @@
           "modes": [
             "diff"
           ],
-          "default": "b"
+          "default": "b",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "patch",
@@ -1396,7 +1487,8 @@
           ],
           "about": "The name to post under.",
           "needed": false,
-          "default_about": "the webhook's own"
+          "default_about": "the webhook's own",
+          "leaves_out": true
         },
         {
           "name": "avatar_url",
@@ -1405,7 +1497,8 @@
           ],
           "about": "The address of a picture to show beside the name.",
           "needed": false,
-          "default_about": "the webhook's own"
+          "default_about": "the webhook's own",
+          "leaves_out": true
         },
         {
           "name": "tts",
@@ -1414,7 +1507,10 @@
           ],
           "about": "Has Discord read the message aloud.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: tell\n  provider: discord\n  params:\n    webhook_url: \"{{{input.webhook}}}\"\n    content: \"The report is ready.\"\n"
@@ -1440,7 +1536,10 @@
           ],
           "about": "What to ask for: `A` and `AAAA` are addresses, `MX` the mail servers, `TXT` notes, and there are `CNAME`, `NS`, `SOA`, `SRV`, `PTR` and `CAA`.",
           "needed": false,
-          "default": "A"
+          "default": "A",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "nameservers",
@@ -1449,7 +1548,9 @@
           ],
           "about": "Who to ask, by their addresses, such as `1.1.1.1`.",
           "needed": false,
-          "default_about": "the ones your computer uses"
+          "default_about": "the ones your computer uses",
+          "leaves_out": true,
+          "any_entries": true
         }
       ],
       "example": "- type: tool\n  name: mail_servers\n  provider: dns\n  params:\n    domain: example.com\n    type: MX\n"
@@ -1468,7 +1569,8 @@
             "list[text]"
           ],
           "about": "What comes after `docker`: the subcommand and its options.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -1477,7 +1579,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -1486,7 +1591,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -1508,7 +1616,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: containers\n  provider: docker\n  params:\n    args: [\"ps\", \"--all\"]\n"
@@ -1542,7 +1653,10 @@
           ],
           "about": "The name to log in with. It only logs in when there is a `password` too.",
           "needed": false,
-          "default_about": "doesn't log in"
+          "default_about": "doesn't log in",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "password",
@@ -1551,7 +1665,10 @@
           ],
           "about": "The password to log in with.",
           "needed": false,
-          "default_about": "doesn't log in"
+          "default_about": "doesn't log in",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "use_tls",
@@ -1560,7 +1677,10 @@
           ],
           "about": "Encrypts the connection.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "from_addr",
@@ -1606,7 +1726,10 @@
           ],
           "about": "The line above the email.",
           "needed": false,
-          "default": ""
+          "default": "",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "body",
@@ -1655,7 +1778,10 @@
           ],
           "about": "Which model, by its name on Hugging Face. It is downloaded the first time.",
           "needed": false,
-          "default": "sentence-transformers/all-MiniLM-L6-v2"
+          "default": "sentence-transformers/all-MiniLM-L6-v2",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "normalize",
@@ -1664,7 +1790,10 @@
           ],
           "about": "Makes all vectors equally long, so that they can be compared.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "device",
@@ -1673,7 +1802,8 @@
           ],
           "about": "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).",
           "needed": false,
-          "default_about": "the fastest that is there"
+          "default_about": "the fastest that is there",
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: vectors\n  provider: embed\n  params:\n    input: [\"a cat on the sofa\", \"a dog in the garden\"]\n"
@@ -1741,7 +1871,8 @@
           "modes": [
             "list"
           ],
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "leaves_out": true
         },
         {
           "name": "include_secrets",
@@ -1753,7 +1884,10 @@
           "modes": [
             "list"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: language\n  provider: env_vars\n  params:\n    name: LANG\n    default: en_US.UTF-8\n"
@@ -1772,7 +1906,8 @@
             "list[text]"
           ],
           "about": "What comes after `exiftool`: options, and the files.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -1781,7 +1916,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -1790,7 +1928,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -1812,7 +1953,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: photo_data\n  provider: exiftool\n  params:\n    args: [\"-json\", \"photo.jpg\"]\n    parse: json\n"
@@ -1848,7 +1992,10 @@
           ],
           "about": "Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`.",
           "needed": false,
-          "default": ""
+          "default": "",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "extra_inputs",
@@ -1857,7 +2004,12 @@
           ],
           "about": "The paths of more files to use, for instance a sound track.",
           "needed": false,
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "text",
+            "mapping"
+          ],
+          "any_entries": true
         },
         {
           "name": "filter_complex",
@@ -1873,7 +2025,8 @@
             "mapping"
           ],
           "about": "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.",
-          "needed": false
+          "needed": false,
+          "leaves_out": true
         },
         {
           "name": "map",
@@ -1882,7 +2035,10 @@
           ],
           "about": "Which picture or sound goes into the new file, such as `0:v`.",
           "needed": false,
-          "default_about": "ffmpeg's own choice"
+          "default_about": "ffmpeg's own choice",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "one_of": [
@@ -1999,7 +2155,10 @@
             "write",
             "append"
           ],
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "recursive",
@@ -2011,7 +2170,10 @@
           "modes": [
             "delete"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: notes\n  provider: fs\n  params:\n    mode: read\n    path: notes.txt\n"
@@ -2063,7 +2225,10 @@
           ],
           "about": "Which calendar. Google shows its id in the calendar's settings.",
           "needed": false,
-          "default": "primary"
+          "default": "primary",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "time_min",
@@ -2075,7 +2240,8 @@
           "modes": [
             "list_events"
           ],
-          "default_about": "no limit"
+          "default_about": "no limit",
+          "leaves_out": true
         },
         {
           "name": "time_max",
@@ -2087,7 +2253,8 @@
           "modes": [
             "list_events"
           ],
-          "default_about": "no limit"
+          "default_about": "no limit",
+          "leaves_out": true
         },
         {
           "name": "max_results",
@@ -2146,7 +2313,8 @@
           "modes": [
             "create_event"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "leaves_out": true
         },
         {
           "name": "event_id",
@@ -2217,7 +2385,8 @@
           "modes": [
             "list"
           ],
-          "default_about": "all that the account can see"
+          "default_about": "all that the account can see",
+          "leaves_out": true
         },
         {
           "name": "page_size",
@@ -2252,7 +2421,10 @@
           "modes": [
             "upload"
           ],
-          "default_about": "its own name"
+          "default_about": "its own name",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parent_id",
@@ -2264,7 +2436,8 @@
           "modes": [
             "upload"
           ],
-          "default_about": "the top folder"
+          "default_about": "the top folder",
+          "leaves_out": true
         },
         {
           "name": "mime_type",
@@ -2276,7 +2449,8 @@
           "modes": [
             "upload"
           ],
-          "default_about": "found out from its name"
+          "default_about": "found out from its name",
+          "leaves_out": true
         },
         {
           "name": "file_id",
@@ -2319,7 +2493,8 @@
             "list[text]"
           ],
           "about": "What comes after `gh`: the subcommand and its options.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -2328,7 +2503,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -2337,7 +2515,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -2359,7 +2540,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: open_pulls\n  provider: gh\n  params:\n    args: [\"pr\", \"list\", \"--json\", \"number,title\"]\n    parse: json\n"
@@ -2378,7 +2562,8 @@
             "list[text]"
           ],
           "about": "What comes after `git`: the subcommand and its options.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -2387,7 +2572,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -2396,7 +2584,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -2418,7 +2609,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: last_commits\n  provider: git\n  params:\n    args: [\"log\", \"--oneline\", \"-10\"]\n    cwd: ./my-project\n"
@@ -2498,7 +2692,11 @@
             "closed",
             "all"
           ],
-          "any_case": false
+          "any_case": false,
+          "any_value": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "limit",
@@ -2534,7 +2732,10 @@
           "modes": [
             "create_issue"
           ],
-          "default": ""
+          "default": "",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "labels",
@@ -2546,7 +2747,12 @@
           "modes": [
             "create_issue"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "text",
+            "mapping"
+          ],
+          "any_entries": true
         },
         {
           "name": "number",
@@ -2613,7 +2819,10 @@
           ],
           "about": "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.",
           "needed": false,
-          "default": ""
+          "default": "",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "from_path",
@@ -2622,7 +2831,10 @@
           ],
           "about": "`input` is the path of a file, and so is `signature`.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "output",
@@ -2636,7 +2848,8 @@
             "decrypt",
             "sign"
           ],
-          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty"
+          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty",
+          "leaves_out": true
         },
         {
           "name": "recipient",
@@ -2659,7 +2872,8 @@
           "modes": [
             "sign"
           ],
-          "default_about": "your default key"
+          "default_about": "your default key",
+          "leaves_out": true
         },
         {
           "name": "armor",
@@ -2672,7 +2886,10 @@
             "encrypt",
             "sign"
           ],
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "detached",
@@ -2684,7 +2901,10 @@
           "modes": [
             "sign"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "signature",
@@ -2704,7 +2924,10 @@
           ],
           "about": "The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that.",
           "needed": false,
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: secret\n  provider: gpg\n  params:\n    mode: encrypt\n    recipient: ann@example.com\n    input: \"The code is 1234.\"\n"
@@ -2754,7 +2977,10 @@
           ],
           "about": "`input` is the path of a file, and the result goes to the file `output`.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "output",
@@ -2836,7 +3062,10 @@
           ],
           "about": "`input` is the path of a file to read.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "encoding",
@@ -2921,7 +3150,10 @@
           "modes": [
             "encode"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "number"
+          ]
         }
       ],
       "example": "- type: tool\n  name: digits\n  provider: hex\n  params:\n    input: \"Hello\"\n    separator: \":\"\n"
@@ -2996,7 +3228,10 @@
           ],
           "about": "`input` is the path of a file to read.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "limit",
@@ -3006,7 +3241,8 @@
           "about": "How many parts to give at most.",
           "needed": false,
           "default_about": "all of them",
-          "text_too": false
+          "text_too": false,
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: links\n  provider: html_extract\n  params:\n    input: '<a href=\"/about\">About</a>'\n    selector: a\n    mode: attr\n    attribute: href\n"
@@ -3031,7 +3267,10 @@
           ],
           "about": "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.",
           "needed": false,
-          "default": "GET"
+          "default": "GET",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "headers",
@@ -3041,6 +3280,9 @@
           "about": "Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document.",
           "needed": false,
           "default_about": "none",
+          "takes_too": [
+            "list"
+          ],
           "trusted_only": "A document from a library, and a plan that a model makes during a run, can't name a secret."
         },
         {
@@ -3050,7 +3292,8 @@
           ],
           "about": "What to add to the address after the `?`, by name.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "leaves_out": true
         },
         {
           "name": "json",
@@ -3066,7 +3309,12 @@
             "text"
           ],
           "about": "What to send, as it is.",
-          "needed": false
+          "needed": false,
+          "takes_too": [
+            "number",
+            "bool",
+            "list"
+          ]
         },
         {
           "name": "parse",
@@ -3081,7 +3329,11 @@
             "json",
             "text"
           ],
-          "any_case": true
+          "any_case": true,
+          "any_value": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "fail_on_error",
@@ -3090,7 +3342,10 @@
           ],
           "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "redirects",
@@ -3137,6 +3392,9 @@
           "about": "Replaces the file when it is already there. Without it, the step fails then.",
           "needed": false,
           "default": false,
+          "takes_too": [
+            "any"
+          ],
           "only_with": {
             "param": "save_to"
           }
@@ -3182,7 +3440,8 @@
             "list[text]"
           ],
           "about": "What comes after `magick`, or after `convert` with ImageMagick 6: the picture, what to do with it, and the new file.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -3191,7 +3450,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -3200,7 +3462,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -3222,7 +3487,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: half_size\n  provider: imagemagick\n  params:\n    args: [\"photo.png\", \"-resize\", \"50%\", \"small.png\"]\n"
@@ -3307,7 +3575,11 @@
           "modes": [
             "search"
           ],
-          "default_about": "Jira's own choice"
+          "default_about": "Jira's own choice",
+          "takes_too": [
+            "any"
+          ],
+          "any_entries": true
         },
         {
           "name": "project",
@@ -3341,7 +3613,8 @@
           "modes": [
             "create_issue"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "leaves_out": true
         },
         {
           "name": "issuetype",
@@ -3353,7 +3626,10 @@
           "modes": [
             "create_issue"
           ],
-          "default": "Task"
+          "default": "Task",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "status",
@@ -3467,7 +3743,8 @@
             "list[text]"
           ],
           "about": "What comes after `kubectl`: the subcommand and its options.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -3476,7 +3753,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -3485,7 +3765,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -3507,7 +3790,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: pods\n  provider: kubectl\n  params:\n    args: [\"get\", \"pods\", \"-o\", \"json\"]\n    parse: json\n"
@@ -3567,7 +3853,10 @@
           "modes": [
             "query"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "team",
@@ -3579,7 +3868,8 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "all teams"
+          "default_about": "all teams",
+          "leaves_out": true
         },
         {
           "name": "state",
@@ -3591,7 +3881,8 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "any status"
+          "default_about": "any status",
+          "leaves_out": true
         },
         {
           "name": "limit",
@@ -3612,7 +3903,10 @@
           ],
           "about": "Fails the step when Linear answers with an error. With `false` the step goes on, and `value` is `null`.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: in_progress\n  provider: linear\n  params:\n    mode: list_issues\n    team: ENG\n    state: In Progress\n"
@@ -3632,7 +3926,8 @@
             "list[text]"
           ],
           "about": "What comes after `ruff` or `eslint`: options, and the files to check.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -3641,7 +3936,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -3650,7 +3948,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -3672,7 +3973,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: lint\n  provider: linter\n  params:\n    args: [\"check\", \"src\"]\n    allow_nonzero: true\n"
@@ -3783,7 +4087,10 @@
           "modes": [
             "call"
           ],
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: issues\n  provider: mcp\n  params:\n    server: github\n    tool: search_issues\n    arguments:\n      q: \"is:open label:bug\"\n"
@@ -3802,7 +4109,8 @@
             "list[text]"
           ],
           "about": "What comes after `mediainfo`: options, and the file.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -3811,7 +4119,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -3820,7 +4131,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -3842,7 +4156,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: about_the_film\n  provider: mediainfo\n  params:\n    args: [\"--Output=JSON\", \"film.mp4\"]\n    parse: json\n"
@@ -3958,7 +4275,8 @@
           "modes": [
             "search"
           ],
-          "default_about": "everything"
+          "default_about": "everything",
+          "leaves_out": true
         },
         {
           "name": "filter",
@@ -3970,7 +4288,8 @@
           "modes": [
             "query_database"
           ],
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "leaves_out": true
         },
         {
           "name": "sorts",
@@ -3982,7 +4301,9 @@
           "modes": [
             "query_database"
           ],
-          "default_about": "Notion's own"
+          "default_about": "Notion's own",
+          "leaves_out": true,
+          "any_entries": true
         },
         {
           "name": "page_size",
@@ -4040,7 +4361,8 @@
             "list[text]"
           ],
           "about": "What comes after `tesseract`: the picture, `-` to get the text back, then options such as `-l eng` for the language.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -4049,7 +4371,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -4058,7 +4383,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -4080,7 +4408,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: text_of_the_scan\n  provider: ocr\n  params:\n    args: [\"scan.png\", \"-\", \"-l\", \"eng\"]\n"
@@ -4099,7 +4430,8 @@
             "list[text]"
           ],
           "about": "What comes after `pandoc`: options, and the files. Without a file it reads `stdin`.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -4108,7 +4440,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -4117,7 +4452,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -4139,7 +4477,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: as_html\n  provider: pandoc\n  params:\n    args: [\"--from\", \"markdown\", \"--to\", \"html\"]\n    stdin: \"# Hello\"\n"
@@ -4232,7 +4573,10 @@
           ],
           "about": "`input` is the path of a file to read.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "base_url",
@@ -4241,7 +4585,8 @@
           ],
           "about": "Where the pictures and styles are that the HTML names without an address. `wkhtmltopdf` doesn't use it.",
           "needed": false,
-          "default_about": "beside the HTML file"
+          "default_about": "beside the HTML file",
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: pdf\n  provider: pdf_render\n  params:\n    input: \"<h1>The weekly report</h1>\"\n    output: report.pdf\n"
@@ -4260,7 +4605,8 @@
             "list[text]"
           ],
           "about": "What comes after `ping`: options, and the host. Say how many times (`-c 4`), or it never ends.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -4269,7 +4615,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -4278,7 +4627,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -4300,7 +4652,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: is_it_there\n  provider: ping\n  params:\n    args: [\"-c\", \"4\", \"example.com\"]\n    allow_nonzero: true\n"
@@ -4384,7 +4739,10 @@
           ],
           "about": "Runs the browser without a window.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "user_agent",
@@ -4393,7 +4751,8 @@
           ],
           "about": "What the browser says that it is.",
           "needed": false,
-          "default_about": "the browser's own"
+          "default_about": "the browser's own",
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: headline\n  provider: playwright\n  params:\n    url: https://example.com\n    mode: steps\n    steps:\n      - {action: extract, selector: h1}\n"
@@ -4513,7 +4872,10 @@
           ],
           "about": "The database then refuses to change anything.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: late_orders\n  provider: postgres\n  params:\n    sql: \"SELECT id, due FROM orders WHERE due < %(day)s\"\n    params: {day: \"2026-05-01\"}\n    read_only: true\n"
@@ -4557,7 +4919,8 @@
           "about": "How many to give at most.",
           "needed": false,
           "default_about": "all of them",
-          "text_too": false
+          "text_too": false,
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: busiest\n  provider: process_list\n  params:\n    sort_by: cpu\n    limit: 5\n"
@@ -4576,7 +4939,8 @@
             "list[text]"
           ],
           "about": "What comes after `pytest`: options, and the tests to run.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -4585,7 +4949,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -4594,7 +4961,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -4616,7 +4986,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: tests\n  provider: pytest\n  params:\n    args: [\"-q\", \"tests\"]\n    allow_nonzero: true\n"
@@ -4801,7 +5174,8 @@
           "about": "How many to give at most, the best first.",
           "needed": false,
           "default_about": "all of them",
-          "text_too": false
+          "text_too": false,
+          "leaves_out": true
         },
         {
           "name": "model",
@@ -4810,7 +5184,10 @@
           ],
           "about": "Which model, by its name on Hugging Face. It is downloaded the first time.",
           "needed": false,
-          "default": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          "default": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "device",
@@ -4819,7 +5196,8 @@
           ],
           "about": "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).",
           "needed": false,
-          "default_about": "the fastest that is there"
+          "default_about": "the fastest that is there",
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: best\n  provider: rerank\n  params:\n    query: \"How do I reset my password?\"\n    candidates:\n      - \"Our offices are open from nine to five.\"\n      - \"Click on 'Forgot password' to get a new one.\"\n    top_k: 1\n"
@@ -4838,7 +5216,8 @@
             "list[text]"
           ],
           "about": "What comes after `rg`: options, the pattern to look for, and where.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -4847,7 +5226,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -4856,7 +5238,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -4878,7 +5263,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: todos\n  provider: ripgrep\n  params:\n    args: [\"--line-number\", \"TODO\", \"src\"]\n    allow_nonzero: true  # rg says 1 when it finds nothing\n"
@@ -4905,7 +5293,8 @@
           "about": "How many entries to give at most.",
           "needed": false,
           "default_about": "all of them",
-          "text_too": false
+          "text_too": false,
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: news\n  provider: rss\n  params:\n    url: https://hnrss.org/frontpage\n    limit: 5\n"
@@ -4983,7 +5372,8 @@
           "modes": [
             "list"
           ],
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "leaves_out": true
         },
         {
           "name": "content",
@@ -4994,6 +5384,11 @@
           "needed": false,
           "modes": [
             "put"
+          ],
+          "takes_too": [
+            "number",
+            "bool",
+            "list"
           ]
         },
         {
@@ -5008,6 +5403,9 @@
             "put"
           ],
           "default_about": "with `get`, the object is the `value`",
+          "takes_too": [
+            "any"
+          ],
           "trusted_only": "With `get`, a document from a library, and a plan that a model makes during a run, can't save a file."
         },
         {
@@ -5020,7 +5418,8 @@
           "modes": [
             "put"
           ],
-          "default_about": "S3's own choice"
+          "default_about": "S3's own choice",
+          "leaves_out": true
         },
         {
           "name": "region",
@@ -5029,7 +5428,10 @@
           ],
           "about": "The AWS region of the bucket, such as `eu-central-1`.",
           "needed": false,
-          "default_about": "the one in your AWS settings"
+          "default_about": "the one in your AWS settings",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "one_of": [
@@ -5078,7 +5480,10 @@
           ],
           "about": "Takes the whole page. With `false`, only what fits in the window.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "viewport",
@@ -5087,7 +5492,8 @@
           ],
           "about": "The size of the window, as `width` and `height` in pixels.",
           "needed": false,
-          "default_about": "1280 by 720"
+          "default_about": "1280 by 720",
+          "leaves_out": true
         },
         {
           "name": "wait_for",
@@ -5096,7 +5502,8 @@
           ],
           "about": "Waits until this is on the page before it takes the picture. It is a CSS selector, such as `#chart`.",
           "needed": false,
-          "default_about": "doesn't wait"
+          "default_about": "doesn't wait",
+          "leaves_out": true
         }
       ],
       "example": "- type: tool\n  name: picture\n  provider: screenshot\n  params:\n    url: https://example.com\n    output: example.png\n"
@@ -5116,7 +5523,8 @@
             "list[text]"
           ],
           "about": "The `sed` script, then the files to read. Without a file it reads `stdin`.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -5125,7 +5533,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -5134,7 +5545,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -5156,7 +5570,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: in_english\n  provider: sed\n  params:\n    args: [\"s/colour/color/g\"]\n    stdin: \"My favourite colour is blue.\"\n"
@@ -5202,7 +5619,11 @@
             "text"
           ],
           "about": "What to call the service. `stop` and `status` find it by this name. Letters, digits, `_`, `.` and `-`.",
-          "needed": true
+          "needed": true,
+          "takes_too": [
+            "number",
+            "bool"
+          ]
         },
         {
           "name": "namespace",
@@ -5211,7 +5632,11 @@
           ],
           "about": "Keeps two services with the same `name` apart, for instance one for each project.",
           "needed": false,
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "number",
+            "bool"
+          ]
         },
         {
           "name": "command",
@@ -5224,6 +5649,7 @@
           "modes": [
             "start"
           ],
+          "any_entries": true,
           "trusted_only": "A plan that a model makes during a run can only start programs that your config or a `shell` step of your own document allows."
         },
         {
@@ -5237,6 +5663,9 @@
             "start"
           ],
           "default": false,
+          "takes_too": [
+            "any"
+          ],
           "trusted_only": "A plan that a model makes during a run can't use it."
         },
         {
@@ -5274,7 +5703,10 @@
           "modes": [
             "start"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "number"
+          ]
         },
         {
           "name": "ready",
@@ -5311,7 +5743,10 @@
           "modes": [
             "start"
           ],
-          "default_about": "a file in the tool's own folder"
+          "default_about": "a file in the tool's own folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "grace_ms",
@@ -5349,7 +5784,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -5358,7 +5796,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -5380,7 +5821,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "args",
@@ -5389,7 +5833,8 @@
           ],
           "about": "What comes after the program, one text for each word. There is no shell, so `|`, `>` and `*` mean nothing special.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "any_entries": true
         },
         {
           "name": "allowed_commands",
@@ -5486,7 +5931,8 @@
           "modes": [
             "post_message"
           ],
-          "default_about": "a new message"
+          "default_about": "a new message",
+          "leaves_out": true
         },
         {
           "name": "blocks",
@@ -5498,7 +5944,9 @@
           "modes": [
             "post_message"
           ],
-          "default_about": "only `text`"
+          "default_about": "only `text`",
+          "leaves_out": true,
+          "any_entries": true
         },
         {
           "name": "limit",
@@ -5648,7 +6096,8 @@
           ],
           "about": "Which namespace.",
           "needed": false,
-          "default_about": "the one in your config; without one, it is needed"
+          "default_about": "the one in your config; without one, it is needed",
+          "leaves_out": true
         },
         {
           "name": "database",
@@ -5657,7 +6106,8 @@
           ],
           "about": "Which database.",
           "needed": false,
-          "default_about": "the one in your config; without one, it is needed"
+          "default_about": "the one in your config; without one, it is needed",
+          "leaves_out": true
         }
       ],
       "one_of": [
@@ -5731,7 +6181,8 @@
             "boot",
             "load"
           ],
-          "any_case": false
+          "any_case": false,
+          "any_value": true
         }
       ],
       "example": "- type: tool\n  name: machine\n  provider: system_info\n  params:\n    sections: [memory, disk]\n"
@@ -5783,7 +6234,8 @@
           "about": "The full path of a folder that `state_file` has to be in. `params_json` can't set it.",
           "needed": false,
           "only_with": {
-            "param": "state_file"
+            "param": "state_file",
+            "refused": true
           },
           "needed_with": {
             "param": "state_file"
@@ -5899,7 +6351,10 @@
           "modes": [
             "extract"
           ],
-          "default": "."
+          "default": ".",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: backup\n  provider: tar\n  params:\n    mode: create\n    archive: backup.tar.gz\n    sources: [notes, photos]\n    compression: gz\n"
@@ -5919,7 +6374,8 @@
             "list[text]"
           ],
           "about": "What comes after `traceroute`: options, and the host.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -5928,7 +6384,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -5937,7 +6396,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -5959,7 +6421,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: way\n  provider: traceroute\n  params:\n    args: [\"example.com\"]\n"
@@ -6040,7 +6505,10 @@
           ],
           "about": "Leaves out the dashes.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: ticket\n  provider: uuid\n  params: {}\n"
@@ -6066,7 +6534,10 @@
           ],
           "about": "Takes away the marks that a model often puts around YAML (three backticks, and lone `---` lines).",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "compile",
@@ -6075,7 +6546,10 @@
           ],
           "about": "Checks the meaning too, for instance that no two steps have the same name, and not only the form.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "max_errors",
@@ -6145,7 +6619,10 @@
           ],
           "about": "The folder that the collections are kept in.",
           "needed": false,
-          "default": "./.chromadb"
+          "default": "./.chromadb",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "documents",
@@ -6168,7 +6645,9 @@
           "modes": [
             "add"
           ],
-          "default_about": "made up"
+          "default_about": "made up",
+          "leaves_out": true,
+          "any_entries": true
         },
         {
           "name": "embeddings",
@@ -6180,7 +6659,8 @@
           "modes": [
             "add"
           ],
-          "default_about": "computed with a small model, which is downloaded the first time"
+          "default_about": "computed with a small model, which is downloaded the first time",
+          "leaves_out": true
         },
         {
           "name": "metadatas",
@@ -6192,7 +6672,9 @@
           "modes": [
             "add"
           ],
-          "default_about": "none"
+          "default_about": "none",
+          "leaves_out": true,
+          "any_entries": true
         },
         {
           "name": "query_text",
@@ -6214,7 +6696,8 @@
           "needed": false,
           "modes": [
             "query"
-          ]
+          ],
+          "any_entries": true
         },
         {
           "name": "top_k",
@@ -6239,7 +6722,8 @@
             "query",
             "delete"
           ],
-          "default_about": "all of them"
+          "default_about": "all of them",
+          "leaves_out": true
         },
         {
           "name": "ids_to_delete",
@@ -6250,7 +6734,8 @@
           "needed": false,
           "modes": [
             "delete"
-          ]
+          ],
+          "any_entries": true
         }
       ],
       "one_of": [
@@ -6296,7 +6781,10 @@
           ],
           "about": "A city, the code of an airport, or a place as `@latitude,longitude`.",
           "needed": false,
-          "default_about": "where your internet address is"
+          "default_about": "where your internet address is",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "format",
@@ -6305,7 +6793,10 @@
           ],
           "about": "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.",
           "needed": false,
-          "default_about": "a small picture of the weather, in letters"
+          "default_about": "a small picture of the weather, in letters",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "json",
@@ -6314,7 +6805,10 @@
           ],
           "about": "Gives the whole forecast as data.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "one_of": [
@@ -6395,7 +6889,10 @@
           ],
           "about": "What to tell the server about who asks.",
           "needed": false,
-          "default": "circuitry/0.1 (+https://github.com/kenankstipek/circuitry)"
+          "default": "circuitry/0.1 (+https://github.com/kenankstipek/circuitry)",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "include_images",
@@ -6408,7 +6905,10 @@
             "text",
             "markdown"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "fail_on_error",
@@ -6417,7 +6917,10 @@
           ],
           "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: article\n  provider: web_fetch\n  params:\n    url: https://example.com\n    mode: markdown\n"
@@ -6471,7 +6974,8 @@
               "tavily",
               "exa",
               "searxng"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6496,7 +7000,8 @@
               "tavily",
               "exa",
               "searxng"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6513,7 +7018,8 @@
               "brave",
               "tavily",
               "exa"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6530,7 +7036,8 @@
               "brave",
               "tavily",
               "exa"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6546,7 +7053,8 @@
             "values": [
               "searxng",
               "duckduckgo"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6557,11 +7065,15 @@
           "about": "What an address of your own calls the text to look for.",
           "needed": false,
           "default": "q",
+          "takes_too": [
+            "any"
+          ],
           "only_with": {
             "param": "engine",
             "values": [
               "duckduckgo"
-            ]
+            ],
+            "refused": true
           }
         },
         {
@@ -6597,7 +7109,10 @@
           ],
           "about": "What kind of request to send.",
           "needed": false,
-          "default": "POST"
+          "default": "POST",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "json",
@@ -6622,7 +7137,10 @@
           ],
           "about": "Headers to send along, by name.",
           "needed": false,
-          "default_about": "none"
+          "default_about": "none",
+          "takes_too": [
+            "list"
+          ]
         },
         {
           "name": "params",
@@ -6631,7 +7149,10 @@
           ],
           "about": "What to add to the address after the `?`, by name.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "retries",
@@ -6649,7 +7170,10 @@
           ],
           "about": "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.",
           "needed": false,
-          "default": true
+          "default": true,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "one_of": [
@@ -6733,7 +7257,10 @@
           ],
           "about": "Which Wikipedia, by the code of its language, such as `de`.",
           "needed": false,
-          "default": "en"
+          "default": "en",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "user_agent",
@@ -6742,7 +7269,10 @@
           ],
           "about": "What to tell Wikipedia about who asks. Its rules want a name and an address.",
           "needed": false,
-          "default": "circuitry/0.1 (https://github.com/kenankstipek/circuitry)"
+          "default": "circuitry/0.1 (https://github.com/kenankstipek/circuitry)",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: about_bees\n  provider: wikipedia\n  params:\n    title: Honey bee\n"
@@ -6798,7 +7328,10 @@
           ],
           "about": "`input` is the path of a file to read.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "xpath",
@@ -6833,7 +7366,10 @@
           "modes": [
             "to_string"
           ],
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: titles\n  provider: xml\n  params:\n    mode: xpath\n    input: \"<list><item><title>One</title></item></list>\"\n    xpath: //item/title\n"
@@ -6852,7 +7388,8 @@
             "list[text]"
           ],
           "about": "What comes after `yt-dlp`: options, and the address of the video.",
-          "needed": true
+          "needed": true,
+          "any_entries": true
         },
         {
           "name": "cwd",
@@ -6861,7 +7398,10 @@
           ],
           "about": "The folder to run it in.",
           "needed": false,
-          "default_about": "the working folder"
+          "default_about": "the working folder",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "stdin",
@@ -6870,7 +7410,10 @@
           ],
           "about": "A text to give to the program, as `|` does in a shell.",
           "needed": false,
-          "default_about": "nothing"
+          "default_about": "nothing",
+          "takes_too": [
+            "any"
+          ]
         },
         {
           "name": "parse",
@@ -6892,7 +7435,10 @@
           ],
           "about": "Goes on when the program ends with an error. `meta.exit_code` has its number.",
           "needed": false,
-          "default": false
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: about_the_video\n  provider: yt_dlp\n  params:\n    args: [\"--dump-json\", \"https://www.youtube.com/watch?v=jNQXAC9IVRw\"]\n    parse: json\n"
@@ -6973,7 +7519,10 @@
           "modes": [
             "extract"
           ],
-          "default": "."
+          "default": ".",
+          "takes_too": [
+            "any"
+          ]
         }
       ],
       "example": "- type: tool\n  name: unpacked\n  provider: zip\n  params:\n    mode: extract\n    archive: photos.zip\n    destination: photos\n"

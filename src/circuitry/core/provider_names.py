@@ -20,6 +20,17 @@ class PlacedEffect(NamedTuple):
     #: The place of the `use` step whose ``inline:`` text it is in, where
     #: *place* begins anew.
     inline_in: str | None
+    #: An ``on_error``, its own or one around it, lets the run go on without it.
+    is_absorbed: bool = False
+
+
+def absorbs_its_failure(effect: Mapping[str, Any]) -> bool:
+    """Whether the run goes on when *effect*, or a step in it, fails."""
+    from .cycle_check import _ABSORBING_ON_ERROR
+
+    kind = _normalize_name(effect.get("type")) or ""
+    absorbing = ("skip", "continue") if kind == "tool" else _ABSORBING_ON_ERROR.get(kind, ())
+    return str(effect.get("on_error") or "fail").strip().lower() in absorbing
 
 
 def placed_effects(document: Any) -> Iterator[PlacedEffect]:
@@ -27,7 +38,7 @@ def placed_effects(document: Any) -> Iterator[PlacedEffect]:
     that can be read before its tags are filled in."""
 
     def walk(
-        holder: Any, place: str, named_path: str, inline_in: str | None
+        holder: Any, place: str, named_path: str, inline_in: str | None, is_absorbed: bool
     ) -> Iterator[PlacedEffect]:
         if not isinstance(holder, dict):
             return
@@ -41,14 +52,15 @@ def placed_effects(document: Any) -> Iterator[PlacedEffect]:
                 at = f"{place}.{key}[{index}]".removeprefix(".")
                 name = effect.get("name")
                 own = f"{named_path}.{name}" if isinstance(name, str) and name else named_path
-                yield PlacedEffect(effect, at, own, inline_in)
+                absorbs = is_absorbed or absorbs_its_failure(effect)
+                yield PlacedEffect(effect, at, own, inline_in, absorbs)
                 inline = effect.get("inline")
                 if _normalize_name(effect.get("type")) == "use" and isinstance(inline, str):
-                    yield from walk(_best_effort_yaml(inline), "", own, inline_in or at)
+                    yield from walk(_best_effort_yaml(inline), "", own, inline_in or at, absorbs)
                 else:
-                    yield from walk(effect, at, own, inline_in)
+                    yield from walk(effect, at, own, inline_in, absorbs)
 
-    yield from walk(document, "", "prime", None)
+    yield from walk(document, "", "prime", None, False)
 
 
 def _unknown_tools(document: Any) -> Iterator[tuple[PlacedEffect, str]]:

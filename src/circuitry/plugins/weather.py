@@ -21,8 +21,8 @@ PARAMS = ToolParams(
     group="The internet",
     about="Looks up the weather.",
     takes=(
-        Param("location", "text", "A city, the code of an airport, or a place as `@latitude,longitude`.", default_about="where your internet address is"),
-        Param("format", "text", "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.", default_about="a small picture of the weather, in letters"),
+        Param("location", "text", "A city, the code of an airport, or a place as `@latitude,longitude`.", default_about="where your internet address is", takes_too=("any",)),
+        Param("format", "text", "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.", default_about="a small picture of the weather, in letters", takes_too=("any",)),
         Param("json", "bool", "Gives the whole forecast as data.", default=False),
     ),
     one_of=(OneOf(("format", "json"), needed=False),),

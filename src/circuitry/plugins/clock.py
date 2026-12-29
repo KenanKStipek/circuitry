@@ -18,7 +18,7 @@ PARAMS = ToolParams(
     group="Values and text",
     about="Tells the time.",
     takes=(
-        Param("format", "text", "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.", default=DEFAULT_FORMAT),
+        Param("format", "text", "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.", default=DEFAULT_FORMAT, takes_too=("any",)),
         Param("timezone", "text", "The time zone, such as `Europe/Berlin`.", default="UTC"),
         Param("epoch", "bool", "Gives the seconds since 1970 as a number. `format` then does nothing.", default=False),
     ),

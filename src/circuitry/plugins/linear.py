@@ -51,9 +51,9 @@ PARAMS = ToolParams(
     default_mode="query",
     takes=(
         Param("query", "text", "The request, in GraphQL.", modes=("query",), needed=True),
-        Param("variables", "mapping", "The values for the variables in the request.", modes=("query",), default_about="none"),
-        Param("team", "text", "Only the issues of this team, by its key, such as `ENG`.", modes=("list_issues",), default_about="all teams"),
-        Param("state", "text", "Only issues with this status, such as `In Progress`.", modes=("list_issues",), default_about="any status"),
+        Param("variables", "mapping", "The values for the variables in the request.", modes=("query",), default_about="none", takes_too=("any",)),
+        Param("team", "text", "Only the issues of this team, by its key, such as `ENG`.", modes=("list_issues",), default_about="all teams", leaves_out=True),
+        Param("state", "text", "Only issues with this status, such as `In Progress`.", modes=("list_issues",), default_about="any status", leaves_out=True),
         Param("limit", "int", "How many issues to give at most.", modes=("list_issues",), default=50),
         Param("fail_on_error", "bool", "Fails the step when Linear answers with an error. With `false` the step goes on, and `value` is `null`.", default=True),
     ),

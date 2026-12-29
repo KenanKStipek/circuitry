@@ -75,6 +75,7 @@ from .prompt_compose import (
 from .prompt_files import DispatchFileSource, DispatchFileText, read_dispatch_file
 from .store import Store
 from .timeout_ref import TimeoutFrom, resolve_timeout_ms
+from .tool_param_check import param_problems
 from .use import REFERENCE_AS_KEY, _resolve_reference, serialize_reference
 
 logger = logging.getLogger(__name__)
@@ -1031,6 +1032,7 @@ class ToolRuntime:
             prompt_file_unread = False
             secret_unresolved = False
             dispatch_refused = False
+            param_warnings: list[str] = []
             # Set only on the ok=False path below, from the plugin's own
             # response headers — an exception never reached a response, so
             # it never has one to read.
@@ -1177,6 +1179,18 @@ class ToolRuntime:
                 if dispatch_violations:
                     dispatch_refused = True
                     raise ValueError("; ".join(dispatch_violations))
+                if self.defn.params_json is not None:
+                    # What it brings is known only now (#1179).
+                    problems = param_problems(
+                        self.defn.provider, plugin_params, is_open=lambda _: False
+                    )
+                    refused_params = [p.sentence for p in problems if p.is_error]
+                    if refused_params:
+                        dispatch_refused = True
+                        raise ValueError(
+                            f"Tool effect '{self.defn.name}': " + "; ".join(refused_params)
+                        )
+                    param_warnings = [p.sentence for p in problems]
 
                 try:
                     output_limit = resolve_output_limit(
@@ -1501,10 +1515,11 @@ class ToolRuntime:
             if "binary" in result.raw:
                 meta["binary"] = result.raw["binary"]
             meta["raw"] = _capped_raw(result.raw)
-            for warning in result.warnings:
+            all_warnings = [*param_warnings, *result.warnings]
+            for warning in all_warnings:
                 logger.warning("tool %r: %s", self.defn.name, warning)
-            if result.warnings:
-                meta["warnings"] = list(result.warnings)
+            if all_warnings:
+                meta["warnings"] = all_warnings
             # Spent whether this attempt succeeds or not — an earlier, failed
             # attempt's usage still counts toward this pass's total (#414).
             if result.tokens_sent is not None:
