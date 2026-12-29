@@ -485,16 +485,18 @@
         "always_draft": {"type": "boolean", "required": false, "description": "True makes this turn draft without asking the model whether to ask a question instead (cof gen sets it). Default false."}
       },
       "outputs": {
-        "say": {"type": "string", "path": "prime.turn.decide.respond.value.say", "description": "The wizard's message to the human for this turn."},
+        "say": {"type": "string", "path": "prime.turn.decide.kept.value.say", "description": "The wizard's message to the human for this turn."},
         "yaml": {"type": "string", "path": "prime.turn.decide.check.value.yaml", "description": "The validated orchestration YAML; null on a question turn."},
         "done": {"type": "boolean", "path": "prime.turn.decide.done.value", "description": "True only when the wizard is finished AND the draft is valid."},
         "valid": {"type": "boolean", "path": "prime.turn.decide.check.value.ok", "description": "Whether this turn's draft validated; null on a question turn."},
-        "errors": {"type": "array", "path": "prime.turn.decide.check.value.errors", "description": "Validator errors for this turn's draft, if any."}
+        "errors": {"type": "array", "path": "prime.turn.decide.check.value.errors", "description": "Validator errors for this turn's draft, if any."},
+        "warnings": {"type": "array", "path": "prime.turn.decide.check.value.warnings", "description": "What the draft has that will be ignored or go wrong, and that the repairs left. A draft with warnings is valid."}
       },
       "state_paths": [
         "prime.turn.interpret.value",
         "prime.turn.decide.respond.value",
         "prime.turn.decide.check.value",
+        "prime.turn.decide.kept.value",
         "prime.turn.decide.done.value"
       ],
       "tags": ["wizard", "meta", "conversational", "self-validating", "yaml"],
@@ -517,17 +519,19 @@
         "max_chunks": {"type": "number", "required": true, "description": "Hard ceiling on the fan-out width, from runtime.complexity.decomposition.max_chunks. Must be at least 2."}
       },
       "outputs": {
-        "say": {"type": "string", "path": "prime.plan.value.say", "description": "One paragraph for a human describing how the work was split."},
-        "chunks": {"type": "array", "path": "prime.plan.value.chunks", "description": "The chunk plan — one {name, job} object per fanned-out unit."},
+        "say": {"type": "string", "path": "prime.kept.value.say", "description": "One paragraph for a human describing how the work was split."},
+        "chunks": {"type": "array", "path": "prime.kept.value.chunks", "description": "The chunk plan — one {name, job} object per fanned-out unit."},
         "yaml": {"type": "string", "path": "prime.check.value.yaml", "description": "The emitted orchestration YAML, as validated."},
         "ok": {"type": "boolean", "path": "prime.check.value.ok", "description": "Whether the emitted orchestration validated."},
         "errors": {"type": "array", "path": "prime.check.value.errors", "description": "Validator errors for the emitted orchestration, if any."},
+        "warnings": {"type": "array", "path": "prime.check.value.warnings", "description": "What the emitted orchestration has that will be ignored or go wrong, and that the repairs left. The YAML validated."},
         "result_path": {"type": "string", "path": "prime.result_path.value", "description": "The state path in the emitted orchestration holding the merged result. Always \"prime.merge.value\"."},
         "done": {"type": "boolean", "path": "prime.done.value", "description": "True only when the emitted orchestration validated AND the chunk count is within budget."}
       },
       "state_paths": [
         "prime.plan.value",
         "prime.check.value",
+        "prime.kept.value",
         "prime.result_path.value",
         "prime.done.value"
       ],

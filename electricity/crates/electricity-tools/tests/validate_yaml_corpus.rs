@@ -124,6 +124,8 @@ struct Case {
     /// `(location, message)`) -- PR #524.
     #[serde(default)]
     errors_unordered: bool,
+    /// Circuitry's own texts, compared word for word.
+    warnings: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -191,7 +193,9 @@ async fn golden_corpus_validate_yaml() {
         serde_json::from_str(text).expect("golden/validate_yaml_corpus.json is valid JSON");
     assert!(!corpus.cases.is_empty());
 
-    let tool = ValidateYamlPlugin;
+    let tool = ValidateYamlPlugin {
+        runtime: Value::None,
+    };
     let token = CancellationToken::new();
     let none_config = Value::None;
     let call = ToolCall {
@@ -288,6 +292,20 @@ async fn golden_corpus_validate_yaml() {
                     .iter()
                     .map(|v| v.as_str().expect("each error is a str").to_string())
                     .collect();
+                let warnings: Vec<&str> = dict
+                    .get(&Value::Str("warnings".to_string()))
+                    .and_then(Value::as_list)
+                    .expect("value['warnings'] is a list")
+                    .iter()
+                    .map(|v| v.as_str().expect("each warning is a str"))
+                    .collect();
+                let expected = case.warnings.as_deref().unwrap_or_default();
+                if warnings != expected {
+                    failures.push(format!(
+                        "{}: warnings: got {warnings:?}, expected {expected:?}",
+                        case.name
+                    ));
+                }
                 let expected_tags = case.errors.as_deref().unwrap_or_default();
                 if got_errors.len() != expected_tags.len() {
                     failures.push(format!(

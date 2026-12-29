@@ -1,0 +1,48 @@
+name: decompose-keeps-the-best-plan
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: kept
+    template: >-
+      Analyze and critique the following in great depth, cross-reference
+      every claim, and deduce the underlying causes, evaluate alternatives
+      and justify your conclusion with explicit reasoning. Analyze and
+      critique the following in great depth, cross-reference every claim,
+      and deduce the underlying causes, evaluate alternatives and justify
+      your conclusion with explicit reasoning. Analyze and critique the
+      following in great depth, cross-reference every claim, and deduce
+      the underlying causes.
+  - type: prompt
+    name: valid_offline
+    template: >-
+      Analyze and critique the following in great depth, cross-reference
+      every claim, and deduce the underlying causes, evaluate alternatives
+      and justify your conclusion with explicit reasoning. Analyze and
+      critique the following in great depth, cross-reference every claim,
+      and deduce the underlying causes, evaluate alternatives and justify
+      your conclusion with explicit reasoning. Analyze and critique the
+      following in great depth, cross-reference every claim, and deduce
+      the underlying causes.
+  - type: prompt
+    name: invalid_offline
+    template: >-
+      Analyze and critique the following in great depth, cross-reference
+      every claim, and deduce the underlying causes, evaluate alternatives
+      and justify your conclusion with explicit reasoning. Analyze and
+      critique the following in great depth, cross-reference every claim,
+      and deduce the underlying causes, evaluate alternatives and justify
+      your conclusion with explicit reasoning. Analyze and critique the
+      following in great depth, cross-reference every claim, and deduce
+      the underlying causes.
+  - type: prompt
+    name: unknown_tool
+    template: >-
+      Analyze and critique the following in great depth, cross-reference
+      every claim, and deduce the underlying causes, evaluate alternatives
+      and justify your conclusion with explicit reasoning. Analyze and
+      critique the following in great depth, cross-reference every claim,
+      and deduce the underlying causes, evaluate alternatives and justify
+      your conclusion with explicit reasoning. Analyze and critique the
+      following in great depth, cross-reference every claim, and deduce
+      the underlying causes.

@@ -15,7 +15,8 @@ Two rules the rest of the module exists to enforce:
 - **The pane's verdict is the file's verdict.** Every draft is re-validated
   here with :func:`~circuitry.cli.runtime_shim.validate` — the gate `cof check`
   runs — rather than trusting the ``valid`` flag the wizard reports about its
-  own work.
+  own work. A draft that the wizard's own check rejects isn't valid either: it
+  knows the libraries of the run.
 - **An invalid draft cannot be saved.** Both save paths re-validate and raise
   :class:`InvalidDraft` rather than write, so a green pane is not something the
   UI can get out of step with.
@@ -27,7 +28,7 @@ import json
 import re
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -80,11 +81,12 @@ MANIFEST_SCHEMA_VERSION = "2.0.0"
 #: The turn contract, as declared by the wizard's own ``interface.outputs``.
 #: `tests/tui/test_wizard_host.py` checks these against the YAML.
 TURN_PATHS: dict[str, str] = {
-    "say": "prime.turn.decide.respond.value.say",
+    "say": "prime.turn.decide.kept.value.say",
     "yaml": "prime.turn.decide.check.value.yaml",
     "done": "prime.turn.decide.done.value",
     "valid": "prime.turn.decide.check.value.ok",
     "errors": "prime.turn.decide.check.value.errors",
+    "warnings": "prime.turn.decide.check.value.warnings",
 }
 
 
@@ -172,10 +174,14 @@ class Turn:
     done: bool = False
     valid: bool | None = None
     errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
     @classmethod
     def from_state(cls, state: dict[str, Any]) -> Turn:
-        raw_errors = dig(state, TURN_PATHS["errors"]) or []
+        def sentences(output: str) -> tuple[str, ...]:
+            found = dig(state, TURN_PATHS[output])
+            return tuple(str(one) for one in found) if isinstance(found, list) else ()
+
         yaml_text = dig(state, TURN_PATHS["yaml"])
         valid = dig(state, TURN_PATHS["valid"])
         return cls(
@@ -183,7 +189,8 @@ class Turn:
             yaml=yaml_text if isinstance(yaml_text, str) and yaml_text.strip() else None,
             done=bool(dig(state, TURN_PATHS["done"])),
             valid=valid if isinstance(valid, bool) else None,
-            errors=tuple(str(e) for e in raw_errors) if isinstance(raw_errors, list) else (),
+            errors=sentences("errors"),
+            warnings=sentences("warnings"),
         )
 
 
@@ -244,12 +251,16 @@ class DraftStatus:
 
     ok: bool
     errors: tuple[str, ...] = ()
+    #: What the wizard's repairs left of the warnings. They never change ``ok``.
+    warnings: tuple[str, ...] = ()
 
     def headline(self) -> str:
         # The app's tick and cross, not a lookalike pair — the same marks the
         # run tree uses for a finished and a failed effect.
         if self.ok:
-            return f"{OK_GLYPH} Valid"
+            count = len(self.warnings)
+            noted = f", {count} warning{'' if count == 1 else 's'}" if count else ""
+            return f"{OK_GLYPH} Valid{noted}"
         count = len(self.errors)
         return f"{BAD_GLYPH} {count} problem{'' if count == 1 else 's'}"
 
@@ -307,12 +318,17 @@ class Conversation:
 
         The wizard reports its own ``valid`` flag; the pane never shows it.
         The draft is put back through the validator here, so what the human
-        sees is what the file on disk would be judged by.
+        sees is what the file on disk would be judged by. What the wizard's own
+        check has against the draft counts, too: it is the one that looks for a
+        ``ref`` in the libraries of the run, and that says why a repair failed.
         """
         self.messages.append(Message("wizard", turn.say))
         if turn.yaml is not None:
             self.draft = turn.yaml
-            self.status = validator(turn.yaml)
+            status = validator(turn.yaml)
+            if turn.valid is False and turn.errors:
+                status = DraftStatus(False, turn.errors)
+            self.status = replace(status, warnings=turn.warnings)
         self.done = turn.done and self.can_save
 
     @property

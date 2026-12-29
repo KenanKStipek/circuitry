@@ -336,7 +336,7 @@ Both `cof` and electricity run it.
 | `yaml` | text | an empty document, which has an error | The document. |
 | `strip_fences` | true or false | `true` | Takes away the marks that a model often puts around YAML (three backticks, and lone `---` lines). |
 | `compile` | true or false | `true` | Checks the meaning too, for instance that no two steps have the same name, and not only the form. |
-| `max_errors` | whole number | `20` | How many errors to give at most. |
+| `max_errors` | whole number | `20` | How many errors to give at most, and how many warnings. |
 
 ```yaml
 - type: tool
@@ -1729,7 +1729,7 @@ Install it with `pip install "circuitry-cof[html_extract]"`. Only `cof` runs it:
 
 ### imagemagick
 
-Edits pictures.
+Edits pictures, and makes one of a PDF's page.
 
 It runs `magick` or `convert`: the first one that is on your computer. Both `cof` and electricity run it.
 
@@ -1846,7 +1846,7 @@ Install it with `pip install "circuitry-cof[pdf_extract]"`. Only `cof` runs it: 
 
 ### pdf_render
 
-Makes a PDF.
+Makes a PDF of HTML.
 
 It runs `weasyprint` or `wkhtmltopdf`: the first one that is on your computer. Both `cof` and electricity run it.
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Write the guidebook's appendices that follow from the code.
+"""Write the guidebook's appendices that follow from the code, and what the
+wizard is told of the tools.
 
-    python scripts/generate-guidebook-appendices.py            # rewrite both
+    python scripts/generate-guidebook-appendices.py            # rewrite all
     python scripts/generate-guidebook-appendices.py --check    # exit 1 if one is stale
 
 `docs/guidebook/options.md` has every command of `cof` with its options, from
@@ -10,25 +11,32 @@ adapter and runtime plugin, from their registries. What a tool is for comes from
 its own table (``circuitry.plugins.tool_params``). What an adapter or a runtime
 plugin is for is written here, in a few words; one that is in a registry and not
 in these tables is an error, and the other way round.
+
+The rules of the wizard (`WIZARD_PRIME_V1` in `src/circuitry/core/primes.py`) have
+the same words for each tool. They are written there from here, and the whole text
+of the rules into the two orchestrations that send it to a model.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDEBOOK = ROOT / "docs" / "guidebook"
+SOURCE = ROOT / "src" / "circuitry"
 sys.path.insert(0, str(ROOT / "src"))
 
 from circuitry.adapters.factory import ADAPTER_REGISTRY  # noqa: E402
 from circuitry.cli import man_pages  # noqa: E402
 from circuitry.default_models import CHOOSES_ITS_OWN_MODEL, DEFAULT_MODELS  # noqa: E402
 from circuitry.plugins.capabilities import CAPABILITIES, capabilities_of  # noqa: E402
-from circuitry.plugins.tool_params import tools_by_group  # noqa: E402
+from circuitry.plugins.tool_params import ToolParams, tools_by_group  # noqa: E402
 
 ADAPTERS: dict[str, dict[str, str]] = {
     "On your computer": {
@@ -180,6 +188,11 @@ def _same_names(kind: str, described: set[str], known: set[str]) -> None:
         )
 
 
+def _purpose(table: ToolParams) -> str:
+    """What the tool does, to go on a line behind its name."""
+    return table.about[0].lower() + table.about[1:].removesuffix(".")
+
+
 def catalog() -> str:
     _same_names(
         "adapters", {n for g in ADAPTERS.values() for n in g}, set(ADAPTER_REGISTRY)
@@ -198,8 +211,7 @@ def catalog() -> str:
         rows = []
         for name, table in tools.items():
             needs = [c for c in CAPABILITIES if c in capabilities_of(name)]
-            purpose = table.about[0].lower() + table.about[1:].removesuffix(".")
-            rows.append((f"`{name}`", purpose, ", ".join(f"`{c}`" for c in needs)))
+            rows.append((f"`{name}`", _purpose(table), ", ".join(f"`{c}`" for c in needs)))
         out.append(
             f"### {group}\n\n{_table(('Tool', 'What it does', 'Needs'), rows)}\n"
         )
@@ -281,6 +293,63 @@ def options() -> str:
     return "".join(out).rstrip() + "\n"
 
 
+def tools_by_purpose() -> str:
+    """The table of tools as the wizard's rules have it: a paragraph for each
+    group. Of a program that goes by its own name, that name says enough."""
+    paragraphs = []
+    for group, tools in tools_by_group().items():
+        purposes = {name: _purpose(table) for name, table in tools.items()}
+        phrases = [
+            name if purpose == f"runs `{name}`" else f"{name} {purpose}"
+            for name, purpose in purposes.items()
+        ]
+        text = f"{group}: {'; '.join(phrases)}.".replace("`", "")
+        paragraphs.append(
+            textwrap.fill(text, 80, subsequent_indent="  ", break_on_hyphens=False)
+        )
+    return "\n".join(paragraphs)
+
+
+def _replaced(pattern: str, text: str, by: str) -> str:
+    """*text* with *by* between the two groups of *pattern*, which is there once."""
+    new, times = re.subn(
+        pattern, lambda found: found[1] + by + found[2], text, flags=re.DOTALL
+    )
+    if times != 1:
+        sys.exit(f"{pattern!r} is there {times} times, not once")
+    return new
+
+
+def wizard_rules() -> dict[Path, str]:
+    """The module with the rules, and the two orchestrations with a copy of them."""
+    primes = SOURCE / "core" / "primes.py"
+    module = _replaced(
+        r"(\n=== TOOLS BY PURPOSE ===\n).*?(\n=== TOOL PARAMS ===\n)",
+        primes.read_text(encoding="utf-8"),
+        tools_by_purpose() + "\n",
+    )
+    (rules,) = (
+        ast.literal_eval(node.value)
+        for node in ast.parse(module).body
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "WIZARD_PRIME_V1"
+    )
+    written = {primes: module}
+    for name in ("wizard", "decompose"):
+        path = SOURCE / "curation" / "agents" / f"{name}.yml"
+        document = path.read_text(encoding="utf-8")
+        found = re.search(r"\n( *)wizard_prime: &wizard_prime \|\n", document)
+        if found is None:
+            sys.exit(f"{path.name} has no wizard_prime")
+        indent = found[1] + "  "
+        written[path] = _replaced(
+            rf"(\n{found[1]}wizard_prime: &wizard_prime \|\n)(?:{indent}[^\n]*\n|\n)*()",
+            document,
+            textwrap.indent(rules, indent),
+        )
+    return written
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -288,11 +357,15 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="only say what is stale")
     args = parser.parse_args()
     stale = []
-    for name, text in {"catalog.md": catalog(), "options.md": options()}.items():
-        path = GUIDEBOOK / name
+    written = {
+        GUIDEBOOK / "catalog.md": catalog(),
+        GUIDEBOOK / "options.md": options(),
+        **wizard_rules(),
+    }
+    for path, text in written.items():
         if path.exists() and path.read_text(encoding="utf-8") == text:
             continue
-        stale.append(name)
+        stale.append(path.name)
         if not args.check:
             path.write_text(text, encoding="utf-8")
     if stale and args.check:

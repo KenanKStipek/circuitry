@@ -56,7 +56,7 @@ def _wizard_state(
         "prime": {
             "turn": {
                 "decide": {
-                    "respond": {"value": {"say": say, "yaml": yaml_text, "done": True}},
+                    "kept": {"value": {"say": say}},
                     "check": {"value": {"ok": valid, "errors": errors or [], "yaml": yaml_text}},
                     "done": {"value": valid},
                 }
@@ -384,6 +384,79 @@ def test_gen_writes_nothing_when_the_wizards_repairs_all_fail(tmp_path: Path) ->
     assert "did not validate" in result.output
     assert "1_bad_name" in result.output
     assert list(tmp_path.iterdir()) == []
+
+
+def test_gen_says_once_what_the_repairs_left(tmp_path: Path) -> None:
+    """The draft is written: a warning doesn't make it invalid."""
+    wrong_path = VALID_DRAFT.replace("template: Hi", "template: Hi {{prime.nobody.value}}")
+    interpretation = {
+        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete."
+    }
+    adapter = ScriptedAdapter(
+        replies={
+            INTERPRET_MARKER: json.dumps(interpretation),
+            REPAIR_MARKER: _turn_reply(wrong_path),
+            DRAFT_MARKER: _turn_reply(wrong_path),
+        }
+    )
+    out_path = tmp_path / "bot.yml"
+
+    result, _ = _invoke(
+        ["bot", "make a greeting bot", "--out", str(out_path)],
+        _scripted_wizard_run(adapter),
+        config=CircuitryConfig(default_adapter="scripted", default_model="test"),
+    )
+
+    assert sum(REPAIR_MARKER in p for p in adapter.prompts) == 3
+    assert result.exit_code == 0, result.output
+    assert result.output.count("'prime.nobody' has no value") == 1
+    assert result.output.count("Warning:") == 1
+    assert yaml.safe_load(out_path.read_text(encoding="utf-8")) == yaml.safe_load(wrong_path)
+
+
+def test_gen_says_that_the_model_could_not_be_asked_for_a_repair(tmp_path: Path) -> None:
+    """The draft is valid and written. No check of the file can know of the call."""
+    wrong_path = VALID_DRAFT.replace("template: Hi", "template: Hi {{prime.nobody.value}}")
+    interpretation = {
+        "intent": "Greet the user.", "unknowns": [], "ready_to_draft": True, "reason": "Concrete."
+    }
+
+    class NoRepairs(ScriptedAdapter):
+        def generate(
+            self, *, model: str, prompt: str, timeout_seconds: int = 120
+        ) -> GenerateResult:
+            if REPAIR_MARKER in prompt:
+                raise RuntimeError("the network is down")
+            return super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+
+    adapter = NoRepairs(
+        replies={INTERPRET_MARKER: json.dumps(interpretation), DRAFT_MARKER: _turn_reply(wrong_path)}
+    )
+    out_path = tmp_path / "bot.yml"
+
+    result, _ = _invoke(
+        ["bot", "make a greeting bot", "--out", str(out_path)],
+        _scripted_wizard_run(adapter),
+        config=CircuitryConfig(default_adapter="scripted", default_model="test"),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("The model couldn't be asked for a repair: ") == 1
+    assert "the network is down" in result.output
+    assert result.output.count("'prime.nobody' has no value") == 1
+    assert out_path.is_file()
+
+
+def test_gen_an_invalid_draft_says_its_warnings_too(tmp_path: Path) -> None:
+    def _fake(req: RunRequest) -> RunResult:
+        state = _wizard_state(INVALID_DRAFT, valid=False, errors=INVALID_ERRORS)
+        state["prime"]["turn"]["decide"]["check"]["value"]["warnings"] = ["[a] is ignored"]
+        return RunResult(ok=True, state=state, warnings=[])
+
+    result, _ = _invoke([str(tmp_path / "bot"), "make a bot"], _fake)
+
+    assert result.exit_code == 1
+    assert "Warning: [a] is ignored" in result.output
 
 
 def test_gen_keeps_the_hosts_allowlists(tmp_path: Path) -> None:

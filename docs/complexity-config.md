@@ -416,7 +416,9 @@ call with three bounded steps:
 1. **Plan.** The bundled planner (`agents/decompose`, see
    [the shared library](shared-library.md)) runs in an isolated store, handed
    the effect's raw template, a listing of the context keys it could read, its
-   output shape, and `max_chunks`. The planner run itself has decomposition
+   output shape, and `max_chunks`. A plan with an error or a warning, or one
+   that is over the budget, is repaired: up to three more calls of the model.
+   The planner run itself has decomposition
    switched off — its own planning prompt would otherwise trigger the feature
    it implements. It runs three tools of its own, `cel`, `json` and
    `validate_yaml`, so a config with an `enabled_tools` allowlist must list
@@ -444,7 +446,11 @@ The attempt is recorded at `meta.decomposition` on the effect node —
 `{decomposed, trigger: "score", outcome, reason, score, threshold, depth,
 max_depth, plan, chunk_count, yaml, result_path, fallback_model, error}` —
 whether it decomposed, routed up, ran as-is, or failed. Like `meta.complexity`,
-the key is absent entirely when the feature never triggered.
+the key is absent entirely when the feature never triggered. For a rejected plan
+(`reason: invalid_plan`), `error` begins with the first three errors that the
+planner's own check left, each at most 300 characters long: the name of a tool
+that doesn't exist, or, if the plan isn't a valid document, why the model
+couldn't be asked for a repair.
 
 Chunks are scored too, inside the child, so an over-complex chunk decomposes
 again — that is what `max_depth` bounds. At the ceiling the effect **routes

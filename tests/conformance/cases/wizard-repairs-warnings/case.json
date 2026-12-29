@@ -1,0 +1,7 @@
+{
+  "spec_case": "curation/agents/wizard.yml, issue #1180",
+  "description": "The wizard repairs a draft that is valid and has a warning: a step reads a path that no step writes. In `repaired` the first repair removes it. In `left` all three repairs keep it: the turn hands over the warning, and the draft is valid and done.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

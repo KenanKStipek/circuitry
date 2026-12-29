@@ -1,0 +1,7 @@
+{
+  "spec_case": "plugins/validate_yaml.py, issue #1180",
+  "description": "`validate_yaml` checks a document with the settings that it would run with, as `cof check` does: its own `runtime:` over the configuration. Splitting that only the configuration turns on is warned about, and one that the document turns off isn't. A `group:` that neither has is an error. A library folder that only the document names counts, and a mistake in it is an error; a document of a library that names such a folder learns nothing of it, nor which libraries the user has, also if the text it checks says `_library_root: null`.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

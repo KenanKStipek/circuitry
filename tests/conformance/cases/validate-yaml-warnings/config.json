@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "library": {
+      "sources": [{"type": "folder", "name": "own", "path": "__CASE_DIR__/library"}, {"type": "curation"}]
+    }
+  }
+}

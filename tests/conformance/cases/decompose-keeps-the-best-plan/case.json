@@ -1,0 +1,10 @@
+{
+  "spec_case": "curation/agents/decompose.yml, issue #1180",
+  "description": "A repair never makes a plan worse. `kept`: a valid plan with a warning, and three repairs that are invalid and have one chunk: the first plan runs. `valid_offline`: the call for the repair fails, and the plan runs. `invalid_offline`: the same with an invalid plan: invalid_plan, and the reason names the failed call before the plan's own errors. `unknown_tool`: every plan names a tool that doesn't exist, and the reason says which.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}
