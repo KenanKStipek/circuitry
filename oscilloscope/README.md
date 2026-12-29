@@ -141,7 +141,7 @@ the runs in which it did: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 - **What's in a record:** the document's path and content hash, the
   config path as given on the command line (if any) and the run's own
   run directory, the engine, when it started and ended, how it ended, its
-  wall time, tokens and cost, and the same figures per step, keyed by its
+  wall time without the time in which it only waited for you, tokens and cost, and the same figures per step, keyed by its
   own path (a loop's passes written `iter_*`). A step a plan doesn't know
   by name (a generated `dynamic` child, a `use: inline:` child's own
   made-up names) is never recorded by name -- it's folded into one
@@ -196,7 +196,8 @@ so another `osi` process -- or a script -- can find it.
   registry, a `ps` scan for `cof run`/`electricity` processes, and any
   `state.live.json` in the current directory or one level of
   subdirectories -- and prints one plain line per run (document, name,
-  config, engine, pid, run directory), then exits 0. On a TTY with no `--log`, it
+  config, engine, pid, run directory; for a run that waits for an answer also
+  `waits` and the command that answers it), then exits 0. On a TTY with no `--log`, it
   opens Runs instead (below).
 - **`OSI_PROCESS_SCAN=0`:** list only the registry, skipping the `ps`
   scan and the current-directory source entirely -- for tests and a
@@ -208,7 +209,8 @@ so another `osi` process -- or a script -- can find it.
 Bare `osi`, on a TTY with no `--log` and no document, opens Runs: every run
 osi knows of on one screen, also when only one is going or none is.
 
-- **Three groups:** the running runs, first started first; the finished
+- **Three groups:** the running runs, first started first, behind those that
+  [wait for you](#when-a-run-waits-for-you); the finished
   ones, latest end first, which stay until dismissed, also when `osi` is
   closed and opened again; and the earlier ones from the run history,
   latest end first. The earlier runs are listed from 150 columns up, or at
@@ -252,6 +254,40 @@ clock time, from the first start to the last ETA:
 and `T` do what they do on the blocks. On a smaller terminal the chart at
 the bottom gives way first, then each run's input, and last whole runs
 into `+ N more`; the selected run stays in view.
+
+## When a run waits for you
+
+A step of the tool [`ask`](../docs/plugins/ask.md) waits for a person's answer. Its sign
+is `?`, in the colour of decisions and loops, and the same is true of what is around it, as
+long as nothing else in there runs. A run in which only a question is open is
+`? Waits for You`, with how long it has waited; while other branches work it is still
+`● Running`, and the question is shown all the same.
+
+- **Runs** has every run on this computer that waits on top, whoever started it: with the
+  step, the question, its first options and the command that answers it. The first line of the
+  screen counts them. A run that was started without `--live-state` and `--events` is there as
+  well, with what is known about it; there is nothing to open, and `enter` says so.
+- **In a run,** the status line of every screen has the oldest open question and the command
+  (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
+  options. Once there is an answer, the pane says where it came from and after how long:
+  `with cof answer after 3m12s`.
+- **When a model wrote the question,** osi says so and names the document.
+- **The terminal's bell** rings once for each question that comes while osi is open.
+- **Without the UI,** `--log` has the line `? prime.approve asks: Publish this?` with the
+  command, `--glance` reads `waits 3m12s` with it, and bare `osi` in a script puts `waits` and
+  the command at the end of the run's line. What was answered is never in the log.
+
+You answer in the terminal of the run, with `cof answer` or in Circuitry Studio. osi can't
+take an answer yet.
+
+**Waiting isn't work.** The time in which a question was open and nothing else ran isn't in the
+run's time, nor in that of its phases and steps, and not in what is usual. While a question is open, there is
+no ETA. The Flow's timeline and the Signal's chart show the run's own time: a `?` stands where
+it waited, and beside it is how long. The clock of Runs is the time of day, so there the wait is
+a dotted line.
+
+osi finds the questions in the folder of [`cof answer`](../docs/plugins/ask.md#who-can-answer),
+and only reads it. If others can open that folder, Runs says which `chmod` helps.
 
 ## The terminal UI
 
@@ -615,7 +651,8 @@ says which level is shown (`run › rounds 2 of ≤6`).
 `t` shows the same run against time, and `t` again goes back:
 
 - the first row says how much time a column is (`1.1s per column`), over
-  a row of ticks;
+  a row of ticks. A `?` among them is where the run only waited for you, which takes
+  no room, and the first row says how long that was;
 - every phase has a line with its name, its time and its span, where `◆`
   marks a decision, `✗` a failure and `▲` a warning. Beside the span
   stand the failures and warnings by name, each `if` that took its

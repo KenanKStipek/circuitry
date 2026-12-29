@@ -227,6 +227,11 @@ const ENVIRONMENT: &[(&str, &str)] = &[
          directory.",
     ),
     (
+        "CIRCUITRY_QUESTIONS_DIR",
+        "The folder of the questions that runs ask, instead of \
+         circuitry/questions under XDG_STATE_HOME. osi only reads it.",
+    ),
+    (
         "XDG_STATE_HOME",
         "The base osi's history and run registry directories are \
          rooted under, when OSI_HISTORY_DIR/OSI_RUNS_DIR aren't set.",

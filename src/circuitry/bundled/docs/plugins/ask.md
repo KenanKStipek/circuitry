@@ -286,7 +286,13 @@ nobody watches `--no-ask`, `--answers` or a `countdown`.
 
 **In [Circuitry Studio](../studio.md#when-a-run-asks-you),** every question that waits on
 your computer is on top of the **Runs** screen, whoever started the run, and you answer it
-in a form. `osi` doesn't show a question itself yet: answer it with `cof answer`.
+in a form.
+
+**In [`osi`](../../oscilloscope/README.md#when-a-run-waits-for-you),** the runs that wait are
+on top of the list, whoever started them, each with its question, its options and the
+command that answers it. A run that is open in `osi` shows the question on each of its
+screens, and the terminal's bell rings once. You can't answer in `osi` itself yet: use
+`cof answer`.
 
 **`countdown`** limits the wait. When the time is over, the defaults are the answer,
 and what you had typed until then isn't used. If they aren't a whole answer, the step
