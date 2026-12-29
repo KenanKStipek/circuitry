@@ -19,6 +19,7 @@ of the rules into the two orchestrations that send it to a model.
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
 import textwrap
@@ -421,8 +422,12 @@ def wizard_rules() -> dict[Path, str]:
         primes.read_text(encoding="utf-8"),
         tools_by_purpose() + "\n",
     )
-    rules: dict[str, Any] = {}
-    exec(compile(module, str(primes), "exec"), rules)
+    (rules,) = (
+        ast.literal_eval(node.value)
+        for node in ast.parse(module).body
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "WIZARD_PRIME_V1"
+    )
     written = {primes: module}
     for name in ("wizard", "decompose"):
         path = SOURCE / "curation" / "agents" / f"{name}.yml"
@@ -434,7 +439,7 @@ def wizard_rules() -> dict[Path, str]:
         written[path] = _replaced(
             rf"(\n{found[1]}wizard_prime: &wizard_prime \|\n)(?:{indent}[^\n]*\n|\n)*()",
             document,
-            textwrap.indent(rules["WIZARD_PRIME_V1"], indent),
+            textwrap.indent(rules, indent),
         )
     return written
 
