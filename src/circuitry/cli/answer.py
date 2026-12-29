@@ -179,14 +179,14 @@ def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: A
     from ..ask.plain import has_its_answer
 
     path = question.data["path"]
-    said = {
-        "taken": has_its_answer(path, question.data["form"], value),
+    is_taken = outcome.kind == "taken"
+    # Only an answer that was taken has a value to show.
+    said = has_its_answer(path, question.data["form"], value) if is_taken else {
         "refused": f"The run hasn't taken the answer: {joined(outcome.errors or ['it gave no reason'])}",
         "another": f"{path} has an answer from somebody else already.",
         "gone": "The run has ended, and hasn't taken the answer.",
         "waits": "The run hasn't looked at the answer yet. It will once it goes on.",
     }[outcome.kind]
-    is_taken = outcome.kind == "taken"
     if json_out:
         told = {"ok": is_taken, "outcome": outcome.kind, "run_id": run.data.get("run_id"), "path": path}
         console.print_json(json.dumps({**told, **({} if is_taken else {"error": said})}))

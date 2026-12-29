@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner, Result
 
 from circuitry.ask.folder import (
@@ -239,6 +240,40 @@ def test_ctrl_c_right_after_a_line_lets_the_countdown_go_on(asks: Any, monkeypat
     with pytest.raises(KeyboardInterrupt):
         _ask([(run, run.questions[0])])
     assert not (question.folder / "hold.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("happens", "told"),
+    [
+        ("answered", "prime.go has an answer from somebody else already."),
+        ("ended", "The run has ended, and hasn't taken the answer."),
+    ],
+    ids=["answered", "ended"],
+)
+def test_a_form_that_is_shown_when_its_question_goes(
+    asks: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], happens: str, told: str
+) -> None:
+    run = asks("aaaa-1")
+    question = run.ask(fields=FORM)
+
+    class NobodyTypes(Terminal):
+        turns = 0
+
+        def turn(self, asked: Any) -> None:
+            self.turns += 1
+            if self.turns > 1:
+                assert self.turns < 200, "cof answer still shows a question that has gone"
+            elif happens == "answered":
+                assert question.send({"what": "publish"}, source="osi")
+            else:
+                run.close()
+
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: NobodyTypes(None, lambda text: None))  # type: ignore[arg-type]
+    [found] = waiting_runs()
+    with pytest.raises(typer.Exit) as ended:
+        _ask([(found, found.questions[0])])
+    assert ended.value.exit_code == 1
+    assert re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err) == f"{told}\n"
 
 
 @pytest.mark.parametrize("name", ["question.json", "../run.json"])
