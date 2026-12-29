@@ -637,7 +637,11 @@ def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
     try:
         if tool == "ask":
             result = plugin.answer(
-                params=noted, step="a", take=lambda: _answer_to(outside.given[-1])
+                params=noted,
+                step="a",
+                by_model=False,
+                take=lambda _question: _answer_to(outside.given[-1]),
+                on_open=lambda _record: None,
             )
         elif tool == "cel":
             # What `cof check` refuses never gets to the tool.

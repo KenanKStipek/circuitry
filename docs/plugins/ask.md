@@ -113,6 +113,11 @@ An entry of `options` can be a mapping, with:
 
 <!-- /params -->
 
+- **`required: false`** lets a question have no answer. A template can leave a part out
+  then (`{{#prime.go.value}}...{{/prime.go.value}}`). But a condition in CEL can't ask
+  for it: a path that leads to `null` counts as one that isn't there, so `== null` is
+  never true, and `has(...)` is true. If a later step has to go another way, let a field
+  with `options` say so, and ask for the text with `when`, as `what` and `change` above do.
 - **`when`** is a [CEL](../orchestration-reference.md#cel-expressions) expression.
   It sees the fields before its own, by their names, and nothing else of the run.
 - **Quote `yes`, `no`, `on` and `off`.** YAML reads them as true and false, so
@@ -233,7 +238,7 @@ What should happen with these notes?
   1. Publish: Tags the version and uploads the files.
   2. Change Something: The model writes them again.
   3. Stop Here: Nothing is published.
-Number or name (Enter: Stop Here):
+Number or name (Enter: "Stop Here"):
 ```
 
 - **A form is asked field by field.** At its end you see all your answers. Enter
