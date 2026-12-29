@@ -1,7 +1,7 @@
 """kubectl CLI tool plugin. Pass-through to the ``kubectl`` binary.
 
-Args via ``params['args']``. Use ``params['env']`` (via the future
-sandboxed-shell wrapper if needed) for ``KUBECONFIG`` overrides.
+Args via ``params['args']``. For another ``KUBECONFIG``, set
+``runtime.plugins.kubectl.env`` in the config.
 """
 
 from __future__ import annotations
