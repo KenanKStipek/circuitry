@@ -15,6 +15,7 @@ export const firstSettings: Settings = {
   press_on_mouse_down: true,
   panes: {},
   keep_runs: 200,
+  model: null,
 };
 
 const KEY = "studio-settings";
@@ -110,16 +111,18 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
   const platform = (address.get("platform") ?? "macos") as Platform;
   const folder = standInFolder(recordedDocuments);
   const textOf = async (path: string) => (await folder.readFile(path)).text;
-  const runs = standInRuns(address, async (path) => (await inspectLikeRecorded(await textOf(path))).inputs, textOf);
+  const settings = async () => {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
+    const theme = address.get("theme");
+    return { ...firstSettings, ...saved, ...(theme ? { theme } : {}) };
+  };
+  const inputsOf = async (path: string) => (await inspectLikeRecorded(await textOf(path))).inputs;
+  const runs = standInRuns(address, inputsOf, textOf, async () => (await settings()).model);
   let electricity = address.get("electricity") ?? "none";
   return {
     ...folder,
     ...standInThemes(),
-    async settings() {
-      const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
-      const theme = address.get("theme");
-      return { ...firstSettings, ...saved, ...(theme ? { theme } : {}) };
-    },
+    settings,
     async saveSettings(settings) {
       localStorage.setItem(KEY, JSON.stringify(settings));
     },

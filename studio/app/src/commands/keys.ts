@@ -18,8 +18,8 @@ export function matchesKeys(event: KeyboardEvent, keys: string, platform: Platfo
   const other = platform === "macos" ? event.ctrlKey : event.metaKey;
   if (mod !== wanted.mod || other || event.altKey) return false;
   if (event.key.toLowerCase() !== wanted.key) return false;
-  // Shift is part of typing a sign like "?", but it changes a letter.
-  return /^[a-z]$/.test(wanted.key) ? event.shiftKey === wanted.shift : true;
+  // Shift is part of typing a sign like "?", but it changes a letter, and what Enter does.
+  return /^([a-z]|enter)$/.test(wanted.key) ? event.shiftKey === wanted.shift : true;
 }
 
 /** The keys as they are shown: `⌘K`, `Ctrl+K`, `T`, `esc`. */
@@ -27,7 +27,8 @@ export function showKeys(keys: string, platform: Platform): string {
   const { mod, shift, key } = parts(keys);
   const name = NAMES[key] ?? (mod || shift || isFunctionKey(key) ? key.toUpperCase() : key);
   if (!mod) return name;
-  return platform === "macos" ? `⌘${name}` : `Ctrl+${name}`;
+  if (platform === "macos") return `${shift ? "⇧" : ""}⌘${name}`;
+  return `Ctrl+${shift ? "Shift+" : ""}${name}`;
 }
 
 /** The keys for the native menu, which only takes those with a modifier. */

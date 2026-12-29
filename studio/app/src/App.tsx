@@ -101,7 +101,10 @@ export function App(props: AppProps) {
       })
       .then(() => studio.openLastFolder())
       .then(() => props.core.pageReady())
-      .then(() => studio.electricity.look())
+      .then(() => {
+        void studio.models.look();
+        return studio.electricity.look();
+      })
       .catch((error: unknown) => toast.error(String(error)));
     // Another program can change a file while this window has the focus, but mostly it did before.
     const lookAtLastRun = () => {

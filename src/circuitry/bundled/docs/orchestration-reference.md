@@ -512,7 +512,7 @@ The child gets the caller's environment minus the variables that make a CLI thin
 |---|---|---|
 | `binary` | `pi` / `claude` | The CLI to run: a name on `PATH` or a path. `cof check` and `cof doctor` report it as `binary:<name>` when it is missing |
 | `default_model` | — (the CLI's own default) | Used when nobody chose a model: no `model:` in the document, no `--model`, no profile's, and no top-level `default_model` in config. A model chosen there goes to this CLI too, so it has to be one the CLI knows |
-| `thinking` | — (pi's default) | `pi` only: `--thinking` level |
+| `thinking` | — (pi's default) | `pi` only: the thinking level, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, for a model that names none itself. A level behind the model's name counts before this: `anthropic/claude-opus-5-6:low`, in a document or after `--model` |
 | `stream` | `true` | Whether this call streams its reply (above) — `pi`'s own argv never changes either way; `claude_code` sends plain `--output-format json` when `false` |
 | `timeout_seconds` | — ([the limits of every call](#how-long-a-call-to-a-model-may-take)) | Limits the whole call. A CLI retries a failing request on its own before it gives up, which can take minutes |
 | `unset_env` | `["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]` | Variables removed from the CLI's environment; replaces the default list (`[]` keeps both) |

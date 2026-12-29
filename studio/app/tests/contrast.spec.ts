@@ -150,6 +150,28 @@ for (const run of ["review", "plan", "ended"])
     await expectAllListed(page, run);
   });
 
+test("and of the model before a run, and of the list of models", async ({ page }) => {
+  await open(page, "&folder=pi&steps=2&leaves=yes&ollama=off");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("treeitem", { name: "review" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+Enter");
+  await expect(page.getByRole("dialog")).toContainText("Its prompts go to Anthropic, through pi.");
+  await expectAllListed(page, "the model before a run");
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("opus");
+  await expect(page.getByRole("radio", { name: "high", exact: true })).toBeAttached();
+  await expect(page.getByText("Ollama isn’t running.").first()).toBeVisible();
+  await expectAllListed(page, "the list of models");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("region", { name: "Model" })).toContainText("qwen4 · Ollama");
+  await expectAllListed(page, "the Studio's own model");
+});
+
 test("and of every text on the screens for runs", async ({ page }) => {
   // At its own speed the run stays where it is while one looks; the second is over at once.
   await open(page, "&needs=many");
@@ -228,7 +250,7 @@ test("and of a step that is tried, and of a run that goes on after it", async ({
   await expectAllListed(page, "the tries of a step");
   await page.keyboard.press("Escape");
   await page.keyboard.press("m");
-  await expect(page.getByRole("dialog", { name: "Add a Model" }).getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add a Model" }).getByRole("option").first()).toBeVisible();
   await expectAllListed(page, "the models");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);

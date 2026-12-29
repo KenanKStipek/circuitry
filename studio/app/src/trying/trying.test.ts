@@ -40,7 +40,7 @@ describe("a try", () => {
     const tryStep = vi.spyOn(core, "tryStep");
     expect(trying.changed()).toEqual({ prompt: null, model: null });
     trying.setText(NEWER);
-    await trying.try((await core.models(RUN)).find(({ model }) => model === "molmo3:8b"));
+    await trying.try({ provider: "ollama", model: "molmo3:8b" });
     await pass();
     // The lines at the end, which the editor doesn't show, are there again.
     const whole = trying.step()!.prompt!.text;

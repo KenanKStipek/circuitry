@@ -3,7 +3,8 @@ import type {
   Core,
   EarlierLine,
   GoOnWith,
-  ModelChoice,
+  ModelGroup,
+  ModelList,
   RunLine,
   RunNews,
   RunOptions,
@@ -17,7 +18,7 @@ import type { RecordedRun } from "./stand-in-runs";
 interface RecordedTries {
   /** `fix`, pass 2, `review` of the run `issue`. */
   step: TryStep;
-  models: ModelChoice[];
+  models: ModelList;
   before_try: BeforeStart;
   /** By the model, each view with the milliseconds after the try's start when it came. */
   tries: Record<string, [number, TryView][]>;
@@ -62,7 +63,6 @@ type Tries = Pick<
   | "goOn"
   | "earlierLine"
   | "tryStepOf"
-  | "models"
   | "beforeTry"
   | "tryStep"
   | "tries"
@@ -79,7 +79,12 @@ interface Around {
   /** Plays a run from its start. */
   begin: (id: string, recorded: RecordedRun) => Promise<void>;
   readFile: (path: string) => Promise<string>;
+  /** The model that a run of the document has. */
+  runModel: Core["runModel"];
 }
+
+/** The models that the core knows for a try, with those of the run itself. */
+export const modelsOfRun = async (): Promise<ModelGroup[]> => (await recordedTries()).models.groups;
 
 /** With `?failed=yes`, what comes of `qwen4` instead of a reply. */
 const failedOf = (view: TryView): TryView => {
@@ -97,7 +102,7 @@ const isGoing = ({ status }: TryView) => status === "waits" || status === "runs"
  * on there. The other passes say the same. Any model but `qwen4` says what `molmo3:8b` said. With `?tries=yes` both are over, as in
  * `design/try.png`, with `?failed=yes` that of `qwen4` fails, and with `?notes=yes` there is something to say yes to before a start.
  */
-export function standInTries({ address, speed, tell, begin, readFile }: Around): Tries {
+export function standInTries({ address, speed, tell, begin, readFile, runModel }: Around): Tries {
   const all: { view: TryView; timer?: ReturnType<typeof setTimeout> }[] = [];
   let isFilled = !address.has("tries");
   const endOf = (plays: [number, TryView][]) => {
@@ -135,7 +140,8 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
     await stepOf(run, step);
     const it = typeof value === "object" && value.try !== undefined ? await find(value.try) : null;
     if (it && it.view.status !== "done") throw new Error("This try has no reply to go on with");
-    return asked((await recordedTries()).before_go_on);
+    const before = (await recordedTries()).before_go_on;
+    return asked({ ...before, run: { ...before.run, model: await runModel("issue.yml") } });
   };
   const find = async (id: string) => {
     const it = (await filled()).find(({ view }) => view.id === id);
@@ -145,7 +151,6 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
 
   return {
     tryStepOf: stepOf,
-    models: async () => (await recordedTries()).models,
     beforeTry,
     beforeGoOn,
     async tryStep(run, step, changed, options) {
@@ -156,7 +161,9 @@ export function standInTries({ address, speed, tell, begin, readFile }: Around):
       const { tries, models } = await recordedTries();
       const { provider, model } = changed.model ?? recorded.as_it_ran;
       const plays = tries[model ?? ""] ?? tries["molmo3:8b"]!;
-      const known = models.find((choice) => choice.provider === provider && choice.model === model);
+      const known = models.groups
+        .flatMap(({ models }) => models)
+        .find((choice) => choice.provider === provider && choice.model === model);
       const id = `try-${crypto.randomUUID()}`;
       const started = new Date().toISOString();
       const asTried = (view: TryView): TryView => ({

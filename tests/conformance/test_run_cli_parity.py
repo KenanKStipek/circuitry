@@ -262,6 +262,138 @@ def test_allow_capabilities_adapter_and_quiet_are_accepted_on_both_engines(
     assert electricity_settings["runtime"]["_capability_allow"] == ["network", "shell"]
 
 
+#: Each layer that can name an adapter and a model, with an adapter of its own.
+MODEL_LAYERS = ("home", "project", "env", "document", "step", "flag")
+
+
+@pytest.mark.parametrize("in_document", ["", "adapter", "model", "adapter model"])
+@pytest.mark.parametrize("on_command_line", ["", "adapter", "model", "adapter model"])
+def test_which_adapter_and_model_count_is_the_same_on_both_engines(
+    tmp_path: Path, electricity_binary: Path, on_command_line: str, in_document: str,
+) -> None:
+    """`--adapter` and `--model`, a document's own and a step's own,
+    `CIRCUITRY_ADAPTER`/`CIRCUITRY_MODEL`, a trusted project config and the
+    general settings (issue #1178)."""
+    home_dir = tmp_path / "home"
+    settings_file = home_dir / ".config" / "circuitry" / "config.json"
+    settings_file.parent.mkdir(parents=True)
+    replies = tmp_path / "replies.json"
+    replies.write_text(json.dumps({"prime.plain": [{"text": "a"}], "prime.own": [{"text": "b"}]}), encoding="utf-8")
+    aliases = {
+        f"{layer}_adapter": {"adapter": "scripted", "replies_file": str(replies)}
+        for layer in MODEL_LAYERS
+    }
+
+    def named(layer: str, keys: str) -> dict[str, str]:
+        return {key: f"{layer}_{key}" for key in keys.split()}
+
+    general = {f"default_{key}": name for key, name in named("home", "adapter model").items()}
+    settings_file.write_text(
+        json.dumps({**general, "runtime": {"adapters": aliases}}), encoding="utf-8"
+    )
+    document = {
+        **named("document", in_document),
+        "effects": [
+            {"type": "prompt", "name": "plain", "template": "a"},
+            {
+                "type": "prompt", "name": "own", "template": "b",
+                "provider": "step_adapter", "model": "step_model",
+            },
+        ],
+    }
+    args = ["doc.yml"]
+    for key, name in named("flag", on_command_line).items():
+        args += [f"--{key}", name]
+    seen = set()
+    for in_env in ("", "model", "adapter model"):
+        for in_project in ("", "adapter model"):
+            case_dir = tmp_path / f"{in_env}-{in_project}".replace(" ", "+")
+            case_dir.mkdir()
+            (case_dir / "doc.yml").write_text(json.dumps(document), encoding="utf-8")
+            if in_project:
+                config = {
+                    f"default_{key}": name for key, name in named("project", in_project).items()
+                }
+                project = case_dir / "circuitry.config.json"
+                project.write_text(
+                    json.dumps({**config, "runtime": {"adapters": aliases}}), encoding="utf-8"
+                )
+                trusted = subprocess.run(
+                    [sys.executable, "-m", "circuitry.cli.app", "trust", str(project), "--yes"],
+                    cwd=case_dir, env=_sandboxed_env(home_dir), capture_output=True, text=True,
+                    timeout=30, check=False,
+                )
+                assert trusted.returncode == 0, trusted.stdout + trusted.stderr
+            env = {f"CIRCUITRY_{k.upper()}": v for k, v in named("env", in_env).items()}
+            states = []
+            for engine in ENGINES:
+                result = subprocess.run(
+                    _cmd(engine, electricity_binary, [*args, "--out", f"{engine}.json"]),
+                    cwd=case_dir, env=_sandboxed_env(home_dir, env), capture_output=True,
+                    text=True, timeout=30, check=False,
+                )
+                assert result.returncode == 0, (engine, result.stdout, result.stderr)
+                state = json.loads((case_dir / f"{engine}.json").read_text(encoding="utf-8"))
+                states.append(state)
+            cof, electricity = states
+            settings = [state["runtime"]["effective_settings"] for state in states]
+            for one in settings:
+                del one["out"]
+            assert settings[0] == settings[1], (in_env, in_project)
+            for step in ("plain", "own"):
+                used = [
+                    (state["prime"][step]["meta"]["adapter"], state["prime"][step]["meta"]["model"])
+                    for state in states
+                ]
+                assert used[0] == used[1], (step, in_env, in_project)
+            assert used[0] == ("step_adapter", "step_model")
+            plain = cof["prime"]["plain"]["meta"]
+            assert (plain["adapter"], plain["model"]) == (
+                settings[0]["adapter"], settings[0]["model"],
+            )
+            assert electricity["prime"]["plain"]["value"] == "a"
+            seen.add((settings[0]["adapter"], settings[0]["model"]))
+    # The command line first, then the document; only below them the rest.
+    above = {**named("document", in_document), **named("flag", on_command_line)}
+    for adapter, model in seen:
+        assert adapter == above.get("adapter", adapter) and model == above.get("model", model)
+    assert len({adapter for adapter, _ in seen}) == (1 if "adapter" in above else 3)
+    assert len({model for _, model in seen}) == (1 if "model" in above else 3)
+
+
+def test_a_model_on_the_command_line_brings_its_thinking_level_on_both_engines(
+    tmp_path: Path, electricity_binary: Path,
+) -> None:
+    """pi would take `--thinking`, which the setting becomes, before the level
+    that stands behind the model's name."""
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    fake = tmp_path / "pi"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "said = ' '.join(sys.argv[sys.argv.index('--model'):-2])\n"
+        "usage = {'input': 1, 'output': 1, 'cost': {'total': 0}}\n"
+        "message = {'role': 'assistant', 'content': [{'type': 'text', 'text': said}],\n"
+        "           'stopReason': 'stop', 'usage': usage}\n"
+        "print(json.dumps({'type': 'message_end', 'message': message}))\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    config = {"runtime": {"adapters": {"pi": {"binary": str(fake), "thinking": "high"}}}}
+    for engine in ENGINES:
+        case_dir = tmp_path / engine
+        case_dir.mkdir()
+        (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        document = "effects: [{type: prompt, name: say, template: Hello}]"
+        (case_dir / "doc.yml").write_text(document, encoding="utf-8")
+        for model, said in (("a/b", "--model a/b --thinking high"), ("a/b:low", "--model a/b:low")):
+            args = ["doc.yml", "--config", "config.json", "--adapter", "pi", "--model", model]
+            result = _run(engine, electricity_binary, case_dir, home_dir, args)
+            assert result.returncode == 0, (engine, result.stdout, result.stderr)
+            assert json.loads(result.stdout)["prime"]["say"]["value"] == said, engine
+
+
 def test_a_document_needing_a_capability_runs_without_allow_capabilities_on_either_engine(
     tmp_path: Path, electricity_binary: Path,
 ) -> None:
@@ -884,6 +1016,29 @@ def test_last_counts_an_option_that_says_where_the_run_is_saved(
     assert json.loads(stash_path.read_text(encoding="utf-8")) == stash
 
 
+@pytest.mark.parametrize("replay_engine", ENGINES)
+@pytest.mark.parametrize("write_engine", ENGINES)
+def test_last_has_the_model_of_the_last_run_on_either_engine(
+    tmp_path: Path, electricity_binary: Path, write_engine: str, replay_engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    _write_last_stash_case(case_dir, ORCHESTRATION)
+    written = _run(
+        write_engine, electricity_binary, case_dir, home_dir,
+        ["orchestration.yml", "--config", "config.json", "--adapter", "pi", "--model", "a/b:low"],
+    )
+    assert written.returncode == 0, (written.stdout, written.stderr)
+    args = ["--last", "--out", "again.json"]
+    replayed = _run(replay_engine, electricity_binary, case_dir, home_dir, args)
+    assert replayed.returncode == 0, (replayed.stdout, replayed.stderr)
+    settings = json.loads((case_dir / "again.json").read_text(encoding="utf-8"))
+    settings = settings["runtime"]["effective_settings"]
+    assert (settings["adapter"], settings["model"]) == ("pi", "a/b:low")
+    assert (settings["sources"]["adapter"], settings["sources"]["model"]) == ("cli", "cli")
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_last_refuses_what_would_make_it_another_run(
     tmp_path: Path, electricity_binary: Path, engine: str,
@@ -897,6 +1052,7 @@ def test_last_refuses_what_would_make_it_another_run(
         [
             "other.yml", "--last", "--adapter", "ollama", "--profile", "p", "--force",
             "-e", "topic=gadgets", "-s", "state.json", "-c", "config.json", "--out", "out.json",
+            "--model", "m",
         ],
     )
 
@@ -904,7 +1060,7 @@ def test_last_refuses_what_would_make_it_another_run(
     assert result.stdout == (
         "Error: --last repeats the last run with its own document, inputs and settings, so it "
         "can't be combined with other.yml, --config, --state, -e, --force, --profile, "
-        "--adapter. Run the document itself with what you want to change.\n"
+        "--adapter, --model. Run the document itself with what you want to change.\n"
     )
 
 
@@ -2076,7 +2232,6 @@ UNREPLAYABLE_STASH_SETTINGS = (
     ({"service_profile": "prod"}, "--service-profile"),
     ({"dry_run": True}, "--dry-run"),
     ({"skip_preflight": True}, "--skip-preflight"),
-    ({"model": "claude-opus"}, "--model"),
     ({"profile_from_state": "recorded.json"}, "--profile-from-state"),
     ({"scoring": True}, "--scoring"),
     ({"routing": False}, "--routing"),

@@ -368,7 +368,7 @@ describe("the settings in a narrow window", () => {
     windowIsNarrow(true);
     const { press, studio } = await open();
     await press(",", { ctrlKey: true });
-    expect(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("listbox")).toBeTruthy();
+    expect(within(screen.getByRole("dialog", { name: "Model and Themes" })).getByRole("listbox")).toBeTruthy();
     studio.setDrawerOpen(false);
     await settle();
     expect(heading()).toBe("Settings");

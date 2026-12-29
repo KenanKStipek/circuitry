@@ -29,7 +29,7 @@ Decisions" instead of citing an external project file repeatedly:
   engine, with Python kept as the authoring tool.
 - CLI shape: `electricity run <orchestration.yml> [-e key=value]... [--config config.json]
   [--out state.json] [--state <file>] [--resume last] [--force] [--pretty] [--profile <path>]
-  [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]`, cof `run`'s own
+  [--allow-capabilities cap,cap] [--adapter name] [--model name] [--label TEXT] [--quiet]`, cof `run`'s own
   option names and meanings (issue #728) -- `--state`/`--resume`/`--force` are accepted, #727's
   own milestone; `--resume <run-id>` (cof's own persistence-backed mode) is not -- only `--state
   <file>`/`--resume last`. The legacy
@@ -122,7 +122,7 @@ models (or scripted fakes, for conformance testing), produce a final state ident
 **Scope (v1).** A CLI binary (`electricity run [orchestration.yml] [-e key=value]... [--config
 config.json] [--out state.json] [--state <file>] [--resume <id>|last] [--force] [--last] [--pretty]
 [--live-state <path>] [--profile <path>] [--allow-capabilities cap,cap] [--adapter name]
-[--label TEXT] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
+[--model name] [--label TEXT] [--quiet] [--dump-ir]`, and the legacy `electricity <config.json> <orchestration.yml> ...` form
 as an alias) plus an embeddable library crate exposing the same run
 semantics to a host Rust program (e.g. an application embedding the engine directly rather than shelling out to the
 binary). Both surfaces share one workspace of language, VM, tool, adapter, and plugin crates.
@@ -1484,9 +1484,9 @@ these before it ever reaches the orchestration's own state:
   **`sources`** tracks which layer resolved each effective setting, using the reference's own
   fixed vocabulary of layer labels (`"cli"`, `"orchestration"`, `"config"`, `"default"`, plus
   `"router"` once routing wins, `"profile"` for anything a profile sets, and `"resume"` for
-  `out`) — not a placeholder. Because electricity has no `--model`/`--adapter`/`--plugins`/
-  `--scoring`/`--routing`/`--decompose` CLI flags, the one reference label that can simply never
-  occur for electricity is `"cli"` for anything but `out` — `"profile"` occurs exactly as it
+  `out`) — not a placeholder. Because electricity has no `--plugins`/
+  `--scoring`/`--routing`/`--decompose` CLI flags, `"cli"` occurs only for `model`, `adapter`
+  and `out` — `"profile"` occurs exactly as it
   does for the reference, since electricity's profile support (§6.11) is otherwise identical.
   Every label that *can* occur is computed exactly, not synthesized, for every one of the
   reference's own `sources`
@@ -1636,17 +1636,16 @@ for how the file itself is located:
 - **Run-level model/adapter/out precedence.** The reference's own chain is
   `cli > profile > orchestration > config > default` for `model`/`adapter`, and
   `cli > profile > resume-default-out > default` for `out`. electricity's `run` subcommand has
-  `--adapter` (issue #728), which ranks exactly where the reference's own `cli` tier does —
-  `runtime.effective_settings.sources.adapter` records `"cli"` for it, the same string the
-  reference's own `--adapter` records. There is still no `--model`, `--scoring`, `--routing`, or
-  `--decompose` CLI flag (Decisions, §1), so `model`'s own chain is the remainder: **profile >
-  orchestration default > config default**; `out`'s is **the plain `--out` flag (already ranked
+  `--adapter` (issue #728) and `--model` (issue #1178), which rank exactly where the reference's
+  own `cli` tier does — `runtime.effective_settings.sources` records `"cli"` for them, the same
+  string the reference's own flags record. There is no `--scoring`, `--routing`, or
+  `--decompose` CLI flag (Decisions, §1); `out`'s is **the plain `--out` flag (already ranked
   above everything, unaffected by this issue) > profile > resume-default (§6.8) > default
   (nothing written)**. A profile's `model`/`out`, when set and not beaten by a higher tier,
   therefore wins outright over the orchestration's own top-level `model:` — exactly as it does
   for the reference once its own absent CLI overrides are factored out — and
   `runtime.effective_settings.sources` (§6.10) records `"profile"` for whichever of
-  `model`/`adapter`/`out`/`persistence` a profile actually supplied and `--adapter` didn't beat,
+  `model`/`adapter`/`out`/`persistence` a profile actually supplied and no flag beat,
   matching `resolve_effective_settings`'s own `sources[...] = "profile"` assignments exactly.
 - **A profile's `persistence:` block**, when present, **replaces** `runtime.persistence`
   outright rather than merging with whatever the orchestration or config already set — the two
@@ -2489,14 +2488,12 @@ orchestration's own `runtime:` block (the `complexity` key, one of the two an or
   with a mandatory catch-all) maps a score to a model. The reference's full precedence chain is
   profile effect override > per-effect `model:` > `--model` (CLI) > profile routing pin > router >
   orchestration default > config default (runtime-semantics §5.8, confirmed against
-  `core/router.py`'s own module docstring); electricity has no `--model` CLI flag (Decisions, §1)
-  but does support profiles (§6.11), so its chain is the remainder of the reference's own:
-  **profile effect override > per-effect `model:` > profile run-level `model:` (locked) >
-  profile routing pin > router > orchestration default > config default — by default.**
+  `core/router.py`'s own module docstring), and electricity's is the same:
+  **profile effect override > per-effect `model:` > `--model` or a profile's run-level `model:`
+  (locked) > profile routing pin > router > orchestration default > config default — by default.**
   A profile's own run-level `model:` (§6.11) doesn't occupy its own link in the reference's own
   chain at all — it is folded into the same boolean the first two layers already collapse into.
-  Setting a run-level `model:` (`--model` on the reference, a profile's bare `model:` for
-  electricity) flips a single run-wide `model_locked` flag, and that flag — not a position in
+  Setting a run-level model (`--model`, or a profile's bare `model:`) flips a single run-wide `model_locked` flag, and that flag — not a position in
   the chain — is what makes *every* scored prompt effect's own `explicit` check true, the same
   `explicit` the router already defers to by default. Concretely: a profile that sets a bare
   `model:` with no per-effect overrides suppresses routing across **every** prompt in the

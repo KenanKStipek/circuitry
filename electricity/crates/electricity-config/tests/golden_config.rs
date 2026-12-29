@@ -265,7 +265,8 @@ fn run_effective_settings_case(case: &Dict) {
         ..config_from_corpus(get(input, "config").unwrap())
     };
     let orch = get(input, "orch").unwrap().clone();
-    let document_name = get(input, "document_name").and_then(Value::as_str);
+    let text = |name: &str| get(input, name).and_then(Value::as_str);
+    let document_name = text("document_name");
 
     let trust_document = get(input, "trust_document").and_then(Value::as_bool);
     let result = electricity_config::effective_settings_with_profile(
@@ -273,7 +274,8 @@ fn run_effective_settings_case(case: &Dict) {
         &orch,
         document_name,
         None,
-        None,
+        text("cli_adapter"),
+        text("cli_model"),
         trust_document.unwrap_or(true),
     );
     let expect_ok = get(expect, "ok").and_then(Value::as_bool).unwrap();

@@ -5,6 +5,7 @@ import { Split, type SplitPart } from "../frame/Split";
 import { Button } from "../kit/button";
 import { Drawer } from "../kit/drawer";
 import { Switch } from "../kit/switch";
+import { OwnModel } from "../models/OwnModel";
 import { useStudio } from "../studio";
 import { ColorsPane } from "../themes/ColorsPane";
 import { themeVars } from "../themes/theme-vars";
@@ -12,10 +13,10 @@ import { FlowPreview } from "./FlowPreview";
 
 const SWATCHES = ["accent_primary", "accent_secondary", "status_done", "warning", "error", "status_info"] as const;
 
-/** Themes, with a preview, and how the mouse works. */
+/** The Studio's own model, the themes with a preview, and how the mouse works. */
 export function SettingsScreen() {
   const studio = useStudio();
-  const themes: SplitPart = { name: "Themes", size: 33, min: "360px", content: () => <Themes /> };
+  const themes: SplitPart = { name: "Themes", size: 33, min: "360px", content: () => <Left /> };
   const colors: SplitPart = { name: "Colors", size: 22, min: "270px", content: () => <ColorsPane /> };
   const preview: SplitPart = { name: "Preview", size: 45, min: "360px", content: () => <Preview /> };
   return (
@@ -27,10 +28,25 @@ export function SettingsScreen() {
           { ...preview, size: 64 },
         ]}
       />
-      <Drawer open={studio.drawerOpen()} onClose={() => studio.setDrawerOpen(false)} title="Themes">
-        <Themes />
+      <Drawer
+        open={studio.drawerOpen()}
+        onClose={() => studio.setDrawerOpen(false)}
+        title="Model and Themes"
+        initialFocus={() => document.querySelector<HTMLElement>(".theme-list")}
+      >
+        <Left />
       </Drawer>
     </Show>
+  );
+}
+
+/** What the Studio's runs have, and below it the themes. */
+function Left() {
+  return (
+    <div class="settings-left">
+      <OwnModel />
+      <Themes />
+    </div>
   );
 }
 

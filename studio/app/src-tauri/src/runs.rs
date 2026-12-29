@@ -8,10 +8,11 @@ use serde::Serialize;
 use specta::Type;
 use studio_core::document::Outline;
 use studio_core::files;
-use studio_core::models::ModelChoice;
+use studio_core::models::{ModelGroup, ModelList, NamedModel};
 use studio_core::own_electricity::{self, ElectricityReport, OlderElectricity};
 use studio_core::places::Places;
 use studio_core::run_detail::{StepDetail, ValueDetail, Values};
+use studio_core::run_model::RunModel;
 use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
 use studio_core::runs::{
@@ -353,14 +354,61 @@ pub fn try_step_of(
     runs.get(&app).try_step_of(&run, &step)
 }
 
-/// The models to choose from for a try in `run`. It takes a moment: Ollama is asked.
+/// The models to choose from for a try in `run`, for the runs of `document`, or, without both, for
+/// the Studio's own default. It takes a moment: Ollama is asked.
 #[tauri::command(async)]
 pub fn models(
     app: AppHandle,
+    studio: State<'_, Studio>,
     runs: State<'_, StudioRuns>,
-    run: String,
-) -> Result<Vec<ModelChoice>, String> {
-    runs.get(&app).models(&run)
+    run: Option<String>,
+    document: Option<String>,
+) -> Result<ModelList, String> {
+    let runs = runs.get(&app);
+    match (run, document) {
+        (Some(run), _) => runs.models_of_run(&run),
+        (None, Some(document)) => {
+            let (document, folder) = self::document(&studio, &document)?;
+            runs.models(Some(&document), Some(&folder))
+        }
+        (None, None) => runs.models(None, studio.file.folder().as_deref()),
+    }
+}
+
+/// What the coding agents on this computer have. They are asked once, which takes some seconds, or
+/// `again`.
+#[tauri::command(async)]
+pub fn agent_models(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    again: bool,
+) -> Result<Vec<ModelGroup>, String> {
+    runs.get(&app).agent_models(again)
+}
+
+/// The model that a run of a document of the open folder would have now.
+#[tauri::command(async)]
+pub fn run_model(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    document: String,
+) -> Result<RunModel, String> {
+    let (document, folder) = self::document(&studio, &document)?;
+    runs.get(&app).run_model(&document, Some(&folder))
+}
+
+/// From now on the runs of a document have this model, and without one what the settings say.
+#[tauri::command(async)]
+pub fn choose_model(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    document: String,
+    model: Option<NamedModel>,
+) -> Result<RunModel, String> {
+    let (document, folder) = self::document(&studio, &document)?;
+    runs.get(&app).choose_model(&document, Some(&folder), model)
 }
 
 /// What there is to say and to ask before `step`, a row of `run`, is tried.

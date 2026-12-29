@@ -48,7 +48,7 @@ test.describe("pictures", () => {
       await misspell(page);
       await page.getByRole("treeitem", { name: "review" }).click();
       await expect(page.locator(".problem-box")).toBeVisible();
-      await expect(page).toHaveScreenshot(`write-issue-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`write-issue-${theme}.png`);
     });
   }
 });
