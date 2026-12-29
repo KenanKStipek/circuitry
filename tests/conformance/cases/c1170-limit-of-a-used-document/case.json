@@ -4,6 +4,5 @@
   "engines": ["python", "electricity"],
   "expect": "success",
   "config": "config.json",
-  "cli_args": ["--max-cost", "3"],
   "compare_run_warnings": true
 }

@@ -1,6 +1,6 @@
 {
   "runtime": {
-    "limits": {"tokens": 22},
+    "limits": {"tokens": 22, "cost_usd": 3},
     "adapters": {
       "scripted": {"replies_file": "scripted-replies.yaml"}
     }
