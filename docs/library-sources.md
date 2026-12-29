@@ -240,10 +240,11 @@ library alone:
   what the cache has, and only `cof library refresh` changes that. A resumed run
   [warns](./orchestration-reference.md#use) about a `ref` that is at another commit
   since.
-- **An unfetched source fails early.** A `ref:` into a source whose cache is
-  empty fails at validate / preflight time — before any effect runs — naming the
-  exact `cof library refresh <source>` command, including for refs reached
-  transitively through other orchestrations. Static cycle detection also follows
+- **A `ref:` that can't be found fails early.** One that no source has, or one
+  into a source whose cache is empty, fails at validate / preflight time — before
+  any effect runs — the latter naming the exact `cof library refresh <source>`
+  command, including for refs reached transitively through other orchestrations
+  ([what is left to the run](./orchestration-reference.md#use)). Static cycle detection also follows
   cross-source refs into their cache paths.
 
 `electricity run` resolves a `ref:` from the same sources, with the same pins and

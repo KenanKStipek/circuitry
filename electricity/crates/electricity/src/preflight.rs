@@ -2,8 +2,8 @@
 //! tool a raw document references from *config*'s own runtime block
 //! (never the merged `effective.runtime` -- a document-level
 //! `runtime.adapters.scripted.replies_file` is invisible to preflight
-//! but used by the run; only a document's adapter aliases are carried
-//! over, [`with_document_aliases`]), and awaits/calls `check()`. The pure half
+//! but used by the run; only a document's adapter aliases and libraries are carried
+//! over, [`preflight_runtime`]), and awaits/calls `check()`. The pure half
 //! (`classify_preflight_results`, the two formatters,
 //! `collect_adapter_usages`) lives in `electricity_config::preflight`,
 //! which cannot reach `electricity_vm::adapter::Adapter` without a
@@ -15,6 +15,7 @@
 //! to build it -- not an ordinary preflight failure.
 
 use electricity_compiler::Entry;
+use electricity_compiler::use_children::{RefProblem, check_use_refs};
 use electricity_config::preflight::{self, CheckResult as PreflightCheckResult};
 use electricity_value::Value;
 use electricity_vm::adapter::{
@@ -181,12 +182,13 @@ pub fn unbuildable_known_tool_plugin(document: &Value) -> Option<String> {
     })
 }
 
-/// `cli/runtime_shim.py::with_document_aliases` -- *config_runtime* plus
+/// `cli/runtime_shim.py::preflight_runtime` -- *config_runtime* plus
 /// the adapter aliases (`runtime.adapters.<alias>.adapter`) *run_runtime*
-/// defines. An alias only the document defines would otherwise be an
-/// unknown adapter to preflight; nothing else of the document's
-/// `runtime:` is carried over.
-pub fn with_document_aliases(
+/// defines, and its libraries. An alias only the document defines would
+/// otherwise be an unknown adapter to preflight, and a `ref:` into a library
+/// that only it names a missing one; nothing else of the document's `runtime:`
+/// is carried over.
+pub fn preflight_runtime(
     config_runtime: Option<&Value>,
     run_runtime: Option<&Value>,
     adapters: &AdapterRegistry,
@@ -202,13 +204,22 @@ pub fn with_document_aliases(
         .flatten()
         .filter(|(name, _)| matches!(name, Value::Str(name) if adapters.is_alias(name, &run_value)))
         .collect();
-    if aliases.is_empty() {
+    let library_key = Value::Str("library".to_string());
+    let run_dict = run_runtime.and_then(Value::as_dict);
+    let library = run_dict.and_then(|run| run.get(&library_key));
+    if aliases.is_empty() && library.is_none() {
         return config_runtime.cloned();
     }
     let mut runtime = config_runtime
         .and_then(Value::as_dict)
         .cloned()
         .unwrap_or_default();
+    if let Some(library) = library {
+        runtime.insert(library_key, library.clone());
+    }
+    if aliases.is_empty() {
+        return Some(Value::Dict(runtime));
+    }
     let mut merged = match runtime.get(&adapters_key) {
         Some(Value::Dict(dict)) => dict.clone(),
         _ => electricity_value::Dict::new(),
@@ -263,31 +274,33 @@ pub fn known_tool_names(results: &[PreflightResult], runtime: Option<&Value>) ->
         .collect()
 }
 
-/// The first part of `cli/runtime_shim.py::preflight`: a failure for each
-/// `ref:` into a repository that was never fetched, before any effect runs, with
-/// the command that fetches it. *came_in* is the folder that a library's
-/// document came in.
+/// The first part of `cli/runtime_shim.py::preflight`: a failure for each `ref:`
+/// that the run couldn't follow, before any effect runs
+/// ([`electricity_compiler::use_children::check_use_refs`]), and those that an
+/// `on_error` absorbs, which are only told about. *document* is without the steps
+/// that this run doesn't take, *came_in* the folder that a library's document
+/// came in.
 pub fn library_refs(
     document: &Value,
     entry: Entry<'_>,
     came_in: Option<&Path>,
-    config_runtime: Option<&Value>,
-) -> Result<Vec<PreflightResult>, String> {
-    let refs = electricity_compiler::use_children::unfetched_refs(
-        document,
-        Some(entry),
-        came_in,
-        config_runtime,
-    )?;
-    let failure = |(name, message)| {
+    runtime: Option<&Value>,
+) -> Result<(Vec<PreflightResult>, Vec<PreflightResult>), String> {
+    let problems = check_use_refs(document, Some(entry), came_in, runtime)?;
+    let (absorbed, hard): (Vec<_>, Vec<_>) =
+        problems.into_iter().partition(|found| found.is_absorbed);
+    let failure = |found: RefProblem| {
         let result = PreflightCheckResult {
             ok: false,
             missing: Vec::new(),
-            message: Some(message),
+            message: Some(found.message),
         };
-        (format!("library_ref:{name}"), result)
+        (format!("library_ref:{}", found.reference), result)
     };
-    Ok(refs.into_iter().map(failure).collect())
+    Ok((
+        hard.into_iter().map(failure).collect(),
+        absorbed.into_iter().map(failure).collect(),
+    ))
 }
 
 /// `cli/runtime_shim.py::preflight`, narrowed to what this milestone
@@ -547,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn with_document_aliases_merges_only_the_aliases_the_run_defines() {
+    fn preflight_runtime_merges_only_the_aliases_the_run_defines() {
         let registry = electricity_adapters::build_registry();
         let config = dict_of(vec![
             (
@@ -586,7 +599,7 @@ mod tests {
             ("persistence", dict_of(vec![("enabled", Value::from(true))])),
         ]);
 
-        let merged = with_document_aliases(Some(&config), Some(&run), &registry).unwrap();
+        let merged = preflight_runtime(Some(&config), Some(&run), &registry).unwrap();
         let merged_dict = merged.as_dict().unwrap();
         // nothing but `adapters` comes from the document's runtime
         assert_eq!(
@@ -621,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn with_document_aliases_without_an_alias_returns_the_config_runtime_unchanged() {
+    fn preflight_runtime_without_an_alias_returns_the_config_runtime_unchanged() {
         let registry = electricity_adapters::build_registry();
         let config = dict_of(vec![("max_concurrency", Value::from(3i64))]);
         let run = dict_of(vec![(
@@ -632,10 +645,30 @@ mod tests {
             )]),
         )]);
         assert_eq!(
-            with_document_aliases(Some(&config), Some(&run), &registry),
+            preflight_runtime(Some(&config), Some(&run), &registry),
             Some(config.clone())
         );
-        assert_eq!(with_document_aliases(None, None, &registry), None);
+        assert_eq!(preflight_runtime(None, None, &registry), None);
+    }
+
+    #[test]
+    fn preflight_runtime_has_the_libraries_of_the_run() {
+        let registry = electricity_adapters::build_registry();
+        let of = |name: &str| dict_of(vec![("library", Value::from(name))]);
+        let config = dict_of(vec![
+            ("library", Value::from("the config's")),
+            ("max_concurrency", Value::from(3i64)),
+        ]);
+        let merged = preflight_runtime(Some(&config), Some(&of("the run's")), &registry);
+        let expected = dict_of(vec![
+            ("library", Value::from("the run's")),
+            ("max_concurrency", Value::from(3i64)),
+        ]);
+        assert_eq!(merged, Some(expected));
+        assert_eq!(
+            preflight_runtime(None, Some(&of("the run's")), &registry),
+            Some(of("the run's"))
+        );
     }
 
     #[tokio::test]
@@ -652,7 +685,7 @@ mod tests {
                 ]),
             )]),
         )]);
-        let runtime = with_document_aliases(None, Some(&run), &registry);
+        let runtime = preflight_runtime(None, Some(&run), &registry);
         let results = run_preflight(&document, runtime.as_ref(), &registry).await;
         let (label, result) = &results[0];
         assert_eq!(label, "adapter:claude_alt");

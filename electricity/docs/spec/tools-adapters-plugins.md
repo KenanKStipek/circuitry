@@ -1185,7 +1185,7 @@ alias_config_errors` — a litellm-target alias is skipped there (below), unless
 collides with a built-in adapter (reported regardless of its target), so a defined but unused one
 is fine. Any error fails the run with `Invalid adapter aliases:` plus one `  - ` line per broken
 alias, in name order, identical text to `cof`'s. Preflight builds adapters from *config*'s
-`runtime` plus the aliases the run's own merged runtime defines (`with_document_aliases` in
+`runtime` plus the aliases the run's own merged runtime defines and its libraries (`preflight_runtime` in
 `cof`), and a failing alias is soft or hard like any known adapter only when it builds
 (`is_known_adapter`).
 

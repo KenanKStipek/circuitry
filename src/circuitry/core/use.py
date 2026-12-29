@@ -66,6 +66,7 @@ from .store.store import replace_node
 from .yaml_load import load_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ..cli.library_sources import LibraryRegistry
     from .library_ref import ResolvedRef
     from .rewind import Child, ChildLoader
 
@@ -819,6 +820,22 @@ def _seen_from_here(file: Path) -> str:
     return str(file.relative_to(here) if path_is_inside(file, here) else file)
 
 
+def ref_not_found_message(
+    name: str, value: str, registry: LibraryRegistry, *, came_in: Path | None
+) -> str:
+    """The run's own message when no library of *registry* has a `use: ref:` --
+    shared with `core.library_ref.check_use_refs`, which says it before the run.
+    Which libraries the user has is not for a library's document (*came_in*: the
+    folder it came in) to know.
+    """
+    names = f" ({', '.join(registry.source_names) or 'none'})" if came_in is None else ""
+    return (
+        f"Use effect '{name}': ref '{value}' did not resolve "
+        f"in any configured library source{names}. "
+        "Run `cof list` to see available entries."
+    )
+
+
 def path_not_found_message(name: str, value: str) -> str:
     """The run's own message when a `use: path:` value resolves nowhere on
     disk -- shared with `core.cycle_check.check_use_path_children` so the
@@ -1014,16 +1031,17 @@ class UseRuntime:
             chain as the legacy field semantics. A plain name in a library's
             document is never one of the user's files (:func:`resolve_use_file`).
         """
+        from .library_ref import build_registry
+
         if self.defn.ref:
             entry = self._find_library_entry(self.defn.ref)
             if entry is not None:
                 return entry
-            # Which libraries the user has is not for a library's document.
-            names = f" ({self._source_names()})" if self._came_in() is None else ""
+            registry = build_registry(self.runtime_config)
             raise ValueError(
-                f"Use effect '{self.defn.name}': ref '{self.defn.ref}' did not resolve "
-                f"in any configured library source{names}. "
-                "Run `cof list` to see available entries."
+                ref_not_found_message(
+                    self.defn.name, self.defn.ref, registry, came_in=self._came_in()
+                )
             )
 
         if self.defn.path:
@@ -1186,11 +1204,6 @@ class UseRuntime:
                 errors.append(str(exc))
         if errors:
             raise ValueError("; ".join(errors))
-
-    def _source_names(self) -> str:
-        from .library_ref import build_registry
-
-        return ", ".join(build_registry(self.runtime_config).source_names) or "none"
 
     def _confinement_root_for(self, document_dir: Path) -> Path:
         """The project a `{file: ...}` prompt source in this child must stay

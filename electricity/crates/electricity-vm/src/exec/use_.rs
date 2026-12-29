@@ -94,7 +94,7 @@ use electricity_compiler::library_sources::{Entry, Registry};
 use electricity_compiler::prompt_files::leads_into;
 use electricity_compiler::use_children::{
     NamedUse, find_file, find_orchestration_file, is_surely_a_path, not_found_message,
-    two_files_warning,
+    ref_not_found_message, two_files_warning,
 };
 use electricity_compiler::{bundled, library};
 use electricity_config::default_models;
@@ -714,18 +714,11 @@ fn find_orchestration(
     let came_in = library::came_in(runtime_config);
     match source {
         UseSource::Ref(value) => {
-            let entry = find_library_entry(name, value, runtime_config)?;
-            entry.map(Found::Entry).ok_or_else(|| {
-                // Which libraries the user has is not for a library's document.
-                let names = match (came_in, Registry::from_runtime(Some(runtime_config))) {
-                    (None, Ok(registry)) => format!(" ({})", registry.source_names()),
-                    _ => String::new(),
-                };
-                format!(
-                    "Use effect '{name}': ref '{value}' did not resolve in any configured library \
-                     source{names}. Run `cof list` to see available entries."
-                )
-            })
+            if let Some(entry) = find_library_entry(name, value, runtime_config)? {
+                return Ok(Found::Entry(entry));
+            }
+            let registry = Registry::from_runtime(Some(runtime_config))?;
+            Err(ref_not_found_message(name, value, &registry, came_in))
         }
         UseSource::Path(value) => {
             let file = find_file(value, Some(orchestration_dir), came_in);
