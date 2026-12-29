@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::keep_prompt::{self, Prompt};
-use crate::models::{Adapters, ModelChoice, line_of};
+use crate::models::{Adapters, line_of};
 use crate::run_detail::Shown;
 use crate::run_folder::Tried;
 use crate::run_view::{QuestionAfter, StepStatus};
@@ -80,13 +80,7 @@ pub struct TryReply {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Type)]
 pub struct TryWith {
     pub prompt: Option<String>,
-    pub model: Option<TryModel>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
-pub struct TryModel {
-    pub provider: String,
-    pub model: String,
+    pub model: Option<NamedModel>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -319,7 +313,7 @@ impl Earlier {
             let edit = keep_prompt::put(&text, document, &at, prompt)?;
             text = keep_prompt::applied(&text, &edit);
         }
-        if let Some(TryModel { provider, model }) = &with.model {
+        if let Some(NamedModel { provider, model }) = &with.model {
             for (name, value) in [("provider", provider), ("model", model)] {
                 let edit = keep_prompt::set_key(&text, document, &place, name, value)?;
                 text = keep_prompt::applied(&text, &edit);
@@ -365,8 +359,8 @@ impl Runs {
             let started_in = starts_in(&earlier.document, started_in.as_deref());
             let adapters = Adapters::of(&started_in, &self.computer);
             let provider = detail.provider.as_ref().filter(|_| is_prompt);
-            let is_there = |provider| adapters.is_ok_and(|it| it.is_here(provider));
-            is_here = provider.is_some_and(|provider| is_there(provider));
+            let model = detail.model.as_deref().unwrap_or_default();
+            is_here = provider.is_some_and(|it| adapters.is_ok_and(|all| all.is_here(it, model)));
         }
         let state = moment.state();
         let document = &moment.reader.document;
@@ -394,12 +388,6 @@ impl Runs {
         })
     }
 
-    /// The models to choose from for a try in *run*. It takes a moment: Ollama is asked.
-    pub fn models(&self, run: &str) -> Result<Vec<ModelChoice>, String> {
-        let (earlier, started_in) = self.earlier(run)?;
-        Ok(Adapters::of(&started_in, &self.computer)?.choices(&earlier.state))
-    }
-
     /// What there is to say and to ask before *step*, a row of *run*, is tried. Nothing is run.
     pub fn before_try(&self, run: &str, step: &str, with: &TryWith) -> Result<BeforeStart, String> {
         let (earlier, started_in) = self.earlier(run)?;
@@ -409,7 +397,14 @@ impl Runs {
             value: None,
             is_try: true,
         };
-        self.before_start(&earlier, Some(&text), begins, &started_in)
+        let mut before = self.before_start(&earlier, Some(&text), begins, &started_in)?;
+        let place = earlier.place_in_the_document(step);
+        let own = place.map(|place| keep_prompt::own_model(&text, &earlier.document, &place));
+        // The step has a model of its own, so its prompt doesn't go where the others would.
+        if own.is_some_and(|(_, model)| model.is_some()) {
+            before.run.model.leaves = None;
+        }
+        Ok(before)
     }
 
     /// Tries *step*, a row of *run*, whose files stay as they are. Answers with the try's id.
@@ -432,12 +427,21 @@ impl Runs {
             let node = earlier.node(step)?.pointer("/meta")?;
             Some(node.get(name)?.as_str()?.to_string())
         };
-        let (provider, model) = match &with.model {
-            Some(TryModel { provider, model }) => (Some(provider.clone()), Some(model.clone())),
-            None => (ran("adapter"), ran("model")),
+        let place = earlier.place_in_the_document(step);
+        let (own_provider, own_model) = match &place {
+            Some(place) => keep_prompt::own_model(&text, &earlier.document, place),
+            None => (None, None),
+        };
+        // Until the try says it itself. A step that names no model has what a run would have now.
+        let (provider, model) = match (ran("model"), &own_model) {
+            (None, None) => (None, None),
+            (ran_with, Some(_)) => (own_provider.or(ran("adapter")), own_model.or(ran_with)),
+            (Some(_), None) => {
+                let run = self.run_model(&earlier.document, Some(&started_in), Some(&text))?;
+                (own_provider.or(run.provider), run.model)
+            }
         };
         let adapters = Adapters::of(&started_in, &self.computer)?;
-        let place = earlier.place_in_the_document(step);
         let written = place.and_then(|place| earlier.prompt(&place).ok());
         let files = &source.files;
         let state = [&files.state, &files.live_state].into_iter();
@@ -450,7 +454,9 @@ impl Runs {
                 .clone(),
             step: step.to_string(),
             prompt: with.prompt.clone().or(written.map(|it| it.text)),
-            is_here: provider.as_ref().is_some_and(|it| adapters.is_here(it)),
+            is_here: provider.as_ref().is_some_and(|provider| {
+                adapters.is_here(provider, model.as_deref().unwrap_or_default())
+            }),
             is_closed: false,
             provider,
             model,

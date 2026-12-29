@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::engine::{self, Engine, EngineName, write_private};
+use crate::models::NamedModel;
 use crate::places::Places;
 use crate::run_reader::RunFiles;
 use crate::shell::Environment;
@@ -87,6 +88,10 @@ pub struct Launch<'a> {
     pub label: Option<&'a str>,
     pub engine: &'a Engine,
     pub from: Option<LaunchFrom<'a>>,
+    /// The adapter and the model that were chosen for it.
+    pub model: Option<&'a NamedModel>,
+    /// What the engine has in its environment besides the person's own.
+    pub variables: &'a [(&'static str, String)],
     /// It is a try: only the step runs that it starts from, and the question after it. Its text
     /// stands for the document's, and its folder is with the run's.
     pub tried: Option<&'a Tried>,
@@ -188,6 +193,7 @@ impl RunFolder {
             .args(arguments(folder.path(), launch))
             .env_clear()
             .envs(&environment.0)
+            .envs(launch.variables.iter().map(|(name, value)| (name, value)))
             .current_dir(launch.started_in)
             .stdin(Stdio::null())
             .stdout(output(STDOUT)?)
@@ -374,6 +380,10 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
     add("--out", files.state.into());
     if let Some(label) = launch.label {
         add("--label", label.into());
+    }
+    if let Some(NamedModel { provider, model }) = launch.model {
+        add("--adapter", provider.into());
+        add("--model", model.into());
     }
     for (name, value) in launch.inputs {
         add("-e", format!("{name}={value}").into());

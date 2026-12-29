@@ -1,7 +1,7 @@
 //! A run as the page shows it: its steps, its decisions, the plans a model wrote, its story and its
 //! time. Every text is made here, with osi's own words and figures.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format::{self, ClockZone};
@@ -56,6 +56,8 @@ pub struct RunHead {
     /// The document's file name.
     pub document: String,
     pub engine: String,
+    /// What its steps have asked so far, `qwen3:8b`, or `3 models`.
+    pub model: Option<String>,
     pub status: RunStatus,
     /// As ISO 8601.
     pub started: Option<String>,
@@ -673,6 +675,7 @@ impl<'a> Moment<'a> {
             label: self.header.label.clone(),
             document: self.header.document.clone(),
             engine: self.header.engine.clone(),
+            model: self.model_asked(),
             status: self.known.status,
             started: run_start_ts.clone().or_else(|| self.known.started.clone()),
             ended,
@@ -680,6 +683,32 @@ impl<'a> Moment<'a> {
             error: error.or_else(|| self.known.error.clone()),
             totals: self.totals(),
             from: self.came_from(),
+        }
+    }
+
+    /// The model that every step of this run asked, or how many there were. A step that only has
+    /// others in it notes the run's model, too, and so do those that an earlier run has asked.
+    fn model_asked(&self) -> Option<String> {
+        let nodes = self.flat.iter().filter(|(path, _)| !self.is_reused(path));
+        let asked = nodes.filter_map(|(_, node)| {
+            let text = |name: &str| node.meta.get(name).and_then(Value::as_str);
+            if let Some(live) = &node.prompt_live {
+                return Some((&*live.adapter, live.model.as_deref().unwrap_or_default()));
+            }
+            let has = |name: &str| node.meta.get(name).is_some_and(|value| !value.is_null());
+            let has_asked = has("model_reason") || has("tokens_sent");
+            let model = text("model").unwrap_or_default();
+            text("adapter").filter(|_| has_asked).zip(Some(model))
+        });
+        let asked: BTreeSet<(&str, &str)> = asked.collect();
+        match asked.len() {
+            0 => None,
+            1 => {
+                let (adapter, model) = asked.first()?;
+                let name = if model.is_empty() { adapter } else { model };
+                Some((*name).to_string())
+            }
+            many => Some(format!("{many} models")),
         }
     }
 

@@ -15,13 +15,14 @@ use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
 use playback::Recording;
 use serde_json::{Value, json};
 use studio_core::engine::EngineName;
+use studio_core::models::NamedModel;
 use studio_core::places::Places;
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{
-    GoOnWith, KeptFile, News, OpenText, RunInput, RunOptions, Runs, StartNoteKind, TryModel,
-    TryStatus, TryView, TryWith,
+    GoOnWith, KeptFile, News, OpenText, RunInput, RunOptions, Runs, StartNoteKind, TryStatus,
+    TryView, TryWith,
 };
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
@@ -1234,7 +1235,7 @@ fn a_run_goes_on_from_a_step_anew_also_when_the_document_has_changed() {
 fn with(prompt: Option<&str>, model: Option<&str>) -> TryWith {
     TryWith {
         prompt: prompt.map(str::to_string),
-        model: model.map(|model| TryModel {
+        model: model.map(|model| NamedModel {
             provider: "scripted".to_string(),
             model: model.to_string(),
         }),
