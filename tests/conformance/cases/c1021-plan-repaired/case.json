@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1021",
+  "description": "A plan that breaks two rules of the language is refused before a step of it runs. The planner is asked again, with what it was asked before, the refused plan and both reasons, and its second plan runs. The planning step beside it runs once: only the one that writes the plan is asked again.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "sort_warnings": true
+}

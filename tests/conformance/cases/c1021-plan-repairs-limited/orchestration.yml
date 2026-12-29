@@ -1,0 +1,15 @@
+name: c1021-plan-repairs-limited
+adapter: scripted
+model: test
+effects:
+  - type: dynamic
+    name: around
+    on_error: continue
+    effects:
+      - type: reflector
+        name: plan_it
+        prime_template: "Plan it."
+        max_repairs: 1
+        effects:
+          - {type: prompt, name: propose_steps, template: "Propose steps."}
+  - {type: yield, name: after, template: "{{prime.around.plan_it.meta.error}}"}

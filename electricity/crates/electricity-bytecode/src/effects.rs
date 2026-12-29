@@ -383,6 +383,8 @@ pub struct ReflectorOp {
     pub prime_template: TemplateText,
     /// Default `8`.
     pub max_effects: u32,
+    /// Default `3`; `0` asks nobody again.
+    pub max_repairs: u32,
     /// `ReflectorDefinition.allow_tools` (#772): tool providers the
     /// generated plan may use beyond what the enclosing document uses
     /// itself, statically.

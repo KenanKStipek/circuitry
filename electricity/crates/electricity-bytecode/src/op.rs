@@ -241,6 +241,7 @@ mod python_type_name_tests {
                 stop_on_done: true,
                 prime_template: TemplateText::new("", false, Escape::None),
                 max_effects: 8,
+                max_repairs: 3,
                 allow_tools: std::collections::BTreeSet::new(),
             }))))
             .python_type_name(),

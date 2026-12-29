@@ -8,6 +8,7 @@ effects:
     effects:
       - type: reflector
         name: plan_it
+        max_repairs: 0
         prime_template: "Plan it."
         effects:
           - type: prompt

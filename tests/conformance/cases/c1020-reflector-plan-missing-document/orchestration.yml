@@ -10,6 +10,7 @@ effects:
       # planner finds there why the plan before was refused.
       - type: reflector
         name: plan_it
+        max_repairs: 0
         prime_template: "Plan it."
         effects:
           - type: prompt

@@ -1,0 +1,30 @@
+{"v":1,"seq":0,"ts":"2026-12-29T10:31:35.692Z","ev":"run_start","run_id":"8768945c-b31d-4126-8824-ddc646b76043","orchestration":"orchestration.yml","label":"c1021-plan-repaired-the-third-time","config":"config.json","engine":"cof 0.4.1","pid":31279}
+{"v":1,"seq":1,"ts":"2026-12-29T10:31:35.694Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T10:31:35.694Z","ev":"start","id":1,"path":"prime.plan_it"}
+{"v":1,"seq":3,"ts":"2026-12-29T10:31:35.694Z","ev":"start","id":2,"path":"prime.plan_it.inner"}
+{"v":1,"seq":4,"ts":"2026-12-29T10:31:35.694Z","ev":"start","id":3,"path":"prime.plan_it.inner.propose_steps"}
+{"v":1,"seq":5,"ts":"2026-12-29T10:31:35.698Z","ev":"end","id":3,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":4,"tokens_sent":11,"tokens_received":21}
+{"v":1,"seq":6,"ts":"2026-12-29T10:31:35.698Z","ev":"end","id":2,"path":"prime.plan_it.inner","ok":true,"ms":4}
+{"v":1,"seq":7,"ts":"2026-12-29T10:31:35.699Z","ev":"start","id":4,"path":"prime.plan_it.generated.iter_0"}
+{"v":1,"seq":8,"ts":"2026-12-29T10:31:35.701Z","ev":"end","id":4,"path":"prime.plan_it.generated.iter_0","ok":false,"ms":1,"error":"prime.look: Unknown plugin: 'telescope'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, "}
+{"v":1,"seq":9,"ts":"2026-12-29T10:31:35.701Z","ev":"start","id":5,"path":"prime.plan_it.inner"}
+{"v":1,"seq":10,"ts":"2026-12-29T10:31:35.701Z","ev":"start","id":6,"path":"prime.plan_it.inner.propose_steps"}
+{"v":1,"seq":11,"ts":"2026-12-29T10:31:35.702Z","ev":"end","id":6,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":1,"tokens_sent":12,"tokens_received":22}
+{"v":1,"seq":12,"ts":"2026-12-29T10:31:35.702Z","ev":"end","id":5,"path":"prime.plan_it.inner","ok":true,"ms":1}
+{"v":1,"seq":13,"ts":"2026-12-29T10:31:35.703Z","ev":"start","id":7,"path":"prime.plan_it.inner"}
+{"v":1,"seq":14,"ts":"2026-12-29T10:31:35.703Z","ev":"start","id":8,"path":"prime.plan_it.inner.propose_steps"}
+{"v":1,"seq":15,"ts":"2026-12-29T10:31:35.703Z","ev":"end","id":8,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":1,"tokens_sent":13,"tokens_received":23}
+{"v":1,"seq":16,"ts":"2026-12-29T10:31:35.704Z","ev":"end","id":7,"path":"prime.plan_it.inner","ok":true,"ms":1}
+{"v":1,"seq":17,"ts":"2026-12-29T10:31:35.704Z","ev":"start","id":9,"path":"prime.plan_it.generated.iter_0"}
+{"v":1,"seq":18,"ts":"2026-12-29T10:31:35.707Z","ev":"end","id":9,"path":"prime.plan_it.generated.iter_0","ok":false,"ms":3,"error":"Use effect 'child': path 'missing.yml' not found (checked absolute, parent-orchestration-relative, and cwd-relative)."}
+{"v":1,"seq":19,"ts":"2026-12-29T10:31:35.707Z","ev":"start","id":10,"path":"prime.plan_it.inner"}
+{"v":1,"seq":20,"ts":"2026-12-29T10:31:35.707Z","ev":"start","id":11,"path":"prime.plan_it.inner.propose_steps"}
+{"v":1,"seq":21,"ts":"2026-12-29T10:31:35.708Z","ev":"end","id":11,"path":"prime.plan_it.inner.propose_steps","ok":true,"ms":0,"tokens_sent":14,"tokens_received":24}
+{"v":1,"seq":22,"ts":"2026-12-29T10:31:35.708Z","ev":"end","id":10,"path":"prime.plan_it.inner","ok":true,"ms":1}
+{"v":1,"seq":23,"ts":"2026-12-29T10:31:35.708Z","ev":"start","id":12,"path":"prime.plan_it.generated.iter_0"}
+{"v":1,"seq":24,"ts":"2026-12-29T10:31:35.710Z","ev":"start","id":13,"path":"prime.plan_it.generated.iter_0.write"}
+{"v":1,"seq":25,"ts":"2026-12-29T10:31:35.711Z","ev":"end","id":13,"path":"prime.plan_it.generated.iter_0.write","ok":true,"ms":1,"tokens_sent":15,"tokens_received":25}
+{"v":1,"seq":26,"ts":"2026-12-29T10:31:35.711Z","ev":"end","id":12,"path":"prime.plan_it.generated.iter_0","ok":true,"ms":3}
+{"v":1,"seq":27,"ts":"2026-12-29T10:31:35.711Z","ev":"end","id":1,"path":"prime.plan_it","ok":true,"ms":18}
+{"v":1,"seq":28,"ts":"2026-12-29T10:31:35.711Z","ev":"end","id":0,"path":"prime","ok":true,"ms":18}
+{"v":1,"seq":29,"ts":"2026-12-29T10:31:35.712Z","ev":"run_end","ok":true}

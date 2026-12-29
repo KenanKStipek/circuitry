@@ -1,0 +1,12 @@
+name: c1021-plan-with-marks-and-tags
+adapter: scripted
+model: test
+interface:
+  inputs:
+    secret_word: {type: string, default: "xyzzy"}
+effects:
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    effects:
+      - {type: prompt, name: propose_steps, template: "Propose steps."}

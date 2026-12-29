@@ -748,6 +748,49 @@ def test_tokens_stop_what_has_not_begun(
     assert (engines.folder("electricity") / "later_ran").exists()
 
 
+@pytest.mark.parametrize("repairs", [3, 1])
+@pytest.mark.parametrize(
+    ("plan", "reason"),
+    [
+        # Each engine's YAML library has words of its own for a broken syntax.
+        ("effects: 2026-02-30", "parse_failed: "),
+        (json.dumps({"effects": [_ask(name) for name in "abc"]}), "invalid_plan: "),
+    ],
+    ids=["a day that is none", "too many steps"],
+)
+def test_a_refused_plan_that_reached_the_limit_is_on_the_record(
+    engines: _Engines, plan: str, reason: str, repairs: int
+) -> None:
+    """With its reason, whether or not its planner had another question left."""
+    reflector = {
+        "type": "reflector", "name": "think", "prime_template": "Plan it.",
+        "max_effects": 2, "max_repairs": repairs, "effects": [_ask("propose_steps")],
+    }
+    engines.setup(
+        _document(reflector, _LATER),
+        replies={
+            "prime.think.inner.propose_steps": [
+                {"text": plan, "tokens_sent": 5, "tokens_received": 6}
+            ] * 4
+        },
+    )
+
+    ended = engines.run_alike("--max-tokens", "20")
+
+    (record,) = ended.state["prime"]["think"]["meta"]["iterations"]
+    refused = record.get("repairs", [])
+    if repairs == 3:
+        assert ended.code == 124, ended.output
+        assert ended.end["limit"] == "tokens"
+        assert len(refused) == 2 and record["error"] is None
+    else:
+        assert ended.code == 1, ended.output
+        assert "2 plans were refused. The last one: " in ended.error
+        assert len(refused) == 1 and record["error"].startswith(reason)
+    for each in refused:
+        assert each["plan_text"] == plan and each["error"].startswith(reason)
+
+
 def test_a_loop_whose_pass_reached_the_limit_asks_nothing_more(
     engines: _Engines, busy_server: tuple[str, Callable[[], None]]
 ) -> None:

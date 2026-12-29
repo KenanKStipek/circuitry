@@ -1472,7 +1472,13 @@ impl Planning {
         let failed_inside = meta(node, "error")
             .and_then(Value::as_str)
             .is_some_and(|error| error.starts_with("inner_failed"));
-        if finished_ok(inner) || failed_inside {
+        // The run ended while the planner was asked again for a refused plan.
+        let asks_again = plans.last().is_some_and(|last| {
+            let got_on = ["error", "stop", "plan_text"];
+            is_truthy(of(last, "repairs").as_ref())
+                && !got_on.iter().any(|name| is_truthy(of(last, name).as_ref()))
+        });
+        if finished_ok(inner) || failed_inside || asks_again {
             // It has a record. One of an older version may have none.
             let last = first.max(plans.len().saturating_sub(1));
             return Planning {

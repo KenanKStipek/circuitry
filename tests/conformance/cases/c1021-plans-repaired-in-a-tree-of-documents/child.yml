@@ -1,0 +1,11 @@
+interface:
+  inputs:
+    file: {type: string}
+effects:
+  - type: reflector
+    name: plan_it
+    prime_template: "Plan it."
+    max_iterations: 2
+    max_repairs: 1
+    effects:
+      - {type: prompt, name: propose_steps, template: "Propose steps for {{input.file}}."}

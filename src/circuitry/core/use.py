@@ -1009,6 +1009,9 @@ class UseRuntime:
         self.resume = resume
         #: Nothing runs, so there is nothing to warn about yet.
         self.only_looks = only_looks
+        #: Why the child was refused before any step of it could run, each reason
+        #: by itself. None if it began, whatever became of it then.
+        self.refused: list[str] | None = None
 
     def _resolve_orchestration(self) -> Path:
         """Resolve orchestration reference to a file path
@@ -1205,6 +1208,7 @@ class UseRuntime:
             except ValueError as exc:
                 errors.append(str(exc))
         if errors:
+            self.refused = errors
             raise ValueError("; ".join(errors))
 
     def _confinement_root_for(self, document_dir: Path) -> Path:
@@ -1343,6 +1347,7 @@ class UseRuntime:
             if self.defn.validate:
                 ok, errors = _validate_inline_document(rendered)
                 if not ok:
+                    self.refused = errors
                     raise ValueError(
                         "Inline orchestration validation failed:\n"
                         + "\n".join(f"  - {e}" for e in errors)
@@ -1438,6 +1443,7 @@ class UseRuntime:
             include_document_adapter=False,
         )
         if denials:
+            self.refused = denials
             raise AllowlistError(
                 f"use '{self.defn.name}': child {label} failed allowlist "
                 "enforcement: " + "; ".join(denials)
@@ -1576,6 +1582,7 @@ class UseRuntime:
             )
         )
         if errors:
+            self.refused = errors
             raise ValueError("; ".join(errors))
         return True, allowed_providers, allowed_shell_commands, generating_path
 
@@ -1877,6 +1884,8 @@ class UseRuntime:
         # loading the child) -- `attempt_index > 0` is then correctly false.
         attempt_index = 0
         attempts: list[dict[str, Any]] = []
+        #: Whether a step of the child could run.
+        began = False
         until = stop_after(self.runtime_config)
         #: `--until`'s step ended in an attempt that failed. The next attempt
         #: runs all the same, and the list around this effect stops after it.
@@ -2029,6 +2038,7 @@ class UseRuntime:
                         # Before the first step, not in the middle (#1096).
                         unknown = unknown_tool_errors(child_orch)
                         if unknown:
+                            self.refused = unknown
                             raise ValueError("; ".join(unknown))
                     self._check_allowlists(child_orch, label)
                     (
@@ -2175,6 +2185,7 @@ class UseRuntime:
                             child_root, group_limiter.group_names
                         )
                         if child_group_errors:
+                            self.refused = child_group_errors
                             raise ValueError(
                                 f"Orchestration {label} validation failed:\n"
                                 + "\n".join(f"  - {e}" for e in child_group_errors)
@@ -2268,6 +2279,7 @@ class UseRuntime:
                     child_label_prefix = (
                         self.display_name if self.display_name != self.defn.name else None
                     )
+                    began = True
                     with nested_container(store, self.defn.name):
                         DynamicRuntime(
                             child_root,
@@ -2453,6 +2465,8 @@ class UseRuntime:
                 raise cancelled from e
 
             error_msg = str(e)
+            if not began:
+                self.refused = self.refused or [error_msg]
             meta["error"] = error_msg
             meta["completed_at"] = _now_iso()
             # Set on failure too (#421), same as success above -- absent,

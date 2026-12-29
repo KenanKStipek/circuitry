@@ -122,6 +122,31 @@ END. Output YAML only.
 """
 
 
+#: What a reflector's planner is asked, after its first question, when the plan
+#: that it wrote was refused. electricity has a copy of it
+#: (``electricity/scripts/generate_reflector_prime.py``).
+REFLECTOR_REPAIR_V1 = """\
+=== YOUR LAST PLAN WAS REFUSED ===
+You answered the request above. The program refused the plan that you wrote.
+No step of that plan ran.
+
+The refused plan is between the two lines "{{mark}}".
+{{mark}}
+{{plan}}
+{{mark}}
+
+The program refused the plan for these reasons:
+{{reasons}}
+
+TASK:
+- Write a new plan for the same goal.
+- Do not make the errors in the list again.
+- If a document or a tool does not exist, do not use it. Do not guess a different name.
+- Obey all the rules above.
+- Output YAML only. Do not explain your corrections.
+"""
+
+
 # Prime directive for the orchestration wizard (curation/agents/wizard.yml).
 #
 # Where REFLECTOR_PRIME_V1 governs a reflector's *planning* output, this one

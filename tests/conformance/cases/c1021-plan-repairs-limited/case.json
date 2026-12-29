@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1021",
+  "description": "`max_repairs: 1`: two plans are refused and the reflector fails. The `dynamic` around it goes on without it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

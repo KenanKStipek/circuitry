@@ -1,6 +1,6 @@
 # Reflector
 
-An `if` chooses between ways that you have written, and a `loop` repeats one. With a `reflector`, a model writes the steps, and Circuitry checks them and runs them. At the end of this chapter you can use one, you know what a plan may and may not do, and you can have a refused plan written again. You also know when to do without.
+An `if` chooses between ways that you have written, and a `loop` repeats one. With a `reflector`, a model writes the steps, and Circuitry checks them and runs them. At the end of this chapter you can use one, you know what a plan may and may not do, and what happens to one that is refused or fails. You also know when to do without.
 
 ## A plan for this question
 
@@ -136,7 +136,7 @@ We still let the plan only find things, and do the thinking about them in a step
 
 - `prime.research.generated.iter_0.uses_of_seconds.value`: what a step of the plan found.
 - `prime.research.inner.propose_steps.value`: the plan, as the model wrote it.
-- `prime.research.meta.iterations`: every plan, and what became of it.
+- `prime.research.meta.iterations`: every plan, and what became of it. Plans that were refused before it are under `repairs`.
 
 You don't know the names of the steps when you write the document. The step `found` deals with that. Its expression takes every name in the plan's place, leaves out the two that aren't steps, and makes a list of the values. A search that found nothing isn't in the list.
 
@@ -151,19 +151,44 @@ A plan is checked before its first step runs. It is refused if
 
 This happens. We took the example out of the goal, asked only for "tool steps", and ran the document four times with each model. Not one of the eight plans ran. The small model called documents that it had made up, `analyze_code` and `extract_hours_logic`. The larger one wanted tools called `filesystem` and `file`, which don't exist, or `shell`, which it wasn't allowed. A planner doesn't know which tools there are. You have to tell it, with an example.
 
-Even with the example, one of our first six plans was refused. It had a search for `"^\s*(def|class)\s"`, and in YAML, a backslash between double quotation marks means something else:
+Even with the example, one of our first six plans was refused. It had a search for `"^\s*(def|class)\s"`, and in YAML, a backslash between double quotation marks means something else. The reason said so:
 
 ```
-Run failed
-Error: prime.research: parse_failed: while scanning a
-double-quoted scalar
+parse_failed: while scanning a double-quoted scalar
 ...
 found unknown escape character 's'
 ```
 
-A refused plan fails the reflector, and with it the run. A reflector has no `on_error` and no `retries`. But it can stand in a loop.
+A refused plan isn't the end yet. The planner is asked the same thing again, and behind that stand its plan and the reasons why it was refused:
 
-## Plan again, with the reason
+```
+=== YOUR LAST PLAN WAS REFUSED ===
+You answered the request above. The program refused the plan
+that you wrote. No step of that plan ran.
+...
+The program refused the plan for these reasons:
+- prime.read: Unknown plugin: 'bash'. Supported plugins: ...
+```
+
+The new plan is checked like the first one. The figure shows three plans of the larger model, each written with the reason why the one before it was refused. We had asked "Since when does it know hours?". It had the example, but we had told it only that every step had to be a tool, not which one:
+
+![Three plans. The first uses a tool that does not exist, the second one that is not allowed. The third one runs.](../assets/guidebook/plan-again.svg)
+
+The model knew very well where the answer is: in the history of the files. First it tried to get there with `bash`, then with `git`. The third plan stayed with what is allowed, and even searched the code for words such as "version" and "since". The answer was: "Nothing here says when hour support was added." That is the truth about what it was allowed to see.
+
+Both were refused before anything ran, also the three good searches beside `bash`. The reason that the planner gets for `bash` has a list of all the tools that there are. The one for `git` says what this plan may use.
+
+**How often.** Three times for each plan, if you write nothing. `max_repairs: 1` in the reflector makes it once, and `max_repairs: 0` never. Each time is another question to the model, and costs as much. When the last plan is refused, too, the reflector fails, and with it the run:
+
+```
+Error: prime.research: 4 plans were refused. The last one: ...
+```
+
+It often helps, but not always. We gave two small models 48 goals each, with less help than here, and more than half of their first plans were refused. About half of those goals got a plan that could run after all. The others made the same kind of mistake every time.
+
+## Plan again, after a failure
+
+A plan can pass every check and fail while it runs: a search in a folder that isn't there, or a model that doesn't answer. Nobody writes such a plan again by itself, because some of its steps have run. A reflector has no `on_error` and no `retries` either. But it can stand in a loop.
 
 The planner should get to know what was wrong. That is chapter 8 once more: a pass that reads the one before. Put `goal` and `research` into a loop, and let the goal end with the error of the last plan:
 
@@ -198,17 +223,9 @@ The planner should get to know what was wrong. That is chapter 8 once more: a pa
           template: "Plan the searches. Write the plan now."
 ```
 
-The value of a reflector is `false` when its plan was refused, or failed while it ran. Then the loop goes round, three times at most, and `on_error: continue` keeps a failed plan from ending the run. The loop has no name. It must not have one here, because the reflector looks for the goal at `prime.goal`, and in a loop with a name it would be somewhere else.
+The value of a reflector is `false` when its plan failed while it ran, or when even the last repair was refused. Then the loop goes round, three times at most, and `on_error: continue` keeps a failed plan from ending the run. (Three passes with four plans each are twelve questions, if everything goes wrong. If that is too many, lower `max_repairs`.) The loop has no name. It must not have one here, because the reflector looks for the goal at `prime.goal`, and in a loop with a name it would be somewhere else.
 
-The figure shows a run of the larger model. We had asked "Since when does it know hours?". It had the example, but we had told it only that every step had to be a tool, not which one:
-
-![Three plans. The first uses a tool that does not exist, the second one that is not allowed. The third one runs.](../assets/guidebook/plan-again.svg)
-
-The model knew very well where the answer is: in the history of the files. First it tried to get there with `bash`, then with `git`. The third plan stayed with what is allowed, and even searched the code for words such as "version" and "since". The answer was: "Nothing here says when hour support was added." That is the truth about what it was allowed to see.
-
-Both were refused before anything ran, also the three good searches beside `bash`. The reason that the planner gets for `bash` has a list of all the tools that there are. The one for `git` says what this plan may use.
-
-**Allowed isn't the same as good.** Without the example, the larger model did the same thing three times out of three. Two of its plans failed, because of their tools. The third had no tools in it at all. It had prompts, such as "Open the file durations.py in the folder durations. Write each function name." Every check passed. But a prompt can't open a file, and a model that is asked to will make up what is in it. The check knows the form of a plan, not its sense. If a planner comes back with the same kind of mistake, better words in the goal help more than another pass.
+**Allowed isn't the same as good.** Without the example, the larger model did the same thing three times out of three. Two of its plans failed, because of their tools. The third had no tools in it at all. It had prompts, such as "Open the file durations.py in the folder durations. Write each function name." Every check passed. But a prompt can't open a file, and a model that is asked to will make up what is in it. The check knows the form of a plan, not its sense. If a planner comes back with the same kind of mistake, better words in the goal help more than another question.
 
 **And if nothing was found in the end?** Then the run goes on all the same. We had forgotten about that. After three refused plans, the small model was asked for its answer, and it wrote: "These restrictions are tested in the program's unit tests." It had read nothing. So put `found` right after the loop, and look into it before you ask:
 
@@ -237,6 +254,7 @@ A plan is a program that a model has written, and nobody has read it before it r
 | --- | --- | --- |
 | `max_effects` | the steps in a plan | 8 |
 | `max_iterations` | the plans, one after the other | 1 |
+| `max_repairs` | how often a refused plan is written again | 3 |
 | `allow_tools` | the tools beyond your own | none |
 
 None of them says what the whole thing may cost: a plan with four steps can hold a loop over a hundred files. For that, give the run a limit, such as `--max-tokens 200000` or `--max-time 10m` (chapter 15). The plans count towards it, and so does everything in them.
@@ -424,6 +442,6 @@ This ends the second part. The agent decides, repeats and plans, and you have se
 
 - A reflector asks a model for steps, checks them, and runs them.
 - The planner knows its `goal` and nothing else of the run. Give it an example.
-- A refused plan can be written again: a loop, with the error in the goal.
+- A refused plan is written again, with the reasons. For one that fails while it runs, take a loop, with the error in the goal.
 - The check looks at the form and at the names of the tools, not at the sense, and not at what a tool is told to do.
 - Write the steps if you know them, take a loop if you know their kind, and a reflector if you know neither.

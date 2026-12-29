@@ -1,0 +1,2 @@
+effects:
+  - {type: prompt, name: 2nd, template: "no"}
