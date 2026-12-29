@@ -51,6 +51,17 @@ ENTER, ESCAPE, TAB, CTRL_C = "\r", "\x1b", "\t", "\x03"
 TWO = {"a": {"question": "A?"}, "b": {"question": "B?"}}
 
 
+#: An editor that changes the terminal, and never ends.
+OPEN = "stty raw -echo\nprintf '\\033[2;5r'\ntouch opened\nexec sleep 50"
+
+
+def editor(folder: Path, script: str) -> str:
+    file = folder / "edit.sh"
+    file.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    file.chmod(0o755)
+    return str(file)
+
+
 def pasted(text: str) -> str:
     return f"\x1b[200~{text}\x1b[201~"
 
@@ -184,7 +195,8 @@ def test_the_next_question_comes_when_one_is_put_off(start: Start) -> None:  # n
         second = "B?" if first == "A?" else "A?"
         wait_until(lambda: len(waiting_runs()[0].questions) == 2, run.terminal.process, "both ask")
         run.type(ESCAPE)
-        run.terminal.shows(second, STOPS)
+        # Enter is for the next question, and doesn't bring that one back.
+        assert "enter Answer" not in run.terminal.shows(f"? {first[0].lower()} waits for you", second, STOPS)
         run.type(f"2nd{ENTER}")
         run.terminal.shows("→ 2nd", without=WAITS)
         run.type("\n")
@@ -261,14 +273,12 @@ def test_a_text_can_have_any_length(start: Start) -> None:  # noqa: F811
 
 
 def test_what_is_typed_before_the_question_does_not_answer_it(start: Start) -> None:  # noqa: F811
-    for run in start({"doc.yml": document(shell("works", "sleep", "1"), GO)}, size=SIZE):
+    for run in start({"doc.yml": document(shell("works", "sleep", "1"), ask(question="A?"))}, size=SIZE):
         wait_until(lambda: "prime.works" in run.events("start"), run.terminal.process, "it works")  # noqa: B023
-        run.type("1\r1\r")
-        run.terminal.shows("Publish?", STOPS)
-        time.sleep(0.5)
-        assert waiting_runs()[0].questions, run.engine
-        run.type(f"2{ENTER}")
-        assert node_at(run.ends(), "go")["value"] == "stop"
+        run.type("before\nmore")
+        run.terminal.shows("A?", STOPS)
+        run.type(f"x{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == "x"
 
 
 def test_the_countdown_stands_with_every_key(start: Start) -> None:  # noqa: F811
@@ -293,20 +303,14 @@ AT_ONCE = {"type": "dynamic", "name": "both", "flow": "tree"}
 SOON = ask(question="Publish?", options=["publish", "stop"], default="stop", countdown="2s")
 
 
-def _signal(*sent: signal.Signals) -> Callable[[Typing], None]:
-    def do(run: Typing) -> None:
-        for each in sent:
-            run.terminal.process.send_signal(each)
-
-    return do
+def _signal(sent: signal.Signals) -> Callable[[Typing], None]:
+    return lambda run: run.terminal.process.send_signal(sent)
 
 
 ENDS: dict[str, tuple[dict[str, Any], Callable[[Typing], None], int]] = {
     "an answer": (document(GO, X), lambda run: run.type(f"1{ENTER}"), 0),
     "ctrl-c": (document(GO, X), lambda run: run.type(CTRL_C), 130),
-    "ctrl-c twice": (document(GO, X), lambda run: run.type(CTRL_C * 2), 130),
     "a request to end": (document(GO, X), _signal(signal.SIGTERM), 143),
-    "two requests to end": (document(GO, X), _signal(signal.SIGTERM, signal.SIGTERM), 143),
     "a hangup sent to the program": (
         document(GO, X),
         lambda run: (_signal(signal.SIGHUP)(run), time.sleep(0.5), _answer("stop"), None)[-1],
@@ -329,7 +333,6 @@ ENDS: dict[str, tuple[dict[str, Any], Callable[[Typing], None], int]] = {
 @pytest.mark.parametrize("name", ENDS)
 def test_the_terminal_is_as_it_was_whatever_ends_the_form(
     start: Start,  # noqa: F811
-    questions: Path,  # noqa: F811
     name: str,
 ) -> None:
     doc, do, code = ENDS[name]
@@ -340,9 +343,28 @@ def test_the_terminal_is_as_it_was_whatever_ends_the_form(
         do(run)
         assert run.terminal.ends() == code, run.engine
         is_left_alone(run.terminal, before)
-        if name in ("ctrl-c twice", "two requests to end"):
-            # The second one ends the program at once, and leaves the folder of the run.
-            shutil.rmtree(questions, ignore_errors=True)
+
+
+@pytest.mark.parametrize("is_in_editor", [False, True])
+def test_the_terminal_is_as_it_was_after_two_signals_at_once(
+    start: Start,  # noqa: F811
+    questions: Path,  # noqa: F811
+    tmp_path: Path,
+    is_in_editor: bool,
+) -> None:
+    """The second one ends the program without its cleanup, while the form is there."""
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR=editor(tmp_path, OPEN)):
+        (tmp_path / "opened").unlink(missing_ok=True)
+        before = run.terminal.settings()
+        run.terminal.shows("A?", STOPS)
+        if is_in_editor:
+            run.type("\x07")
+            wait_until((tmp_path / "opened").exists, run.terminal.process, "it is in the editor")
+        for sent in (signal.SIGSTOP, signal.SIGINT, signal.SIGTERM, signal.SIGCONT):
+            run.terminal.process.send_signal(sent)
+        assert run.terminal.ends() in (130, 143), run.engine
+        is_left_alone(run.terminal, before)
+        shutil.rmtree(questions, ignore_errors=True)
 
 
 def test_ctrl_z_stops_the_program_and_the_form_comes_back(start: Start) -> None:  # noqa: F811
@@ -378,13 +400,6 @@ def test_a_program_in_the_background_leaves_the_terminal_alone(start: Start) -> 
         is_left_alone(run.terminal, before)
 
 
-def editor(folder: Path, script: str) -> str:
-    file = folder / "edit.sh"
-    file.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
-    file.chmod(0o755)
-    return str(file)
-
-
 def test_a_text_can_be_written_in_an_editor(start: Start, tmp_path: Path) -> None:  # noqa: F811
     edits = editor(tmp_path, "stty -a > modes\nprintf 'from the editor\\nof more lines' >> \"$1\"")
     told = []
@@ -415,7 +430,7 @@ def test_an_editor_that_is_not_there(start: Start) -> None:  # noqa: F811
 
 @pytest.mark.parametrize("how", ["an answer from elsewhere", "a request to end"])
 def test_an_editor_ends_with_its_question(start: Start, tmp_path: Path, how: str) -> None:  # noqa: F811
-    edits = editor(tmp_path, "stty raw -echo\nprintf '\\033[2;5r'\ntouch opened\nexec sleep 50")
+    edits = editor(tmp_path, OPEN)
     for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR=edits):
         (tmp_path / "opened").unlink(missing_ok=True)
         before = run.terminal.settings()

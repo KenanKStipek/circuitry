@@ -32,6 +32,10 @@ if not job:
     os.tcsetpgrp(0, os.getpid())
     signal.signal(signal.SIGTTOU, signal.SIG_DFL)
     os.execvp(sys.argv[1], sys.argv[1:])
+def end(*_):
+    os.killpg(job, signal.SIGKILL)
+    os._exit(1)
+signal.signal(signal.SIGTERM, end)
 while True:
     _, status = os.waitpid(job, os.WUNTRACED)
     os.tcsetpgrp(0, os.getpgrp())
@@ -84,6 +88,7 @@ class OnTerminal:
         self._shown = b""
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._is_open = True
+        self._has_shell = has_shell
 
     @property
     def written(self) -> str:
@@ -192,6 +197,10 @@ class OnTerminal:
 
     def close(self) -> None:
         if self.process.poll() is None:
+            if self._has_shell:
+                # It ends its program, too, which is in a group of its own.
+                self.process.terminate()
+                time.sleep(0.2)
             self.process.kill()
             self.process.wait()
         if self._is_open:

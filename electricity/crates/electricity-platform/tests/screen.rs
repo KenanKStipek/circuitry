@@ -5,12 +5,13 @@
 use electricity_platform::screen::Screen;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
 const ENDS_BY: &str = "SCREEN_TEST_ENDS_BY";
+const FORM_GOES: &str = "\x1b[r\x1b8\x1b[J\x1b[?25h";
 const WITHIN: Duration = Duration::from_secs(30);
 
 /// The program: a form, and its end once a key was pressed.
@@ -30,6 +31,20 @@ fn a_program_with_a_form() {
         "a panic" => panic!("the end"),
         "a panic of another thread" => {
             let _ = std::thread::spawn(|| panic!("the end")).join();
+            std::process::exit(3);
+        }
+        "an exit from an editor" => {
+            screen.put_back();
+            let editor = Command::new("sh")
+                .args(["-c", "stty raw -echo; exec sleep 30"])
+                .spawn()
+                .expect("a shell");
+            screen.an_editor_runs(editor.id());
+            let terminal = std::io::stdin().as_fd().try_clone_to_owned();
+            let terminal = File::from(terminal.expect("the terminal"));
+            while settings(&terminal).0[3] & libc::ICANON != 0 {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             std::process::exit(3);
         }
         _ => std::process::exit(3),
@@ -69,7 +84,7 @@ fn terminal() -> (File, File) {
     }
 }
 
-fn is_as_it_was_after(ends_by: &str) {
+fn is_as_it_was_after(ends_by: &str, last: &str) {
     let (mut ours, theirs) = terminal();
     let before = settings(&theirs);
     let side = || Stdio::from(theirs.try_clone().expect("a file"));
@@ -100,18 +115,19 @@ fn is_as_it_was_after(ends_by: &str) {
     assert_ne!(settings(&theirs), before);
     ours.write_all(b"x").expect("the program goes on");
     // The last of what is written: no form, and the cursor is there again.
-    wait_for("\x1b[r\x1b8\x1b[J\x1b[?25h");
+    wait_for(last);
     assert!(!program.wait().expect("its end").success());
     assert_eq!(settings(&theirs), before, "after {ends_by}");
 }
 
 #[test]
 fn the_terminal_is_as_it_was_after_a_panic() {
-    is_as_it_was_after("a panic");
-    is_as_it_was_after("a panic of another thread");
+    is_as_it_was_after("a panic", FORM_GOES);
+    is_as_it_was_after("a panic of another thread", FORM_GOES);
 }
 
 #[test]
 fn the_terminal_is_as_it_was_after_an_end_without_cleanup() {
-    is_as_it_was_after("an exit");
+    is_as_it_was_after("an exit", FORM_GOES);
+    is_as_it_was_after("an exit from an editor", "\x1b[?1049l\x1b[r\x1b[?25h");
 }
