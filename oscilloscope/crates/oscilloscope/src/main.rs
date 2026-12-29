@@ -45,7 +45,7 @@ mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{self, Event as CEvent, KeyEventKind};
-use oscilloscope_core::asking_runs::{Called, QuestionsFolder};
+use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
@@ -364,7 +364,7 @@ fn process_scan_enabled() -> bool {
 fn print_discovered_runs() -> ExitCode {
     let scan_enabled = process_scan_enabled();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let runs = oscilloscope_core::discovery::discover_runs(
+    let mut runs = oscilloscope_core::discovery::discover_runs(
         registry_io::resolve_runs_dir().as_deref(),
         &oscilloscope_core::registry::RealLiveness,
         if scan_enabled {
@@ -376,13 +376,23 @@ fn print_discovered_runs() -> ExitCode {
         scan_enabled.then_some(cwd.as_path()),
         std::time::SystemTime::now(),
     );
+    let mut asking = QuestionsFolder::of_the_user();
+    asking.look();
+    if let Some(trouble) = &asking.trouble {
+        eprintln!("osi: the open questions can't be read: {trouble}");
+    }
+    add_asking(&mut runs, &asking.runs);
     let labelled_ids: Vec<(Option<&str>, Option<&str>)> = runs
         .iter()
         .map(|r| (r.label.as_deref(), r.run_id.as_deref()))
         .collect();
     let names = oscilloscope_core::names::disambiguated_names(&labelled_ids);
     for (run, name) in runs.iter().zip(names.iter()) {
-        let line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
+        let mut line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
+        if let Some(asks) = asking.runs.iter().find(|asks| asks.is_found(run)) {
+            line += "  waits  ";
+            line += &oscilloscope_core::questions::answer_command(&asks.run_id);
+        }
         println!("{}", without_controls(&line));
     }
     ExitCode::from(0)

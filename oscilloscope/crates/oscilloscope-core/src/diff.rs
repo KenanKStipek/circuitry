@@ -15,7 +15,7 @@ use crate::model::{
 };
 use crate::observe::{Event, ReportLevel};
 use crate::plan::PlanTree;
-use crate::questions::{StepQuestion, answer_command, answered_text};
+use crate::questions::{StepQuestion, answer_command, answered, answered_text};
 
 /// One line of the `--log` stream (DESIGN.md §2.4, §6.2). `ts` is the
 /// event's own timestamp (`meta.created_at`/`completed_at`, never when
@@ -257,22 +257,26 @@ fn question_line(
     }
 }
 
-/// `result` is what the step says of itself. The time it waited is in
-/// it, and is no time of work.
-fn ended_line(ts: String, path: &str, duration: &str, node: Option<&SeenNode>) -> LogLine {
-    let answered = node.and_then(|node| node.question.as_ref()?.answered.as_ref());
-    let (text, kind) = match (answered, node) {
-        (Some(answered), _) => (format!("✓ {path}  {answered}"), LogKind::Answer),
-        (None, Some(node)) => (
-            format!("✓ {path}  {duration}  {}", node.result_summary),
-            LogKind::End,
-        ),
-        (None, None) => (format!("✓ {path}  {duration}  ok"), LogKind::End),
-    };
+/// The time it waited is no time of work.
+fn answered_line(ts: String, path: &str, answered: &str) -> LogLine {
     LogLine {
         ts: Some(ts),
-        text,
-        kind,
+        text: format!("✓ {path}  answered {answered}"),
+        kind: LogKind::Answer,
+        path: Some(path.to_string()),
+    }
+}
+
+fn ended_line(ts: String, path: &str, duration: &str, node: Option<&SeenNode>) -> LogLine {
+    let answered = node.and_then(|node| node.question.as_ref()?.answered.as_ref());
+    if let Some(answered) = answered {
+        return answered_line(ts, path, answered);
+    }
+    let result = node.map_or("ok", |node| &node.result_summary);
+    LogLine {
+        ts: Some(ts),
+        text: format!("✓ {path}  {duration}  {result}"),
+        kind: LogKind::End,
         path: Some(path.to_string()),
     }
 }
@@ -328,7 +332,7 @@ struct SeenQuestion {
     form: Option<OpenQuestion>,
     /// When, as long as it has no answer.
     waits_since: Option<String>,
-    /// `answered with cof answer after 3m12s`: never the answer itself.
+    /// `with cof answer after 3m12s`: never the answer itself.
     answered: Option<String>,
 }
 
@@ -340,7 +344,7 @@ impl SeenQuestion {
         Some(SeenQuestion {
             form: OpenQuestion::in_state(path, node.meta),
             waits_since: asked_at.map(str::to_string),
-            answered: answered_text(question).map(|answered| format!("answered {answered}")),
+            answered: answered_text(question),
         })
     }
 }
@@ -588,6 +592,8 @@ pub struct Differ {
     /// (#545) — see [`PendingEnd`].
     pending_ends: Vec<PendingEnd>,
     pending_questions: Vec<PendingQuestion>,
+    /// How the steps that asked were answered, until they end.
+    answered: BTreeMap<String, String>,
     /// The words of a question before the state has them, or without
     /// one.
     questions: QuestionsFolder,
@@ -644,6 +650,7 @@ impl Differ {
             preview: BTreeMap::new(),
             pending_ends: Vec::new(),
             pending_questions: Vec::new(),
+            answered: BTreeMap::new(),
             questions: QuestionsFolder::default(),
             report_paths: BTreeSet::new(),
             held_once: BTreeSet::new(),
@@ -678,10 +685,8 @@ impl Differ {
         let asking = run_id.and_then(|run_id| self.questions.of_run(run_id));
         let mut lines = Vec::new();
         for question in pending {
-            let in_folder = asking.iter().flat_map(|run| &run.questions);
-            let in_folder = in_folder
-                .filter(|asked| asked.step == question.path)
-                .next_back();
+            let mut in_folder = asking.iter().flat_map(|run| &run.questions);
+            let in_folder = in_folder.rfind(|asked| asked.step == question.path);
             let nodes = [
                 self.preview.get(&question.path),
                 self.last.get(&question.path),
@@ -903,6 +908,10 @@ impl Differ {
                     }
                     return Vec::new();
                 }
+                let answered = self.answered.remove(path);
+                if let Some(answered) = answered.filter(|_| *ok) {
+                    return vec![answered_line(ts.clone(), path, &answered)];
+                }
                 if *ok {
                     let duration = ms
                         .map(|m| crate::format::format_duration(m as f64 / 1000.0))
@@ -945,6 +954,16 @@ impl Differ {
                     held_at: Instant::now(),
                 });
                 self.settle_questions(|_| false)
+            }
+            Event::Answer {
+                path,
+                from: Some(from),
+                waited_ms,
+                ..
+            } => {
+                let answered = answered(from, *waited_ms);
+                self.answered.insert(path.clone(), answered);
+                Vec::new()
             }
             Event::Report {
                 ts,
@@ -1405,12 +1424,11 @@ fn end_line_numbered(path: &str, node: &SeenNode, plan: &PlanTree, pass: u32) ->
 fn end_line_impl(path: &str, node: &SeenNode, plan: &PlanTree, pass: Option<u32>) -> LogLine {
     let suffix = pass.map(|p| format!(" #{p}")).unwrap_or_default();
     let failed = node.error.is_some();
-    let ts = node.completed_at.clone().unwrap_or_default();
-    let ended = ended_line(ts, &format!("{path}{suffix}"), "", Some(node));
-    if !failed && ended.kind == LogKind::Answer {
+    let answered = node.question.as_ref().and_then(|q| q.answered.as_ref());
+    if let (Some(answered), Some(ts), false) = (answered, &node.completed_at, failed) {
         return LogLine {
             path: Some(path.to_string()),
-            ..ended
+            ..answered_line(ts.clone(), &format!("{path}{suffix}"), answered)
         };
     }
     let text = if let Some(error) = &node.error {

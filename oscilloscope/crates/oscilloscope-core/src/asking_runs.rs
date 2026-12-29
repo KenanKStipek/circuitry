@@ -100,10 +100,10 @@ impl AskingRun {
         }
     }
 
-    /// For whoever reads its files, if it was told to write any.
-    pub fn as_found(&self) -> Option<DiscoveredRun> {
-        let file = self.live_state.as_ref().or(self.events.as_ref())?;
-        Some(DiscoveredRun {
+    /// As the runs are that are found in another way.
+    pub fn as_found(&self) -> DiscoveredRun {
+        let file = self.live_state.as_ref().or(self.events.as_ref());
+        DiscoveredRun {
             run_id: Some(self.run_id.clone()),
             orchestration: self
                 .document
@@ -111,18 +111,36 @@ impl AskingRun {
                 .map(|path| path.to_string_lossy().into_owned()),
             engine: self.engine.clone(),
             pid: self.pid.and_then(|pid| pid.try_into().ok()),
-            run_dir: file.parent().map(Path::to_path_buf),
+            run_dir: file.and_then(|file| file.parent()).map(Path::to_path_buf),
             events: self.events.clone(),
             live_state: self.live_state.clone(),
             started_at: self.started_at.clone(),
             label: self.label.clone(),
             ..Default::default()
-        })
+        }
+    }
+
+    /// Whether *found* is this run.
+    pub fn is_found(&self, found: &DiscoveredRun) -> bool {
+        found.live_state.is_some() && found.live_state == self.live_state
+            || self.is(found.run_id.as_deref(), found.pid)
     }
 
     /// What the run is called everywhere.
     pub fn name(&self) -> String {
         names::display_name(self.label.as_deref(), Some(&self.run_id)).unwrap_or_default()
+    }
+}
+
+/// Adds those of *asking* that *found* doesn't have.
+pub fn add_asking<'a>(
+    found: &mut Vec<DiscoveredRun>,
+    asking: impl IntoIterator<Item = &'a AskingRun>,
+) {
+    for run in asking {
+        if !found.iter().any(|found| run.is_found(found)) {
+            found.push(run.as_found());
+        }
     }
 }
 

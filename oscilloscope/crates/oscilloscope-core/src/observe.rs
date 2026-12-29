@@ -512,6 +512,8 @@ pub enum Event {
         ts: String,
         id: Option<i64>,
         path: String,
+        from: Option<String>,
+        waited_ms: Option<u64>,
     },
     RunEnd {
         ts: String,
@@ -649,6 +651,11 @@ pub fn parse_event(value: &Value) -> Option<Event> {
             ts,
             id: value.get("id").and_then(Value::as_i64),
             path: value.get("path")?.as_str()?.to_string(),
+            from: value
+                .get("from")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            waited_ms: value.get("waited_ms").and_then(Value::as_u64),
         }),
         "run_end" => Some(Event::RunEnd {
             ts,

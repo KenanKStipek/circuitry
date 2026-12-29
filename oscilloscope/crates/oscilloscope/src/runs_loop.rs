@@ -2,7 +2,7 @@
 //! chosen one (`design/tui-design.md` §2.5).
 
 use super::*;
-use oscilloscope_core::asking_runs::{AskingRun, Called, QuestionsFolder};
+use oscilloscope_core::asking_runs::{AskingRun, Called, QuestionsFolder, add_asking};
 use oscilloscope_core::discovery::DiscoveredRun;
 use oscilloscope_core::history::HistoryRecord;
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
@@ -449,16 +449,9 @@ impl Runs {
     fn list(&mut self, mut running: Vec<DiscoveredRun>, now: &str) {
         self.tick();
         self.asking.look();
-        for run in self.asking.runs.iter().filter_map(AskingRun::as_found) {
-            let is_same = |found: &DiscoveredRun| {
-                found.live_state.is_some() && found.live_state == run.live_state
-                    || found.run_id.is_some() && found.run_id == run.run_id
-                    || found.run_id.is_none() && found.pid == run.pid
-            };
-            if !running.iter().any(is_same) {
-                running.push(run);
-            }
-        }
+        let asking = self.asking.runs.iter();
+        let writes = |run: &&AskingRun| run.live_state.is_some() || run.events.is_some();
+        add_asking(&mut running, asking.filter(writes));
         let finished = self
             .runs_dir
             .as_deref()

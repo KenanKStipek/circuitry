@@ -2312,7 +2312,7 @@ impl RunModel {
                 asked_at: ts.clone(),
                 over_at: None,
             }),
-            Event::Answer { ts, id, path } => self.close_questions(path, *id, ts),
+            Event::Answer { ts, id, path, .. } => self.close_questions(path, *id, ts),
             Event::Pass {
                 path,
                 iteration,

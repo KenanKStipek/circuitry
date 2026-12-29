@@ -83,10 +83,14 @@ pub fn answered_from(from: &str) -> String {
 
 /// `in the terminal after 3m12s`, once it has an answer.
 pub fn answered_text(question: StepQuestion) -> Option<String> {
-    let from = question.from().map(answered_from)?;
-    let after = question.waited_ms().map(|ms| ms as f64 / 1000.0);
+    Some(answered(question.from()?, question.waited_ms()))
+}
+
+pub fn answered(from: &str, waited_ms: Option<u64>) -> String {
+    let from = answered_from(from);
+    let after = waited_ms.filter(|ms| *ms > 0).map(|ms| ms as f64 / 1000.0);
     let after = after.map(|waited| format!(" after {}", format_duration(waited)));
-    Some(format!("{from}{}", after.unwrap_or_default()))
+    format!("{from}{}", after.unwrap_or_default())
 }
 
 /// Where the step *path* is, in words: `notes › pass 1 › approve`.
