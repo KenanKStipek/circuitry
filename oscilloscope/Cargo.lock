@@ -720,6 +720,7 @@ dependencies = [
  "electricity-cel",
  "electricity-json",
  "electricity-value",
+ "tokio",
 ]
 
 [[package]]

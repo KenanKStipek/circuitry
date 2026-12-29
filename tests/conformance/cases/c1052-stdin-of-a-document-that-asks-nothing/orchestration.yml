@@ -1,0 +1,6 @@
+name: c1052-stdin-of-a-document-that-asks-nothing
+effects:
+  - type: tool
+    name: reads
+    provider: shell
+    params: {command: fake, allowed_commands: [fake], args: ["--cat"]}

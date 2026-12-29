@@ -55,7 +55,7 @@ pub(crate) fn is_truthy(value: &Value) -> bool {
 
 /// Every effect dict anywhere under *effects*, ported from
 /// `core/cycle_check.py::_walk_effects`.
-fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
+pub(crate) fn walk_effects<'a>(effects: &'a Value, out: &mut Vec<&'a Dict>) {
     let Value::List(items) = effects else {
         return;
     };

@@ -1714,22 +1714,24 @@ pub async fn execute_tool<R: ParamsCtx>(
                                         if is_cel || is_ask {
                                             // Its value isn't held to the limit, but a
                                             // setting that is no number fails it too.
-                                            electricity_tools::output_limit::resolve_output_limit(
+                                            let limit = electricity_tools::output_limit::resolve_output_limit(
                                                 &dispatch_value,
                                                 &normalized_provider,
                                                 &effective_runtime_config,
                                                 tool.limited,
-                                            )
-                                            .and_then(|_| match is_ask {
-                                                false => evaluate_cel_tool(&dispatch_value, ctx),
-                                                true => {
+                                            );
+                                            match limit {
+                                                Err(err) => Err(err),
+                                                Ok(_) if is_cel => evaluate_cel_tool(&dispatch_value, ctx),
+                                                Ok(_) => {
                                                     let path = effect_path.to_string();
-                                                    let (result, record) =
-                                                        ask::answer(dispatch_value, name, &path, frame)?;
-                                                    set_leaf(store, &meta_node, "question", record);
-                                                    Ok(result)
+                                                    let asked = ask::answer(dispatch_value, name, &path, frame);
+                                                    asked.await.map(|(result, record)| {
+                                                        set_leaf(store, &meta_node, "question", record);
+                                                        result
+                                                    })
                                                 }
-                                            })
+                                            }
                                         } else {
                                             run_tool(
                                                 &resolved,

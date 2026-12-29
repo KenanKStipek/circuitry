@@ -112,9 +112,10 @@ subset of the language:
   ([the reference](../docs/orchestration-reference.md#run-as)). The library takes the
   text itself, `RunRequest::text`, which needn't be in a file.
 - **Questions.** `electricity run` takes `--answers <file>` and `--no-ask` for a document's
-  [`ask`](../docs/plugins/ask.md) steps, as `cof run` does. `electricity <config> <document>`
-  has neither and takes the defaults. For the library they are `RunRequest::answers` and
-  `RunRequest::no_ask`.
+  [`ask`](../docs/plugins/ask.md) steps, and else a line of stdin for each, as `cof run` does.
+  `electricity <config> <document>` has none of it and takes the defaults. For the library
+  they are `RunRequest::answers` and `RunRequest::no_ask`: without the second it reads the
+  stdin of its process.
 - **Checking.** A document and its literal `use` children are checked
   before the run starts; an inline or templated `use` child is checked
   when it is loaded.

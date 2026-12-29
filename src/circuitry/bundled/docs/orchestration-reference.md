@@ -1651,9 +1651,10 @@ set a literal.
 #### `ask`: a question to a person
 
 The value of an `ask` step is a person's answer: to one `question`, or to a form
-with `fields`. You give the answers in a file when you start the run (`cof run
---answers answers.yml`), or let every question take its `default` (`--no-ask`). A
-run doesn't wait for a person yet: a question with no answer fails its step.
+with `fields`. You give the answers when you start the run, in a file (`cof run
+--answers answers.yml`) or over stdin (`echo publish | cof run release.yml`), or
+let every question take its `default` (`--no-ask`). A run doesn't show a question
+to a person yet: one with no answer fails its step.
 
 ```yaml
 - type: tool
@@ -1696,6 +1697,13 @@ run doesn't wait for a person yet: a question with no answer fails its step.
   every pass; a list has one answer for each time that the question is asked.
 - **`--no-ask`** doesn't start a run in which a question has neither a default
   nor an answer, also in the documents that it uses.
+- **stdin** has one answer in each line, for the next question: the line as it is
+  for `question`, a JSON object for `fields`. `--answers` and `--no-ask` count
+  first, and a terminal isn't read. A line that isn't a valid answer fails the
+  step, and isn't used again. Branches that run at the same time take their lines
+  in the order in which they happen to ask: use `--answers` there. In a document
+  that asks, or whose plans may, the programs that other steps start get an empty
+  stdin.
 - **On record:** `meta.question` (`answered_at`, `from`, `waited_ms`) and a line
   `answer` in [`--events`](#watching-a-run-cof-run---events). Answers are saved
   with the run, so there is no field for a password.
@@ -3593,7 +3601,7 @@ instant it starts, from whichever worker thread runs it:
 | `ok` | On `end`: whether the effect's `meta.error` is `null`. On `run_end`: whether the run succeeded. |
 | `error` | Present only when `ok` is false: the first 500 characters of the effect's (or run's) error text, exactly as it appears in state. |
 | `tokens_sent`, `tokens_received`, `tokens_cached_in`, `tokens_cache_write`, `cost_usd` | On `end` only, in this order, right after `ms` (and after `error` on a failed effect): what this one effect added to `runtime.last_run.totals` -- a `prompt`, an `agent` tool, a *named* model-mode or decision-mode `if`/`while`'s own condition call(s), a `tool`'s own *base* call, and a `tool` or `use` effect's own model-mode `expect:` check, summed over every attempt that ran one, retried ones included (see [Every attempt](#every-attempt-metaattempts)), can carry them. An **unnamed** `if`/`while` has no node of its own to carry a line at all, so its condition's tokens are in neither the totals nor any `end` line. A `use` makes no base call of its own, so its line carries these keys only from its own `expect:` check, none at all without one. Any other effect with no adapter call and no `expect:` check of its own (`dynamic`, plain `loop`/`if`) carries none either. Each key is present only when this effect's own `meta` has it, or its `expect:` check's attempts do (`<field>_total` read before the plain field, so a retried or fallen-back-from prompt's one `end` line carries the sum of every attempt) -- zero included, `null` never. For every finished run, the sum of every `end` line's own value for one of these keys equals that key on `runtime.last_run.totals`; for an interrupted run, the lines written so far are the figures so far. |
-| `from`, `waited_ms` | On `answer` only: one line right before the `end` of an [`ask`](#ask-a-question-to-a-person) step that has its answer, with the `id` and the `path` of its `start`. `from` says where the answer came from, `answers` (`--answers`) or `default`, and `waited_ms` how long the question waited. Neither the question nor the answer is in it. |
+| `from`, `waited_ms` | On `answer` only: one line right before the `end` of an [`ask`](#ask-a-question-to-a-person) step that has its answer, with the `id` and the `path` of its `start`. `from` says where the answer came from, `answers` (`--answers`), `stdin` or `default`, and `waited_ms` how long a person was waited for. Neither the question nor the answer is in it. |
 | `warnings` | On a tool's `end` only, last: its `meta.warnings`, when it has any. |
 | `signal` | On `run_end` after an interruption: `SIGINT`, `SIGTERM` or `SIGHUP`. |
 | `limit` | On `run_end` of a run that one of its [limits](#limits-for-a-whole-run) stopped: `time`, `tokens` or `cost_usd`. |

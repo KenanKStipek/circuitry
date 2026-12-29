@@ -1,0 +1,11 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "After its last line stdin has no more answers: the second question fails, and says how to answer it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "stdin": "publish\n",
+  "error_compare": "exact"
+}

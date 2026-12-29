@@ -214,6 +214,10 @@ Re-runs the most recent orchestration with the same arguments, from
 .B cof run my-flow.yml --resume last
 Resumes the most recent interrupted or failed run of the same orchestration
 from its saved state.
+.TP
+.B echo publish | cof run my-flow.yml
+Answers the question of an 'ask' step: each line of stdin is the answer to the
+next one.
 .SH ENVIRONMENT
 .TP
 .B CIRCUITRY_CONFIG

@@ -739,6 +739,11 @@ const ELECTRICITY_EXAMPLES: &[(&str, &str)] = &[
          uses, writing the final state to a file instead of stdout.",
     ),
     (
+        "echo publish | electricity run orchestration.yml",
+        "Answers the question of an 'ask' step: each line of stdin is the answer to \
+         the next one.",
+    ),
+    (
         "electricity run orchestration.yml --state state.json --resume continue",
         "Resumes a previous run from its saved state, skipping any named effect \
          that already finished without error.",

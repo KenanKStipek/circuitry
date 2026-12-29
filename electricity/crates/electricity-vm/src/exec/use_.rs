@@ -1823,6 +1823,10 @@ async fn attempt_once<R: ParamsCtx>(
         );
 
     let child_program = loaded.program.map_err(not_retried)?;
+    // A step of this run can have written it.
+    if electricity_compiler::questions::asks_itself(&loaded.document) {
+        electricity_tools::program_stdin::make_empty();
+    }
 
     let known_groups = known_concurrency_group_names(run_ctx.runtime_config);
     let group_errors =

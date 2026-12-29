@@ -4,11 +4,12 @@
 one in ``--events``. A pass number can be left out (``prime.fix.approve`` for
 ``prime.fix.iter_0.approve``): the answer is then for each pass. A list has one
 answer for each time that the question is asked, in order. ``--no-ask`` takes
-the defaults. electricity has a port in ``electricity-ask/src/sources.rs``.
+the defaults. Else each line of stdin is one answer. electricity has a port in ``electricity-ask/src/sources.rs``.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,11 +20,13 @@ from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
+from .lines import Lines
 
 NOBODY_ANSWERS = (
-    "nobody can answer this question: give the answer with --answers, "
-    "or take its default with --no-ask"
+    "nobody can answer this question: give the answer with --answers "
+    "or as a line on stdin, or take its default with --no-ask"
 )
+_LINE_REFUSED = "the line on stdin can't be taken"
 
 #: In the path of a step that isn't known before the run: any pass of a loop.
 ANY_PASS = "iter_*"
@@ -31,17 +34,25 @@ ANY_PASS = "iter_*"
 
 @dataclass(frozen=True)
 class Answer:
-    source: Literal["answers", "default"]
-    #: None if *source* is ``default``.
+    source: Literal["answers", "stdin", "default"]
+    #: The text of the line for ``stdin``, and None for ``default``.
     given: Any = None
 
 
 class Answers:
-    """The answers that a run has, by the paths of its steps."""
+    """The answers that a run has, by the paths of its steps. A question that has
+    none, and isn't to take its default, takes the next of *lines*."""
 
-    def __init__(self, given: Mapping[str, Any] | None = None, *, no_ask: bool) -> None:
+    def __init__(
+        self,
+        given: Mapping[str, Any] | None = None,
+        *,
+        no_ask: bool,
+        lines: Lines | None = None,
+    ) -> None:
         self.given = dict(given or {})
         self.no_ask = no_ask
+        self._lines = lines
         self._asked: dict[str, int] = {}
         self._lock = threading.Lock()
 
@@ -52,13 +63,21 @@ class Answers:
         return max(fitting, key=lambda key: key.count("."), default=None)
 
     def take(self, path: str) -> Answer | None:
-        """The next answer for the step at *path*, or None if there is none."""
+        """The next answer for the step at *path*, or None if there is none. It
+        may wait for a line."""
         key = self.key_of(path.split("."))
         if key is not None:
             return Answer("answers", self._next(key))
-        # What cleans up after a stop asks nobody.
-        stopped = get_token().in_cleanup() and get_token().is_set()
-        return Answer("default") if self.no_ask or stopped else None
+        if self.no_ask or _cleans_up_after_a_stop():
+            return Answer("default")
+        try:
+            line = None if self._lines is None else self._lines.next()
+        except ValueError as exc:
+            raise ValueError(f"{_LINE_REFUSED}: {exc}") from exc
+        if line is not None:
+            return Answer("stdin", line)
+        # The stop can have come while this waited.
+        return Answer("default") if _cleans_up_after_a_stop() else None
 
     def _next(self, key: str) -> Any:
         given = self.given[key]
@@ -72,6 +91,11 @@ class Answers:
         return given[index]
 
 
+def _cleans_up_after_a_stop() -> bool:
+    """If this is in the ``finally:`` of a run that was stopped: it asks nobody."""
+    return get_token().in_cleanup() and get_token().is_set()
+
+
 def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any:
     """What *answer* makes the value of the step."""
     if answer is None:
@@ -79,12 +103,26 @@ def value_of(form: Form, answer: Answer | None, *, places: Places | None) -> Any
     if answer.source == "default":
         value, problems = default_answer(form.data, places=places)
         what = "nobody is asked, and the defaults are no answer"
+    elif answer.source == "stdin":
+        given = answer.given if form.data["single"] else _object_in(answer.given, form)
+        value, problems = check_answer(form.data, given, places=places)
+        what = _LINE_REFUSED
     else:
         value, problems = check_answer(form.data, answer.given, places=places)
         what = "the answer in --answers can't be taken"
     if problems:
         raise ValueError(f"{what}: {joined(problem.sentence() for problem in problems)}")
     return value
+
+
+def _object_in(line: str, form: Form) -> Any:
+    try:
+        return json.loads(line)
+    except (ValueError, RecursionError):
+        names = ", ".join(field["name"] for field in form.data["fields"])
+        raise ValueError(
+            f"{_LINE_REFUSED}: it must be a JSON object with a value for each field ({names})"
+        ) from None
 
 
 def read_answers(file: Path) -> dict[str, Any]:

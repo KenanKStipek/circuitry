@@ -7,7 +7,7 @@ use crate::document_text::Entry;
 use crate::library_sources::Registry;
 use crate::use_children::{
     Kind, absorbs, dict_get, follow_use, is_truthy, load_child, parse_inline, start,
-    trimmed_str_field,
+    trimmed_str_field, walk_effects,
 };
 use electricity_ask::{ANY_PASS, Answers, ReadOptions, did_you_mean, parts_after, read_form};
 use electricity_value::{Dict, Value};
@@ -56,6 +56,8 @@ pub struct Questions {
     asked: Vec<Question>,
     /// The steps whose own steps are only known when they run.
     unknown: Vec<Vec<String>>,
+    /// If a plan that is written during the run may ask.
+    plans_may_ask: bool,
 }
 
 impl Questions {
@@ -67,8 +69,13 @@ impl Questions {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.asked.is_empty() && !self.plans_may_ask
+    }
+
     fn add(&mut self, used: Questions, at: &At) {
         let below = |rest: Vec<String>| [at.path.as_slice(), &rest].concat();
+        self.plans_may_ask |= used.plans_may_ask;
         self.unknown.extend(used.unknown.into_iter().map(below));
         self.asked
             .extend(used.asked.into_iter().map(|each| Question {
@@ -184,13 +191,14 @@ impl Walk<'_> {
             let on_error = text("on_error").to_lowercase();
             own.is_absorbed |= absorbs(&kind, &on_error)
                 || (kind == "tool" && matches!(on_error.as_str(), "skip" | "continue"));
+            found.plans_may_ask |= lets_a_plan_ask(effect);
             match kind.as_str() {
                 "tool" => {
                     let given = place
                         .providers
                         .and_then(|given| given(&own.address.join(".")));
                     let provider = given.unwrap_or_else(|| text("provider").to_string());
-                    if electricity_value::pycompat::py_strip(&provider).to_lowercase() == "ask" {
+                    if is_ask(&provider) {
                         found.asked.push(question(effect, own));
                     }
                 }
@@ -260,6 +268,30 @@ impl Walk<'_> {
         self.read.insert(key, found.clone());
         found
     }
+}
+
+/// If *document* asks something, or lets a plan do it, those that it uses left
+/// aside.
+pub fn asks_itself(document: &Value) -> bool {
+    let asks = |step: &&Dict| {
+        trimmed_str_field(step, "provider").is_some_and(is_ask) || lets_a_plan_ask(step)
+    };
+    let mut steps = Vec::new();
+    for own in [steps_of(document), dict_get(document, "finally")] {
+        own.into_iter()
+            .for_each(|own| walk_effects(own, &mut steps));
+    }
+    steps.iter().any(asks)
+}
+
+fn is_ask(provider: &str) -> bool {
+    electricity_value::pycompat::py_strip(provider).to_lowercase() == "ask"
+}
+
+fn lets_a_plan_ask(effect: &Dict) -> bool {
+    let allowed = effect.get(&Value::from("allow_tools"));
+    let mut allowed = allowed.and_then(Value::as_list).unwrap_or(&[]).iter();
+    allowed.any(|tool| tool.as_str().is_some_and(is_ask))
 }
 
 fn steps_of(document: &Value) -> Option<&Value> {

@@ -1,0 +1,10 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "A line that is no answer fails its step, and the next question gets the next line.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "stdin": "publsh\nstop\n"
+}

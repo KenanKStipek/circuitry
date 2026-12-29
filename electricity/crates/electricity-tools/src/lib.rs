@@ -45,6 +45,7 @@ pub mod output_limit;
 pub use electricity_bytecode::plugin_names;
 pub mod pdf_render;
 pub mod process;
+pub mod program_stdin;
 pub mod regex;
 pub mod registry;
 pub mod run_processes;
