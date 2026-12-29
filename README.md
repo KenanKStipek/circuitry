@@ -53,7 +53,7 @@ Run succeeded
 prime.greet.value
 Hello, World. I've been told I have a personality. …
 
-Totals: 2.6s  ·  2 effects  ·  ↑17 ↓79 tok
+Totals: 2.6s  ·  1 effect  ·  ↑17 ↓79 tok
 ```
 
 The script installs the newest `main`; each [release](https://github.com/KenanKStipek/circuitry/releases) has a wheel. `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has every command with its options, environment variables, files, exit status, and examples.

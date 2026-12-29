@@ -12,7 +12,9 @@ use electricity_bytecode::{
 };
 use electricity_value::Value;
 use electricity_vm::observer::InstanceId;
-use electricity_vm::{CancellationToken, Limiter, RunObserver, Store, VmError};
+use electricity_vm::{
+    CancellationToken, Cursor, Level, Limiter, Resume, RunObserver, Store, VmError,
+};
 use indexmap::IndexMap;
 use support::{cel_if, chain_dynamic, json_registry, refused_use_leaf, run_ctx};
 
@@ -1738,13 +1740,10 @@ async fn value_on_a_reused_node_survives_a_cancellation_that_skips_the_final_wri
     );
 }
 
-/// #466: `core/loop.py`'s success path pops
-/// `meta.failed_passes` when empty, but its own `except` path never
-/// pops -- it only ever sets the key, when non-empty. A reused node's
-/// stale `failed_passes` from an earlier run must survive a
-/// `LoopBoundsError` under `on_error: fail` on a later call.
+/// #1154: a loop that ends with an error before one of its passes has failed has no
+/// `failed_passes` of an earlier run.
 #[tokio::test]
-async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail() {
+async fn a_bounds_error_leaves_no_failed_passes_of_an_earlier_run() {
     let store = Store::new();
     seed_items(
         &store,
@@ -1778,9 +1777,7 @@ async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail
     assert_eq!(failed, &vec![Value::from(0_i64), Value::from(2_i64)]);
 
     // Second call on the same node: a `LoopBoundsError` under `fail`
-    // raises before any pass runs, so this call's own `failed_passes`
-    // stays empty -- cof leaves the stale key from the first call
-    // untouched rather than popping it.
+    // raises before any pass runs.
     let body2 = vec![stringify_from(
         own_path.push_pass(loop_id).push_name("step"),
         "step",
@@ -1804,12 +1801,7 @@ async fn failed_passes_on_a_reused_node_survives_a_later_bounds_error_under_fail
     let pr = prime(&store);
     let shots = as_dict(get(&pr, "shots").unwrap());
     let meta = as_dict(get(shots, "meta").unwrap());
-    let failed = as_list(get(meta, "failed_passes").unwrap());
-    assert_eq!(
-        failed,
-        &vec![Value::from(0_i64), Value::from(2_i64)],
-        "a LoopBoundsError under fail must not pop a reused node's stale failed_passes"
-    );
+    assert_eq!(get(meta, "failed_passes"), None);
 }
 
 /// #466: Python's own `effective_concurrency`
@@ -2048,6 +2040,80 @@ async fn a_refused_tree_pass_stops_dispatch_but_still_merges() {
     assert!(
         get(meta, "completed_at").is_some(),
         "a refused pass is recorded like an ordinary failure, not bypassed like a cancellation: {meta:?}"
+    );
+}
+
+/// #1154: a loop that goes on in one pass (`--from`) keeps the numbers of the failed
+/// passes beside it, also if that pass is refused. The next `--from` reads them. A pass
+/// that fails in this run is listed with them.
+#[tokio::test]
+async fn a_refused_tree_pass_leaves_the_failed_passes_that_the_run_kept() {
+    let store = Store::new();
+    let items = |items: &[i64]| items.iter().copied().map(Value::from).collect();
+    let own_path = root_path().push_name("shots");
+    let body_prefix = own_path.push_pass(LoopId(0));
+    let gate = parse_item_gated(body_prefix.push_name("gate"), "gate", "value == 1");
+    let tree = |body: Vec<Op>| {
+        single(loop_op(
+            own_path.clone(),
+            Some("shots"),
+            each_spec("items", "item", false),
+            LoopFlow::Tree,
+            None,
+            None,
+            0,
+            OnError::Continue,
+            None,
+            body,
+        ))
+    };
+    let pass_numbers = |field: &str| {
+        let pr = prime(&store);
+        let shots = as_dict(get(&pr, "shots").unwrap());
+        get(as_dict(get(shots, "meta").unwrap()), field).cloned()
+    };
+
+    seed_items(&store, items(&[1, 9, 1]));
+    run(tree(vec![gate.clone()]), &store).await.unwrap();
+    assert_eq!(
+        pass_numbers("failed_passes"),
+        Some(Value::List(items(&[1])))
+    );
+
+    // From pass 2 on, which has a refused child now. Pass 3 is new, and fails.
+    seed_items(&store, items(&[1, 9, 1, 9]));
+    let child = refused_use_leaf(body_prefix.push_name("child"), "child", OnError::Fail);
+    let effect = Level::Effect {
+        at: 0,
+        done: false,
+        keep: None,
+    };
+    let pass = Level::Pass {
+        pass: 2,
+        keep: Some(vec![0, 1]),
+    };
+    let cursor = Cursor::new(vec![effect.clone(), pass, effect]).unwrap();
+    let registry = json_registry();
+    let limiter = Limiter::new();
+    let err = electricity_vm::execute_root(
+        &support::program(tree(vec![gate, child])),
+        &store,
+        &Value::None,
+        &run_ctx(&registry, &limiter),
+        &electricity_vm::NullObserver,
+        &CancellationToken::new(),
+        Resume::At(cursor),
+    )
+    .await
+    .expect_err("a refused use child must never be absorbed by on_error: continue");
+    assert!(matches!(err, VmError::Refused { .. }), "{err:?}");
+    assert_eq!(
+        pass_numbers("completed_passes"),
+        Some(Value::List(items(&[0])))
+    );
+    assert_eq!(
+        pass_numbers("failed_passes"),
+        Some(Value::List(items(&[1, 3])))
     );
 }
 

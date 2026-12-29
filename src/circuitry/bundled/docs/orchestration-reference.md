@@ -241,7 +241,7 @@ behaviour and failure semantics.
 |---|---|---|---|
 | `params.temperature` | `options.temperature` | `temperature` | `temperature` |
 | `deterministic: true` temperature | `options.temperature: 0` | `temperature: 0`, left out for a model that refuses it | `temperature: 0`, left out for a model that refuses it |
-| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`) |
+| `params.max_tokens` | `options.num_predict` | `max_tokens` (`openai`: `max_completion_tokens`) | `max_tokens` (else the adapter's configured `max_tokens`, else 64000) |
 | `params.stop` (string or list) | `options.stop` | `stop` | `stop_sequences` |
 | any other `params` key | `options.<key>`; `format`, `keep_alive` and `think` go top level | request body | request body |
 | `deterministic: true` seed | `options.seed: 0` | `openai` only: `seed: 0` | — |
@@ -250,6 +250,8 @@ behaviour and failure semantics.
 | a failed response's `meta.error_code` | none for Ollama's flat `{"error": "..."}` body | the body's `error.code`, else `error.type`, each only when a non-empty string | `error.type` (no `code` field at all) |
 | `meta.tokens_sent` | `prompt_eval_count`, no cache field | `usage.prompt_tokens`, which already includes the cache | `usage.input_tokens` plus `cache_read_input_tokens`/`cache_creation_input_tokens` when the response carries them |
 | `meta.tokens_cached_in` / `tokens_cache_write` | not reported | `usage.prompt_tokens_details.cached_tokens` / not reported | `usage.cache_read_input_tokens` / `usage.cache_creation_input_tokens`, each only when present |
+
+The Anthropic API wants a limit on every reply, so `anthropic` always sends one: `params.max_tokens`, else `runtime.adapters.anthropic.max_tokens` in config, else 64000. What a model thinks before it answers counts too. Every model that Anthropic's own API serves takes 64000. A retired model that only other clouds still have can take less (Claude Opus 4.1: 32000), and so can another server behind `base_url`. Such a server refuses the request, and the prompt's error shows its answer; set `max_tokens` in the config to what it takes. A reply of many thousand tokens can take longer than the two minutes a call gets by default: raise `runtime.adapters.anthropic.timeout_seconds` for it, and leave `stream` on, because some networks drop a connection on which nothing comes for minutes.
 
 A `tool` turn has no standalone form in the OpenAI-compatible or Anthropic APIs, so those adapters send it as a user turn prefixed `tool:`. Images go with the last user turn. Every other adapter (`litellm`, `replicate`, `watsonx`, `cyberdiner`, `pi`, `claude_code`, `host_claude`, and an out-of-tree adapter whose `generate()` has no `options` keyword) runs the prompt as before, with `messages` flattened into one `role: content` string, and records one warning naming what it ignored. `cof check` and run preflight warn when a prompt's image assets go to an adapter that cannot send images.
 
@@ -742,7 +744,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 **State output paths (named each loop):**
 - Per-iteration: `prime.<name>.iter_0.<body_effect>.value`, `prime.<name>.iter_1.<body_effect>.value`, ...
 - Final pass (after the loop completes): `prime.<name>.last.<body_effect>.value` — the last *completed* iteration's node, same shape as `iter_<N>`. A pass that errored under `on_error: continue`/`break` is skipped in favor of the last one that finished; a zero-iteration loop writes no `last` key. Saved state writes it as a reference, `"last": {"$ref": "iter_<N>"}` — see [Loop Iteration Paths](#loop-iteration-paths).
-- Aggregated (when `collect` is set): `prime.<name>.collected.value` — array of every iteration's collected effect value, in pass order. A pass that failed under `on_error: break`/`continue` is left out entirely (not a `null` placeholder), and its index is listed on `prime.<name>.meta.failed_passes`.
+- Aggregated (when `collect` is set): `prime.<name>.collected.value` — array of every iteration's collected effect value, in pass order. A pass that failed under `on_error: break`/`continue` is left out entirely (not a `null` placeholder), and its index is listed on `prime.<name>.meta.failed_passes`. In a run that begins with a saved state, that list has only the passes that failed in this run, and those that `--from` kept.
 - From *inside* the body: `prime.<body_effect>.value` — the current pass. See [Referencing a sibling within an iteration](#referencing-a-sibling-within-an-iteration).
 - From *inside* the body, the **previous** completed pass: `prime.<name>.prev.<body_effect>.value` (and `.meta`) — chain flow only (`each` and `while`); absent on the first pass, so a template renders it empty and CEL's `has()` reads false. A `flow: tree` body referencing it is a `cof check` error: tree passes run in parallel, so there is no previous one.
 - While the loop runs: `prime.<name>.meta.progress` = `{done, total, elapsed_s, eta_s}`. `total` is the collection length for `each` (chain or tree flow alike) and `max_iterations` (or `null` when uncapped) for `while`. `eta_s` is the average pass time so far times the remaining passes — `null` before the first pass completes, or whenever `total` itself is unknown. Published the same way the rest of a running loop's state is (see #299/#291 above): as each pass finishes, not only once the loop ends.
@@ -2106,9 +2108,16 @@ The list is a record, and nothing reads it to choose a commit. A `ref` always re
 
 A run that is resumed goes on with the saved list, so the documents of finished steps stay on it. If a `ref` that it uses is at another commit by now, both entries are in the list, and the run warns once: ``use 'hub:utilities/critique': it is at commit def4567 now; the run that is being resumed used abc1234.``
 
-**Unfetched sources fail early:**
+**A `ref` that can't be found fails early:**
 
-A `ref:` pointing at a source whose cache has never been populated fails at **validate / preflight** time — never mid-run — with the command that fixes it:
+`cof check` reports a `ref:` that no configured source has, and a run refuses it in its preflight, before the first step, in the words that the step itself would have:
+
+```
+library_ref:utilities/nothere: not ready — Use effect 'a': ref 'utilities/nothere' did not
+resolve in any configured library source (curation). Run `cof list` to see available entries.
+```
+
+So does a `ref:` pointing at a source whose cache has never been populated, with the command that fixes it:
 
 ```
 library_ref:hub:utilities/critique: not ready — use ref 'hub:utilities/critique' cannot be
@@ -2116,7 +2125,13 @@ resolved: Library source 'hub' (owner/name@main) has not been fetched yet — ru
 `cof library refresh hub`. Run `cof library refresh hub` before this orchestration runs.
 ```
 
-The check follows the static `use` graph, so a ref reached transitively through other orchestrations is caught just as early. Genuinely unknown refs (a typo, an entry that no source carries) are not a preflight failure — they surface as the `use` effect's own error at run time.
+The check follows the static `use` graph, so a ref in a document that this one uses, by `path` or `ref`, is caught just as early. It asks the sources that the run would ask, those that your document sets itself (`runtime.library.sources`) included, and downloads nothing. `cof run --skip-preflight` and `cof check --skip-preflight` skip it.
+
+- **An `on_error` that absorbs the failure** makes a `ref:` that no source has a warning: the effect's own (`skip` or `continue`), that of a `dynamic` or `loop` around it, or that of the `use` that leads to its document. A source that was never fetched is refused all the same.
+- **Left to the run** are a name with a Mustache tag in it, and what the text of an `inline:` child names, by `ref` or by `path`.
+- **Not looked up** is a `use` that the run doesn't take: one that a profile switches off (`enabled: false`), or that a run with `--from` reuses. A run with `--resume` looks up all of them, those of finished steps too.
+
+A document that an earlier step of the same run writes into a library isn't there yet when the check looks. Name it by `path`, which a run looks for when the step's turn comes (`cof check` says that it isn't found until it is there), or use `cof run --skip-preflight`.
 
 #### Inputs by reference
 
@@ -2765,6 +2780,8 @@ An input `interface.inputs` doesn't declare is never rejected — undeclared ext
 An explicit `outputs:` on the `use` effect takes precedence over the child's `interface.outputs`.
 
 On a terminal, `cof run` and `cof run-library` show the declared outputs when a run ends well, each with its name (`null` for one without a value; nothing when none has one). A document that declares none shows the value of the last effect that ran and has one, with its path in the state; an effect under `finally:` counts only when no other has a value. `--print`, `--json`, `--quiet` and `--tail` turn this off, and output that isn't a terminal never has it.
+
+The line `Totals:` below it has the time, the number of effects that ran, the tokens, and the cost if an adapter reports one. An effect in a loop counts once for each pass, one that failed counts, and so does everything that the document of a `use` ran. The effects around others count as well: a `dynamic`, a `use`, a `reflector`, and an `if` or a `loop` that has a name. An effect that is disabled, or that `--resume` kept, didn't run. `runtime.last_run.totals.effects_run` in the state is a higher number: it also counts the documents (the run's own, and the planning and each plan of a `reflector`) and the disabled effects. `osi` and Circuitry Studio show that one.
 
 For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
 
@@ -3517,6 +3534,13 @@ first, as in a fresh run. A pass with no saved `iter_<N>` node (the run
 stopped before it started, for example in the `while` condition check) also
 runs from its start, condition first.
 
+An `if` or a loop that runs again says nothing about the question that it
+asked in the earlier run, with `--state` alone as well. If a condition gets no
+answer this time, its `meta` has the error, and no `condition_result`,
+`answer` or `probability` of an earlier run. A `while` loop that goes on in a
+pass has none of them until it asks its next question. Only an `if` that
+`--from` starts inside keeps them, because it goes on after that decision.
+
 A **tree**-flow `each` loop finishes its passes out of order, and an
 **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path) — neither is sound to resume pass-by-pass, so both
@@ -3861,7 +3885,8 @@ nothing runs or is saved.
 What is reused isn't counted in `totals`, which are what this run has spent. A loop
 only has the sum of what its `while` questions took, not each one. So if the run starts
 in one of its passes, the questions before that pass are in neither. The
-line `Reused:` at the end of `cof run` has it too, and so does the `reused` line of
+line `Reused:` at the end of `cof run` has it too, with the effects counted as in
+[`Totals:`](#interface), and so does the `reused` line of
 [`--events`](#watching-a-run-cof-run---events). A run that `--until` ended is a success, with
 exit code 0. `runtime.last_run.stopped_after` names the step. If the run never got to the
 step, it went to its end, and a warning says so.

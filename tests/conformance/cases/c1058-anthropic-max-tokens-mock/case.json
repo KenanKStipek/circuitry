@@ -1,0 +1,14 @@
+{
+  "spec_case": "issue #1058",
+  "description": "anthropic sends `max_tokens: 64000` when nothing else is set; a 0 in the config is nothing. The config's number, the document's own `runtime:` block and `params.max_tokens` each set another one, and `params` wins. A server that takes less refuses the request, and the prompt's error shows the limit it names.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "ANTHROPIC_API_KEY": "circuitry-test-fake-anthropic-key"
+  }
+}

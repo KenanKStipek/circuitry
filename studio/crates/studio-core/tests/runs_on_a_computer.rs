@@ -647,13 +647,13 @@ fn a_library_document_that_is_not_there_is_named() {
     assert_eq!(gone.asks, ["use:shelf:nothing", "use:{{input.which}}"]);
     assert!(!gone.must_fetch);
 
-    // One that only the document's own settings name is looked for when its step runs.
+    // Also one that only the document's own settings name.
     let sources = "runtime: {library: {sources: [{type: github, repo: somebody/own}]}}\n";
     let (_, own) = before("c.yml", &(sources.to_string() + &uses(&["own:part"])));
     assert!(own.not_fetched[0].contains("`cof library refresh own`"));
     assert_eq!(own.settings[0].path, "runtime.library.sources");
     assert_eq!(own.asks[1..], ["use:own:part"]);
-    assert!(!own.must_fetch);
+    assert!(own.must_fetch);
 
     let config = desk.places.home.join(".config/circuitry/config.json");
     let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
