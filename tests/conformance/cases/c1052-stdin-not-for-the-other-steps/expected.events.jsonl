@@ -1,0 +1,9 @@
+{"v":1,"seq":0,"ts":"2026-12-29T05:47:12.549Z","ev":"run_start","run_id":"ac7567d5-9c96-48ea-8826-1df3f6ec28eb","orchestration":"orchestration.yml","label":"c1052-stdin-not-for-the-other-steps","config":null,"engine":"cof 0.4.1","pid":90450}
+{"v":1,"seq":1,"ts":"2026-12-29T05:47:12.551Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T05:47:12.551Z","ev":"start","id":1,"path":"prime.reads"}
+{"v":1,"seq":3,"ts":"2026-12-29T05:47:12.718Z","ev":"end","id":1,"path":"prime.reads","ok":true,"ms":166}
+{"v":1,"seq":4,"ts":"2026-12-29T05:47:12.718Z","ev":"start","id":2,"path":"prime.go"}
+{"v":1,"seq":5,"ts":"2026-12-29T05:47:12.720Z","ev":"answer","id":2,"path":"prime.go","from":"stdin","waited_ms":0}
+{"v":1,"seq":6,"ts":"2026-12-29T05:47:12.720Z","ev":"end","id":2,"path":"prime.go","ok":true,"ms":2}
+{"v":1,"seq":7,"ts":"2026-12-29T05:47:12.720Z","ev":"end","id":0,"path":"prime","ok":true,"ms":169}
+{"v":1,"seq":8,"ts":"2026-12-29T05:47:12.720Z","ev":"run_end","ok":true}

@@ -54,7 +54,7 @@ A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows h
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `agent` | gives a task to pi or Claude Code | `shell`, `fs-write`, `network` |
-| `ask` | asks a person, or takes the answer from a file | `ask` |
+| `ask` | asks a question, answered from a file, over stdin or with its default | `ask` |
 | `mcp` | calls a tool on an MCP server | `network` |
 | `python_eval` | evaluates restricted Python | `python_eval` |
 | `service` | starts a background process, and stops it | `shell`, `network` |

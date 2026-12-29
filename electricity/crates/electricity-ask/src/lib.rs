@@ -6,17 +6,20 @@
 //! `tests/ask/forms.json`, recorded from it, holds both to the same forms,
 //! values and words.
 //!
-//! Nothing here reads or writes: a file that an answer names is looked for
-//! through [`Places`].
+//! Nothing here opens a file or a stream: a file that an answer names is looked
+//! for through [`Places`], and [`Lines`] get their bytes from whoever starts the
+//! run.
 
 mod answers;
 mod form;
+mod lines;
 mod sources;
 mod step;
 mod texts;
 
 pub use answers::{check_answer, default_answer};
 pub use form::{Form, ReadOptions, Reading, read_form};
+pub use lines::{Lines, MAX_LINE_BYTES};
 pub use sources::{ANY_PASS, Answer, Answers, NOBODY_ANSWERS, parts_after, value_of};
 pub use step::{REFUSED_STEP_KEYS, refused_step_keys};
 pub use texts::did_you_mean;

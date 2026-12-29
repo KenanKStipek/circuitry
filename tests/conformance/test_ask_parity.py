@@ -1,4 +1,4 @@
-"""``ask`` steps with ``--answers`` and ``--no-ask``, the same on both engines (#1052).
+"""``ask`` steps with ``--answers``, ``--no-ask`` and stdin, the same on both engines (#1052).
 
 Each document runs with the same options in both. Compared are what the program
 says, its exit code, the state and the events, but for times and ids.
@@ -14,7 +14,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pytest
 import yaml
@@ -334,7 +334,9 @@ class Engines:
         (self.folder / "answers.yml").write_text(text, encoding="utf-8")
         return ["--answers", "answers.yml"]
 
-    def start(self, engine: str, *options: str) -> subprocess.Popen[str]:
+    def start(
+        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
+    ) -> subprocess.Popen[str]:
         """*engine* with ``run`` and *options*; ``--profile p`` is the file for electricity."""
         program = [sys.executable, "-m", "circuitry.cli.app"]
         if engine == "electricity":
@@ -352,19 +354,27 @@ class Engines:
             [*program, "run", *options],
             cwd=self.folder,
             env={**kept, "HOME": str(self.folder / "home")},
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
 
-    def told(self, engine: str, *options: str) -> dict[str, Any]:
-        """What a run of the document comes to."""
-        files = [self.folder / name for name in ("out.json", "events.jsonl")]
-        for file in files:
-            file.unlink(missing_ok=True)
+    def begun(
+        self, engine: str, *options: str, stdin: IO[bytes] | int = subprocess.DEVNULL
+    ) -> subprocess.Popen[str]:
+        """A run of the document, just started."""
+        for name in ("out.json", "events.jsonl"):
+            (self.folder / name).unlink(missing_ok=True)
         saved = ("--config", "config.json", "--out", "out.json", "--events", "events.jsonl")
-        return self.ended(self.start(engine, "doc.yml", *saved, *options))
+        return self.start(engine, "doc.yml", *saved, *options, stdin=stdin)
+
+    def told(self, engine: str, *options: str, stdin: bytes = b"") -> dict[str, Any]:
+        """What a run of the document comes to."""
+        given = self.folder / "stdin"
+        given.write_bytes(stdin)
+        with open(given, "rb") as stream:
+            return self.ended(self.begun(engine, *options, stdin=stream))
 
     def ended(self, process: subprocess.Popen[str]) -> dict[str, Any]:
         try:
@@ -379,9 +389,9 @@ class Engines:
             "events": events.read_text(encoding="utf-8") if events.exists() else "",
         }
 
-    def both(self, *options: str) -> dict[str, Any]:
+    def both(self, *options: str, stdin: bytes = b"") -> dict[str, Any]:
         """What both engines tell, once it is the same."""
-        cof, electricity = (self.told(engine, *options) for engine in ENGINES)
+        cof, electricity = (self.told(engine, *options, stdin=stdin) for engine in ENGINES)
         assert_same(cof, electricity)
         return cof
 

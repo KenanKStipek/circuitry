@@ -43,6 +43,7 @@ from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
 from .outputs import normalize_outputs
+from .program_stdin import empty_program_stdin
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
     declared_prompts,
@@ -2126,6 +2127,11 @@ class UseRuntime:
                     # bytes that digest already hashed.
                         file_cache=file_cache,
                     )
+                    from ..ask.questions import asks_itself
+
+                    # A step of this run can have written it.
+                    if asks_itself(child_orch):
+                        empty_program_stdin()
                     # "A child document run with `use` sees only its own
                     # declared prompts" (#396) — set fresh here rather than
                     # inherited, since `child_runtime_config` started as a
