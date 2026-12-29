@@ -1373,11 +1373,11 @@ pub async fn run_orchestration_with_config(
     // (Ctrl-C/SIGINT)`/exit 130 there too, not the check's own text
     // (PR #441 -- this file's own earlier comment here
     // claimed the opposite, which was never actually true of cof).
-    // electricity has no equivalent mid-check interrupt point of its
-    // own (every check here runs to completion once started, unlike
-    // Python's per-bytecode-instruction signal delivery), so this is
-    // the next best thing: ask *once*, right when a check has already
-    // failed, whether a signal got there first.
+    // Here only the wait for an adapter ends in the middle
+    // (`preflight.rs`); every other check runs to completion once
+    // started, unlike Python's per-bytecode-instruction signal delivery.
+    // So this is the next best thing: ask *once*, right when a check has
+    // already failed, whether a signal got there first.
     macro_rules! fail {
         ($message:expr) => {{
             let totals = Totals::new();
@@ -2481,8 +2481,17 @@ pub async fn run_orchestration_with_config(
         Err(err) => fail!(err),
     };
     preflight_results.extend(
-        preflight::run_preflight(&loaded.document, preflight_runtime.as_ref(), &adapters).await,
+        preflight::run_preflight(
+            &loaded.document,
+            preflight_runtime.as_ref(),
+            &adapters,
+            token,
+        )
+        .await,
     );
+    if token.is_set() {
+        fail!(electricity_vm::VmError::Cancelled.to_string());
+    }
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();

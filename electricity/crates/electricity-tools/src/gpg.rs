@@ -1,22 +1,32 @@
 //! `plugins/gpg.py`, ported: encrypt, decrypt, sign and verify with `gpg`.
 //!
-//! The passphrase goes to `gpg` as an argument, as in Python. It is in no
-//! error, no recorded argument and no recorded stderr.
+//! `gpg` reads the passphrase from a file that only the user can read, as in
+//! Python: other users can see the arguments of a process. Neither it nor the
+//! name of that file is in an error, a recorded argument or a recorded stderr.
 
 use crate::agent_cli::TempDirGuard;
 use crate::fs::{as_bool, expand_user_path, get, os_error, py_truthy, value_error};
-use crate::process::resolve_binary;
-use crate::subprocess_tool::{check_binary, output_of, process_exit, run_command, temp_dir_error};
-use crate::{CheckResult, ToolCall, ToolError, ToolPlugin, ToolResult};
+use crate::process::{Completed, resolve_binary};
+use crate::run_processes::temporary_folder;
+use crate::subprocess_tool::{check_binary, process_exit, run_command, temp_dir_error};
+use crate::{CheckResult, ErrorCause, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_platform::errors::strerror;
+use electricity_platform::private_files::private;
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
+use std::io::Write;
+use std::path::Path;
 
 const CANDIDATES: [&str; 2] = ["gpg", "gpg2"];
 const MASK: &str = "***";
+const FILE_NAME: &str = "passphrase";
+const FILE_OPTION: &str = "--passphrase-file";
 
 pub struct GpgPlugin;
 
-/// The `gpg` command, and the passphrase in it that no record may show.
+/// The `gpg` command as `meta.raw` records it: [`MASK`] is in the place of the
+/// name of the file with the passphrase.
 struct Command {
     argv: Vec<String>,
     passphrase: Option<String>,
@@ -26,11 +36,11 @@ impl Command {
     fn new(binary: String, passphrase: Option<String>) -> Self {
         let mut command = Command {
             argv: vec![binary],
-            passphrase: passphrase.clone(),
+            passphrase,
         };
         command.add(&["--batch", "--yes", "--quiet"]);
-        if let Some(passphrase) = passphrase {
-            command.add(&["--pinentry-mode", "loopback", "--passphrase", &passphrase]);
+        if command.passphrase.is_some() {
+            command.add(&["--pinentry-mode", "loopback", FILE_OPTION, MASK]);
         }
         command
     }
@@ -41,29 +51,71 @@ impl Command {
 
     fn masked(&self, text: &str) -> String {
         match &self.passphrase {
-            Some(passphrase) => text.replace(passphrase, MASK),
+            // What a process prints has a line break for each carriage return.
+            Some(passphrase) => text.replace(&passphrase.replace('\r', "\n"), MASK),
             None => text.to_string(),
         }
     }
 
-    /// The arguments as `meta.raw` records them.
     fn recorded_args(&self) -> Value {
-        let mut args = self.argv[1..].to_vec();
-        if self.passphrase.is_some() {
-            if let Some(at) = args.iter().position(|arg| arg == "--passphrase") {
-                args[at + 1] = MASK.to_string();
-            }
-        }
-        Value::List(args.into_iter().map(Value::Str).collect())
+        Value::List(self.argv[1..].iter().cloned().map(Value::Str).collect())
     }
 
-    async fn run(
-        &self,
-        input: Option<&str>,
-        call: &ToolCall<'_>,
-    ) -> Result<crate::process::Completed, ToolError> {
-        let timed_out = format!("gpg exceeded timeout of {}s", call.timeout_seconds);
-        run_command(&self.argv, input, Some(timed_out), call).await
+    /// `_run_gpg`: the output shows [`MASK`] for the name of the file, and
+    /// stderr for the passphrase too.
+    async fn run(&self, input: Option<&str>, call: &ToolCall<'_>) -> Result<Completed, ToolError> {
+        let timed_out = Some(format!("gpg exceeded timeout of {}s", call.timeout_seconds));
+        let Some(passphrase) = &self.passphrase else {
+            return run_command(&self.argv, input, timed_out, call).await;
+        };
+        let folder = temporary_folder(|folder| write_private(&folder.join(FILE_NAME), passphrase))?;
+        let file_name = folder.path().join(FILE_NAME).to_string_lossy().into_owned();
+        let mut argv = self.argv.clone();
+        if let Some(at) = argv.iter().position(|arg| arg == FILE_OPTION) {
+            argv[at + 1] = file_name.clone();
+        }
+        let hide = |stdout: &mut String, stderr: &mut String| {
+            *stdout = stdout.replace(&file_name, MASK);
+            *stderr = self.masked(&stderr.replace(&file_name, MASK));
+        };
+        let mut done = run_command(&argv, input, timed_out, call).await;
+        match &mut done {
+            Ok(done) => hide(&mut done.stdout, &mut done.stderr),
+            Err(ToolError {
+                cause: ErrorCause::OutputLimit(Some(printed)),
+                ..
+            }) => hide(&mut printed.stdout, &mut printed.stderr),
+            Err(_) => {}
+        }
+        done
+    }
+}
+
+/// The new file *path* with *passphrase* in it, for the user alone from the
+/// moment it is there.
+fn write_private(path: &Path, passphrase: &str) -> Result<(), ToolError> {
+    let mut options = std::fs::OpenOptions::new();
+    private(options.write(true).create_new(true))
+        .open(path)
+        .and_then(|mut file| file.write_all(passphrase.as_bytes()))
+        .map_err(|err| {
+            ToolError::message(format!(
+                "gpg: could not write the passphrase to a temporary file: {}",
+                strerror(&err)
+            ))
+        })
+}
+
+/// `_checked_passphrase`.
+fn checked_passphrase(value: Option<&Value>) -> Result<Option<String>, ToolError> {
+    let passphrase = value.map(Value::py_str);
+    match passphrase {
+        Some(text) if text.contains(['\n', '\0']) => Err(value_error(
+            "gpg: params['passphrase'] must be a single line: gpg reads it only up to the \
+             first line break or null byte. If it comes from a file, remove the line break \
+             at its end.",
+        )),
+        passphrase => Ok(passphrase),
     }
 }
 
@@ -98,7 +150,7 @@ impl ToolPlugin for GpgPlugin {
             .ok_or_else(|| ToolError::message("gpg: binary not found on PATH."))?;
 
         let from_path = as_bool(get(&params, "from_path"), false);
-        let mut cmd = Command::new(binary, text("passphrase").map(Value::py_str));
+        let mut cmd = Command::new(binary, checked_passphrase(text("passphrase"))?);
         if as_bool(get(&params, "armor"), true) && matches!(mode.as_str(), "encrypt" | "sign") {
             cmd.add(&["--armor"]);
         }
@@ -151,11 +203,11 @@ impl ToolPlugin for GpgPlugin {
             cmd.run(Some(payload), call).await?
         };
         if done.exit_code != 0 {
-            let message = format!(
-                "gpg failed (exit {}): {}",
-                done.exit_code,
-                cmd.masked(output_of(&done))
-            );
+            let shown = match done.stderr.as_str() {
+                "" => cmd.masked(&done.stdout),
+                stderr => stderr.to_string(),
+            };
+            let message = format!("gpg failed (exit {}): {}", done.exit_code, py_strip(&shown));
             return Err(process_exit(message, done.exit_code));
         }
         let raw = Dict::from_iter([
@@ -163,10 +215,7 @@ impl ToolPlugin for GpgPlugin {
             (Value::from("args"), cmd.recorded_args()),
         ]);
         let value = Value::Str(output.unwrap_or_else(|| done.stdout.clone()));
-        let stderr = cmd.masked(&done.stderr);
-        let mut result = ToolResult::of_process(value, Value::Dict(raw), done);
-        result.stderr = Some(stderr);
-        Ok(result)
+        Ok(ToolResult::of_process(value, Value::Dict(raw), done))
     }
 
     fn check(&self) -> CheckResult {
@@ -208,8 +257,5 @@ async fn verify(
         (Value::from("binary"), Value::from(cmd.argv[0].as_str())),
     ]);
     let value = Value::Bool(done.exit_code == 0);
-    let stderr = cmd.masked(&done.stderr);
-    let mut result = ToolResult::of_process(value, Value::Dict(raw), done);
-    result.stderr = Some(stderr);
-    Ok(result)
+    Ok(ToolResult::of_process(value, Value::Dict(raw), done))
 }

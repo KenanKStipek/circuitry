@@ -37,6 +37,7 @@ const COMMANDS: &[&str] = &[
     "start_run",
     "stop_run",
     "going_runs",
+    "going_tries",
     "show_runs",
     "open_run",
     "close_run",

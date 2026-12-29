@@ -299,7 +299,7 @@ fn outline(text: &str, path: &Path) -> Outline {
     inspect(text, &options).outline
 }
 
-fn starts_with_place(document_path: &str, place: &str) -> bool {
+pub fn starts_with_place(document_path: &str, place: &str) -> bool {
     let rest = document_path.strip_prefix(place);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
 }

@@ -1,5 +1,5 @@
 import { createSignal, For, onSettled, Show } from "solid-js";
-import type { Engines, Setting } from "../core/core";
+import type { BeforeRun, Engines, Setting } from "../core/core";
 import { several } from "../drawing/words";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
@@ -65,6 +65,83 @@ function Names(props: { all: string[] }) {
         </>
       )}
     </For>
+  );
+}
+
+/** What a document does besides calling a model, which one says yes to. */
+export function WhatItNeeds(props: { before: BeforeRun }) {
+  const before = () => props.before;
+  const asks = () => before().asks.length > 0;
+  return (
+    <>
+      <Show when={asks() && !before().must_fetch}>
+        <section aria-label="What it needs">
+          <dl class="run-needs">
+            <For each={before().needs}>
+              {(need) => (
+                <div>
+                  <dt>▲ {need.word}</dt>
+                  <dd>
+                    {need.about}
+                    <span class="muted">
+                      {" · "}
+                      <For each={need.by}>
+                        {(by, index) => (
+                          <>
+                            <Show when={index() > 0}>, </Show>
+                            <Quoted text={by} most={120} />
+                          </>
+                        )}
+                      </For>
+                    </span>
+                  </dd>
+                </div>
+              )}
+            </For>
+          </dl>
+          <Show when={before().settings.length > 0}>
+            <p>
+              It sets what <code>cof trust</code> would mark in a project’s config:
+            </p>
+            {/* Never shortened: this is what one says yes to. */}
+            <dl class="run-settings">
+              <For each={before().settings}>
+                {(setting) => (
+                  <div>
+                    <dt>
+                      ▲ <bdi>{visible(setting.path)}</bdi> = <bdi>{visible(setting.value)}</bdi>
+                    </dt>
+                    <dd class="muted">{setting.about}</dd>
+                  </div>
+                )}
+              </For>
+            </dl>
+          </Show>
+          <Show when={before().not_found.length > 0}>
+            <p>
+              Not found from here: <Names all={before().not_found} />. What that needs isn’t known before it runs.
+            </p>
+          </Show>
+          <Show when={before().not_read.length > 0}>
+            <p>
+              Can’t be read here: <Names all={before().not_read} />. What it needs isn’t known.
+            </p>
+          </Show>
+          <p class="muted">Allow it? The Studio asks again when the document needs something else.</p>
+          <Show when={before().library.length > 0}>
+            <p class="muted">
+              From a library: <FromLibrary all={before().library} />. That yes is recorded for each such document until it or
+              something it uses changes, as <code>cof trust</code> does it, and holds for cof and electricity too.
+            </p>
+          </Show>
+        </section>
+      </Show>
+      <Show when={before().allowed.length > 0}>
+        <p class="muted">
+          Already allowed: <FromLibrary all={before().allowed} />.
+        </p>
+      </Show>
+    </>
   );
 }
 
@@ -180,73 +257,7 @@ function RunForm(props: { asked: Asked }) {
             </ul>
           </section>
         </Show>
-        <Show when={asks() && !before().must_fetch}>
-          <section aria-label="What it needs">
-            <dl class="run-needs">
-              <For each={before().needs}>
-                {(need) => (
-                  <div>
-                    <dt>▲ {need.word}</dt>
-                    <dd>
-                      {need.about}
-                      <span class="muted">
-                        {" · "}
-                        <For each={need.by}>
-                          {(by, index) => (
-                            <>
-                              <Show when={index() > 0}>, </Show>
-                              <Quoted text={by} most={120} />
-                            </>
-                          )}
-                        </For>
-                      </span>
-                    </dd>
-                  </div>
-                )}
-              </For>
-            </dl>
-            <Show when={before().settings.length > 0}>
-              <p>
-                It sets what <code>cof trust</code> would mark in a project’s config:
-              </p>
-              {/* Never shortened: this is what one says yes to. */}
-              <dl class="run-settings">
-                <For each={before().settings}>
-                  {(setting) => (
-                    <div>
-                      <dt>
-                        ▲ <bdi>{visible(setting.path)}</bdi> = <bdi>{visible(setting.value)}</bdi>
-                      </dt>
-                      <dd class="muted">{setting.about}</dd>
-                    </div>
-                  )}
-                </For>
-              </dl>
-            </Show>
-            <Show when={before().not_found.length > 0}>
-              <p>
-                Not found from here: <Names all={before().not_found} />. What that needs isn’t known before it runs.
-              </p>
-            </Show>
-            <Show when={before().not_read.length > 0}>
-              <p>
-                Can’t be read here: <Names all={before().not_read} />. What it needs isn’t known.
-              </p>
-            </Show>
-            <p class="muted">Allow it? The Studio asks again when the document needs something else.</p>
-            <Show when={before().library.length > 0}>
-              <p class="muted">
-                From a library: <FromLibrary all={before().library} />. That yes is recorded for each such document until it or
-                something it uses changes, as <code>cof trust</code> does it, and holds for cof and electricity too.
-              </p>
-            </Show>
-          </section>
-        </Show>
-        <Show when={before().allowed.length > 0}>
-          <p class="muted">
-            Already allowed: <FromLibrary all={before().allowed} />.
-          </p>
-        </Show>
+        <WhatItNeeds before={before()} />
         <Show when={before().inputs.length > 0}>
           <section class="run-inputs" aria-label="Inputs">
             <h3 class="sub">Inputs</h3>

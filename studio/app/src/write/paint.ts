@@ -12,7 +12,7 @@ const TEMPLATE = /\{\{\{?[^{}]*\}?\}\}/g;
 const CEL =
   /(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<number>\b\d+(?:\.\d+)?\b)|(?<steer>\b(?:true|false|null|in)\b|[a-zA-Z_]\w*(?=\())|(?<sign>[&|!=<>?:+*/%-]+)/g;
 
-const templates = (text: string, start: number): Painted[] =>
+export const templates = (text: string, start: number): Painted[] =>
   Array.from(text.matchAll(TEMPLATE), (match) => ({
     from: start + match.index,
     to: start + match.index + match[0].length,

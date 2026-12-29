@@ -55,10 +55,12 @@ import contextlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -233,17 +235,19 @@ def _assert_process_dead(pid: int, *, timeout: float, label: Any) -> None:
 
 
 def _run(
-    engine: str, binary: Path, case_dir: Path, env: dict[str, str],
+    engine: str, binary: Path, case_dir: Path, env: dict[str, str], *more: str,
+    meanwhile: Callable[[subprocess.Popen[str]], None] = lambda proc: None,
 ) -> subprocess.CompletedProcess[str]:
     proc = subprocess.Popen(
         _cmd(
             engine, binary,
-            ["orchestration.yml", "--events", "events.jsonl", "--out", "out.json"],
+            ["orchestration.yml", "--events", "events.jsonl", "--out", "out.json", *more],
         ),
         cwd=case_dir, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
+        meanwhile(proc)
         stdout, stderr = proc.communicate(timeout=_COMMUNICATE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         _diagnose_and_fail(
@@ -1123,3 +1127,96 @@ def test_a_second_signal_right_after_the_first_leaves_no_process(
             if still:
                 left[gap_ms] = still
     assert not left, "by the ms between the two signals"
+
+
+def _outcome(case_dir: Path, ended: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+    """What both engines have to agree on, once a run was interrupted."""
+    state = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))
+    events = case_dir / "events.jsonl"
+    text = events.read_text(encoding="utf-8") if events.exists() else None
+    return {
+        "code": ended.returncode,
+        "summary": json.loads(ended.stdout),
+        "prime": _without_volatile_values(state.get("prime")),
+        "effects_run": _effects_run(state),
+        "started": None if text is None else _started_paths(text),
+        "ended": None if text is None else _end_events_by_path(text),
+        "ran": (case_dir / "ran").exists(),
+    }
+
+
+@pytest.mark.parametrize("place", ("effects", "finally"))
+def test_a_signal_while_a_secrets_program_runs(
+    tmp_path: Path, electricity_binary: Path, place: str,
+) -> None:
+    """#1153: the first signal ends the program that a secret comes from, with
+    what it has started, and in a `finally:` it doesn't. Nothing tells what the
+    program has printed."""
+    env = _sandboxed_env(tmp_path)
+    outcomes = {}
+    for engine in ENGINES:
+        mark = uuid.uuid4().hex
+        case_dir = tmp_path / engine
+        case_dir.mkdir()
+        rest = "sleep 60 & sleep 60" if place == "effects" else "sleep 1"
+        script = f"echo SEK''RET; echo SEK''RET >&2; kill -TERM $PPID; {rest}; : {mark}"
+        config = {"runtime": {
+            "secrets": {"one": {"command": ["sh", "-c", script]}},
+            "plugins": {"shell": {"env": {"A": {"secret": "one"}}}},
+        }}
+        (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        step = "  - {name: before, type: yield, template: x}\n" if place == "finally" else ""
+        (case_dir / "orchestration.yml").write_text(
+            f"effects:\n{step}" + ("finally:\n" if step else "")
+            + _shell_step("a", "touch ran", indent="  "),
+            encoding="utf-8",
+        )
+        ended = _run(engine, electricity_binary, case_dir, env, "--config", "config.json")
+        outcomes[engine] = _outcome(case_dir, ended)
+        assert not _processes_with(mark), engine
+        written = [ended.stdout, ended.stderr]
+        written += [(case_dir / name).read_text() for name in ("out.json", "events.jsonl")]
+        assert "SEKRET" not in "".join(written), engine
+    assert outcomes["cof"] == outcomes["electricity"]
+    assert outcomes["cof"]["code"] == 143
+    assert outcomes["cof"]["ran"] is (place == "finally")
+
+
+@pytest.mark.parametrize("signum", (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+def test_a_signal_while_an_adapter_is_checked_before_the_run(
+    tmp_path: Path, electricity_binary: Path, signum: signal.Signals,
+) -> None:
+    """#1153: the run is interrupted, whatever the check would say, and nothing of
+    the document has run. `--out` is written, and `--events` isn't begun."""
+    env = _sandboxed_env(tmp_path)
+    outcomes = {}
+    with socket.create_server(("127.0.0.1", 0)) as model:
+        model.settimeout(_COMMUNICATE_TIMEOUT_SECONDS)
+        base_url = f"http://127.0.0.1:{model.getsockname()[1]}"
+        for engine in ENGINES:
+            case_dir = tmp_path / engine
+            case_dir.mkdir()
+            config = {"runtime": {"adapters": {"ollama": {"base_url": base_url}}}}
+            (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            (case_dir / "orchestration.yml").write_text(
+                "adapter: ollama\neffects:\n" + _shell_step("a", "touch ran", indent="  "),
+                encoding="utf-8",
+            )
+            asked = []
+
+            def interrupt(
+                proc: subprocess.Popen[str], asked: list[Any] = asked,
+            ) -> None:
+                # Taken, and never answered.
+                asked.append(model.accept())
+                proc.send_signal(signum)
+
+            ended = _run(
+                engine, electricity_binary, case_dir, env, "--config", "config.json",
+                meanwhile=interrupt,
+            )
+            asked[0][0].close()
+            outcomes[engine] = _outcome(case_dir, ended)
+    assert outcomes["cof"] == outcomes["electricity"]
+    assert outcomes["cof"]["code"] == 128 + signum
+    assert (outcomes["cof"]["started"], outcomes["cof"]["ran"]) == (None, False)

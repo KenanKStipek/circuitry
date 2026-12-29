@@ -86,6 +86,8 @@ export const commands = {
 	stopRun: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("stop_run", { id }, options),
 	/** The runs that the Studio started and that go. */
 	goingRuns: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("going_runs", undefined, options),
+	/** The tries that go. */
+	goingTries: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("going_tries", undefined, options),
 	/** While the list of runs is shown, `RunNews` tells it, and then what changes in it. */
 	showRuns: (shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_runs", { shown }, options),
 	/**
@@ -918,7 +920,7 @@ export type LastStep_Serialize = {
 
 /**
  *  The window should close, or the app quit, while the page has changes that aren't saved or a run
- *  goes. The page asks the person, and calls `leave`.
+ *  or a try goes. The page asks the person, and calls `leave`.
  */
 export type LeaveAsked = {
 	/**
@@ -926,6 +928,8 @@ export type LeaveAsked = {
 	 *  leaves them going, and doesn't say so.
 	 */
 	runs: string[],
+	/**  The same of the tries. */
+	tries: string[],
 };
 
 export type Limit = {

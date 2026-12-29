@@ -58,14 +58,19 @@ export function questionOf(condition: Condition | null): string {
   const whole = wholeQuestion(condition);
   if (!condition?.text) return whole;
   if (condition.mode === "cel") return whole.replaceAll(STATE_OR_QUOTED, (_, quoted?: string) => quoted ?? "");
-  const paragraphs = condition.text.text
+  return questionIn(condition.text.text) ?? whole;
+}
+
+/** The sentence of a prompt that asks, or its last one. */
+export function questionIn(prompt: string): string | undefined {
+  const paragraphs = prompt
     .replaceAll(/\{\{\{?[^}]*\}?\}\}/g, "…")
     .replaceAll(AFTER_WHAT_IS_READ, "$1\n\n")
     .split(/\n\s*\n/);
   const sentences = paragraphs
     .flatMap((paragraph) => inOneLine(paragraph).split(BETWEEN_SENTENCES))
     .filter((sentence) => /[\p{L}\p{N}]/u.test(sentence));
-  return sentences.findLast((sentence) => sentence.endsWith("?")) ?? sentences.at(-1) ?? whole;
+  return sentences.findLast((sentence) => sentence.endsWith("?")) ?? sentences.at(-1);
 }
 
 /** Whether a loop asks its question before the first pass, and not only after it. */

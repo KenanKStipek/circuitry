@@ -49,6 +49,11 @@ impl StudioRuns {
         self.runs.get().map(Runs::going).unwrap_or_default()
     }
 
+    /// The tries that go, in the same way.
+    pub fn going_tries(&self) -> Vec<String> {
+        self.runs.get().map(Runs::going_tries).unwrap_or_default()
+    }
+
     /// The first time it asks the person's shell for its environment, which takes a moment: not from
     /// the window's own thread.
     fn get(&self, app: &AppHandle) -> &Runs {
@@ -156,6 +161,12 @@ pub fn stop_run(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -> Resu
 #[tauri::command(async)]
 pub fn going_runs(runs: State<'_, StudioRuns>) -> Vec<String> {
     runs.going()
+}
+
+/// The tries that go.
+#[tauri::command(async)]
+pub fn going_tries(runs: State<'_, StudioRuns>) -> Vec<String> {
+    runs.going_tries()
 }
 
 /// While the list of runs is shown, `RunNews` tells it, and then what changes in it.

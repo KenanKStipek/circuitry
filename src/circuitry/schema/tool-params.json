@@ -2702,7 +2702,7 @@
           "kinds": [
             "text"
           ],
-          "about": "The password of the key.",
+          "about": "The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that.",
           "needed": false,
           "default_about": "none"
         }

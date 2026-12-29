@@ -18,7 +18,7 @@ export function stayAtEnd(changes: () => unknown): (element: HTMLElement) => voi
     if (now === null) return;
     if (!scroller) {
       // It is only there once the element is on the page.
-      scroller = element?.closest<HTMLElement>(".tab-scroll, .pane-inside");
+      scroller = element?.closest<HTMLElement>(".tab-scroll, .try-reply, .pane-inside");
       scroller?.addEventListener("scroll", onScroll, { passive: true });
     }
     if (scroller && isAtEnd) scroller.scrollTop = scroller.scrollHeight;

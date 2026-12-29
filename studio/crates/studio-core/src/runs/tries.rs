@@ -480,6 +480,15 @@ impl Runs {
         views.collect()
     }
 
+    /// The tries that go and that nobody has closed.
+    pub fn going_tries(&self) -> Vec<String> {
+        let mut state = self.shared.state();
+        let tries = state.tries.iter_mut().map(|it| &mut it.own);
+        let tries = tries.filter(|own| !own.folder.note.is_closed());
+        let going = tries.filter_map(|own| own.process.is_there().then(|| own.folder.name()));
+        going.collect()
+    }
+
     /// Asks a try to stop. Asked a second time, it ends at once.
     pub fn stop_try(&self, id: &str) -> Result<(), String> {
         let mut state = self.shared.state();

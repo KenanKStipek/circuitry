@@ -33,7 +33,7 @@ export const tauriCore: Core = {
     await commands.setUnsaved(unsaved);
   },
   async onLeave(asked) {
-    await events.leaveAsked.listen((event) => asked(event.payload.runs));
+    await events.leaveAsked.listen((event) => asked(event.payload.runs, event.payload.tries));
   },
   async leave() {
     await commands.leave();
@@ -60,6 +60,7 @@ export const tauriCore: Core = {
     await commands.stopRun(id);
   },
   goingRuns: () => commands.goingRuns(),
+  goingTries: () => commands.goingTries(),
   async dismissRun(id) {
     await commands.dismissRun(id);
   },

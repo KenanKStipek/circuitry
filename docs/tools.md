@@ -2097,7 +2097,7 @@ It runs `gpg` or `gpg2`: the first one that is on your computer. Both `cof` and 
 | `armor` | true or false | `encrypt`, `sign` | `true` | Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold. |
 | `detached` | true or false | `sign` | `false` | Gives only the signature, without what was signed. |
 | `signature` | text | `verify` | **an error** | The signature, or the path of its file (see `from_path`). |
-| `passphrase` | text | all | none | The password of the key. |
+| `passphrase` | text | all | none | The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that. |
 
 ```yaml
 - type: tool
