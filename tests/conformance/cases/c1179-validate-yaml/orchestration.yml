@@ -15,5 +15,5 @@ effects:
       yaml: |
         effects:
           - {type: tool, name: a, provider: fs, params: {path: x, content: y, encodng: z}}
-          - {type: tool, name: b, provider: rss, params: {url: x, limit: many}}
+          - {type: tool, name: b, provider: dns, params: {domain: x, nameservers: 9.9.9.9}}
           - {type: tool, name: c, provider: fs, on_error: skip, params: {mode: open, path: x}}

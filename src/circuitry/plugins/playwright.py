@@ -25,28 +25,42 @@ from .tool_params import Mode, Param, ToolParams
 _VALID_BROWSERS = ("chromium", "firefox", "webkit")
 
 
-def _run_steps(page: Any, steps: list[dict[str, Any]]) -> Any:
-    """Execute ordered ``steps`` against ``page``. Returns the last
-    extraction result (or None if no extract step ran)."""
-    last_extract: Any = None
+def _action(step: dict[str, Any]) -> str:
+    return str(step.get("action") or "").lower()
+
+
+def _checked_steps(steps: Any) -> list[dict[str, Any]]:
+    if not isinstance(steps, list) or not steps:
+        raise ValueError(
+            "playwright steps mode requires params['steps'] as a list with at least one step."
+        )
     for i, step in enumerate(steps):
         if not isinstance(step, dict):
             raise ValueError(f"playwright: steps[{i}] must be a dict.")
-        action = str(step.get("action") or "").lower()
-        selector = step.get("selector")
-        if action in ("click", "fill", "wait_for", "extract") and not isinstance(
-            selector, str
-        ):
+        action = _action(step)
+        if action not in ("click", "fill", "wait_for", "extract"):
+            raise ValueError(f"playwright: steps[{i}] unknown action {action!r}")
+        if not isinstance(step.get("selector"), str):
             raise ValueError(
                 f"playwright: steps[{i}] action {action!r} requires 'selector'."
             )
+    return steps
+
+
+def _run_steps(page: Any, steps: list[dict[str, Any]]) -> Any:
+    """Execute ordered ``steps``, which :func:`_checked_steps` has looked at,
+    against ``page``. Returns the last extraction result (or None if no extract
+    step ran)."""
+    last_extract: Any = None
+    for step in steps:
+        action, selector = _action(step), step["selector"]
         if action == "click":
             page.click(selector)
         elif action == "fill":
             page.fill(selector, str(step.get("value") or ""))
         elif action == "wait_for":
             page.wait_for_selector(selector)
-        elif action == "extract":
+        else:
             attr = str(step.get("attribute") or "text").lower()
             element = page.query_selector(selector)
             if element is None:
@@ -57,10 +71,6 @@ def _run_steps(page: Any, steps: list[dict[str, Any]]) -> Any:
                 last_extract = element.inner_html()
             else:
                 last_extract = element.get_attribute(attr)
-        else:
-            raise ValueError(
-                f"playwright: steps[{i}] unknown action {action!r}"
-            )
     return last_extract
 
 
@@ -75,7 +85,7 @@ PARAMS = ToolParams(
     default_mode="text",
     takes=(
         Param("url", "text", "The address of the page.", needed=True),
-        Param("steps", "list[mapping]", "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.", modes=("steps",), default_about="nothing to do"),
+        Param("steps", "list[mapping]", "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.", modes=("steps",), needed=True),
         Param("browser", "text", "Which browser to use.", values=_VALID_BROWSERS, any_case=True, default="chromium"),
         Param("headless", "bool", "Runs the browser without a window.", default=True),
         Param("user_agent", "text", "What the browser says that it is.", default_about="the browser's own", leaves_out=True),
@@ -126,6 +136,7 @@ class PlaywrightPlugin:
             raise ValueError(
                 f"playwright: browser must be {_VALID_BROWSERS}, got {browser_name!r}"
             )
+        steps = _checked_steps(params.get("steps")) if mode == "steps" else []
         headless = _as_bool(params.get("headless"), default=True)
         user_agent = params.get("user_agent")
 
@@ -152,11 +163,6 @@ class PlaywrightPlugin:
                 elif mode == "html":
                     value = held_to_limit(page.content(), "playwright: the page")
                 else:
-                    steps = params.get("steps") or []
-                    if not isinstance(steps, list):
-                        raise ValueError(
-                            "playwright steps mode requires params['steps'] as a list."
-                        )
                     value = _run_steps(page, steps)
                 final_url = page.url
             finally:

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
 _DEFAULT_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -42,7 +42,7 @@ PARAMS = ToolParams(
     takes=(
         Param("query", "text", "The question.", needed=True),
         Param("candidates", "list[text]", "The texts to put in order.", needed=True),
-        Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them", text_too=False, leaves_out=True),
+        Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them"),
         Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL, takes_too=("any",)),
         Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there", leaves_out=True),
     ),
@@ -91,6 +91,7 @@ class RerankPlugin:
             raise ValueError(
                 "rerank requires params['candidates'] as a list of strings."
             )
+        top_k = _as_int(params.get("top_k"), param="rerank: params['top_k']")
         if not candidates:
             return ToolResult(
                 value=[], raw={"count": 0},
@@ -99,7 +100,6 @@ class RerankPlugin:
 
         model_name = str(params.get("model") or _DEFAULT_MODEL)
         device = params.get("device")
-        top_k = params.get("top_k")
 
         model = _resolve_model(
             model_name, device if isinstance(device, str) else None
@@ -115,7 +115,7 @@ class RerankPlugin:
             key=lambda r: r["score"],
             reverse=True,
         )
-        if isinstance(top_k, int) and top_k > 0:
+        if top_k is not None and top_k > 0:
             ranked = ranked[:top_k]
 
         return ToolResult(

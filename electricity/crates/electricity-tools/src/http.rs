@@ -14,6 +14,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use electricity_compiler::prompt_files::{followed, leads_into};
+use electricity_compiler::structural::py_class_name;
 use electricity_platform::paths::{canonical, is_whole, stays_here};
 use electricity_platform::private_files;
 use electricity_value::pycompat::py_strip;
@@ -793,6 +794,23 @@ impl RedirectMode {
     }
 }
 
+/// `plugins/http.py::_parse_mode`: nothing, as a template can give it, is `auto`.
+fn parse_mode(value: Option<&Value>) -> Result<String, ToolError> {
+    let mode = match value {
+        None | Some(Value::None) => String::new(),
+        Some(Value::Str(text)) => py_strip(text).to_lowercase(),
+        Some(_) => "no text".to_string(),
+    };
+    match mode.as_str() {
+        "" => Ok("auto".to_string()),
+        "auto" | "json" | "text" => Ok(mode),
+        _ => Err(value_error(format!(
+            "HttpPlugin: params['parse'] must be one of 'auto', 'json', 'text', got {}.",
+            value.unwrap_or(&Value::None).py_repr()
+        ))),
+    }
+}
+
 fn parse_redirects(
     value: Option<&Value>,
     default: RedirectMode,
@@ -944,11 +962,19 @@ fn parse_params(
 
     let mut header_pairs = coerce_headers_param(get(params, "headers"))?;
 
-    let parse_mode = get(params, "parse")
-        .cloned()
-        .unwrap_or_else(|| Value::Str("auto".to_string()))
-        .py_str()
-        .to_lowercase();
+    // Nothing, as a template can give it, is no parameters.
+    let query = match get(params, "params") {
+        Some(Value::Dict(query)) if !query.is_empty() => Some(query),
+        Some(other) if crate::subprocess_tool::is_truthy(other) => {
+            return Err(value_error(format!(
+                "HttpPlugin: params['params'] must be a mapping, got {}.",
+                py_class_name(other)
+            )));
+        }
+        _ => None,
+    };
+
+    let parse_mode = parse_mode(get(params, "parse"))?;
 
     let fail_on_error = crate::fs::as_bool(get(params, "fail_on_error"), true);
     // `plugins/http.py`'s own default: `strip_auth` once a header came
@@ -975,15 +1001,13 @@ fn parse_params(
     let save = save_target(params)?;
 
     let mut url = url;
-    if let Some(Value::Dict(query)) = get(params, "params") {
-        if !query.is_empty() {
-            let pairs: Vec<(String, Value)> =
-                query.iter().map(|(k, v)| (k.py_str(), v.clone())).collect();
-            let query_string =
-                electricity_value::pycompat::urlencode(&pairs, true).map_err(value_error)?;
-            let sep = if url.contains('?') { "&" } else { "?" };
-            url = format!("{url}{sep}{query_string}");
-        }
+    if let Some(query) = query {
+        let pairs: Vec<(String, Value)> =
+            query.iter().map(|(k, v)| (k.py_str(), v.clone())).collect();
+        let query_string =
+            electricity_value::pycompat::urlencode(&pairs, true).map_err(value_error)?;
+        let sep = if url.contains('?') { "&" } else { "?" };
+        url = format!("{url}{sep}{query_string}");
     }
 
     let body = if let Some(json_value) = json_body {

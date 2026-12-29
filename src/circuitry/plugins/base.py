@@ -160,6 +160,43 @@ def _as_bool(value: Any, *, default: bool = False) -> bool:
     return bool(value)
 
 
+def _as_int(value: Any, *, param: str) -> int | None:
+    """The whole number that *value* is, also as a text, as a template gives it;
+    ``None`` where there is nothing. *param* names it in the error."""
+    if isinstance(value, str):
+        value = value.strip()
+    if value is None or value in ("", [], {}):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{param} must be a whole number, got {value!r}.") from None
+
+
+_KINDS: dict[type, str] = {str: "text", list: "list", dict: "mapping"}
+
+
+def _of_kind(
+    value: Any, kind: type, *, param: str, what: str = "it", empty_text: bool = False
+) -> Any:
+    """*value*, which has to be a text, a list or a mapping, as *kind* says;
+    ``None`` where it isn't there, or, with *empty_text*, is an empty text. One of
+    another kind is an error, not left out: the tool would do something else than
+    was meant. A number isn't made a text either, as YAML has changed it by then
+    (``0012``, ``1700000000.123400``). *param* and *what* name it in the error."""
+    if value is None or (empty_text and value == ""):
+        return None
+    if isinstance(value, kind):
+        return value
+    wanted = _KINDS[kind]
+    hint = ""
+    if kind is not str:
+        hint = f" A template gives a text; {{from: <path>}} passes a {wanted} as it is."
+    elif not isinstance(value, (list, dict)):
+        hint = f" Put {what} in quotes."
+    raise ValueError(f"{param} must be a {wanted}, got {type(value).__name__}.{hint}")
+
+
 class ToolPlugin(Protocol):
     @property
     def name(self) -> str: ...
