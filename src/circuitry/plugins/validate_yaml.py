@@ -1,9 +1,15 @@
-"""Validate Circuitry orchestration YAML — structural checks + compiler, no LLM.
+"""Validate Circuitry orchestration YAML — what ``cof check`` says of it, no LLM.
 
 This is the deterministic half of any orchestration that *writes*
 orchestrations (see ``curation/agents/wizard.yml``): a model drafts YAML,
 this plugin says whether the draft is real, and the errors it returns are
 specific enough to feed straight back into a revision prompt.
+
+What ``cof check`` calls an error about the document is an error here, and what
+it calls a warning is a warning, in the same words. What depends on the computer
+is neither: programs, keys, files, host settings, a library source that was
+never fetched. The libraries that the run has count, so that a ``use`` of an
+entry that none of them has is an error.
 
 Params:
   - ``yaml`` (required, str): the orchestration document to validate. An
@@ -18,13 +24,17 @@ Params:
     checks ``cof check`` runs) to surface semantic errors the schema cannot
     express (duplicate sibling names, reserved ``iter_N`` names, unknown
     effect types).
-  - ``max_errors`` (optional, int, default ``20``): cap on reported errors.
+  - ``max_errors`` (optional, int, default ``20``): cap on reported errors,
+    and on reported warnings.
     Schema violations cascade through the ``EffectDef`` if/then chain, and an
     uncapped list can swamp the revision prompt it is meant to inform.
 
 ``ToolResult.value``::
 
-    {"ok": bool, "errors": [str], "yaml": str}
+    {"ok": bool, "errors": [str], "warnings": [str], "yaml": str}
+
+Warnings never change ``ok``: a document that has some still runs, but a part of
+it is ignored or comes to nothing. One that can't be parsed has none.
 
 ``yaml`` echoes the cleaned document that was actually validated, so a
 revision step can feed the exact text back to the model alongside the errors
@@ -38,10 +48,15 @@ a tool failure, so ``on_error`` never fires for one. Check ``value["ok"]``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from ..core.document_check import structural_errors
+from ..core.document_check import (
+    name_syntax_error,
+    structural_errors,
+    unknown_key_warnings,
+)
 from ..core.yaml_load import load_yaml
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
@@ -49,50 +64,151 @@ from .base import ToolResult, _as_bool
 _DEFAULT_MAX_ERRORS = 20
 
 
-def _validate_document(document: str, *, run_compile: bool) -> list[str]:
-    """Return human-readable errors for *document*. Empty list means valid."""
+def _parse(document: str) -> tuple[dict[str, Any], str | None]:
+    """The mapping in *document*, or why it has none that could be checked."""
     import yaml as _yaml
 
     if not document.strip():
-        return ["Empty document — expected a Circuitry orchestration YAML."]
+        return {}, "Empty document — expected a Circuitry orchestration YAML."
 
     try:
         parsed = load_yaml(document)
     except _yaml.YAMLError as exc:
-        return [f"YAML parse error: {exc}"]
+        return {}, f"YAML parse error: {exc}"
 
     if not isinstance(parsed, dict):
-        return [
-            (
-                "Orchestration must be a YAML mapping with an 'effects' key, "
-                f"got {type(parsed).__name__}."
-            )
-        ]
+        return {}, (
+            "Orchestration must be a YAML mapping with an 'effects' key, "
+            f"got {type(parsed).__name__}."
+        )
     if "effects" not in parsed:
-        return ["Orchestration is missing the required top-level 'effects' key."]
+        return {}, "Orchestration is missing the required top-level 'effects' key."
+    return parsed, None
 
-    # The same gate ``cof check``, ``cof run`` and ``use: inline`` apply, so a
-    # draft this tool passes is one the runtime will load.
-    errors = structural_errors(parsed)
+
+def _validate_document(
+    document: str, *, run_compile: bool, runtime: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """``(errors, warnings)`` for *document*, as sentences. No errors means valid.
+    *runtime* is the run's own configuration."""
+    from ..core.lint import lint_orchestration
+
+    parsed, problem = _parse(document)
+    if problem is not None:
+        return [problem], []
+    warnings = [*lint_orchestration(parsed), *unknown_key_warnings(parsed)]
+    errors = _document_errors(
+        parsed, run_compile=run_compile, runtime=runtime, warnings=warnings
+    )
+    return [str(error) for error in errors], [str(warning) for warning in warnings]
+
+
+def _document_errors(
+    orch: dict[str, Any],
+    *,
+    run_compile: bool,
+    runtime: dict[str, Any],
+    warnings: list[str],
+) -> list[str]:
+    """The errors of the first check that has some, in the order of ``cof check``
+    (``cli.runtime_shim.validate``). What it has to warn about on the way goes to
+    *warnings*."""
+    from ..core.lint import splitting_merge_warnings
+    from ..core.provider_names import misspelled_adapters, unknown_tool_findings
+
+    # The same gate ``cof run`` and ``use: inline`` apply, so a draft this tool
+    # passes is one the runtime will load.
+    errors = structural_errors(orch)
     if errors:
-        return [str(error) for error in errors]
+        return errors
+    name_error = name_syntax_error(orch)
+    if name_error is not None:
+        return [name_error]
+    errors = unknown_tool_findings(orch)
+    if errors:
+        return errors
 
     if run_compile:
         # The compiler enforces what the schema cannot: duplicate sibling
         # names, reserved iter_N names, per-type required-field combinations.
         from ..core.compiler import compile_orchestration
+        from ..core.prompt_compose import tree_sibling_warnings
 
         try:
-            compile_orchestration(orch=parsed, root_name="prime")
+            compiled = compile_orchestration(orch=orch, root_name="prime")
         except Exception as exc:
             return [f"Compile error: {exc}"]
+        warnings += tree_sibling_warnings(orch, declared=compiled.prompts)
 
-    return []
+    own_runtime = orch.get("runtime")
+    own_runtime = own_runtime if isinstance(own_runtime, dict) else {}
+    warnings += splitting_merge_warnings(orch, own_runtime)
+    # An alias of the configuration is no misspelling.
+    aliases = {**_adapters(runtime), **_adapters(own_runtime)}
+    warnings += [found for _name, found in misspelled_adapters(orch, {"adapters": aliases})]
+    return _setting_errors(own_runtime) or _missing_ref_errors(orch, runtime, warnings)
+
+
+def _adapters(runtime: dict[str, Any]) -> dict[str, Any]:
+    adapters = runtime.get("adapters")
+    return adapters if isinstance(adapters, dict) else {}
+
+
+def _setting_errors(runtime: dict[str, Any]) -> list[str]:
+    """What is wrong with the settings in the document's own ``runtime:``."""
+    from ..cli.complexity_config import ComplexityConfigError, resolve_complexity_settings
+    from ..core.concurrency import parse_concurrency_groups, parse_max_concurrency
+    from ..core.parsed_stdout import parsed_stdout_errors
+    from ..core.prompt_record import prompt_sent_errors
+
+    try:
+        resolve_complexity_settings(runtime)
+    except ComplexityConfigError as exc:
+        return [str(exc)]
+    _limit, errors = parse_max_concurrency(runtime.get("max_concurrency"))
+    _groups, group_errors = parse_concurrency_groups(runtime.get("concurrency_groups"))
+    return [*errors, *group_errors] or [
+        *prompt_sent_errors(runtime),
+        *parsed_stdout_errors(runtime),
+    ]
+
+
+def _missing_ref_errors(
+    orch: dict[str, Any], runtime: dict[str, Any], warnings: list[str]
+) -> list[str]:
+    """One error for each ``use: ref:`` of *orch* that no library of the run has.
+    One that an ``on_error`` lets the run go on without is a warning."""
+    from ..capability_gate import LIBRARY_ROOT_KEY
+    from ..cli.library_sources import LibrarySourceError
+    from ..core.library_ref import check_use_refs
+
+    came_in = runtime.get(LIBRARY_ROOT_KEY)
+    try:
+        problems = check_use_refs(
+            orch,
+            runtime=runtime,
+            came_in=Path(came_in) if isinstance(came_in, str) else None,
+            is_deep=False,
+        )
+    except LibrarySourceError:
+        return []
+    missing = [problem for problem in problems if not problem.needs_fetch]
+    warnings += [problem.message for problem in missing if problem.is_absorbed]
+    return [problem.message for problem in missing if not problem.is_absorbed]
+
+
+def _capped(sentences: list[str], limit: int, kind: str) -> list[str]:
+    if len(sentences) <= limit:
+        return sentences
+    return [*sentences[:limit], f"... and {len(sentences) - limit} more {kind}(s)."]
 
 
 @dataclass(frozen=True)
 class ValidateYamlPlugin:
     name: str = "validate_yaml"
+    #: The run's own configuration, for the libraries and the names of adapters
+    #: that it has.
+    runtime: dict[str, Any] = field(default_factory=dict)
 
     def execute(
         self,
@@ -125,17 +241,17 @@ class ValidateYamlPlugin:
         if limit < 1:
             raise ValueError("ValidateYamlPlugin params['max_errors'] must be >= 1.")
 
-        errors = _validate_document(
+        errors, warnings = _validate_document(
             document,
             run_compile=_as_bool(params.get("compile"), default=True),
+            runtime=self.runtime,
         )
-        if len(errors) > limit:
-            hidden = len(errors) - limit
-            errors = [*errors[:limit], f"... and {hidden} more error(s)."]
+        errors = _capped(errors, limit, "error")
 
         value: dict[str, Any] = {
             "ok": not errors,
             "errors": errors,
+            "warnings": _capped(warnings, limit, "warning"),
             "yaml": document,
         }
         return ToolResult(
@@ -151,5 +267,5 @@ class ValidateYamlPlugin:
         return CheckResult(ok=True, missing=[])
 
 
-def make_plugin() -> ValidateYamlPlugin:
-    return ValidateYamlPlugin()
+def make_plugin(runtime: dict[str, Any] | None = None) -> ValidateYamlPlugin:
+    return ValidateYamlPlugin(runtime=runtime or {})

@@ -936,12 +936,7 @@ pub(crate) fn check_document(
         checked.errors = vec![complexity_finding(document, path, &err.0)];
         return checked;
     }
-    let mut errors = concurrency_config_errors(runtime);
-    if errors.is_empty() {
-        errors = electricity_config::prompt_sent_errors(runtime);
-        errors.extend(electricity_config::parsed_stdout_errors(runtime));
-    }
-    checked.errors = errors
+    checked.errors = concurrency_and_state_errors(runtime)
         .into_iter()
         .map(at_top(Code::InvalidConfig))
         .collect();
@@ -965,6 +960,26 @@ pub(crate) fn check_document(
         }
     }
     checked
+}
+
+/// What is wrong with how many steps may run at once, or else with what a run
+/// keeps in its state.
+fn concurrency_and_state_errors(runtime: Option<&Value>) -> Vec<String> {
+    let mut errors = concurrency_config_errors(runtime);
+    if errors.is_empty() {
+        errors = electricity_config::prompt_sent_errors(runtime);
+        errors.extend(electricity_config::parsed_stdout_errors(runtime));
+    }
+    errors
+}
+
+/// What is wrong with the settings in *own_runtime*, the `runtime:` of
+/// *document* itself.
+pub(crate) fn setting_errors(document: &Value, own_runtime: Option<&Value>) -> Vec<String> {
+    match electricity_config::validate_complexity(document, own_runtime) {
+        Err(err) => vec![err.0],
+        Ok(()) => concurrency_and_state_errors(own_runtime),
+    }
 }
 
 /// [`document_origin`] for a check: a document in the library cache is limited

@@ -932,6 +932,28 @@ pub fn check_use_refs(
     Ok(check.found)
 }
 
+/// Those of [`check_use_refs`] that are in *document* itself and that no library
+/// has. A repository that would have to be fetched first may have the rest.
+pub fn missing_refs(
+    document: &Value,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Result<Vec<RefProblem>, String> {
+    let mut check = RefCheck {
+        registry: Registry::from_runtime(runtime)?,
+        runtime,
+        visited: HashSet::new(),
+        found: Vec::new(),
+    };
+    for child in named_children(document, false) {
+        if child.kind() == Kind::Ref {
+            check.is_there(&child, came_in);
+        }
+    }
+    check.found.retain(|problem| !problem.needs_fetch);
+    Ok(check.found)
+}
+
 struct RefCheck<'a> {
     registry: Registry<'a>,
     runtime: Option<&'a Value>,

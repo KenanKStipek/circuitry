@@ -126,12 +126,6 @@ fn builders() -> HashMap<&'static str, Builder> {
         },
     );
     map.insert(
-        "validate_yaml",
-        |_cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
-            Ok(Box::new(crate::validate_yaml::ValidateYamlPlugin))
-        },
-    );
-    map.insert(
         "cel",
         |_cfg: &Value| -> Result<Box<dyn ToolPlugin>, ToolError> {
             Ok(Box::new(crate::cel::CelPlugin))
@@ -172,6 +166,9 @@ fn builders() -> HashMap<&'static str, Builder> {
     map
 }
 
+/// Built from the whole configuration of the run, not from a slice of its own.
+const VALIDATE_YAML: &str = "validate_yaml";
+
 /// Every name *this crate* can build, sorted -- [`electricity_vm::adapter::AdapterRegistry::
 /// supported_names`]'s own tool-side counterpart, used the same way:
 /// a caller that needs to know what's buildable right now, as opposed
@@ -179,7 +176,8 @@ fn builders() -> HashMap<&'static str, Builder> {
 pub fn supported_names() -> Vec<String> {
     let commands = COMMAND_TOOLS.iter().map(|(name, _)| name.to_string());
     let others = builders().into_keys().map(str::to_string);
-    let mut names: Vec<String> = commands.chain(others).collect();
+    let own = std::iter::once(VALIDATE_YAML.to_string());
+    let mut names: Vec<String> = commands.chain(others).chain(own).collect();
     names.sort();
     names
 }
@@ -216,6 +214,13 @@ pub fn build_plugin(
     if let Some(candidates) = command_tool_candidates(&normalized) {
         let tool = GenericSubprocessTool::from_config(&normalized, candidates, &cfg)?;
         return Ok(Box::new(tool));
+    }
+    if normalized == VALIDATE_YAML {
+        // What a document may name is the run's own configuration.
+        let runtime = runtime_config.clone();
+        return Ok(Box::new(crate::validate_yaml::ValidateYamlPlugin {
+            runtime,
+        }));
     }
     let table = builders();
     let builder = table.get(normalized.as_str()).ok_or_else(|| ToolError {

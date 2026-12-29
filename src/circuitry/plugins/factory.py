@@ -716,4 +716,7 @@ def build_plugin(
         return _systemone_mod.build(cfg, limited=limited, confine_to=confine_to)
     if plugin_name == "mcp":
         return _build_mcp(cfg, limited=limited)
+    if plugin_name == "validate_yaml":
+        # What a document may name is the run's own configuration.
+        return ValidateYamlPlugin(runtime=runtime or {})
     return builder(cfg)
