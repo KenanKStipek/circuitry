@@ -831,6 +831,8 @@ class ProfileScreen(ViewScreen):
                 values={k: v for k, v in keep.items() if k in declared},
             )
         self._backend_fields = _backend_fields(self.draft.persistence)
+        # The boxes stay as they are if it is the one before the last again.
+        self._show_persistence()
         self._build_later("persistence")
         self._refresh_dirty()
 

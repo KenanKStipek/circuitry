@@ -192,9 +192,13 @@ def _files(folder: Path) -> None:
 
 
 def _widget(screen: ProfileScreen, name: str) -> Any:
-    """The widget called ``name`` as it is on the screen now, by what it is for."""
+    """The widget called ``name`` as it is on the screen now, by what it is for.
+
+    Not one that Textual has begun to take away: it doesn't watch its value any more,
+    whatever is done to it. The one that comes in its place is the one to use.
+    """
     for widget in screen.query("#body Input, #body Select, #body Switch, #body Button"):
-        if _name(widget) == name and widget.is_mounted and widget.is_attached:
+        if _name(widget) == name and widget.is_mounted and not widget._pruning:
             return widget
     return None
 
@@ -231,6 +235,8 @@ def _end(screen: ProfileScreen, folder: Path) -> dict[str, Any]:
     shown: dict[str, Any] = {}
     for widget in screen.query("#body Input, #body Select, #body Switch"):
         value: Any = widget.value  # type: ignore[attr-defined]
+        if (widget.id or "").startswith("pers-"):
+            value = value.strip()  # As the draft has it, so a box that is built anew too.
         shown[_name(widget)] = (value, widget.display)
     for panel in ("profile-orphans", "profile-effects"):
         texts = screen.query(f"#{panel} Static").results(Static)

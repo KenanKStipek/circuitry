@@ -680,6 +680,21 @@ def test_a_backend_that_the_list_doesnt_have_opens(run_app: Any, tmp_path: Path)
     assert path.read_text(encoding="utf-8") == text
 
 
+def test_a_backend_that_was_left_for_a_moment_starts_empty(run_app: Any, tmp_path: Path) -> None:
+    """Its boxes are still there then, and what they say is what is saved."""
+
+    async def scenario(pilot: Pilot[Any]) -> tuple[Any, ...]:
+        screen = await _open(pilot, _screen(_write(tmp_path, FIXTURE)))
+        backend = screen.query_one("#persistence-backend", Select)
+        await _set(pilot, backend, "sqlite")
+        screen.query_one("#pers-path", Input).value = "runs.db"
+        backend.value = NO_PERSISTENCE
+        await _set(pilot, backend, "sqlite")
+        return screen.query_one("#pers-path", Input).value, screen.draft.to_mapping()
+
+    assert run_app(scenario) == ("", {"persistence": {"backend": "sqlite"}})
+
+
 def test_a_profile_that_doesnt_open_leaves_the_list_on_the_open_one(
     run_app: Any, tmp_path: Path
 ) -> None:
