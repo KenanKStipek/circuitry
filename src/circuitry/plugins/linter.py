@@ -16,8 +16,25 @@ from typing import Any
 
 from ._subprocess import (
     GenericSubprocessTool,
+    command_params,
     plugin_binary_override,
     plugin_env_override,
+)
+
+PARAMS = command_params(
+    group="Code",
+    about="Runs `ruff` or `eslint`.",
+    programs=("ruff", "eslint"),
+    args="What comes after `ruff` or `eslint`: options, and the files to check.",
+    electricity=True,
+    example="""
+- type: tool
+  name: lint
+  provider: linter
+  params:
+    args: ["check", "src"]
+    allow_nonzero: true
+""",
 )
 
 
@@ -25,7 +42,7 @@ def make_plugin(cfg: dict[str, Any] | None = None) -> GenericSubprocessTool:
     cfg = cfg or {}
     return GenericSubprocessTool(
         name="linter",
-        binary_candidates=("ruff", "eslint"),
+        binary_candidates=PARAMS.programs,
         binary=plugin_binary_override(cfg),
         env=plugin_env_override(cfg, plugin_name="linter"),
     )

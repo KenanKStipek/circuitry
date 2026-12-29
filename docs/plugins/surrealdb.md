@@ -69,16 +69,30 @@ the bare-payload fallback.
 
 ## Params
 
-- `mode` (string, default `query`) — `query` | `select` | `create` | `upsert` | `delete`
-- `query` (string, `query`) — SurrealQL, one statement or several; a failing
-  statement raises, whichever one it is — see [Errors](#errors)
-- `params` (dict, `query`, optional) — bound SurrealQL variables (`$name`)
-- `target` (string, `select`) — table name, record id, or record range
-  (`"table:1..10"`) (aliases: `record`, `table`)
-- `table` (string, `create`) + `data` (dict)
-- `record` (string, `upsert`) + `data` (dict)
-- `record` (string, `delete`) — record id or record range
-- `namespace` / `database` (string, optional) — override the configured pair
+<!-- params: surrealdb -->
+
+| Parameter | Value | Mode | Without it | What it does |
+| --- | --- | --- | --- | --- |
+| `mode` | text | all | `query` | What to do. One of `query`, `select`, `create`, `upsert` or `delete`. |
+| `query` | text | `query` | **an error** | The statements, in SurrealQL. |
+| `params` | mapping | `query` | none | The values for the variables in the statements (`$name`). |
+| `target` | text | `select`, `create`, `upsert`, `delete` | see below | What to work on: a table (`person`), a record (`person:ann`), or a range (`person:1..10`). |
+| `table` | text | `select`, `create` | see below | The table. Another name for `target`. |
+| `record` | text | `select`, `upsert`, `delete` | see below | The record. Another name for `target`. |
+| `data` | mapping | `create`, `upsert` | **an error** | What to write in the record. |
+| `namespace` | text | all | the one in your config; without one, it is needed | Which namespace. |
+| `database` | text | all | the one in your config; without one, it is needed | Which database. |
+
+In `select`, `target`, `record` or `table` has to be there. They are names for the same thing, and the first one that is there counts.
+
+In `create`, `table` or `target` has to be there. They are names for the same thing, and the first one that is there counts.
+
+In `upsert` and `delete`, `record` or `target` has to be there. They are names for the same thing, and the first one that is there counts.
+
+<!-- /params -->
+
+`query` takes one statement or several; a failing statement raises, whichever
+one it is — see [Errors](#errors).
 
 Values are coerced to JSON-safe types (record ids and datetimes become strings)
 so results survive serialization into run state.

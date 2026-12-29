@@ -3,9 +3,6 @@
 Optional dep: ``python-whois``. Install with
 ``pip install circuitry-cof[whois]``.
 
-Params:
-  - ``domain`` (required): the domain to look up.
-
 Returns ``value`` = a dict of whois fields (registrar, creation_date,
 expiration_date, name_servers, etc). Date fields are normalised to
 ISO 8601 strings since python-whois returns datetime objects which
@@ -24,6 +21,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 
 def _to_jsonable(value: Any) -> Any:
@@ -38,6 +36,23 @@ def _to_jsonable(value: Any) -> Any:
         return value
     # Fallback: stringify anything we don't recognise.
     return str(value)
+
+
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Looks up who owns a domain.",
+    takes=(
+        Param("domain", "text", "The domain, such as `example.com`.", needed=True),
+    ),
+    extra="whois",
+    example="""
+- type: tool
+  name: owner
+  provider: whois
+  params:
+    domain: example.com
+""",
+)
 
 
 @dataclass(frozen=True)

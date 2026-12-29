@@ -14,8 +14,24 @@ from typing import Any
 
 from ._subprocess import (
     GenericSubprocessTool,
+    command_params,
     plugin_binary_override,
     plugin_env_override,
+)
+
+PARAMS = command_params(
+    group="Pictures, sound and documents",
+    about="Edits pictures.",
+    programs=("magick", "convert"),
+    args="What comes after `magick`, or after `convert` with ImageMagick 6: the picture, what to do with it, and the new file.",
+    electricity=True,
+    example="""
+- type: tool
+  name: half_size
+  provider: imagemagick
+  params:
+    args: ["photo.png", "-resize", "50%", "small.png"]
+""",
 )
 
 
@@ -23,7 +39,7 @@ def make_plugin(cfg: dict[str, Any] | None = None) -> GenericSubprocessTool:
     cfg = cfg or {}
     return GenericSubprocessTool(
         name="imagemagick",
-        binary_candidates=("magick", "convert"),
+        binary_candidates=PARAMS.programs,
         binary=plugin_binary_override(cfg),
         env=plugin_env_override(cfg, plugin_name="imagemagick"),
     )

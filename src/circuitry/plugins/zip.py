@@ -1,13 +1,5 @@
 """Zip archive tool plugin via stdlib zipfile.
 
-Params:
-  - ``mode``: ``"create" | "extract" | "list"``.
-  - ``archive``: zip file path.
-  - ``sources`` (create, list[str]): paths to include.
-  - ``arcnames`` (create, optional list[str]): archived names matching
-    ``sources``. Defaults to the basenames of ``sources``.
-  - ``destination`` (extract, str): target dir (default current dir).
-
 Refuses absolute or ``..``-containing entries on extract (zip-slip).
 """
 
@@ -21,6 +13,7 @@ from typing import Any
 from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 
 def _safe_member_path(name: str, dest: Path) -> Path:
@@ -31,6 +24,33 @@ def _safe_member_path(name: str, dest: Path) -> Path:
     if not leads_into(target, dest):
         raise ValueError(f"zip: refusing escape for {name!r}")
     return target
+
+
+PARAMS = ToolParams(
+    group="Files and archives",
+    about="Packs and unpacks zip archives.",
+    modes=(
+        Mode("create", "Packs files and folders into a new archive."),
+        Mode("extract", "Unpacks an archive."),
+        Mode("list", "Gives the names of what is in an archive."),
+    ),
+    default_mode="create",
+    takes=(
+        Param("archive", "text", "The path of the archive.", needed=True),
+        Param("sources", "list[text]", "The paths of what to pack.", modes=("create",), needed=True),
+        Param("arcnames", "list[text]", "What to call each of the `sources` in the archive, in the same order.", modes=("create",), default_about="the last part of each path"),
+        Param("destination", "text", "The folder to unpack into.", modes=("extract",), default="."),
+    ),
+    example="""
+- type: tool
+  name: unpacked
+  provider: zip
+  params:
+    mode: extract
+    archive: photos.zip
+    destination: photos
+""",
+)
 
 
 @dataclass(frozen=True)

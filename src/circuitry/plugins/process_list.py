@@ -2,13 +2,6 @@
 
 Optional dep: ``psutil``. Install with ``pip install circuitry-cof[psutil]``.
 
-Params:
-  - ``filter`` (optional, str): substring match against process name
-    (case-insensitive).
-  - ``sort_by`` (optional, str): one of
-    ``"pid" | "cpu" | "memory" | "name"``. Default ``"pid"``.
-  - ``limit`` (optional, int): cap result count.
-
 Returns ``value`` = list of dicts:
 ``{"pid", "name", "username", "status", "cpu_percent", "memory_percent"}``.
 """
@@ -21,8 +14,29 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Param, ToolParams
 
 _VALID_SORT = ("pid", "cpu", "memory", "name")
+
+
+PARAMS = ToolParams(
+    group="This computer and the network",
+    about="Lists the running processes.",
+    takes=(
+        Param("filter", "text", "Only processes with this in their name.", default_about="all of them"),
+        Param("sort_by", "text", "What to put them in order by.", values=_VALID_SORT, any_case=True, default="pid"),
+        Param("limit", "int", "How many to give at most.", default_about="all of them", text_too=False),
+    ),
+    extra="psutil",
+    example="""
+- type: tool
+  name: busiest
+  provider: process_list
+  params:
+    sort_by: cpu
+    limit: 5
+""",
+)
 
 
 @dataclass(frozen=True)

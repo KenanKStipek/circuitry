@@ -5,23 +5,6 @@ orchestrations (see ``curation/agents/wizard.yml``): a model drafts YAML,
 this plugin says whether the draft is real, and the errors it returns are
 specific enough to feed straight back into a revision prompt.
 
-Params:
-  - ``yaml`` (required, str): the orchestration document to validate. An
-    empty string is reported as invalid (``ok: false``) rather than raising —
-    "the model produced no YAML" is a revisable outcome, not a tool failure.
-  - ``strip_fences`` (optional, bool, default ``True``): strip markdown code
-    fences and stray ``---`` separators before parsing. LLM-authored YAML
-    arrives fenced often enough that the default is lenient; set ``false``
-    to hold the model to a strictly fence-free contract.
-  - ``compile`` (optional, bool, default ``True``): run the compiler after the
-    structural pass (repeated keys, near-miss unknown keys, JSON Schema — the
-    checks ``cof check`` runs) to surface semantic errors the schema cannot
-    express (duplicate sibling names, reserved ``iter_N`` names, unknown
-    effect types).
-  - ``max_errors`` (optional, int, default ``20``): cap on reported errors.
-    Schema violations cascade through the ``EffectDef`` if/then chain, and an
-    uncapped list can swamp the revision prompt it is meant to inform.
-
 ``ToolResult.value``::
 
     {"ok": bool, "errors": [str], "yaml": str}
@@ -45,6 +28,7 @@ from ..core.document_check import structural_errors
 from ..core.yaml_load import load_yaml
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _DEFAULT_MAX_ERRORS = 20
 
@@ -88,6 +72,26 @@ def _validate_document(document: str, *, run_compile: bool) -> list[str]:
             return [f"Compile error: {exc}"]
 
     return []
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Checks a Circuitry document.",
+    takes=(
+        Param("yaml", "text", "The document.", default_about="an empty document, which has an error"),
+        Param("strip_fences", "bool", "Takes away the marks that a model often puts around YAML (three backticks, and lone `---` lines).", default=True),
+        Param("compile", "bool", "Checks the meaning too, for instance that no two steps have the same name, and not only the form.", default=True),
+        Param("max_errors", "int", "How many errors to give at most.", default=_DEFAULT_MAX_ERRORS),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: verdict
+  provider: validate_yaml
+  params:
+    yaml: "{{{prime.draft.value}}}"
+""",
+)
 
 
 @dataclass(frozen=True)

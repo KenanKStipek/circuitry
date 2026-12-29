@@ -62,32 +62,59 @@ With `question`, the step asks one thing, and its value is the answer. With
 
 Here `prime.approve.value` is `{"what": "stop", "change": null}` with the defaults.
 
-**Of the whole form:**
+<!-- params: ask -->
 
-| Param | Meaning |
-|---|---|
-| `question` or `fields` | One question, or 1 to 100 fields by their names. Exactly one of the two |
-| `title` | One line above it. Without one: the question, or the step's name |
-| `details` | A text to read before answering, over several lines |
-| `countdown` | How long it waits for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It is checked, and does nothing yet, because no question waits |
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | see below | What to ask. The answer is the value of the step. |
+| `fields` | mapping | see below | A form with 1 to 100 fields. The value of the step has the answer to each one under its name. |
+| `title` | text | the `question`, or the name of the step | One line above the form. |
+| `details` | text | nothing | A text to read before answering, over several lines. |
+| `countdown` | text or true or false | `false` | How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It does nothing yet, because a run can't wait for a person yet. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. Only with `question`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. Only with `question`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. Only with `question`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. Only with `question`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. Only with `question`. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. Only with `question`. |
 
-**Of a field,** in `fields.<name>`, or beside `question`:
+Exactly one of `question` or `fields` has to be there.
 
-| Param | Meaning |
-|---|---|
-| `question` | What is asked. Without it, the field's name |
-| `type` | `string`, `integer`, `number`, `boolean` or `array`. Without it, the type of the options, else `string` |
-| `options` | 1 to 1000 to choose from, all of one type: each a value, or `{value, label, description, preview}` |
-| `other` | `true`: an answer of one's own is allowed beside the options |
-| `order` | `true`, for an `array` with `options`: the order of the answer counts. Else the value has the order of the options |
-| `lines` | How many lines the field for a text has, 1 to 50 |
-| `min`, `max` | The least and the most of a number, or how many of an `array` |
-| `format` | For a text: `date` (`2026-12-30`), `time` (`14:30`), `date-time` (`2026-12-30T14:30`), `file` or `folder` (it has to be there; from the folder that the run works in, or `~/`) |
-| `default` | The answer if nobody gives one. It has to be a valid one |
-| `required` | `false`: it can stay empty, and is `null` then, or `[]` for an `array` |
-| `when` | Only in `fields`: a [CEL](../orchestration-reference.md#cel-expressions) expression over the fields before it, by their names. If it is false, the field isn't asked and is `null` |
-| `page` | Only in `fields`: the name of the page that the field is on |
+You choose the names in `fields`. Under each name there can be:
 
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `question` | text | the field's name | What to ask. |
+| `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. |
+| `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. |
+| `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. |
+| `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. |
+| `max` | number | nothing | The most that a number can be, or the most entries of an `array`. |
+| `format` | text | nothing | What a text has to be: a `date` (`2026-12-30`), a `time` (`14:30`), a `date-time` (`2026-12-30T14:30`), or the path of a `file` or a `folder` that is there. A path starts in the folder that the run works in, or with `~/`. Not with `options`. One of `date`, `time`, `date-time`, `file` or `folder`. |
+| `default` | anything | nothing | The answer when nobody gives one. It has to be one that the field takes. |
+| `required` | true or false | `true` | Whether there has to be an answer. With `false`, no answer is `null`, or `[]` for an `array`. It can't be a text, so a template can't give it. |
+| `when` | text | it is always asked | An expression in CEL that reads the fields before this one by their names, such as `what == 'change'`. When it is false, the field isn't asked, and its answer is `null`. |
+| `page` | text | nothing | The name of the page that the field is on, for a form with several pages. |
+
+An entry of `options` can be a mapping, with:
+
+| Parameter | Value | Without it | What it does |
+| --- | --- | --- | --- |
+| `value` | anything | **an error** | What the answer is when this one is chosen: a text, a number, or true or false. |
+| `label` | text | the `value` | What the person sees. |
+| `description` | text | nothing | A sentence that says more about it. |
+| `preview` | text | nothing | A longer text to look at before choosing, over several lines. |
+
+<!-- /params -->
+
+- **`when`** is a [CEL](../orchestration-reference.md#cel-expressions) expression.
+  It sees the fields before its own, by their names, and nothing else of the run.
 - **Quote `yes`, `no`, `on` and `off`.** YAML reads them as true and false, so
   `options: [yes, no, later]` is an error that says so. A date or a time as a
   text needs quotes, too.

@@ -1,15 +1,5 @@
 """Tar archive tool plugin via stdlib tarfile.
 
-Params:
-  - ``mode``: ``"create" | "extract" | "list"``.
-  - ``archive``: archive file path.
-  - ``sources`` (create, list[str]): paths to include.
-  - ``arcnames`` (create, optional list[str]): archived names matching
-    ``sources``. Defaults to the basenames of ``sources``.
-  - ``destination`` (extract, str): target dir (default current dir).
-  - ``compression`` (create, optional): ``"gz"`` | ``"bz2"`` | ``"xz"`` |
-    ``""`` (default ``""`` = uncompressed).
-
 The plugin refuses to extract entries containing ``..`` segments or
 absolute paths (zip-slip / tar-slip protection).
 """
@@ -24,6 +14,7 @@ from typing import Any
 from ..core.prompt_files import followed, leads_into
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 
 def _safe_extract_member(member: tarfile.TarInfo, dest: Path) -> Path:
@@ -35,6 +26,38 @@ def _safe_extract_member(member: tarfile.TarInfo, dest: Path) -> Path:
     if not leads_into(target, dest):
         raise ValueError(f"tar: refusing escape-via-symlink for {name!r}")
     return target
+
+
+#: How an archive can be compressed; "" is not at all.
+COMPRESSIONS = ("", "gz", "bz2", "xz")
+
+PARAMS = ToolParams(
+    group="Files and archives",
+    about="Packs and unpacks tar archives.",
+    modes=(
+        Mode("create", "Packs files and folders into a new archive."),
+        Mode("extract", "Unpacks an archive."),
+        Mode("list", "Gives the names of what is in an archive."),
+    ),
+    default_mode="create",
+    takes=(
+        Param("archive", "text", "The path of the archive.", needed=True),
+        Param("sources", "list[text]", "The paths of what to pack.", modes=("create",), needed=True),
+        Param("arcnames", "list[text]", "What to call each of the `sources` in the archive, in the same order.", modes=("create",), default_about="the last part of each path"),
+        Param("compression", "text", "How to make the archive smaller. Without it, it isn't compressed.", modes=("create",), values=COMPRESSIONS, default=""),
+        Param("destination", "text", "The folder to unpack into.", modes=("extract",), default="."),
+    ),
+    example="""
+- type: tool
+  name: backup
+  provider: tar
+  params:
+    mode: create
+    archive: backup.tar.gz
+    sources: [notes, photos]
+    compression: gz
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -66,7 +89,7 @@ class TarPlugin:
                     "tar: arcnames must be same-length list as sources."
                 )
             compression = str(params.get("compression") or "")
-            if compression not in ("", "gz", "bz2", "xz"):
+            if compression not in COMPRESSIONS:
                 raise ValueError(f"tar: unsupported compression {compression!r}")
             mode_str = f"w:{compression}" if compression else "w"
             archive.parent.mkdir(parents=True, exist_ok=True)
