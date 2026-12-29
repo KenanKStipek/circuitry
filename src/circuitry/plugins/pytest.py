@@ -13,8 +13,25 @@ from typing import Any
 
 from ._subprocess import (
     GenericSubprocessTool,
+    command_params,
     plugin_binary_override,
     plugin_env_override,
+)
+
+PARAMS = command_params(
+    group="Code",
+    about="Runs `pytest`.",
+    programs=("pytest",),
+    args="What comes after `pytest`: options, and the tests to run.",
+    electricity=True,
+    example="""
+- type: tool
+  name: tests
+  provider: pytest
+  params:
+    args: ["-q", "tests"]
+    allow_nonzero: true
+""",
 )
 
 
@@ -22,7 +39,7 @@ def make_plugin(cfg: dict[str, Any] | None = None) -> GenericSubprocessTool:
     cfg = cfg or {}
     return GenericSubprocessTool(
         name="pytest",
-        binary_candidates=("pytest",),
+        binary_candidates=PARAMS.programs,
         binary=plugin_binary_override(cfg),
         env=plugin_env_override(cfg, plugin_name="pytest"),
     )

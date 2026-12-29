@@ -20,6 +20,7 @@ bash scripts/smoke-curation.sh
 python scripts/sync-bundled-docs.py --check
 python scripts/sync-doc-counts.py --check
 python scripts/generate-guidebook-appendices.py --check
+python scripts/generate-tool-params.py --check
 python scripts/generate-conformance-cases.py --check
 python scripts/generate-man-pages.py --check
 for g in electricity/scripts/generate_*.py; do python "$g" --check || echo "STALE: $g"; done
@@ -40,6 +41,12 @@ does: some outputs depend on them (Python's Unicode database, for one). Run a
 stale generator without `--check` and commit the result; if electricity's Rust
 tests then fail, the change altered behaviour electricity reproduces, so say
 so in the PR.
+
+What a tool takes is in one place: `PARAMS` in its own module
+(`src/circuitry/plugins/tool_params.py` says how). Change it together with the
+tool's code, then run `python scripts/generate-tool-params.py`, which writes the
+tables in the docs and `src/circuitry/schema/tool-params.json` from it.
+`tests/plugins/test_tool_params.py` runs every tool against its table.
 
 Install from `requirements-dev.txt` before running any of the above — don't
 trust a `ruff`/`mypy` already on `PATH`. Tool versions are pinned there

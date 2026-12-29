@@ -1,0 +1,175 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ToolParams",
+  "description": "Schema for src/circuitry/schema/tool-params.json: every tool that comes with Circuitry, and what a step can give it. scripts/generate-tool-params.py writes that file from the tools' own tables.",
+  "type": "object",
+  "required": ["schema_version", "kinds", "groups", "tools"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": {
+      "const": "1",
+      "description": "It changes when a reader of this file has to change."
+    },
+    "kinds": {
+      "type": "object",
+      "description": "Each kind of value, and how to say it to a person. A number, and true or false, can also be written as a text (\"5\", \"false\"), unless the parameter's text_too is false.",
+      "additionalProperties": { "type": "string" }
+    },
+    "groups": {
+      "type": "array",
+      "description": "What the tools are for, in the order for a person, with the names of the tools.",
+      "items": {
+        "type": "object",
+        "required": ["name", "tools"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "tools": { "$ref": "#/$defs/Names" }
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "Each tool, by the name that a step gives as its provider.",
+      "additionalProperties": { "$ref": "#/$defs/Tool" }
+    }
+  },
+  "$defs": {
+    "Names": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+    "Tool": {
+      "type": "object",
+      "required": ["group", "about", "electricity", "params", "example"],
+      "additionalProperties": false,
+      "dependencies": { "modes": ["mode_param"], "mode_param": ["modes"] },
+      "properties": {
+        "group": { "type": "string" },
+        "about": { "type": "string", "description": "What the tool does, in one sentence." },
+        "electricity": {
+          "type": "boolean",
+          "description": "Whether electricity, the runner in Rust, has the tool too."
+        },
+        "extra": {
+          "type": "string",
+          "description": "The extra of circuitry-cof to install for it."
+        },
+        "programs": {
+          "$ref": "#/$defs/Names",
+          "description": "The programs that it runs: the first one that is on the computer."
+        },
+        "keys": {
+          "$ref": "#/$defs/Names",
+          "description": "The environment variables that hold its key."
+        },
+        "setup": { "type": "string", "description": "What else it needs, in a sentence or two." },
+        "mode_param": {
+          "type": "string",
+          "description": "The parameter that chooses what the tool does. It is also in params, where its default is the mode of a step that names none."
+        },
+        "modes": {
+          "type": "array",
+          "description": "What the tool can do. Upper and lower case are the same in a mode.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "about"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "about": { "type": "string" }
+            }
+          }
+        },
+        "params": { "type": "array", "items": { "$ref": "#/$defs/Param" } },
+        "one_of": {
+          "type": "array",
+          "description": "Parameters that belong together.",
+          "items": { "$ref": "#/$defs/OneOf" }
+        },
+        "example": { "type": "string", "description": "One short step that uses the tool, as YAML." }
+      }
+    },
+    "Param": {
+      "type": "object",
+      "required": ["name", "kinds", "about", "needed"],
+      "additionalProperties": false,
+      "dependencies": { "any_case": ["values"] },
+      "properties": {
+        "name": { "type": "string" },
+        "kinds": {
+          "$ref": "#/$defs/Names",
+          "description": "What the value can be, from kinds at the top of this file."
+        },
+        "about": { "type": "string", "description": "What it does, for someone who sees it first." },
+        "needed": {
+          "description": "Whether the tool refuses a step without it: in every mode that it counts in, or only in these.",
+          "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/Names" }]
+        },
+        "modes": {
+          "$ref": "#/$defs/Names",
+          "description": "The modes that it counts in. Without this key it counts in all of them."
+        },
+        "default": {
+          "description": "What the tool takes without it. It can be null; without this key there is no such value, and default_about can say more."
+        },
+        "default_about": { "type": "string", "description": "The default in words, where it isn't one value." },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The values that are possible, if they are few. For a list: what can be in it."
+        },
+        "any_case": {
+          "type": "boolean",
+          "description": "Whether upper and lower case are the same in values."
+        },
+        "text_too": {
+          "const": false,
+          "description": "It has to be a real number, or a real true or false: the same as a text doesn't work, so neither does a template. Without this key a text works too."
+        },
+        "only_with": {
+          "$ref": "#/$defs/When",
+          "description": "It only counts then. This says nothing about a step that doesn't have the other parameter: its default, or your settings, can still choose one of the values."
+        },
+        "needed_with": { "$ref": "#/$defs/When", "description": "It has to be there then." },
+        "trusted_only": {
+          "type": "string",
+          "description": "What only a document that you run by its path may set, in a sentence."
+        },
+        "each": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Param" },
+          "description": "The keys of one entry, where an entry is a mapping. In a mapping, the document chooses the names of the entries (fields.<name>.<key>); in a list they have none (options[0].<key>), and an entry of the kind list can also be a plain value. A param that only_with or needed_with names here is another key of the same entry."
+        }
+      }
+    },
+    "When": {
+      "type": "object",
+      "description": "Another parameter that has one of these values, or, without values, is there at all.",
+      "required": ["param"],
+      "additionalProperties": false,
+      "properties": {
+        "param": { "type": "string" },
+        "values": { "type": "array", "minItems": 1 }
+      }
+    },
+    "OneOf": {
+      "type": "object",
+      "required": ["names", "needed", "more", "same"],
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "$ref": "#/$defs/Names",
+          "description": "In the order in which the tool looks for them. One that is true or false is only given when it is true."
+        },
+        "modes": { "$ref": "#/$defs/Names", "description": "The modes that it is so in; without this key, all of them." },
+        "needed": { "type": "boolean", "description": "Whether one of them has to be there." },
+        "more": {
+          "enum": ["refused", "first", "all"],
+          "description": "What becomes of more than one: the step is refused, only the first one counts, or each of them counts."
+        },
+        "same": { "type": "boolean", "description": "Whether they are names for the same thing." }
+      }
+    }
+  }
+}

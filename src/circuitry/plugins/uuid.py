@@ -1,13 +1,4 @@
 """UUID generation tool plugin via stdlib uuid.
-
-Params:
-  - ``version``: ``1 | 4 | 5`` (default 4 — random).
-  - ``namespace`` (v5 only): one of ``"dns" | "url" | "oid" | "x500"``
-    or a string UUID; identifies the namespace for v5 UUIDs.
-  - ``name`` (v5 only): name to hash within the namespace.
-  - ``count`` (optional int, default 1): generate N UUIDs in one call.
-  - ``hex`` (optional bool, default False): when true, returns the UUID
-    without dashes.
 """
 
 from __future__ import annotations
@@ -18,6 +9,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams, When
 
 _NAMED_NAMESPACES: dict[str, _uuid.UUID] = {
     "dns": _uuid.NAMESPACE_DNS,
@@ -25,6 +17,28 @@ _NAMED_NAMESPACES: dict[str, _uuid.UUID] = {
     "oid": _uuid.NAMESPACE_OID,
     "x500": _uuid.NAMESPACE_X500,
 }
+
+
+VERSIONS = (1, 4, 5)
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Makes a unique identifier.",
+    takes=(
+        Param("version", "int", "How to make it: `4` is random, `1` is from the time and this computer, `5` is always the same for the same `name`.", default=4, values=VERSIONS),
+        Param("namespace", "text", "What kind of name `name` is: `dns`, `url`, `oid`, `x500`, or an identifier of your own.", only_with=When("version", (5,)), needed_with=When("version", (5,))),
+        Param("name", "text", "The name to make the identifier from.", only_with=When("version", (5,)), needed_with=When("version", (5,))),
+        Param("count", "int", "How many to make. More than one come as a list.", default=1),
+        Param("hex", "bool", "Leaves out the dashes.", default=False),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: ticket
+  provider: uuid
+  params: {}
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -39,7 +53,7 @@ class UuidPlugin:
     ) -> ToolResult:
         del timeout_seconds
         version = int(params.get("version") or 4)
-        if version not in (1, 4, 5):
+        if version not in VERSIONS:
             raise ValueError(f"uuid: unsupported version {version}; expected 1|4|5.")
         count = int(params.get("count") or 1)
         if count < 1:

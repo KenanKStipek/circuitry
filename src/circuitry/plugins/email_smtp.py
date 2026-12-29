@@ -1,20 +1,5 @@
 """SMTP email tool plugin — send a message via stdlib smtplib.
 
-Params:
-  - ``host`` (required): SMTP server host.
-  - ``port`` (optional, default 587): SMTP port.
-  - ``username``, ``password`` (optional): SMTP auth. When both omitted,
-    no auth is attempted (useful for relay-only servers).
-  - ``use_tls`` (optional, default True): STARTTLS upgrade.
-  - ``from_addr`` (required): envelope sender.
-  - ``to`` (required, str|list[str]): recipient(s).
-  - ``subject`` (required, str).
-  - ``body`` (required, str).
-  - ``content_type`` (optional, default ``"text/plain"``): ``"text/plain"``
-    or ``"text/html"``.
-  - ``cc`` (optional, str|list[str]).
-  - ``bcc`` (optional, str|list[str]).
-
 Returns ``value`` = number of recipients accepted by the SMTP server.
 """
 
@@ -29,6 +14,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 
 def _coerce_addr_list(value: Any, *, field: str) -> list[str]:
@@ -41,6 +27,41 @@ def _coerce_addr_list(value: Any, *, field: str) -> list[str]:
     raise ValueError(
         f"email_smtp: params['{field}'] must be a string or list of strings."
     )
+
+
+CONTENT_TYPES = ("text/plain", "text/html")
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Sends an email.",
+    takes=(
+        Param("host", "text", "The mail server to send it with.", needed=True),
+        Param("port", "int", "The port of the mail server.", default=587),
+        Param("username", "text", "The name to log in with. It only logs in when there is a `password` too.", default_about="doesn't log in"),
+        Param("password", "text", "The password to log in with.", default_about="doesn't log in"),
+        Param("use_tls", "bool", "Encrypts the connection.", default=True),
+        Param("from_addr", "text", "Whose email it is.", needed=True),
+        Param("to", "text | list[text]", "Who gets it: one address, or a list.", needed=True),
+        Param("cc", "text | list[text]", "Who gets a copy.", default_about="nobody"),
+        Param("bcc", "text | list[text]", "Who gets a copy that the others don't see.", default_about="nobody"),
+        Param("subject", "text", "The line above the email.", default=""),
+        Param("body", "text", "The email itself.", needed=True),
+        Param("content_type", "text", "What the `body` is: plain text, or HTML.", values=CONTENT_TYPES, default="text/plain"),
+    ),
+    example="""
+- type: tool
+  name: send
+  provider: email_smtp
+  params:
+    host: smtp.example.com
+    username: "{{{input.user}}}"
+    password: "{{{input.password}}}"
+    from_addr: reports@example.com
+    to: [ann@example.com]
+    subject: The weekly report
+    body: "{{{prime.report.value}}}"
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -65,7 +86,7 @@ class EmailSmtpPlugin:
         if not isinstance(body, str):
             raise ValueError("email_smtp requires params['body'] as str.")
         content_type = str(params.get("content_type") or "text/plain")
-        if content_type not in ("text/plain", "text/html"):
+        if content_type not in CONTENT_TYPES:
             raise ValueError(
                 "email_smtp: content_type must be 'text/plain' or 'text/html'."
             )

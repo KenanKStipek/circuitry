@@ -7,14 +7,6 @@ Auth (Atlassian Cloud):
   - ``JIRA_URL`` — your Atlassian site (``https://acme.atlassian.net``).
   - ``JIRA_USER`` — email.
   - ``JIRA_TOKEN`` — API token from id.atlassian.com/manage-profile/security.
-
-Params:
-  - ``mode``: ``"get_issue" | "search" | "create_issue" | "transition"``.
-  - ``key`` (get_issue / transition): issue key (``"PROJ-123"``).
-  - ``jql`` (search): JQL query.
-  - ``fields`` (search, optional): list of field names.
-  - ``project``, ``summary``, ``description``, ``issuetype`` (create_issue).
-  - ``status`` (transition): target status name.
 """
 
 from __future__ import annotations
@@ -26,6 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 
 def _jira_client(timeout_seconds: int) -> Any:
@@ -40,6 +33,40 @@ def _jira_client(timeout_seconds: int) -> Any:
             "jira: JIRA_URL, JIRA_USER, JIRA_TOKEN must all be set."
         )
     return Jira(url=url, username=user, password=token, cloud=True, timeout=timeout_seconds)
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Reads and writes Jira.",
+    modes=(
+        Mode("get_issue", "Gives one issue."),
+        Mode("search", "Gives the issues that a search finds."),
+        Mode("create_issue", "Opens a new issue."),
+        Mode("transition", "Moves an issue to another status."),
+    ),
+    default_mode="get_issue",
+    takes=(
+        Param("key", "text", "Which issue, such as `PROJ-123`.", modes=("get_issue", "transition"), needed=True),
+        Param("jql", "text", "What to search for, in Jira's own search language, such as `project = PROJ AND status = Open`.", modes=("search",), needed=True),
+        Param("fields", "list[text]", "Which fields of each issue to give.", modes=("search",), default_about="Jira's own choice"),
+        Param("project", "text", "The key of the project for the new issue, such as `PROJ`.", modes=("create_issue",), needed=True),
+        Param("summary", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
+        Param("description", "text", "The text of the new issue.", modes=("create_issue",), default_about="none"),
+        Param("issuetype", "text", "What kind of issue, by the names of your project.", modes=("create_issue",), default="Task"),
+        Param("status", "text", "The status to move the issue to, such as `Done`.", modes=("transition",), needed=True),
+    ),
+    extra="jira",
+    keys=("JIRA_URL", "JIRA_USER", "JIRA_TOKEN"),
+    setup="These are the address of your site (`https://acme.atlassian.net`), your email address, and a token that Atlassian gives you.",
+    example="""
+- type: tool
+  name: my_issues
+  provider: jira
+  params:
+    mode: search
+    jql: "assignee = currentUser() AND status != Done"
+""",
+)
 
 
 @dataclass(frozen=True)

@@ -4,16 +4,6 @@ Optional dep: ``PyGithub``. Install with ``pip install circuitry-cof[github]``.
 
 Auth: ``GITHUB_TOKEN`` (PAT or fine-grained token). For unauthenticated
 public-repo reads, the env var can be omitted (with reduced rate limits).
-
-Params:
-  - ``mode``: ``"get_repo"`` | ``"list_issues"`` | ``"create_issue"`` |
-    ``"get_pull"`` | ``"list_pulls"``.
-  - ``repo`` (required, str): ``"owner/name"``.
-  - ``state`` (list_issues / list_pulls, optional, default ``"open"``):
-    ``"open" | "closed" | "all"``.
-  - ``limit`` (list modes, optional int).
-  - ``title``, ``body``, ``labels`` (create_issue): standard GitHub fields.
-  - ``number`` (get_pull, int).
 """
 
 from __future__ import annotations
@@ -25,6 +15,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
 
 
 def _issue_to_dict(issue: Any) -> dict[str, Any]:
@@ -51,6 +42,41 @@ def _pr_to_dict(pr: Any) -> dict[str, Any]:
         "head": getattr(getattr(pr, "head", None), "ref", ""),
         "base": getattr(getattr(pr, "base", None), "ref", ""),
     }
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Uses GitHub's API.",
+    modes=(
+        Mode("get_repo", "Gives a repository's description, stars and the like."),
+        Mode("list_issues", "Gives a repository's issues."),
+        Mode("create_issue", "Opens a new issue."),
+        Mode("list_pulls", "Gives a repository's pull requests."),
+        Mode("get_pull", "Gives one pull request."),
+    ),
+    default_mode="get_repo",
+    takes=(
+        Param("repo", "text", "The repository, as `owner/name`.", needed=True),
+        Param("state", "text", "Which ones to give.", modes=("list_issues", "list_pulls"), values=("open", "closed", "all"), default="open"),
+        Param("limit", "int", "How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer.", modes=("list_issues", "list_pulls"), default=50),
+        Param("title", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
+        Param("body", "text", "The text of the new issue, in Markdown.", modes=("create_issue",), default=""),
+        Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none"),
+        Param("number", "int", "The number of the pull request.", modes=("get_pull",), needed=True),
+    ),
+    extra="github",
+    keys=("GITHUB_TOKEN",),
+    setup="Without the key you can still read public repositories, but not often.",
+    example="""
+- type: tool
+  name: open_issues
+  provider: github
+  params:
+    mode: list_issues
+    repo: kenankstipek/circuitry
+    limit: 10
+""",
+)
 
 
 @dataclass(frozen=True)
