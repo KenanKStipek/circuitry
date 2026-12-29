@@ -2507,6 +2507,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // never touches the `service` tool, or finishes without being cut
     // short mid-signal.
     runtime.block_on(electricity::join_pending_teardowns());
+    // To drop the runtime would wait for what still runs on its blocking threads,
+    // and nothing ends the lookup of a host name before a name server answers. The
+    // others there only look something up for `service`, too.
+    runtime.shutdown_background();
     // Here, and not only in `main`: a signal must not cut it short.
     write_leftover_export_once();
 
@@ -2742,12 +2746,12 @@ fn main() -> ExitCode {
     // signal's own handled exit (`cli/interrupts.py`'s cooperative
     // cancellation, which still reaches `sys.exit`) -- but never on a
     // *second* SIGINT/SIGTERM's `os._exit`, which skips `atexit`
-    // entirely. This one call site covers the same set: every path
-    // through `main` ends up here (including every signal exit
-    // `run_action` itself returns for, via `exit_code_for`), while a
-    // second signal's own hard exit
-    // (`arm_signals`'s own `std::process::exit` call) never reaches
-    // this function at all.
+    // entirely. The same set is covered here: every path through `main`
+    // ends up at this call (including every signal exit `run_action`
+    // itself returns for, via `exit_code_for`), which does nothing if
+    // `run_action` has written the export already, while a second
+    // signal's own hard exit (`arm_signals`'s own `std::process::exit`
+    // call) never reaches this function at all.
     write_leftover_export_once();
     exit_code
 }

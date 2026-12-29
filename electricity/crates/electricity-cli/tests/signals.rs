@@ -1301,6 +1301,24 @@ mod what_a_run_waits_for {
         assert_no_trace(&home);
     }
 
+    /// Nothing can end the lookup of a host name, which takes as long as a name
+    /// server doesn't answer. The run is over all the same.
+    #[test]
+    fn a_signal_does_not_wait_for_what_nothing_can_end() {
+        let home = TempHome::new("lookup");
+        let config = home.write("config.json", "{}");
+        let document = "effects:\n  - {name: slow, type: tool, provider: sleep, \
+             params: {seconds: 60, blocking: true}}\n";
+        let document = home.write("doc.yml", document);
+        let out = home.path.join("out.json");
+        let mut child = spawn(&home, &config, &document, &["--out", out.to_str().unwrap()]);
+        wait_until_started(&home, &["prime.slow"]);
+        child.send(libc::SIGINT);
+        let status = child.wait_timeout(Duration::from_secs(10));
+        assert_eq!(status.expect("it goes on").code(), Some(130));
+        assert!(out.exists());
+    }
+
     #[test]
     fn a_signal_ends_the_wait_for_an_adapter_before_the_run() {
         // It takes the question, and never answers.
