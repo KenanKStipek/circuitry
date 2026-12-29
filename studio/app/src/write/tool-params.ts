@@ -42,8 +42,14 @@ export function paramOption(param: ToolParam, key: Key, place: number, given: Gi
     return !value || isOpen(value) ? null : when.values.includes(value.toLowerCase());
   };
 
+  /** One that is true or false only takes the place of another when it is true. */
+  const isInstead = (name: string) => {
+    const isBool = known.find((key) => key.name === name)?.values.some(({ text }) => text === "true");
+    return isBool ? others.some(({ key, value }) => key === name && value.toLowerCase() === "true") : isGiven(name);
+  };
+
   const groups = param.one_of.filter(({ modes }) => isIn(modes));
-  const instead = groups.filter(({ all_count }) => !all_count).flatMap(({ others }) => others.filter(isGiven));
+  const instead = groups.filter(({ all_count }) => !all_count).flatMap(({ others }) => others.filter(isInstead));
   const isLeftOut = instead.length > 0 || (param.only_with !== null && holds(param.only_with) === false);
   const counts = isIn(param.modes) && !isLeftOut;
   const group = groups.find(({ needed, others }) => needed && !others.some(isGiven));

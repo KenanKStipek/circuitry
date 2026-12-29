@@ -83,6 +83,7 @@ pub(crate) fn tool_vocabulary() -> ToolVocabulary {
         tools.push(KeyValue {
             text: name.clone(),
             about: text(tool, "about"),
+            only_in_cof: tool["electricity"] == false,
         });
     }
     ToolVocabulary {
@@ -162,6 +163,7 @@ fn values(tool: &Value, param: &Value, kinds: &[String]) -> Vec<KeyValue> {
     let values = param["values"].as_array().into_iter().flatten();
     values
         .map(|value| KeyValue {
+            only_in_cof: false,
             text: written(value),
             about: modes
                 .iter()
@@ -256,6 +258,12 @@ mod tests {
             assert!(tool.about.is_some(), "{}", tool.text);
             assert!(all.contains_key(&format!("tool.params.{}", tool.text)));
         }
+
+        let only_in_cof = |name: &str| {
+            let tool = tools.iter().find(|tool| tool.text == name);
+            tool.unwrap().only_in_cof
+        };
+        assert!(only_in_cof("notion") && !only_in_cof("fs"));
 
         let (mode, more) = key("tool.params.notion", "mode");
         assert!(more.is_mode);

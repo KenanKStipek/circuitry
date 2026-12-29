@@ -103,11 +103,15 @@ While you type, the editor offers what fits at that place, and says beside each 
 
 - **Keys** of the document and of each type of step, and their values where there are only a few.
 - **Paths** in a template or an expression, such as `prime.patch.value`, with what they held in the latest run.
-- **Tools:** at `provider:` all that come with Circuitry, with what each one does.
+- **Tools:** at `provider:` all that come with Circuitry, with what each one does. `only in cof` means that `electricity` doesn't have it, so that a document with it needs `cof` to run.
 - **A tool's parameters:** under `params:` those that it needs and doesn't have yet come first, marked `required`, or `required, or …` where one of several is enough. Then come the others of the `mode` that you wrote, or of the one that counts without it. Last are those that wouldn't count here, with the reason: `only in search`, or `not with fields`. Each says what kind of value it takes, what it does, and its default.
 - **A parameter's values,** such as each `mode` with what it does.
 
 `params: {mode: read, path: notes.txt}` in one line works as well as one parameter on each line. The words are those of [Tools and their parameters](tools.md). For a tool of an extension nothing is offered under `params:`.
+
+In a `.json` document, what you take gets quotes around a name or a text, and none around a number, `true` or `false`. A quote that you have typed already isn't doubled.
+
+In YAML, a new line after a key without a value, such as `params:`, begins two columns further in.
 
 A mistake is said under its line, in the words of `cof check`, with a fix where there is a clear one.
 

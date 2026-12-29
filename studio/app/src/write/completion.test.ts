@@ -87,6 +87,14 @@ describe("the tools that a step can name", () => {
     }
   });
 
+  it("say when only cof has them", () => {
+    const tools = "effects:\n  - type: tool\n    provider: ¦\n";
+    expect(detailOf(tools, "notion")).toBe("only in cof");
+    expect(detailOf(tools, "fs")).toBeUndefined();
+    const names = labels(tools);
+    expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b)));
+  });
+
   it("aren't offered to a step of another type", () => {
     expect(offered("effects:\n  - type: prompt\n    provider: ¦\n")).toEqual([]);
   });
@@ -167,6 +175,15 @@ describe("a tool's parameters", () => {
       expect(detailOf(text, "where"), style).toBe("required, or ids_to_delete · mapping");
     for (const [style, text] of inEachStyle("vector_search", ["mode: delete", "ids_to_delete: [a]", "¦"]))
       expect(detailOf(text, "where"), style).toBe("mapping");
+  });
+
+  it("don't take the place of another while they are false", () => {
+    for (const [style, text] of inEachStyle("weather", ["json: false", "¦"]))
+      expect(detailOf(text, "format"), style).toBe("text");
+    for (const [style, text] of inEachStyle("weather", ["json: true", "¦"]))
+      expect(detailOf(text, "format"), style).toBe("text · not with json");
+    for (const [style, text] of inEachStyle("weather", ["format: j1", "¦"]))
+      expect(detailOf(text, "json"), style).toBe("true or false · not with format");
   });
 
   it("are found wherever the step names its tool, and however it is written", () => {

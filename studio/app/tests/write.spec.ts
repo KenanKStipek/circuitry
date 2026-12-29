@@ -265,22 +265,14 @@ test("a step with a tool is written from nothing with what is offered", async ({
     await page.keyboard.press("Enter");
     await expect(offered).toHaveCount(0);
   };
-  /** A new line that is deeper than the one before. */
-  const deeper = async () => {
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Tab");
-  };
-  await page.keyboard.type("effects:");
-  await deeper();
-  await page.keyboard.type("- type: tool\nname: new_row\nprov");
+  // The editor goes further in by itself after a key without a value.
+  await page.keyboard.type("effects:\n- type: tool\nname: new_row\nprov");
   await take("provider required");
   await page.keyboard.type("not");
-  await take("notion");
+  await take("notion only in cof");
   await page.keyboard.type("\nparams");
   await page.keyboard.press("Escape");
-  await page.keyboard.type(":");
-  await deeper();
-  await page.keyboard.type("mo");
+  await page.keyboard.type(":\nmo");
   await take("mode text");
   await page.keyboard.type("cr");
   await expect(selected).toHaveAccessibleDescription("Adds a row to a database.");
@@ -294,8 +286,7 @@ test("a step with a tool is written from nothing with what is offered", async ({
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+Space");
   await take("properties required · mapping");
-  await deeper();
-  await page.keyboard.type("Name: {title: [{text: {content: Write the report}}]}");
+  await page.keyboard.type("\nName: {title: [{text: {content: Write the report}}]}");
   await page.keyboard.press("Control+s");
   await expect.poll(async () => (await onDisk(page))?.replace(/ +$/gm, "").trimEnd()).toBe(step.trimEnd());
 });

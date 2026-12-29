@@ -37,6 +37,8 @@ pub struct KeyValue {
     pub text: String,
     /// What it is for. Most of them don't say it.
     pub about: Option<String>,
+    /// electricity doesn't have this tool.
+    pub only_in_cof: bool,
 }
 
 impl<T: Into<String>> From<T> for KeyValue {
@@ -44,6 +46,7 @@ impl<T: Into<String>> From<T> for KeyValue {
         KeyValue {
             text: text.into(),
             about: None,
+            only_in_cof: false,
         }
     }
 }

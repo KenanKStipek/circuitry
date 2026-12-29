@@ -1,6 +1,12 @@
-import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import {
+  insertCompletionText,
+  pickedCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
-import type { Text } from "@codemirror/state";
+import type { EditorState, Text } from "@codemirror/state";
 import type { Key_Serialize as Key, KeyValue_Serialize } from "../core/bindings";
 import type { Inspection, LastRun, Vocabulary } from "../core/core";
 import { quoted } from "../flow/decision-words";
@@ -60,11 +66,30 @@ export function aroundOf(text: Text, place: number, vocabulary: Vocabulary): Aro
 const DETAIL = 44;
 const cut = (text: string) => (text.length > DETAIL ? `${text.slice(0, DETAIL - 1).trimEnd()}…` : text);
 
-const inText = (name: string) => ["BlockLiteralContent", "QuotedLiteral", "Comment"].includes(name);
+const inText = (name: string, isJson: boolean) =>
+  ["BlockLiteralContent", "Comment"].includes(name) || (name === "QuotedLiteral" && !isJson);
 
 const NAME = /^[\w-]*$/;
 /** A plain value, such as `text/plain` or `7z`. */
 const VALUE = /^[^\s"',{}[\]#]*$/;
+
+/**
+ * In a JSON file names and texts are written with quotes, and nothing else is. Where one is typed
+ * already, the new ones take its place, and that of the one behind it.
+ */
+const inJson =
+  (text: string, after = ""): Completion["apply"] =>
+  (view, completion, from, to) => {
+    const { state } = view;
+    const written = /^(".*"|true|false|null|-?[\d.]+)$/.test(text) ? text : JSON.stringify(text);
+    const isOpen = hasQuoteBefore(state, from);
+    const rest = isOpen ? /^[^\s"',{}[\]#]*"?/.exec(state.sliceDoc(to, state.doc.lineAt(to).to))![0].length : 0;
+    view.dispatch({
+      ...insertCompletionText(state, written + after, isOpen ? from - 1 : from, to + rest),
+      annotations: pickedCompletion.of(completion),
+    });
+  };
+const hasQuoteBefore = (state: EditorState, place: number) => place > 0 && state.sliceDoc(place - 1, place) === '"';
 
 const keyOption = ({ about, required }: Key): Partial<Completion> => ({
   boost: required ? 2 : 0,
@@ -74,10 +99,11 @@ const keyOption = ({ about, required }: Key): Partial<Completion> => ({
 
 const valueOption =
   ({ param }: Key) =>
-  ({ text, about }: KeyValue_Serialize): Completion => ({
+  ({ text, about, only_in_cof }: KeyValue_Serialize): Completion => ({
     label: text,
     type: "value",
     ...(param?.default === text ? { detail: "default" } : {}),
+    ...(only_in_cof ? { detail: "only in cof" } : {}),
     ...(about ? { info: about } : {}),
   });
 
@@ -86,6 +112,7 @@ export function completions(
   vocabulary: () => Vocabulary,
   inspection: () => Inspection | null,
   lastRun: () => LastRun | null = () => null,
+  isJson = false,
 ) {
   /** What a step held in the latest run, or else what kind it is. */
   const detailOf = ({ step: id, about }: StatePath) => {
@@ -120,29 +147,33 @@ export function completions(
 
   const keysAndValues = (context: CompletionContext): CompletionResult | null => {
     const { state, pos } = context;
-    if (inText(syntaxTree(state).resolveInner(pos, -1).name)) return null;
+    if (inText(syntaxTree(state).resolveInner(pos, -1).name, isJson)) return null;
     const around = aroundOf(state.doc, pos, vocabulary());
     if (!around) return null;
     const { keys, key, others, step, typed } = around;
-    const written = state.sliceDoc(typed.from, pos);
+    const from = typed.from + (isJson && state.sliceDoc(typed.from, pos).startsWith('"') ? 1 : 0);
+    const written = state.sliceDoc(from, pos);
     if (typed.what === "value") {
       // The values of a list are for its items.
       if (!key || key.values.length === 0 || (key.list && keys !== null) || !VALUE.test(written)) return null;
-      return { from: typed.from, options: key.values.map(valueOption(key)), validFor: VALUE };
+      const values = key.values.map(valueOption(key));
+      const options = isJson ? values.map((value) => ({ ...value, apply: inJson(value.label) })) : values;
+      return { from, options, validFor: VALUE };
     }
     const known = keys === null ? undefined : vocabulary()[keys];
     if (!known || !NAME.test(written) || (!written && !context.explicit)) return null;
     const after = state.sliceDoc(pos, state.doc.lineAt(pos).to);
-    const hasValue = /^[\w-]*\s*:/.test(after);
+    const hasValue = /^[\w-]*"?\s*:/.test(after);
     const options = known
       .filter(({ name }) => !others.some(({ key }) => key === name))
       .map((key, place): Completion => ({
         label: key.name,
         type: "key",
         ...(hasValue ? {} : { apply: `${key.name}: ` }),
+        ...(isJson ? { apply: inJson(key.name, hasValue ? "" : ": ") } : {}),
         ...(key.param ? paramOption(key.param, key, place, { others, step, known }) : keyOption(key)),
       }));
-    return { from: typed.from, options, validFor: NAME };
+    return { from, options, validFor: NAME };
   };
 
   return (context: CompletionContext) => paths(context) ?? keysAndValues(context);

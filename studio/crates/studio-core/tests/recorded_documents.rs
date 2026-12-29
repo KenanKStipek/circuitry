@@ -107,7 +107,7 @@ fn the_pages_recorded_documents_are_these() {
 }
 
 /// The tools whose parameters the page's tests need. All of them would be most of the recording.
-const RECORDED_TOOLS: [&str; 12] = [
+const RECORDED_TOOLS: [&str; 13] = [
     "7z",
     "ask",
     "email_smtp",
@@ -120,6 +120,7 @@ const RECORDED_TOOLS: [&str; 12] = [
     "tar",
     "uuid",
     "vector_search",
+    "weather",
 ];
 
 fn is_recorded(set: &str) -> bool {

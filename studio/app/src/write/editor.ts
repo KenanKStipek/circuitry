@@ -7,7 +7,9 @@ import {
   foldGutter,
   foldKeymap,
   foldService,
+  indentService,
   indentUnit,
+  syntaxTree,
   type LanguageSupport,
 } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -75,6 +77,16 @@ const goToReads = (onGoTo: (id: StepId) => void) =>
     },
   });
 
+/** What belongs to a key without a value yet is written on the next line, further in. */
+const indentAfterKey = indentService.of(({ state, unit }, place) => {
+  const line = state.doc.lineAt(place);
+  const before = line.text.slice(0, place - line.from).replace(/\s#.*$/, "");
+  const colon = syntaxTree(state).resolveInner(line.from + before.trimEnd().length, -1);
+  const pair = colon.name === ":" && colon.from >= line.from ? colon.parent : null;
+  // In braces, the editor's own rule counts.
+  return pair?.name === "Pair" && pair.parent?.name === "BlockMapping" ? pair.from - line.from + unit : undefined;
+});
+
 // The screen's commands have these keys (commands.ts), or have no use for them.
 const NOT_HERE = ["Mod-Enter", "Mod-f", "Mod-d", "Mod-Alt-g", "F3"];
 const isHere = ({ key }: KeyBinding) => !NOT_HERE.includes(key ?? "");
@@ -119,14 +131,14 @@ export function editorFor(path: string, kind: FileKind, text: string, parts: Edi
     common(),
     EditorView.contentAttributes.of({ "aria-label": path, spellcheck: kind === "prompt" ? "true" : "false" }),
     painting(isYaml),
-    isYaml ? [language, bracketMatching(), closeBrackets()] : EditorView.lineWrapping,
+    isYaml ? [language, indentAfterKey, bracketMatching(), closeBrackets()] : EditorView.lineWrapping,
     kind === "document"
       ? [
           foundInText,
           foldSteps,
           goToReads(parts.onGoTo),
           autocompletion({
-            override: [completions(parts.vocabulary, parts.inspection, parts.lastRun)],
+            override: [completions(parts.vocabulary, parts.inspection, parts.lastRun, /\.json$/i.test(path))],
             icons: false,
             // Between the name and what is beside it, or a screen reader reads them as one word.
             addToOptions: [{ render: () => document.createTextNode(" "), position: 60 }],

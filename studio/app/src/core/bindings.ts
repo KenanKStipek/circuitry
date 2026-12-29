@@ -1128,6 +1128,8 @@ export type KeyValue_Deserialize = {
 	text: string,
 	/**  What it is for. Most of them don't say it. */
 	about?: string | null,
+	/**  electricity doesn't have this tool. */
+	only_in_cof: boolean,
 };
 
 /**  One of the few that a key's value can be. */
@@ -1136,6 +1138,8 @@ export type KeyValue_Serialize = {
 	text: string,
 	/**  What it is for. Most of them don't say it. */
 	about: string | null,
+	/**  electricity doesn't have this tool. */
+	only_in_cof: boolean,
 };
 
 export type Key_Deserialize = {
