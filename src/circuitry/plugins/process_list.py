@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
 _VALID_SORT = ("pid", "cpu", "memory", "name")
@@ -25,7 +25,7 @@ PARAMS = ToolParams(
     takes=(
         Param("filter", "text", "Only processes with this in their name.", default_about="all of them"),
         Param("sort_by", "text", "What to put them in order by.", values=_VALID_SORT, any_case=True, default="pid"),
-        Param("limit", "int", "How many to give at most.", default_about="all of them", text_too=False, leaves_out=True),
+        Param("limit", "int", "How many to give at most.", default_about="all of them"),
     ),
     extra="psutil",
     example="""
@@ -66,7 +66,7 @@ class ProcessListPlugin:
             raise ValueError(
                 f"process_list: sort_by must be {_VALID_SORT}, got {sort_by!r}"
             )
-        limit = params.get("limit")
+        limit = _as_int(params.get("limit"), param="process_list: params['limit']")
 
         rows: list[dict[str, Any]] = []
         attrs = ("pid", "name", "username", "status", "cpu_percent", "memory_percent")
@@ -95,7 +95,7 @@ class ProcessListPlugin:
             "name": lambda r: r["name"].lower(),
         }
         rows.sort(key=sort_key_map[sort_by], reverse=(sort_by in ("cpu", "memory")))
-        if isinstance(limit, int) and limit > 0:
+        if limit is not None and limit > 0:
             rows = rows[:limit]
 
         return ToolResult(

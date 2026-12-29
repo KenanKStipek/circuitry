@@ -11,6 +11,7 @@ use crate::run_processes::temporary_folder;
 use crate::subprocess_tool::{check_binary, process_exit, run_command, temp_dir_error};
 use crate::{CheckResult, ErrorCause, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::structural::py_class_name;
 use electricity_platform::errors::strerror;
 use electricity_platform::private_files::private;
 use electricity_value::pycompat::py_strip;
@@ -119,6 +120,70 @@ fn checked_passphrase(value: Option<&Value>) -> Result<Option<String>, ToolError
     }
 }
 
+/// `_file_beside`: the new file that `gpg` writes when it isn't told which.
+fn file_beside(source: &str, armor: bool, detached: bool) -> Result<String, ToolError> {
+    let ending = match (armor, detached) {
+        (true, _) => ".asc",
+        (false, true) => ".sig",
+        (false, false) => ".gpg",
+    };
+    let path = format!("{source}{ending}");
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(value_error(format!(
+            "gpg: the result would replace {}, which is already there. \
+             Say in params['output'] where to write it.",
+            Value::from(path.as_str()).py_repr()
+        )));
+    }
+    Ok(path)
+}
+
+/// `_checked_input`: `None` only where `verify` can do without it, for a file
+/// that has what was signed inside.
+fn checked_input(params: &Value, mode: &str, from_path: bool) -> Result<Option<String>, ToolError> {
+    let given = get(params, "input");
+    match (given, from_path, mode) {
+        (Some(Value::Str(path)), true, "verify") => Ok(Some(expand_user_path(path).display)),
+        (_, true, "verify") => Ok(None),
+        (Some(Value::Str(path)), true, _) if !path.is_empty() => {
+            Ok(Some(expand_user_path(path).display))
+        }
+        (_, true, _) => Err(value_error(
+            "gpg: from_path=True requires params['input'] path.",
+        )),
+        (None | Some(Value::None), false, _) => Err(value_error(format!(
+            "gpg {mode}: params['input'] required. An empty text has to be written: input: \"\"."
+        ))),
+        (Some(value), false, "verify") => Ok(Some(value.py_str())),
+        (Some(Value::Str(text)), false, _) => Ok(Some(text.clone())),
+        (Some(_), false, _) => Err(value_error(
+            "gpg in-memory mode: params['input'] must be str.",
+        )),
+    }
+}
+
+/// `plugins/base.py::_of_kind` for a text: `None` where there is nothing.
+fn text_param<'a>(
+    params: &'a Value,
+    key: &str,
+    what: &str,
+) -> Result<Option<&'a String>, ToolError> {
+    match get(params, key) {
+        None | Some(Value::None) => Ok(None),
+        Some(Value::Str(text)) => Ok(Some(text).filter(|text| !text.is_empty())),
+        Some(other) => {
+            let hint = match other {
+                Value::List(_) | Value::Dict(_) => String::new(),
+                _ => format!(" Put {what} in quotes."),
+            };
+            Err(value_error(format!(
+                "gpg: params['{key}'] must be a text, got {}.{hint}",
+                py_class_name(other)
+            )))
+        }
+    }
+}
+
 fn required(params: &Value, mode: &str, key: &str) -> Result<String, ToolError> {
     match get(params, key) {
         Some(Value::Str(text)) if !text.is_empty() => Ok(text.clone()),
@@ -151,9 +216,11 @@ impl ToolPlugin for GpgPlugin {
 
         let from_path = as_bool(get(&params, "from_path"), false);
         let mut cmd = Command::new(binary, checked_passphrase(text("passphrase"))?);
-        if as_bool(get(&params, "armor"), true) && matches!(mode.as_str(), "encrypt" | "sign") {
+        let armor = as_bool(get(&params, "armor"), true);
+        if armor && matches!(mode.as_str(), "encrypt" | "sign") {
             cmd.add(&["--armor"]);
         }
+        let detached = mode == "sign" && as_bool(get(&params, "detached"), false);
         match mode.as_str() {
             "encrypt" => {
                 let recipient = required(&params, "encrypt", "recipient")?;
@@ -161,46 +228,40 @@ impl ToolPlugin for GpgPlugin {
             }
             "decrypt" => cmd.add(&["--decrypt"]),
             "sign" => {
-                if let Some(Value::Str(signer)) = text("signer") {
+                if let Some(signer) = text_param(&params, "signer", "the key's id")? {
                     cmd.add(&["--local-user", signer]);
                 }
-                let detached = as_bool(get(&params, "detached"), false);
                 cmd.add(&[if detached { "--detach-sign" } else { "--sign" }]);
             }
             _ => {
                 required(&params, "verify", "signature")?;
             }
         }
-        let output = match text("output") {
-            Some(Value::Str(path)) => Some(path.clone()),
+        let input = checked_input(&params, &mode, from_path)?;
+        let output = match get(&params, "output") {
+            // It has no result to write.
+            Some(other) if mode == "verify" && !matches!(other, Value::Str(_)) => None,
+            _ => text_param(&params, "output", "it")?,
+        };
+        let output = match (output, &input) {
+            (Some(path), _) => Some(path.clone()),
+            (_, Some(source)) if from_path && matches!(mode.as_str(), "encrypt" | "sign") => {
+                Some(file_beside(source, armor, detached)?)
+            }
             _ => None,
         };
         if let Some(path) = &output {
             cmd.add(&["--output", path]);
         }
         if mode == "verify" {
-            return verify(cmd, &params, from_path, call).await;
+            return verify(cmd, &params, input, from_path, call).await;
         }
 
         let done = if from_path {
-            let Some(Value::Str(source)) = text("input") else {
-                return Err(value_error(
-                    "gpg: from_path=True requires params['input'] path.",
-                ));
-            };
-            cmd.add(&[&expand_user_path(source).display]);
+            cmd.add(&[input.as_deref().unwrap_or_default()]);
             cmd.run(None, call).await?
         } else {
-            let payload = match get(&params, "input") {
-                None | Some(Value::None) => "",
-                Some(Value::Str(text)) => text,
-                Some(_) => {
-                    return Err(value_error(
-                        "gpg in-memory mode: params['input'] must be str.",
-                    ));
-                }
-            };
-            cmd.run(Some(payload), call).await?
+            cmd.run(input.as_deref(), call).await?
         };
         if done.exit_code != 0 {
             let shown = match done.stderr.as_str() {
@@ -227,23 +288,20 @@ impl ToolPlugin for GpgPlugin {
 async fn verify(
     mut cmd: Command,
     params: &Value,
+    input: Option<String>,
     from_path: bool,
     call: &ToolCall<'_>,
 ) -> Result<ToolResult, ToolError> {
     let signature = required(params, "verify", "signature")?;
-    let payload = get(params, "input");
     cmd.add(&["--verify"]);
     let dir = TempDirGuard::new("tmp").map_err(|err| temp_dir_error(&err))?;
     if from_path {
         cmd.add(&[&expand_user_path(&signature).display]);
-        if let Some(Value::Str(path)) = payload {
-            cmd.add(&[&expand_user_path(path).display]);
+        if let Some(path) = &input {
+            cmd.add(&[path]);
         }
     } else {
-        let data = match payload {
-            None | Some(Value::None) => String::new(),
-            Some(value) => value.py_str(),
-        };
+        let data = input.unwrap_or_default();
         for (name, content) in [("sig.asc", signature), ("data.txt", data)] {
             let file = dir.path().join(name);
             let path = file.to_string_lossy().into_owned();

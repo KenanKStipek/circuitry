@@ -14,7 +14,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
-from .tool_params import Param, ToolParams
+from .tool_params import Param, ToolParams, When
 
 
 def _coerce_addr_list(value: Any, *, field: str) -> list[str]:
@@ -37,8 +37,8 @@ PARAMS = ToolParams(
     takes=(
         Param("host", "text", "The mail server to send it with.", needed=True),
         Param("port", "int", "The port of the mail server.", default=587),
-        Param("username", "text", "The name to log in with. It only logs in when there is a `password` too.", default_about="doesn't log in", takes_too=("any",)),
-        Param("password", "text", "The password to log in with.", default_about="doesn't log in", takes_too=("any",)),
+        Param("username", "text", "The name to log in with.", default_about="doesn't log in", takes_too=("any",)),
+        Param("password", "text", "The password to log in with.", only_with=When("username"), needed_with=When("username"), takes_too=("any",)),
         Param("use_tls", "bool", "Encrypts the connection.", default=True),
         Param("from_addr", "text", "Whose email it is.", needed=True),
         Param("to", "text | list[text]", "Who gets it: one address, or a list.", needed=True),
@@ -107,7 +107,12 @@ class EmailSmtpPlugin:
 
         all_recipients = to_list + cc_list + bcc_list
         username = params.get("username")
-        password = params.get("password")
+        password: Any = params.get("password")
+        if username and not password:
+            raise ValueError(
+                "email_smtp: params['username'] needs params['password'] too: without it "
+                "the email would be sent without logging in."
+            )
         use_tls = _as_bool(params.get("use_tls"), default=True)
 
         # smtplib accepts a single timeout for connect; honour the
@@ -115,7 +120,7 @@ class EmailSmtpPlugin:
         with smtplib.SMTP(host, port, timeout=int(timeout_seconds)) as server:
             if use_tls:
                 server.starttls(context=ssl.create_default_context())
-            if username and password:
+            if username:
                 server.login(username, password)
             refused = server.sendmail(from_addr, all_recipients, msg.as_string())
             accepted = len(all_recipients) - len(refused)

@@ -1142,9 +1142,7 @@
           ],
           "about": "The same number gives the same picture again.",
           "needed": false,
-          "default_about": "a different one each time",
-          "text_too": false,
-          "leaves_out": true
+          "default_about": "a different one each time"
         },
         {
           "name": "reference_image",
@@ -1190,8 +1188,6 @@
             "url"
           ],
           "any_case": false,
-          "any_value": true,
-          "leaves_out": true,
           "trusted_only": "A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."
         },
         {
@@ -1651,7 +1647,7 @@
           "kinds": [
             "text"
           ],
-          "about": "The name to log in with. It only logs in when there is a `password` too.",
+          "about": "The name to log in with.",
           "needed": false,
           "default_about": "doesn't log in",
           "takes_too": [
@@ -1665,10 +1661,15 @@
           ],
           "about": "The password to log in with.",
           "needed": false,
-          "default_about": "doesn't log in",
           "takes_too": [
             "any"
-          ]
+          ],
+          "only_with": {
+            "param": "username"
+          },
+          "needed_with": {
+            "param": "username"
+          }
         },
         {
           "name": "use_tls",
@@ -1990,7 +1991,7 @@
           "kinds": [
             "text"
           ],
-          "about": "Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`.",
+          "about": "Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`.",
           "needed": false,
           "default": "",
           "takes_too": [
@@ -2025,8 +2026,7 @@
             "mapping"
           ],
           "about": "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`.",
-          "needed": false,
-          "leaves_out": true
+          "needed": false
         },
         {
           "name": "map",
@@ -2045,8 +2045,7 @@
         {
           "names": [
             "filter_complex",
-            "vf_drawtext",
-            "flags"
+            "vf_drawtext"
           ],
           "needed": false,
           "more": "first",
@@ -2385,8 +2384,7 @@
           "modes": [
             "list"
           ],
-          "default_about": "all that the account can see",
-          "leaves_out": true
+          "default_about": "all that the account can see"
         },
         {
           "name": "page_size",
@@ -2436,8 +2434,7 @@
           "modes": [
             "upload"
           ],
-          "default_about": "the top folder",
-          "leaves_out": true
+          "default_about": "the top folder"
         },
         {
           "name": "mime_type",
@@ -2692,11 +2689,7 @@
             "closed",
             "all"
           ],
-          "any_case": false,
-          "any_value": true,
-          "takes_too": [
-            "any"
-          ]
+          "any_case": true
         },
         {
           "name": "limit",
@@ -2748,10 +2741,6 @@
             "create_issue"
           ],
           "default_about": "none",
-          "takes_too": [
-            "text",
-            "mapping"
-          ],
           "any_entries": true
         },
         {
@@ -2817,12 +2806,21 @@
           "kinds": [
             "text"
           ],
-          "about": "The text, or the path of a file (see `from_path`). With `verify`, what was signed. With `from_path` it has to be there.",
-          "needed": false,
-          "default": "",
+          "about": "The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: \"\"`.",
+          "needed": [
+            "encrypt",
+            "decrypt",
+            "sign"
+          ],
           "takes_too": [
             "any"
-          ]
+          ],
+          "needed_with": {
+            "param": "from_path",
+            "values": [
+              false
+            ]
+          }
         },
         {
           "name": "from_path",
@@ -2841,15 +2839,14 @@
           "kinds": [
             "text"
           ],
-          "about": "The file to write the result to.",
+          "about": "The file to write the result to. One that is there is replaced. The step's `value` is then its path.",
           "needed": false,
           "modes": [
             "encrypt",
             "decrypt",
             "sign"
           ],
-          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is empty",
-          "leaves_out": true
+          "default_about": "the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails"
         },
         {
           "name": "recipient",
@@ -2872,8 +2869,7 @@
           "modes": [
             "sign"
           ],
-          "default_about": "your default key",
-          "leaves_out": true
+          "default_about": "your default key"
         },
         {
           "name": "armor",
@@ -3240,9 +3236,7 @@
           ],
           "about": "How many parts to give at most.",
           "needed": false,
-          "default_about": "all of them",
-          "text_too": false,
-          "leaves_out": true
+          "default_about": "all of them"
         }
       ],
       "example": "- type: tool\n  name: links\n  provider: html_extract\n  params:\n    input: '<a href=\"/about\">About</a>'\n    selector: a\n    mode: attr\n    attribute: href\n"
@@ -3292,8 +3286,7 @@
           ],
           "about": "What to add to the address after the `?`, by name.",
           "needed": false,
-          "default_about": "nothing",
-          "leaves_out": true
+          "default_about": "nothing"
         },
         {
           "name": "json",
@@ -3329,11 +3322,7 @@
             "json",
             "text"
           ],
-          "any_case": true,
-          "any_value": true,
-          "takes_too": [
-            "any"
-          ]
+          "any_case": true
         },
         {
           "name": "fail_on_error",
@@ -3868,8 +3857,7 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "all teams",
-          "leaves_out": true
+          "default_about": "all teams"
         },
         {
           "name": "state",
@@ -3881,8 +3869,7 @@
           "modes": [
             "list_issues"
           ],
-          "default_about": "any status",
-          "leaves_out": true
+          "default_about": "any status"
         },
         {
           "name": "limit",
@@ -4711,11 +4698,10 @@
             "list[mapping]"
           ],
           "about": "What to do on the page. Each one has an `action` (`click`, `fill`, `wait_for` or `extract`) and a `selector`, which says where as in CSS. `fill` takes a `value`. `extract` takes an `attribute`: `text`, `html`, or one of the element's own, such as `href`.",
-          "needed": false,
+          "needed": true,
           "modes": [
             "steps"
-          ],
-          "default_about": "nothing to do"
+          ]
         },
         {
           "name": "browser",
@@ -4918,9 +4904,7 @@
           ],
           "about": "How many to give at most.",
           "needed": false,
-          "default_about": "all of them",
-          "text_too": false,
-          "leaves_out": true
+          "default_about": "all of them"
         }
       ],
       "example": "- type: tool\n  name: busiest\n  provider: process_list\n  params:\n    sort_by: cpu\n    limit: 5\n"
@@ -5173,9 +5157,7 @@
           ],
           "about": "How many to give at most, the best first.",
           "needed": false,
-          "default_about": "all of them",
-          "text_too": false,
-          "leaves_out": true
+          "default_about": "all of them"
         },
         {
           "name": "model",
@@ -5292,9 +5274,7 @@
           ],
           "about": "How many entries to give at most.",
           "needed": false,
-          "default_about": "all of them",
-          "text_too": false,
-          "leaves_out": true
+          "default_about": "all of them"
         }
       ],
       "example": "- type: tool\n  name: news\n  provider: rss\n  params:\n    url: https://hnrss.org/frontpage\n    limit: 5\n"
@@ -5934,8 +5914,7 @@
           "modes": [
             "post_message"
           ],
-          "default_about": "a new message",
-          "leaves_out": true
+          "default_about": "a new message"
         },
         {
           "name": "blocks",
@@ -5948,7 +5927,6 @@
             "post_message"
           ],
           "default_about": "only `text`",
-          "leaves_out": true,
           "any_entries": true
         },
         {
@@ -6184,8 +6162,7 @@
             "boot",
             "load"
           ],
-          "any_case": false,
-          "any_value": true
+          "any_case": false
         }
       ],
       "example": "- type: tool\n  name: machine\n  provider: system_info\n  params:\n    sections: [memory, disk]\n"
@@ -6643,13 +6620,12 @@
           "kinds": [
             "list[text]"
           ],
-          "about": "A name for each of the `documents`, in the same order.",
+          "about": "A name for each of the `documents`, in the same order and as many.",
           "needed": false,
           "modes": [
             "add"
           ],
           "default_about": "made up",
-          "leaves_out": true,
           "any_entries": true
         },
         {
@@ -6662,8 +6638,7 @@
           "modes": [
             "add"
           ],
-          "default_about": "computed with a small model, which is downloaded the first time",
-          "leaves_out": true
+          "default_about": "computed with a small model, which is downloaded the first time"
         },
         {
           "name": "metadatas",
@@ -6676,7 +6651,6 @@
             "add"
           ],
           "default_about": "none",
-          "leaves_out": true,
           "any_entries": true
         },
         {
@@ -6725,8 +6699,7 @@
             "query",
             "delete"
           ],
-          "default_about": "all of them",
-          "leaves_out": true
+          "default_about": "all of them"
         },
         {
           "name": "ids_to_delete",

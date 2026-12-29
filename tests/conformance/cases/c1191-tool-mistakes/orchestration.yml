@@ -1,0 +1,99 @@
+name: c1191-tool-mistakes
+interface:
+  inputs:
+    base_url: {type: string, required: true}
+    own_filter: {type: string, default: "-an -filter:v hflip"}
+    parse: {type: string, default: yaml}
+    nothing: {type: string, default: ""}
+    number: {type: integer, default: 12345678}
+effects:
+  - type: tool
+    name: flags_and_graph
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, filter_complex: "[0:v]hflip[a]", flags: "-frames:v 1 -af volume=2", map: "[a]"}
+  - type: tool
+    name: flags_and_drawtext
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, vf_drawtext: {text: hi}, flags: "-frames:v 1"}
+  - type: tool
+    name: null_flags_and_graph
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, filter_complex: hflip, flags: null}
+  - type: tool
+    name: no_flags_and_drawtext
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, vf_drawtext: {text: hi}, flags: {from: input.no_flags, default: null}}
+  - type: tool
+    name: filter_twice
+    provider: ffmpeg
+    on_error: continue
+    params: {input: a.mp4, output: a.png, filter_complex: hflip, flags: "{{{input.own_filter}}}"}
+  - type: tool
+    name: drawtext_is_a_text
+    provider: ffmpeg
+    on_error: continue
+    params: {input: a.mp4, output: a.png, vf_drawtext: "{{{input.parse}}}"}
+  - type: tool
+    name: empty_drawtext
+    provider: ffmpeg
+    params: {input: a.mp4, output: a.png, vf_drawtext: "{{{input.nothing}}}"}
+  - type: tool
+    name: signer_is_a_number
+    provider: gpg
+    on_error: continue
+    params: {mode: sign, input: a, signer: {from: input.number}}
+  - type: tool
+    name: output_is_a_date
+    provider: gpg
+    on_error: continue
+    params: {mode: decrypt, input: a, output: 2026-12-29}
+  - type: tool
+    name: no_input
+    provider: gpg
+    on_error: continue
+    params: {recipient: ada}
+  - type: tool
+    name: nothing_to_verify
+    provider: gpg
+    on_error: continue
+    params: {mode: verify, signature: a}
+  - type: tool
+    name: empty_text
+    provider: gpg
+    params: {recipient: ada, input: "{{{input.nothing}}}"}
+  - type: tool
+    name: file_beside
+    provider: gpg
+    params: {mode: sign, input: new.txt, from_path: true, detached: true, armor: false}
+  - type: tool
+    name: file_is_there
+    provider: gpg
+    on_error: continue
+    params: {recipient: ada, input: there.txt, from_path: true}
+  - type: tool
+    name: file_is_named
+    provider: gpg
+    params: {recipient: ada, input: there.txt, from_path: true, output: there.txt.asc}
+  - type: tool
+    name: unknown_parse
+    provider: http
+    on_error: continue
+    params: {url: "{{{input.base_url}}}/answer", parse: "{{{input.parse}}}"}
+  - type: tool
+    name: empty_parse
+    provider: http
+    params: {url: "{{{input.base_url}}}/answer", parse: "{{{input.nothing}}}", params: "{{{input.nothing}}}"}
+  - type: tool
+    name: params_are_a_text
+    provider: http
+    on_error: continue
+    params: {url: "{{{input.base_url}}}/answer", params: "id={{{input.parse}}}"}
+  - type: tool
+    name: params_are_a_date
+    provider: http
+    on_error: continue
+    params: {url: "{{{input.base_url}}}/answer", params: 2026-12-29}
+  - type: tool
+    name: spaces_around_parse
+    provider: http
+    params: {url: "{{{input.base_url}}}/answer", parse: " Text\n"}

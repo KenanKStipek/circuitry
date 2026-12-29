@@ -1656,7 +1656,7 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
 | `cfg` | number | `7.0` | How closely to follow the prompt. |
 | `sampler_name` | text | `euler` | ComfyUI's name for the way to work on the picture. |
 | `scheduler` | text | `normal` | ComfyUI's name for how much to change in each step. |
-| `seed` | whole number | a different one each time | The same number gives the same picture again. It can't be a text, so a template can't give it. |
+| `seed` | whole number | a different one each time | The same number gives the same picture again. |
 | `reference_image` | text | starts from nothing | The path of a picture to start from. |
 | `denoise` | number | 1.0, or 0.8 with a `reference_image` | How much to change the `reference_image`: from 0, not at all, to 1, everything. |
 | `workflow` | mapping | one that fits the parameters above | A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing. |

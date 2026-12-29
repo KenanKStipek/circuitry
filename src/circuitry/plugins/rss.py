@@ -33,7 +33,7 @@ from urllib.parse import urlparse
 from .. import http_conventions
 from ..core.output_limit import read_limited_body
 from ..preflight import CheckResult
-from .base import ToolResult
+from .base import ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
 _DEFAULT_UA = "circuitry-rss/0.1 (+https://github.com/kenankstipek/circuitry)"
@@ -44,7 +44,7 @@ PARAMS = ToolParams(
     about="Reads an RSS or Atom feed.",
     takes=(
         Param("url", "text", "The address of the feed, or the path of a file.", needed=True),
-        Param("limit", "int", "How many entries to give at most.", default_about="all of them", text_too=False, leaves_out=True),
+        Param("limit", "int", "How many entries to give at most.", default_about="all of them"),
     ),
     extra="rss",
     example="""
@@ -80,7 +80,7 @@ class RssPlugin:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("rss requires params['url'].")
         stripped = url.strip()
-        limit = params.get("limit")
+        limit = _as_int(params.get("limit"), param="rss: params['limit']")
 
         response_headers: dict[str, str] | None = None
         if urlparse(stripped).scheme in ("http", "https"):
@@ -137,7 +137,7 @@ class RssPlugin:
             }
             for entry in feed.entries
         ]
-        if isinstance(limit, int) and limit > 0:
+        if limit is not None and limit > 0:
             entries = entries[:limit]
 
         return ToolResult(

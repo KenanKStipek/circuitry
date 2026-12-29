@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Stands in for gpg: prints its arguments and what it got to read."""
+
+import sys
+
+print(*sys.argv[1:])
+if "--output" not in sys.argv:
+    print(f"read {sys.stdin.read()!r}")
