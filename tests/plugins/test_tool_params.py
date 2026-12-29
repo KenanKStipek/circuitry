@@ -4,8 +4,9 @@ The tools run with what stands around them made up: the programs, the
 services, the libraries. For each mode, from the table alone: a step with only
 what the mode needs runs; without one of those it is refused before anything
 happened; and each parameter that counts in the mode is one that the code asks
-for. (The other way round, a parameter that a tool asks for and its table
-doesn't have, fails in every test of this folder: ``conftest.py``.)
+for. The other way round, a parameter that a tool asks for and its table
+doesn't have fails in each of these runs (:func:`_run`), and in every other test
+of this folder (``conftest.py``).
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from email.message import Message
 from pathlib import Path
@@ -613,6 +614,7 @@ class Outcome:
 
 
 def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
+    in_table = {param.name for param in TABLES[tool].params}
     tool, _, entry = tool.partition(" ")
     plugin: Any = build_plugin(plugin_name=tool, runtime={"plugins": {tool: CONFIG.get(tool, {})}})
     read: set[str] = set()
@@ -646,6 +648,8 @@ def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
             result = plugin.execute(params=noted, timeout_seconds=5)
     except (Exception, Reached) as exc:
         error = exc
+    beyond = read - in_table - REFUSED.get(tool, set())
+    assert not beyond, f"read by the tool, and not in its PARAMS: {beyond}"
     after = outside.files()
     changed = [name for name in before.keys() | after.keys() if before.get(name, 0) != after.get(name, 0)]
     calls = [library.mock_calls for library in outside.libraries.values()]
@@ -654,6 +658,17 @@ def _run(tool: str, params: dict[str, Any], outside: Outside) -> Outcome:
     written = [(name, after.get(name)) for name in sorted(changed)]
     seen = re.sub(r"id='\d+'|0x[0-9a-f]+", "", repr((result, error, outside.given, calls, written)))
     return Outcome(error, outside.was_reached() + sorted(changed), read, seen)
+
+
+def test_a_run_finds_a_parameter_that_the_table_lacks(
+    outside: Outside, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = TABLES["clock"]
+    monkeypatch.setitem(
+        TABLES, "clock", replace(table, takes=tuple(p for p in table.takes if p.name != "timezone"))
+    )
+    with pytest.raises(AssertionError, match=r"not in its PARAMS: \{'timezone'\}"):
+        _run("clock", {}, outside)
 
 
 @pytest.mark.parametrize("tool", DONE_BEFORE_THE_REFUSAL)
@@ -1084,13 +1099,23 @@ def test_the_tables_words_are_sentences_in_simple_english(tool: str) -> None:
 
 
 def test_the_table_says_which_tools_electricity_has() -> None:
-    source = ROOT / "electricity/crates/electricity-bytecode/src"
-    lists = re.findall(
-        r"const TOOLS?_\w*PROVIDERS: &\[&str\] = &\[(.*?)\];", (source / "refusal.rs").read_text(), re.DOTALL
-    )
-    commands = re.findall(r'^    \("(\w+)", &\[', (source / "command_tools.rs").read_text(), re.MULTILINE)
-    theirs = set(commands) | set(re.findall(r'"(\w+)"', " ".join(lists)))
-    assert {tool for tool, table in TABLES.items() if table.electricity} == theirs
+    crates = ROOT / "electricity/crates"
+    refusal = (crates / "electricity-bytecode/src/refusal.rs").read_text(encoding="utf-8")
+    lists = re.findall(r"const TOOLS?_\w*PROVIDERS: &\[&str\] = &\[(.*?)\];", refusal, re.DOTALL)
+    [allows] = re.findall(r"fn allows_provider\(.*?\n    \}\n", refusal, re.DOTALL)
+    table = (crates / "electricity-bytecode/src/command_tools.rs").read_text(encoding="utf-8")
+    commands = set(re.findall(r'^    \("(\w+)", &\[', table, re.MULTILINE))
+    registry = (crates / "electricity-tools/src/registry.rs").read_text(encoding="utf-8")
+    [builders] = re.findall(r"^fn builders\(\).*?^\}\n", registry, re.DOTALL | re.MULTILINE)
+    for_tests = r'    #\[cfg\(feature = "test-tools"\)\]\n    \{\n.*?\n    \}\n'
+    builders, removed = re.subn(for_tests, "", builders, flags=re.DOTALL)
+    assert removed == 1
+
+    ours = {tool for tool in TOOLS if TABLES[tool].electricity}
+    # What it can build, and what it lets a document name.
+    assert ours == commands | set(re.findall(r'map\.insert\(\s*"(\w+)"', builders))
+    named = re.findall(r'name == "(\w+)"', allows)
+    assert ours == commands | set(named) | set(re.findall(r'"(\w+)"', " ".join(lists)))
 
 
 @pytest.mark.parametrize("tool", [tool for tool, table in TABLES.items() if table.extra])
@@ -1139,3 +1164,21 @@ def test_regex_says_how_a_replacement_names_a_group(outside: Outside) -> None:
     [group] = re.findall(r"`(\\+1)`", about)
     params = {"mode": "sub", "pattern": "(a)b", "input": "ab", "replacement": group}
     assert build_plugin(plugin_name="regex", runtime={}).execute(params=params).value == "a"
+
+
+def test_http_says_how_to_read_an_answer_that_it_saves(outside: Outside) -> None:
+    assert "With `save_to`, it can only be `auto`." in TABLES["http"].param("parse").about
+    params = _needed("http", None) | {"save_to": "made.bin"}
+    for parse in ("json", "text"):
+        outcome = _run("http", params | {"parse": parse}, outside)
+        assert "must be 'auto'" in str(outcome.error) and not outcome.did
+    assert isinstance(_run("http", params | {"parse": "auto"}, outside).error, Reached | None)
+
+
+@pytest.mark.parametrize("tool", ["ask", "ask fields"])
+def test_ask_says_that_an_order_needs_options(tool: str, outside: Outside) -> None:
+    assert "It needs `options`." in TABLES[tool].param("order").about
+    params = _needed(tool, None) | {"type": "array", "order": True}
+    assert _run(tool, params | {"options": ["a", "b"]}, outside).error is None
+    refused = _run(tool, {k: v for k, v in params.items() if k != "options"}, outside)
+    assert "is only for 'type: array' with 'options'" in str(refused.error)

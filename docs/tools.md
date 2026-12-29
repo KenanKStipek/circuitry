@@ -206,7 +206,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 Reads, writes and picks from JSON.
 
-Only `cof` runs it: electricity doesn't have it yet.
+Both `cof` and electricity run it.
 
 | `mode` | What it does |
 | --- | --- |
@@ -748,7 +748,7 @@ A run can't wait for a person yet: give the answers with `--answers`, or take th
 | `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
 | `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
 | `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
-| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
 | `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. Only with `question`. |
 | `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. Only with `question`. |
 | `max` | number | nothing | The most that a number can be, or the most entries of an `array`. Only with `question`. |
@@ -766,7 +766,7 @@ You choose the names in `fields`. Under each name there can be:
 | `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. |
 | `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. |
 | `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
-| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
 | `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. |
 | `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. |
 | `max` | number | nothing | The most that a number can be, or the most entries of an `array`. |
@@ -934,7 +934,7 @@ Both `cof` and electricity run it.
 | `params` | mapping | nothing | What to add to the address after the `?`, by name. |
 | `json` | anything | nothing | What to send, as JSON. |
 | `body` | text | nothing | What to send, as it is. |
-| `parse` | text | `auto` | How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. One of `auto`, `json` or `text`. |
+| `parse` | text | `auto` | How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`. One of `auto`, `json` or `text`. |
 | `fail_on_error` | true or false | `true` | Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number. |
 | `redirects` | text | `strip_auth` when a header has a secret, otherwise `follow` | What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`. One of `follow`, `never` or `strip_auth`. |
 | `save_to` | text | nothing | The file to save the answer in, as a path inside the working folder (or inside `within`). A document from a library, and a plan that a model makes during a run, can't save a file with this tool. |

@@ -501,7 +501,7 @@ PARAMS = ToolParams(
         Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing"),
         Param("json", "any", "What to send, as JSON."),
         Param("body", "text", "What to send, as it is."),
-        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is.", values=("auto", "json", "text"), any_case=True, default="auto"),
+        Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.", values=("auto", "json", "text"), any_case=True, default="auto"),
         Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
         Param("redirects", "text", "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.", values=REDIRECT_MODES, default_about="`strip_auth` when a header has a secret, otherwise `follow`"),
         Param("save_to", "text", "The file to save the answer in, as a path inside the working folder (or inside `within`).", trusted_only="A document from a library, and a plan that a model makes during a run, can't save a file with this tool."),

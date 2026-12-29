@@ -57,6 +57,7 @@ PARAMS = ToolParams(
         Param("indent", "int", "How many spaces to indent each level with.", modes=("stringify",), default_about="everything on one line"),
         Param("default", "any", "What to give when there is nothing at `path`.", modes=("extract",), default=None),
     ),
+    electricity=True,
     example="""
 - type: tool
   name: first_pet

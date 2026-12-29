@@ -1693,7 +1693,7 @@ run doesn't wait for a person yet: a question with no answer fails its step.
 | `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
 | `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
 | `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
-| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
 | `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. Only with `question`. |
 | `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. Only with `question`. |
 | `max` | number | nothing | The most that a number can be, or the most entries of an `array`. Only with `question`. |
@@ -1711,7 +1711,7 @@ You choose the names in `fields`. Under each name there can be:
 | `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. |
 | `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. |
 | `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |
-| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It can't be a text, so a template can't give it. Only with `type: array`. |
+| `order` | true or false | `false` | Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`. It can't be a text, so a template can't give it. Only with `type: array`. |
 | `lines` | whole number | nothing | How many lines there are to write a text in, 1 to 50. Not with `options`. |
 | `min` | number | nothing | The least that a number can be, or the fewest entries of an `array`. |
 | `max` | number | nothing | The most that a number can be, or the most entries of an `array`. |

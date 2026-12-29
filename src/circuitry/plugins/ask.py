@@ -33,7 +33,7 @@ _FIELD = (
     Param("type", "text", "What kind of value the answer is. `array` is a list, for more than one answer.", values=TYPES, default_about="the type of the `options`, else `string`"),
     Param("options", "list", f"What to choose from, 1 to {MAX_OPTIONS}: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false.", each=_OPTION),
     Param("other", "bool", "Allows an answer of one's own, too.", default=False, text_too=False, only_with=When("options")),
-    Param("order", "bool", "Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list.", default=False, text_too=False, only_with=When("type", ("array",))),
+    Param("order", "bool", "Keeps the order in which the person puts the `options`. Without it, the answer has them in the order of the list. It needs `options`.", default=False, text_too=False, only_with=When("type", ("array",))),
     Param("lines", "int", f"How many lines there are to write a text in, 1 to {MAX_LINES}. Not with `options`."),
     Param("min", "number", "The least that a number can be, or the fewest entries of an `array`."),
     Param("max", "number", "The most that a number can be, or the most entries of an `array`."),
