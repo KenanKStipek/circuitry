@@ -6,7 +6,7 @@ frame effects[0].effects[1].then[0] in effects[0] at 38,168 814x580 "decide" "on
 step effects[0].effects[1].then[0].effects[0] in effects[0].effects[1].then[0] at 66,200 150x62 "respond" "prompt"
 step effects[0].effects[1].then[0].effects[1] in effects[0].effects[1].then[0] at 268,200 190x62 "check" "tool · validate_yaml"
 frame effects[0].effects[1].then[0].effects[2] in effects[0].effects[1].then[0] at 66,318 658x284 "loop" "up to 3 passes" passes 3
-question effects[0].effects[1].then[0].effects[2].while in effects[0].effects[1].then[0].effects[2] at 94,350 400x66 "turn.decide.check…alue.ok == false" "while"
+question effects[0].effects[1].then[0].effects[2].while in effects[0].effects[1].then[0].effects[2] at 94,350 400x66 "turn.decide.chec…ue.warnings) > 0" "while"
 step effects[0].effects[1].then[0].effects[2].body[0] in effects[0].effects[1].then[0].effects[2] at 546,352 150x62 "respond" "prompt"
 step effects[0].effects[1].then[0].effects[2].body[1] in effects[0].effects[1].then[0].effects[2] at 94,472 190x62 "check" "tool · validate_yaml"
 step effects[0].effects[1].then[0].effects[3] in effects[0].effects[1].then[0] at 66,658 150x62 "done" "tool · cel"
@@ -16,7 +16,7 @@ step effects[0].effects[1].else[0].then[1] in effects[0] at 284,950 194x62 "done
 step effects[0].effects[1].else[0].else[0] in effects[0] at 38,1092 194x62 "respond" "prompt"
 step effects[0].effects[1].else[0].else[1] in effects[0] at 284,1092 234x62 "check" "tool · validate_yaml"
 frame effects[0].effects[1].else[0].else[2] in effects[0] at 38,1210 854x284 "loop" "up to 3 passes" passes 3
-question effects[0].effects[1].else[0].else[2].while in effects[0].effects[1].else[0].else[2] at 66,1242 400x66 "turn.decide.check…alue.ok == false" "while"
+question effects[0].effects[1].else[0].else[2].while in effects[0].effects[1].else[0].else[2] at 66,1242 400x66 "turn.decide.chec…ue.warnings) > 0" "while"
 step effects[0].effects[1].else[0].else[2].body[0] in effects[0].effects[1].else[0].else[2] at 518,1244 150x62 "respond" "prompt"
 step effects[0].effects[1].else[0].else[2].body[1] in effects[0].effects[1].else[0].else[2] at 66,1364 190x62 "check" "tool · validate_yaml"
 step effects[0].effects[1].else[0].else[3] in effects[0] at 38,1550 194x62 "done" "tool · cel"
