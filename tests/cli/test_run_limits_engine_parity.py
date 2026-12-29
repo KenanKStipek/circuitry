@@ -3,8 +3,8 @@ and saves the same, on both engines.
 
 Each test runs its document on `cof` and `electricity` at the same time, each in
 a folder of its own. A step that hangs does so until it is ended, so a limit on
-the time is reached in the middle of it, however busy the computer is. What the
-other limits count is in the replies: 11 tokens or half a dollar for each.
+the time is reached in the middle of it. What the other limits count is in the
+replies: 11 tokens or half a dollar for each.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -186,7 +186,21 @@ class _Engines:
 
     def run_alike(self, *args: str) -> _Ended:
         """Run on both, and give one: they are the same."""
-        ended = self.run(*args)
+        return self.alike(self.run(*args))
+
+    def run_alike_until(self, begun: Iterable[str], *args: str) -> _Ended:
+        """`run_alike`, for a limit on the time that falls into the steps *begun*.
+        On a busy computer it can be over before they begin: then once more."""
+        for _ in range(4):
+            ended = self.run(*args)
+            if all(set(begun) <= each.began() for each in ended.values()):
+                break
+            for engine in ENGINES:
+                for child in self.folder(engine).glob("*.pid"):
+                    child.unlink()
+        return self.alike(ended)
+
+    def alike(self, ended: dict[str, _Ended]) -> _Ended:
         cof, electricity = ended["cof"], ended["electricity"]
         assert cof.code == electricity.code, (cof.output, electricity.output)
         states = [
@@ -431,7 +445,7 @@ def test_time_stops_a_step_in_the_middle(
         engines.write("child.yml", yaml.safe_dump(shape.child))
 
     inputs = ("-e", f"busy={url}/busy") if "http" in str(shape.document) else ()
-    ended = engines.run_alike("--max-time", "2s", *inputs)
+    ended = engines.run_alike_until(shape.begun, "--max-time", "2s", *inputs)
 
     assert ended.code == 124, ended.output
     assert re.fullmatch(
@@ -616,7 +630,7 @@ def test_each_limit_counts_from_each_place(engines: _Engines, kind: str, place: 
     )
 
     option = (low if place == "option" else high)[kind]
-    ended = engines.run_alike(_OPTIONS[kind], str(option))
+    ended = engines.run_alike_until(["prime.asks"], _OPTIONS[kind], str(option))
 
     said = {
         "option": _OPTIONS[kind], "document": "the document", "config": "runtime.limits of the config"
