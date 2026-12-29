@@ -122,8 +122,11 @@ class Terminal:
             self._show(asked, asked.form.refused(why))
 
     def close(self, asked: Asked, said: str | None) -> None:
-        """*asked* doesn't wait any more. *said* is the line that stays of it."""
+        """*asked* doesn't wait any more, or never came to it. *said* is the line that
+        stays of it."""
         with deferred_signal_region(), self._lock, contextlib.suppress(OSError):
+            if asked not in self._open:
+                return
             self._open.remove(asked)
             is_shown = self._screen.shows is asked
             if said is not None and not self._has_gone:

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 #[derive(Debug, Default)]
 pub struct TypedLines {
     coming: Option<Receiver<io::Result<String>>>,
-    there: Option<io::Result<String>>,
+    read: Option<io::Result<String>>,
 }
 
 impl TypedLines {

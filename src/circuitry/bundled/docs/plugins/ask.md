@@ -267,7 +267,7 @@ Number or name (Enter: "Stop Here"):
 electricity:
 
 ```bash
-cof answer                                    # shows the oldest question, and asks it
+cof answer                                    # lists what waits, and asks one of them
 cof answer release publish                    # the answer of a run
 cof answer 1f0c --set what=change --set change=Shorter
 cof answer release '{"what": "stop"}' --step prime.approve --json
@@ -298,6 +298,10 @@ on when you put the question off. It also stands still while the computer sleeps
 and you can answer from another one. If no question is open, the run stops, as it does
 otherwise. Under Windows, a console that closes always ends its programs. Ctrl-C and
 SIGTERM stop a run at any time, and its questions are gone with it.
+
+A run that `osi` started goes on as well, and `osi` ends with it. But with `osi --log`
+or `osi --glance`, a second hangup, which some shells send, ends the run after ten
+seconds.
 
 ### Who can answer
 

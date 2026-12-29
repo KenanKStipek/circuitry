@@ -64,3 +64,9 @@ def test_bundled_orchestration_reference_matches_docs() -> None:
         "src/circuitry/bundled/docs/orchestration-reference.md is out of sync "
         "with docs/orchestration-reference.md — run scripts/sync-bundled-docs.py"
     )
+
+
+def test_the_reference_says_that_a_step_cannot_change_the_id_of_its_run() -> None:
+    """What `test_every_program_knows_the_run_that_started_it` sees both engines do."""
+    [paragraph] = [each for each in _read(ORCHESTRATION_REFERENCE_PATH).split("\n\n") if "`CIRCUITRY_RUN_ID`" in each]
+    assert paragraph.endswith("The step's own `env` can't change it.")

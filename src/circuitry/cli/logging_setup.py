@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 
 from ..output import others_write, without_controls
 
 _LOGGER_NAME = "circuitry"
 _handler: logging.Handler | None = None
+
+if TYPE_CHECKING:
+    _StreamHandler = logging.StreamHandler[TextIO]
+else:
+    # Python 3.10 can't subscript it.
+    _StreamHandler = logging.StreamHandler
 
 
 class _PlainFormatter(logging.Formatter):
@@ -25,7 +31,7 @@ class _PlainFormatter(logging.Formatter):
         return without_controls(super().format(record))
 
 
-class _StderrHandler(logging.StreamHandler[TextIO]):
+class _StderrHandler(_StreamHandler):
     def emit(self, record: logging.LogRecord) -> None:
         others_write()
         super().emit(record)
