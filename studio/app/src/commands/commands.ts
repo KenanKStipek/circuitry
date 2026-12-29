@@ -15,6 +15,8 @@ export type Command = {
   keys?: string;
   /** The one screen it belongs to. Without it, it's everywhere. */
   screen?: Screen;
+  /** The command everywhere else whose keys it has on its own screen. */
+  insteadOf?: string;
   /** Where it is in the native menu, if it's there. */
   menu?: MenuPlace;
   /** Whether it's in the key line: on every screen, or only on those with a tab. */
@@ -180,6 +182,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "try.start",
+    insteadOf: "run.start",
     name: "Try",
     keys: "mod+enter",
     screen: "try",
@@ -208,6 +211,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "try.keep",
+    insteadOf: "file.save",
     name: "Keep This Prompt",
     keys: "mod+s",
     screen: "try",
@@ -392,12 +396,9 @@ export function runCommand(id: string, studio: Studio) {
   if (command && canRun(command, studio)) command.run?.(studio);
 }
 
-/** The command that a key of the native menu means here: the menu has only one of those with the same key. */
-export function hereFor(id: string, studio: Studio): string {
-  const chosen = COMMANDS.find((command) => command.id === id);
-  if (!chosen?.keys || isAvailable(chosen, studio)) return id;
-  return COMMANDS.find((other) => other.keys === chosen.keys && other.run && isAvailable(other, studio))?.id ?? id;
-}
+/** The command that is meant when the native menu tells of `id`: it hears a key before the page does. */
+export const hereFor = (id: string, studio: Studio): string =>
+  COMMANDS.find((command) => command.insteadOf === id && command.screen === studio.screen())?.id ?? id;
 
 /** The commands in the key line now. */
 export function keyLineCommands(studio: Studio): Command[] {

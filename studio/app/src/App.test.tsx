@@ -465,10 +465,11 @@ describe("the commands", () => {
       for (const [index, word] of name.split(" ").entries())
         expect(/^[A-Z]/.test(word) || (index > 0 && small.test(word)), name).toBe(true);
     expect(new Set(COMMANDS.map(({ id }) => id)).size).toBe(COMMANDS.length);
-    // No key does two things on one screen, but the part of it that has the focus takes some before the others.
+    // No key does two things on one screen, but the part of it that has the focus takes some before the others,
+    // and a command can stand in for one that is everywhere else.
     for (const here of new Set(COMMANDS.map(({ screen }) => screen))) {
       const own = COMMANDS.filter(({ keys, screen }) => keys && (screen === undefined || screen === here));
-      const keys = own.map(({ keys, run, screen }) => (run ? keys : `${screen} ${keys}`));
+      const keys = own.map(({ keys, run, screen, insteadOf }) => (run && !insteadOf ? keys : `${screen} ${keys}`));
       expect(new Set(keys).size, here).toBe(keys.length);
     }
   });
