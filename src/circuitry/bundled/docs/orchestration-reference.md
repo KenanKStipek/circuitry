@@ -2125,11 +2125,13 @@ resolved: Library source 'hub' (owner/name@main) has not been fetched yet — ru
 `cof library refresh hub`. Run `cof library refresh hub` before this orchestration runs.
 ```
 
-The check follows the static `use` graph, so a ref in a document that this one uses, by `path` or `ref`, is caught just as early. It asks the sources that the run would ask, those that your document sets itself (`runtime.library.sources`) included, and downloads nothing. `--skip-preflight` skips it.
+The check follows the static `use` graph, so a ref in a document that this one uses, by `path` or `ref`, is caught just as early. It asks the sources that the run would ask, those that your document sets itself (`runtime.library.sources`) included, and downloads nothing. `cof run --skip-preflight` and `cof check --skip-preflight` skip it.
 
 - **An `on_error` that absorbs the failure** makes a `ref:` that no source has a warning: the effect's own (`skip` or `continue`), that of a `dynamic` or `loop` around it, or that of the `use` that leads to its document. A source that was never fetched is refused all the same.
 - **Left to the run** are a name with a Mustache tag in it, and what the text of an `inline:` child names, by `ref` or by `path`.
-- **Not looked up** is a `use` that the run doesn't take: one that a profile switches off (`enabled: false`), or that a run with `--from` reuses.
+- **Not looked up** is a `use` that the run doesn't take: one that a profile switches off (`enabled: false`), or that a run with `--from` reuses. A run with `--resume` looks up all of them, those of finished steps too.
+
+A document that an earlier step of the same run writes into a library isn't there yet when the check looks. Name it by `path`, which a run looks for when the step's turn comes (`cof check` says that it isn't found until it is there), or use `cof run --skip-preflight`.
 
 #### Inputs by reference
 

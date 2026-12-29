@@ -902,6 +902,30 @@ def test_a_name_that_only_the_run_can_look_up(world: World) -> None:
     text = json.dumps({"effects": [uses("inner", ref="nowhere")]})
     said = world.run(FIRST, uses(inline=text))
     assert said.error.endswith(no_such("nowhere", step="inner")) and "first" in said.state["prime"]
+    # Also where a library was never fetched: which one it is in, only the run can say.
+    world.sources.append({"type": "github", "name": "never", "repo": "owner/never", "ref": "v2"})
+    for name in ("{{input.x}}", "never:{{input.x}}"):
+        said = world.run(FIRST, uses(ref=name), args=("-e", "x=y"))
+        assert "Preflight failed" not in said.error and "first" in said.state["prime"], name
+        assert "`cof library refresh never`" in said.error, name
+        assert world.run(uses(ref=name, on_error="skip"), FIRST, args=("-e", "x=y")).ok, name
+
+
+def test_a_resumed_run_looks_up_the_names_of_finished_steps_too(world: World) -> None:
+    """What the reference says of it."""
+    gone = world.write(world.shelf / "gone.yml", says("x"))
+    fails = {"type": "use", "name": "bad", "path": "not_there.yml"}
+    document = world.write(world.case / "doc.yml", uses(ref="gone"), fails)
+    saved = {}
+    for engine in ENGINES:
+        said = world.one(engine, document)
+        assert said.state["prime"]["u"]["meta"]["error"] is None and "not_there" in said.error
+        saved[engine] = world.case / f"{engine}-saved.json"
+        (world.case / f"{engine}.json").rename(saved[engine])
+    gone.unlink()
+    for engine in ENGINES:
+        said = world.one(engine, document, "--state", str(saved[engine]), "--resume", "last")
+        assert said.error == refused(("gone", no_such("gone"))), engine
 
 
 def test_a_missing_name_in_the_libraries_that_the_document_names(world: World) -> None:

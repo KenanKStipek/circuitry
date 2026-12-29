@@ -952,6 +952,9 @@ impl RefCheck<'_> {
 
     fn is_there(&mut self, child: &NamedChild, came_in: Option<&Path>) -> bool {
         let value = &child.value;
+        if value.contains("{{") {
+            return false;
+        }
         match self.registry.resolve(value) {
             Ok(Some(_)) => return true,
             Err(message) => self.report(RefProblem {
@@ -963,7 +966,7 @@ impl RefCheck<'_> {
             Ok(None) => {
                 let is_the_users =
                     came_in.is_some_and(|root| self.registry.leads_to_the_users(value, root));
-                if !value.contains("{{") && !is_the_users {
+                if !is_the_users {
                     let message =
                         ref_not_found_message(&child.name, value, &self.registry, came_in);
                     self.report(RefProblem {

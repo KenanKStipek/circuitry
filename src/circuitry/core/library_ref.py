@@ -259,13 +259,15 @@ def check_use_refs(
             problems[problem.message] = problem
 
     def is_there(ref: str, name: str, absorbed: bool, came_in: Path | None) -> bool:
+        if "{{" in ref:
+            return False
         try:
             if resolve_ref(ref, registry=registry) is not None:
                 return True
         except LibraryRefError as exc:
             report(RefProblem(ref, str(exc)))
             return False
-        if "{{" in ref or (came_in is not None and registry.leads_to_the_users(ref, came_in)):
+        if came_in is not None and registry.leads_to_the_users(ref, came_in):
             return False
         message = ref_not_found_message(name, ref, registry, came_in=came_in)
         report(RefProblem(ref, message, absorbed))
