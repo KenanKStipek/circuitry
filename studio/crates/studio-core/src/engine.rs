@@ -1,6 +1,7 @@
 //! The engines on this computer: `electricity`, which runs the documents, and `cof` for what
 //! electricity can't run yet. Finds them, and says which version each is.
 
+use std::env::consts::EXE_SUFFIX;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -52,6 +53,13 @@ impl Engine {
     pub fn starts_from_a_step(&self) -> bool {
         self.version.as_deref().and_then(numbers) >= Some(NEEDED_FROM_A_STEP)
     }
+
+    /// Whether its `run` has `--model`. One electricity can have the version of another that hasn't.
+    pub fn takes_a_model(&self, environment: &Environment) -> bool {
+        let help = ["run", "--help"];
+        let help = output_of(&self.path, &help, environment, None, VERSION_TIME_LIMIT);
+        help.is_some_and(|help| help.contains("--model"))
+    }
 }
 
 /// Finds *name*: the *chosen* file of the settings first, then `PATH`, then where people and
@@ -62,14 +70,10 @@ pub fn find(
     environment: &Environment,
     home: &Path,
 ) -> Option<Engine> {
-    let path = environment.get("PATH").unwrap_or_default();
-    let on_path = std::env::split_paths(&path).filter(|folder| folder.is_absolute());
-    let folders = on_path.chain(usual_folders(home, environment));
-    let mut files = folders.map(|folder| folder.join(file_name(name)));
     let path = chosen
         .map(Path::to_path_buf)
         .filter(|path| is_program(path))
-        .or_else(|| files.find(|path| is_program(path)))?;
+        .or_else(|| program(name.as_str(), environment, home))?;
     let version = version_of(&path, environment);
     let new_enough = version.as_deref().and_then(numbers) >= Some(NEEDED);
     Some(Engine {
@@ -80,8 +84,20 @@ pub fn find(
     })
 }
 
+/// The program that a terminal would start with *name*, or one where people put theirs.
+pub(crate) fn program(name: &str, environment: &Environment, home: &Path) -> Option<PathBuf> {
+    if Path::new(name).is_absolute() {
+        return Some(PathBuf::from(name)).filter(|path| is_program(path));
+    }
+    let path = environment.get("PATH").unwrap_or_default();
+    let on_path = std::env::split_paths(&path).filter(|folder| folder.is_absolute());
+    let folders = on_path.chain(usual_folders(home, environment));
+    let mut files = folders.map(|folder| folder.join(format!("{name}{EXE_SUFFIX}")));
+    files.find(|path| is_program(path))
+}
+
 pub(crate) fn file_name(name: EngineName) -> String {
-    format!("{}{}", name.as_str(), std::env::consts::EXE_SUFFIX)
+    format!("{}{EXE_SUFFIX}", name.as_str())
 }
 
 fn usual_folders(home: &Path, environment: &Environment) -> Vec<PathBuf> {
@@ -117,7 +133,13 @@ pub(crate) fn is_program(path: &Path) -> bool {
 
 /// The version that a program says it has: `electricity 0.2.2 (preview)` is `0.2.2`.
 pub(crate) fn version_of(program: &Path, environment: &Environment) -> Option<String> {
-    let text = output_of(program, &["--version"], environment, VERSION_TIME_LIMIT)?;
+    let text = output_of(
+        program,
+        &["--version"],
+        environment,
+        None,
+        VERSION_TIME_LIMIT,
+    )?;
     let mut words = text.split_whitespace();
     words.find(|word| numbers(word).is_some()).map(String::from)
 }
@@ -133,11 +155,13 @@ pub(crate) fn numbers(version: &str) -> Option<[u64; 3]> {
     Some([next()?, next()?, next()?])
 }
 
-/// What *program* prints, unless it fails or takes too long.
-fn output_of(
+/// What *program* prints, unless it fails or takes too long. It is started in *folder*, or where the
+/// Studio is.
+pub(crate) fn output_of(
     program: &Path,
     arguments: &[&str],
     environment: &Environment,
+    folder: Option<&Path>,
     time_limit: Duration,
 ) -> Option<String> {
     let mut command = Command::new(program);
@@ -148,6 +172,9 @@ fn output_of(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
     oscilloscope_core::system::in_its_own_group(&mut command);
     let mut child = start(&mut command).ok()?;
     let mut output = child.stdout.take()?;

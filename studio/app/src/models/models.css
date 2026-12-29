@@ -1,0 +1,146 @@
+/* The model of a run, and the list to choose one from. */
+@layer components {
+  .model-line {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    gap: 0 10px;
+    align-items: start;
+  }
+  .model-line.own {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .model-word {
+    color: var(--c-fg-muted);
+    font-weight: 450;
+    line-height: 25px;
+  }
+  .model-said {
+    line-height: 25px;
+    overflow-wrap: anywhere;
+  }
+  .model-name {
+    font: 600 14.5px/25px var(--mono);
+  }
+  .model-said b {
+    margin-right: 5px;
+  }
+  .model-leaves > span {
+    margin-right: 3px;
+    color: var(--c-warning);
+  }
+
+  .model-line.own + .models {
+    margin-top: 14px;
+  }
+  .models .models-list {
+    max-height: clamp(130px, 100vh - 470px, 300px);
+    overflow-y: auto;
+    margin-top: 8px;
+  }
+  .models-list .sub {
+    margin: 0;
+    padding: 12px 10px 5px;
+  }
+  .model-row {
+    gap: 18px;
+    font-size: 14.5px;
+    line-height: 28px;
+    white-space: nowrap;
+  }
+  .model-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .model-row .model-row-name bdi {
+    font-family: var(--mono);
+    font-size: 14px;
+  }
+  .model-row-through {
+    flex: none;
+    color: var(--c-fg-muted);
+  }
+  .model-row[data-highlighted] .model-row-through {
+    color: inherit;
+  }
+  .models-problem p,
+  .models-asking {
+    padding: 0 10px;
+    color: var(--c-fg-muted);
+    line-height: 28px;
+  }
+  .models-asking {
+    padding-top: 8px;
+  }
+  .models-foot {
+    display: grid;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1.5px solid var(--c-bg-surface);
+  }
+  .models-buttons {
+    display: flex;
+    gap: 6px;
+  }
+  .models-buttons .btn:not(.btn-ghost) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .levels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .levels legend {
+    float: left;
+    margin-right: 5px;
+    color: var(--c-fg-muted);
+    font-size: 14px;
+  }
+  .level {
+    border: 1.5px solid var(--c-raised);
+    border-radius: 6px;
+    padding: 4px 7px;
+    color: var(--c-fg-muted);
+    font: 600 13px/1.1 var(--sans);
+  }
+  .level:hover {
+    background: var(--c-bg-surface);
+    color: var(--c-text);
+  }
+  .level:has(:checked) {
+    border-color: var(--c-border-focused);
+    color: var(--c-text);
+  }
+  .level:has(:focus-visible) {
+    outline: 2px solid var(--c-border-focused);
+    outline-offset: 2px;
+  }
+  .models-dialog {
+    width: 640px;
+  }
+
+  .settings-left {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    height: 100%;
+  }
+  .settings-left > :first-child {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    height: auto;
+    max-height: 78%;
+  }
+  .settings-left > :first-child .pane-inside {
+    height: auto;
+    min-height: 0;
+  }
+  .settings-left > :last-child {
+    flex: 1;
+    min-height: 0;
+  }
+}

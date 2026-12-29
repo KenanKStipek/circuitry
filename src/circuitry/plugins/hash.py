@@ -1,15 +1,4 @@
 """Hash tool plugin via stdlib hashlib.
-
-Params:
-  - ``algorithm``: ``"md5" | "sha1" | "sha224" | "sha256" | "sha384" |
-    "sha512" | "sha3_256" | "sha3_512" | "blake2b" | "blake2s"``.
-    Default ``"sha256"``. ``"md5"`` and ``"sha1"`` are accepted but
-    only suitable for non-security uses (file integrity, cache keys).
-  - ``input`` (str): payload to hash. When ``from_path`` is True, this is
-    a file path read in 64KB chunks instead.
-  - ``encoding`` (str, default ``"utf-8"``): when input is a string.
-  - ``from_path`` (bool, default False).
-  - ``output_format``: ``"hex"`` (default) or ``"base64"``.
 """
 
 from __future__ import annotations
@@ -22,11 +11,35 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
-_SUPPORTED_ALGORITHMS = {
+ALGORITHMS = (
     "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
     "sha3_256", "sha3_512", "blake2b", "blake2s",
-}
+)
+OUTPUT_FORMATS = ("hex", "base64")
+
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Computes a checksum.",
+    takes=(
+        Param("input", "text", "The text, or the path of a file (see `from_path`).", needed=True),
+        Param("algorithm", "text", "How to compute it. `md5` and `sha1` can tell whether a file has changed, but aren't safe for secrets.", default="sha256", values=ALGORITHMS, any_case=True),
+        Param("from_path", "bool", "`input` is the path of a file to read.", default=False),
+        Param("encoding", "text", "The character encoding of the text. A file is read as it is.", default="utf-8"),
+        Param("output_format", "text", "How to write the checksum.", default="hex", values=OUTPUT_FORMATS, any_case=True),
+    ),
+    electricity=True,
+    example="""
+- type: tool
+  name: checksum
+  provider: hash
+  params:
+    input: download.zip
+    from_path: true
+""",
+)
 
 
 @dataclass(frozen=True)
@@ -41,13 +54,13 @@ class HashPlugin:
     ) -> ToolResult:
         del timeout_seconds
         algorithm = str(params.get("algorithm") or "sha256").lower()
-        if algorithm not in _SUPPORTED_ALGORITHMS:
+        if algorithm not in ALGORITHMS:
             raise ValueError(
                 f"hash: unsupported algorithm {algorithm!r}. "
-                f"Supported: {sorted(_SUPPORTED_ALGORITHMS)}"
+                f"Supported: {sorted(ALGORITHMS)}"
             )
         output_format = str(params.get("output_format") or "hex").lower()
-        if output_format not in ("hex", "base64"):
+        if output_format not in OUTPUT_FORMATS:
             raise ValueError("hash: output_format must be 'hex' or 'base64'.")
 
         try:

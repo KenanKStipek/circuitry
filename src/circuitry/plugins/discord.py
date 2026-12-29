@@ -8,13 +8,6 @@ bot interactions (slash commands, reactions, voice), the orchestration
 should run a separate discord.py bot process and communicate with it
 out-of-band.
 
-Params:
-  - ``webhook_url`` (required, str): the channel's webhook URL.
-  - ``content`` (required, str): message text.
-  - ``username`` (optional, str): override the webhook's display name.
-  - ``avatar_url`` (optional, str).
-  - ``tts`` (optional, bool, default False).
-
 discord.py's ``SyncWebhook.send`` has no timeout parameter of its own, so
 the effect's ``timeout_seconds`` is enforced by running it on a background
 thread and giving up (raising ``TimeoutError``) if it hasn't returned by
@@ -34,6 +27,7 @@ from typing import Any, TypeVar
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
+from .tool_params import Param, ToolParams
 
 _T = TypeVar("_T")
 
@@ -61,6 +55,28 @@ def _run_with_deadline(fn: Callable[[], _T], *, timeout_seconds: float, label: s
     if status == "error":
         raise payload
     return payload  # type: ignore[no-any-return]
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Posts to Discord.",
+    takes=(
+        Param("webhook_url", "text", "The address of the channel's webhook. Discord shows it in the settings of the channel.", needed=True),
+        Param("content", "text", "The message.", needed=True),
+        Param("username", "text", "The name to post under.", default_about="the webhook's own"),
+        Param("avatar_url", "text", "The address of a picture to show beside the name.", default_about="the webhook's own"),
+        Param("tts", "bool", "Has Discord read the message aloud.", default=False),
+    ),
+    extra="discord",
+    example="""
+- type: tool
+  name: tell
+  provider: discord
+  params:
+    webhook_url: "{{{input.webhook}}}"
+    content: "The report is ready."
+""",
+)
 
 
 @dataclass(frozen=True)

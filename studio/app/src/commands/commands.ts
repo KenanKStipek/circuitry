@@ -83,6 +83,14 @@ export const COMMANDS: Command[] = [
     run: (studio) => void studio.runDocument(),
   },
   {
+    id: "run.with",
+    name: "Run With…",
+    keys: "mod+shift+enter",
+    menu: "file",
+    when: (studio) => studio.documentToRun() !== null,
+    run: (studio) => void studio.runDocument(true),
+  },
+  {
     id: "run.stop",
     name: "Stop the Run",
     menu: "file",

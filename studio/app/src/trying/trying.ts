@@ -3,7 +3,7 @@ import type {
   BeforeStart,
   Core,
   GoOnWith,
-  ModelChoice,
+  NamedModel,
   OpenText,
   RunNews,
   RunOptions,
@@ -32,9 +32,14 @@ export type StartAsked = { run: string; step: string; before: BeforeStart; probl
 /** The files as they would be, and what has changed in them since the run. */
 export type KeepAsked = { files: OpenText[]; notes: string[] };
 
-/** Whether there is anything to say before it starts. */
-const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart) =>
-  asks.length > 0 || notes.length > 0 || cannot !== null || run.unsupported.length > 0 || run.not_fetched.length > 0;
+/** Whether there is anything to say before it starts. *leaves* is where its prompts go, if that is to be said. */
+const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart, leaves = run.model.leaves) =>
+  asks.length > 0 ||
+  notes.length > 0 ||
+  cannot !== null ||
+  run.unsupported.length > 0 ||
+  run.not_fetched.length > 0 ||
+  leaves !== null;
 /** A yes to what was shown. What electricity can't run yet, cof runs. */
 const yesTo = ({ asks, run }: BeforeStart): RunOptions => ({
   label: null,
@@ -70,7 +75,6 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const [tries, setTries] = createSignal<TryView[]>([]);
   const [chosen, setChosen] = createSignal(AS_IT_RAN);
   const [isEdited, setIsEdited] = createSignal(false);
-  const [models, setModels] = createSignal<ModelChoice[] | null>(null);
   const [modelsOpen, setModelsOpen] = createSignal(false);
   const [asked, setAsked] = createSignal<StartAsked | null>(null);
   const [keepAsked, setKeepAsked] = createSignal<KeepAsked | null>(null);
@@ -78,6 +82,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
   const [clock, setClock] = createSignal(Date.now());
   /** The text for each step, for when one comes back to it. */
   const texts = new Map<string, string>();
+  /** The run, and where the prompts of its tries go, once it was said. The core remembers it only for whole runs. */
+  const said = new Set<string>();
   const ask = (now: StartAsked | null) => {
     asking++;
     about = now;
@@ -126,9 +132,9 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
 
   const prompt = () => (its?.prompt && text !== withoutEnd(its.prompt.text) ? text + endOf(its.prompt.text) : null);
   const chosenTry = () => tries().find(({ id }) => id === chosen()) ?? null;
-  /** What would be tried now: the text on the left, with the model of the chosen column. */
-  const changed = (model?: ModelChoice): TryWith => {
-    if (model) return { prompt: prompt(), model: { provider: model.provider, model: model.model } };
+  /** What would be tried now: the text on the left, with the model of the chosen column. Null is the one that ran. */
+  const changed = (model?: NamedModel): TryWith => {
+    if (model) return { prompt: prompt(), model };
     const came = all.find(({ id }) => id === chosen())?.came;
     const isOther = came && its && (came.provider !== its.as_it_ran.provider || came.model !== its.as_it_ran.model);
     const other = isOther && came.provider && came.model ? { provider: came.provider, model: came.model } : null;
@@ -137,6 +143,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
 
   const startTry = async (run: string, row: string, wanted: TryWith, before: BeforeStart) => {
     const id = await core.tryStep(run, row, wanted, yesTo(before));
+    const { leaves } = before.run.model;
+    if (leaves !== null) said.add(`${run} ${leaves}`);
     ask(null);
     if (its && keyOf(its) === keyOf({ run, step: row })) {
       // The news of it can come sooner than its id, or later.
@@ -161,7 +169,6 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     chosenTry,
     /** Whether the text isn't the one that ran. */
     isEdited,
-    models,
     modelsOpen,
     asked,
     keepAsked,
@@ -208,31 +215,19 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       const ids = [AS_IT_RAN, ...all.map(({ id }) => id)];
       setChosen((id) => ids[Math.min(Math.max(ids.indexOf(id) + by, 0), ids.length - 1)]!);
     },
-    openModels() {
-      setModelsOpen(true);
-      const run = its?.run;
-      if (run === undefined) return;
-      setModels(null);
-      core.models(run).then(
-        (found) => {
-          if (its?.run === run) setModels(found);
-        },
-        (error: unknown) => {
-          setModelsOpen(false);
-          failed(error);
-        },
-      );
-    },
+    openModels: () => setModelsOpen(true),
     closeModels: () => setModelsOpen(false),
     /** Tries the step with the text as it is now. Asks first, if there is something to ask. */
-    async try(model?: ModelChoice) {
+    async try(model?: NamedModel) {
       if (!its) return;
       const { run, step } = its;
       setModelsOpen(false);
       const wanted = changed(model);
       try {
         const before = await core.beforeTry(run, step, wanted);
-        if (hasToAsk(before)) ask({ what: "try", run, step, before, changed: wanted, problem: null });
+        const { leaves } = before.run.model;
+        if (hasToAsk(before, said.has(`${run} ${leaves}`) ? null : leaves))
+          ask({ what: "try", run, step, before, changed: wanted, problem: null });
         else await startTry(run, step, wanted, before);
       } catch (error) {
         failed(error);

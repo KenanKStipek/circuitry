@@ -14,6 +14,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [Orchestration Reference](./orchestration-reference.md) — every field of every effect, state path addressing, and patterns and antipatterns.
 - [Grammar](./guidebook/grammar.md) — the formal grammar, derived from `orchestration.schema.json`.
 - [Troubleshooting State Paths](./troubleshooting-state-paths.md) — the workflow for a run that diverged, and the symptom table for loop paths.
+- [Tools and their parameters](./tools.md) — every tool that a `tool` step can name: what it needs, which engine runs it, its parameters, and a short example.
 
 ## Running orchestrations
 

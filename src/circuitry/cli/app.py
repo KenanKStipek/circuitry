@@ -2751,6 +2751,8 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
     allowlist status."""
     from ..adapters.factory import ADAPTER_REGISTRY
     from ..plugins.factory import PLUGIN_REGISTRY
+    from ..plugins.tool_page import tool_json
+    from ..plugins.tool_params import params_of
 
     cfg = resolve_config(explicit_path=config_path)
 
@@ -2773,7 +2775,7 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
                 for n in adapters_compiled
             ],
             "tool_plugins": [
-                {"name": n, "status": status(n, cfg.enabled_tools)}
+                {"name": n, "status": status(n, cfg.enabled_tools), **tool_json(params_of(n))}
                 for n in tools_compiled
             ],
             "runtime_plugins": [
@@ -2808,6 +2810,39 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
     render_section("Tool plugins", tools_compiled, cfg.enabled_tools)
     render_section("Runtime plugins", runtime_compiled, cfg.enabled_plugins)
     console.print(f"[dim]Environment: {escape(str(cfg.environment))}[/dim]")
+
+
+#: What comes before a tool's name in `cof info`.
+_TOOL_PREFIX = "tool:"
+
+
+def _is_tool(name: str) -> bool:
+    from ..plugins.factory import PLUGIN_REGISTRY
+
+    return name in PLUGIN_REGISTRY
+
+
+def _print_tool(name: str, *, json_out: bool) -> None:
+    """The page of one tool: what it needs, its parameters, and an example."""
+    from rich.markdown import Markdown
+
+    from ..core.document_check import only_close_name
+    from ..plugins.factory import PLUGIN_REGISTRY
+    from ..plugins.tool_page import tool_json, tool_markdown
+    from ..plugins.tool_params import params_of
+
+    tool = name.strip().lower()
+    if tool not in PLUGIN_REGISTRY:
+        meant = only_close_name(tool, PLUGIN_REGISTRY)
+        hint = f" Did you mean {meant!r}?" if meant is not None else ""
+        console.print(f"[red]Error:[/red] {escape(f'No tool is called {tool!r}.{hint}')}")
+        console.print("[dim]Run [bold]cof list --extensions[/bold] to see the tools.[/dim]")
+        raise typer.Exit(code=1)
+    table = params_of(tool)
+    if json_out:
+        console.print_json(json.dumps({"name": tool, **tool_json(table)}, ensure_ascii=False))
+        return
+    console.print(Markdown(tool_markdown(tool, table)))
 
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
@@ -3018,9 +3053,15 @@ def _render_complexity_info(
     console.print(split_table)
 
 
-@app.command("info", help="Show details for a bundled orchestration.")
+@app.command("info", help="Show details for a bundled orchestration, or for a tool.")
 def info_cmd(
-    name: str = typer.Argument(..., help="Name of the orchestration."),
+    name: str = typer.Argument(
+        ...,
+        help=(
+            "Name of the orchestration, or tool:<name> for a tool: what it needs, "
+            "its parameters, and an example."
+        ),
+    ),
     json_out: bool = typer.Option(False, "--json", help="Output machine-readable JSON only."),
     config: Path | None = typer.Option(
         None, "--config", "-c", help="Path to config JSON (or use CIRCUITRY_CONFIG)."
@@ -3051,9 +3092,17 @@ def info_cmd(
 ):
     registry = _library_registry(config)
     found = _lookup_entry(registry, name)
+    if found is None and name.startswith(_TOOL_PREFIX):
+        # After the library: a source of the user's can be called `tool`.
+        _print_tool(name.removeprefix(_TOOL_PREFIX), json_out=json_out)
+        return
     if found is None:
         console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(name))}")
         _print_source_notices(registry)
+        if _is_tool(name):
+            console.print(
+                f"[dim]There is a tool of this name: run [bold]cof info {_TOOL_PREFIX}{name}[/bold].[/dim]"
+            )
         console.print("[dim]Run [bold]cof list[/bold] to see available orchestrations.[/dim]")
         raise typer.Exit(code=1)
 

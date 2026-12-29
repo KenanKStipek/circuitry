@@ -1227,6 +1227,28 @@ fn run_subcommand_accepts_allow_capabilities_adapter_and_quiet() {
     );
 }
 
+/// `--model` (issue #1178), under `run` and in the older form without it.
+#[test]
+fn a_model_on_the_command_line_beats_the_documents_own() {
+    let (_, home) = command("run-model");
+    let config = home.config("{}");
+    let doc = home.path.join("doc.yml");
+    fs::write(&doc, "model: own\neffects: []\n").unwrap();
+    let (doc, config) = (doc.to_str().unwrap(), config.to_str().unwrap());
+    for args in [
+        ["run", doc, "--config", config, "--model=chosen"],
+        [config, doc, "--quiet", "--model", "chosen"],
+    ] {
+        let (mut cmd, _home) = command("run-model-form");
+        let output = cmd.args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        let state: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let settings = &state["runtime"]["effective_settings"];
+        assert_eq!(settings["model"], "chosen");
+        assert_eq!(settings["sources"]["model"], "cli");
+    }
+}
+
 /// `electricity run` with no orchestration positional (issue #728):
 /// `cof run`'s own "Missing orchestration" text, on stdout, exit 1 --
 /// not a usage error (exit 2), since the positional stands in for
@@ -1836,6 +1858,7 @@ fn help_text_names_every_run_subcommand_option() {
         "--config",
         "--allow-capabilities",
         "--adapter",
+        "--model",
         "--label",
         "--quiet",
     ] {

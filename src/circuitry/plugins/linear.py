@@ -8,20 +8,6 @@ requests directly against ``api.linear.app/graphql``.
 Auth: ``LINEAR_API_KEY`` (personal access token from
 https://linear.app/settings/api).
 
-Params:
-  - ``mode`` (optional, default ``"query"``): ``"query"`` runs an
-    arbitrary GraphQL query; ``"list_issues"`` is a convenience shortcut.
-  - ``query`` (query mode, str): GraphQL document.
-  - ``variables`` (query mode, optional dict).
-  - ``team`` (list_issues, optional str): team key (e.g. ``"ENG"``).
-  - ``state`` (list_issues, optional str): state name (e.g. ``"In Progress"``).
-  - ``limit`` (list_issues, int, default 50).
-  - ``fail_on_error`` (optional, bool, default ``True``): an HTTP 4xx/5xx or
-    a GraphQL-level error sets ``ToolResult.ok = False``, which fails the
-    effect (``meta.error``, ``on_error`` applies). Set ``false`` to
-    surface the failure on ``meta.status_code``/``value`` instead of
-    failing the effect.
-
 ToolResult's ``exit_code`` is always ``None`` — this plugin issues no
 process. The HTTP status lands on ``meta.status_code`` (from
 ``raw["status"]``), not ``exit_code``.
@@ -38,6 +24,7 @@ from ..cli.redaction import redact
 from ..core.output_limit import limited_requests
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
+from .tool_params import Mode, Param, ToolParams
 
 _LINEAR_ENDPOINT = "https://api.linear.app/graphql"
 
@@ -52,6 +39,36 @@ query ListIssues($first: Int!, $filter: IssueFilter) {
   }
 }
 """
+
+
+PARAMS = ToolParams(
+    group="Messages and services",
+    about="Reads and writes Linear.",
+    modes=(
+        Mode("query", "Sends a request of your own in GraphQL, the language of Linear's API."),
+        Mode("list_issues", "Gives issues, without a request to write."),
+    ),
+    default_mode="query",
+    takes=(
+        Param("query", "text", "The request, in GraphQL.", modes=("query",), needed=True),
+        Param("variables", "mapping", "The values for the variables in the request.", modes=("query",), default_about="none"),
+        Param("team", "text", "Only the issues of this team, by its key, such as `ENG`.", modes=("list_issues",), default_about="all teams"),
+        Param("state", "text", "Only issues with this status, such as `In Progress`.", modes=("list_issues",), default_about="any status"),
+        Param("limit", "int", "How many issues to give at most.", modes=("list_issues",), default=50),
+        Param("fail_on_error", "bool", "Fails the step when Linear answers with an error. With `false` the step goes on, and `value` is `null`.", default=True),
+    ),
+    extra="linear",
+    keys=("LINEAR_API_KEY",),
+    example="""
+- type: tool
+  name: in_progress
+  provider: linear
+  params:
+    mode: list_issues
+    team: ENG
+    state: In Progress
+""",
+)
 
 
 @dataclass(frozen=True)

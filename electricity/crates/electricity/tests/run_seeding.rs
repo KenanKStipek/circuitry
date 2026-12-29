@@ -76,6 +76,7 @@ async fn run_case(case: &CorpusCase) -> Json {
         allow_capabilities: Vec::new(),
         config_warnings: Vec::new(),
         adapter_override: None,
+        model_override: None,
         label_override: None,
         armed: true,
         state_path: None,

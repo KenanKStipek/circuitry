@@ -616,6 +616,23 @@ fn narrow_allowlists(
 pub struct ConfigForRun {
     pub config: CircuitryConfig,
     pub warnings: Vec<String>,
+    /// Which layer `default_model` is from.
+    pub model_from: ConfigLayer,
+    /// Which layer `default_adapter` is from.
+    pub adapter_from: ConfigLayer,
+}
+
+/// What [`resolve_config_for_run`] lays over each other, the lowest first. A run doesn't say which
+/// one a setting is from; Circuitry Studio does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigLayer {
+    BuiltIn,
+    /// The global config, or the file of `--config` or `CIRCUITRY_CONFIG` in its place.
+    File,
+    /// The trusted project config.
+    Project,
+    /// `CIRCUITRY_MODEL`, `CIRCUITRY_ADAPTER`.
+    Environment,
 }
 
 /// `cli/config.py::resolve_config`, in full: the `run` subcommand's own
@@ -645,14 +662,27 @@ pub fn resolve_config_for_run(
     env: &HashMap<String, String>,
 ) -> Result<ConfigForRun, ConfigError> {
     let mut warnings = Vec::new();
+    let (mut model_from, mut adapter_from) = (ConfigLayer::BuiltIn, ConfigLayer::BuiltIn);
+    let mut names = |file: &Dict, layer| {
+        for (key, from) in [
+            ("default_model", &mut model_from),
+            ("default_adapter", &mut adapter_from),
+        ] {
+            if file.contains_key(&Value::Str(key.to_string())) {
+                *from = layer;
+            }
+        }
+    };
     let env_config = non_empty(env, "CIRCUITRY_CONFIG");
 
     let merged = if let Some(path) = explicit_path {
         let file_dict = load_config_file(path, None)?;
+        names(&file_dict, ConfigLayer::File);
         deep_merge(&sane_defaults(), &file_dict)
     } else if let Some(env_path) = env_config {
         let env_path = run_place::from_working_dir(Path::new(env_path));
         let file_dict = load_config_file(&env_path, Some("CIRCUITRY_CONFIG"))?;
+        names(&file_dict, ConfigLayer::File);
         deep_merge(&sane_defaults(), &file_dict)
     } else {
         let mut merged = sane_defaults();
@@ -662,6 +692,7 @@ pub fn resolve_config_for_run(
             if global_path.is_file() {
                 match load_config_file(&global_path, None) {
                     Ok(dict) => {
+                        names(&dict, ConfigLayer::File);
                         global_config = dict.clone();
                         merged = deep_merge(&merged, &dict);
                     }
@@ -699,6 +730,7 @@ pub fn resolve_config_for_run(
                     if state.applied() {
                         match load_config_file(&discovered, None) {
                             Ok(project_dict) => {
+                                names(&project_dict, ConfigLayer::Project);
                                 merged = deep_merge(&merged, &project_dict);
                                 narrow_allowlists(
                                     &mut merged,
@@ -735,9 +767,17 @@ pub fn resolve_config_for_run(
     };
 
     let merged = apply_env_vars(merged, env);
+    if non_empty(env, "CIRCUITRY_MODEL").is_some() {
+        model_from = ConfigLayer::Environment;
+    }
+    if non_empty(env, "CIRCUITRY_ADAPTER").is_some() {
+        adapter_from = ConfigLayer::Environment;
+    }
     Ok(ConfigForRun {
         config: config_from_dict(&merged),
         warnings,
+        model_from,
+        adapter_from,
     })
 }
 
@@ -1108,5 +1148,36 @@ mod tests {
     fn discover_project_config_is_none_when_neither_filename_exists() {
         let scratch = ScratchDir::new("discover-none");
         assert_eq!(discover_project_config(&scratch.0), None);
+    }
+
+    #[test]
+    fn a_run_knows_which_layer_names_its_model_and_its_adapter() {
+        use ConfigLayer::{BuiltIn, Environment, File, Project};
+        let home = ScratchDir::new("layers-home");
+        let folder = ScratchDir::new("layers-folder");
+        let mut env = HashMap::new();
+        let layers = |env: &HashMap<String, String>| {
+            let config = resolve_config_for_run(None, &folder.0, Some(&home.0), env).unwrap();
+            (config.model_from, config.adapter_from)
+        };
+        assert_eq!(layers(&env), (BuiltIn, BuiltIn));
+        let global = global_config_path(&home.0);
+        fs::create_dir_all(global.parent().unwrap()).unwrap();
+        let both = r#"{"default_model": "a", "default_adapter": "ollama"}"#;
+        fs::write(&global, both).unwrap();
+        assert_eq!(layers(&env), (File, File));
+        // One that isn't trusted doesn't count.
+        folder.write_config(r#"{"default_model": "b"}"#);
+        assert_eq!(layers(&env), (File, File));
+        env.insert("CIRCUITRY_TRUST_PROJECT_CONFIG".into(), "1".into());
+        assert_eq!(layers(&env), (Project, File));
+        env.insert("CIRCUITRY_ADAPTER".into(), "openai".into());
+        env.insert("CIRCUITRY_MODEL".into(), String::new());
+        assert_eq!(layers(&env), (Project, Environment));
+        env.insert("CIRCUITRY_MODEL".into(), "c".into());
+        assert_eq!(layers(&env), (Environment, Environment));
+        env.clear();
+        env.insert("CIRCUITRY_CONFIG".into(), pathlib_str(&global));
+        assert_eq!(layers(&env), (File, File));
     }
 }

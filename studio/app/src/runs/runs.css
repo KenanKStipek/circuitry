@@ -15,7 +15,7 @@
   .top .run-state {
     flex: none;
   }
-  .top .run-engine {
+  .top :is(.run-engine, .run-model) {
     flex: none;
     color: var(--c-fg-muted);
   }
@@ -29,9 +29,20 @@
     flex: none;
     color: var(--c-fg-muted);
   }
+  .top .run-model {
+    overflow: hidden;
+    flex: 0 20 auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  @media (width < 1500px) {
+    .top:has(.run-model) {
+      gap: 9px;
+    }
+  }
   /* In a small window the tabs and the button come first. */
   @media (width < 1280px) {
-    .top .clock {
+    .top :is(.clock, .run-model) {
       display: none;
     }
     .top:has(.run-state) {
@@ -50,6 +61,18 @@
   .main-button {
     margin-left: 6px;
   }
+  .main-pair {
+    display: flex;
+    flex: none;
+    gap: 1.5px;
+  }
+  .main-pair > :first-child {
+    border-radius: 6px 0 0 6px;
+  }
+  .main-pair > .main-with {
+    border-radius: 0 6px 6px 0;
+    padding-inline: 9px;
+  }
   .totals .totals-part {
     margin-right: 28px;
   }
@@ -66,13 +89,25 @@
   }
   .run-line {
     display: grid;
-    grid-template-columns: 22px minmax(120px, 2.4fr) minmax(90px, 2fr) 76px 86px 86px 84px minmax(150px, 2.6fr);
+    grid-template-columns: 22px minmax(120px, 2.2fr) minmax(90px, 1.6fr) minmax(80px, 1.6fr) 76px 86px 86px 84px minmax(
+        150px,
+        2.4fr
+      );
     gap: 4px;
     height: 30px;
     padding: 0 8px;
     border-radius: 4px;
     color: var(--c-fg-muted);
     white-space: nowrap;
+  }
+  /* There is no room for the model there. */
+  @media (width < 1280px) {
+    .run-line {
+      grid-template-columns: 22px minmax(120px, 2.4fr) minmax(90px, 2fr) 76px 86px 86px 84px minmax(150px, 2.6fr);
+    }
+    .run-line .run-model {
+      display: none;
+    }
   }
   .run-line > * {
     overflow: hidden;
@@ -195,8 +230,8 @@
     min-height: 0;
     overflow-y: auto;
     /* The ring around a field has its room in what scrolls. */
-    margin: 0 -6px;
-    padding: 0 6px;
+    margin: -4px -6px 0;
+    padding: 4px 6px 0;
   }
   .run-body:focus-visible {
     outline: 2px solid var(--c-border-focused);

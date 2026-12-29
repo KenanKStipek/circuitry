@@ -1,12 +1,4 @@
 """Hexadecimal encode / decode tool plugin via stdlib bytes.hex / bytes.fromhex.
-
-Params:
-  - ``mode``: ``"encode" | "decode"``.
-  - ``input`` (str).
-  - ``encoding`` (default ``"utf-8"``): used on the string side of the
-    operation (encoding source / decoded result).
-  - ``separator`` (encode only, optional str, default ``""``): inserted
-    between every pair of hex digits (e.g. ``" "`` or ``":"``).
 """
 
 from __future__ import annotations
@@ -16,6 +8,30 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
+from .tool_params import Mode, Param, ToolParams
+
+PARAMS = ToolParams(
+    group="Values and text",
+    about="Encodes and decodes hexadecimal.",
+    modes=(
+        Mode("encode", "Turns text into hexadecimal digits."),
+        Mode("decode", "Turns hexadecimal digits back into text. What isn't a letter or a digit is skipped."),
+    ),
+    default_mode="encode",
+    takes=(
+        Param("input", "text", "The text to encode, or the digits to decode.", needed=True),
+        Param("encoding", "text", "The character encoding of the plain text.", default="utf-8"),
+        Param("separator", "text", "One character to put between every two digits, such as `:`.", modes=("encode",), default_about="none"),
+    ),
+    example="""
+- type: tool
+  name: digits
+  provider: hex
+  params:
+    input: "Hello"
+    separator: ":"
+""",
+)
 
 
 @dataclass(frozen=True)

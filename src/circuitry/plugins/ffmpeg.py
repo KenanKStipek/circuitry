@@ -17,6 +17,7 @@ from ._subprocess import (
     resolve_plugin_binary,
 )
 from .base import ToolResult
+from .tool_params import OneOf, Param, ToolParams
 
 _SHELL_METACHARACTERS = ("&&", "||", "|", ";", ">", "<", "`", "$(", "\n")
 
@@ -91,6 +92,33 @@ def _build_drawtext_filter(cfg: dict[str, Any]) -> str:
         if key in cfg
     )
     return "drawtext=" + ":".join(parts)
+
+
+PARAMS = ToolParams(
+    group="Pictures, sound and documents",
+    about="Converts video and audio.",
+    takes=(
+        Param("input", "text", "The path of the file to convert.", needed=True),
+        Param("output", "text", "The path of the new file. Its ending says what kind. One that is there is replaced.", needed=True),
+        Param("flags", "text", "Options for `ffmpeg`, as on its command line, such as `-vn -b:a 192k`.", default=""),
+        Param("extra_inputs", "list[text]", "The paths of more files to use, for instance a sound track.", default_about="none"),
+        Param("filter_complex", "text", "A filter graph, in ffmpeg's own language."),
+        Param("vf_drawtext", "mapping", "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`."),
+        Param("map", "text", "Which picture or sound goes into the new file, such as `0:v`.", default_about="ffmpeg's own choice"),
+    ),
+    one_of=(OneOf(("filter_complex", "vf_drawtext", "flags"), needed=False, more="first"),),
+    programs=("ffmpeg",),
+    electricity=True,
+    example="""
+- type: tool
+  name: only_the_sound
+  provider: ffmpeg
+  params:
+    input: film.mp4
+    output: film.mp3
+    flags: "-vn -b:a 192k"
+""",
+)
 
 
 @dataclass(frozen=True)

@@ -54,7 +54,7 @@ test.describe("pictures", () => {
       await makeYourOwn(page, "ink");
       await field(page, "Reports").fill("#ff8800");
       await expect(row(page, "Border in focus")).toBeVisible();
-      await expect(page).toHaveScreenshot(`own-theme-${theme}.png`);
+      await expect.soft(page).toHaveScreenshot(`own-theme-${theme}.png`);
     });
 });
 
