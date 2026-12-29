@@ -1,0 +1,11 @@
+name: c1052-stdin-a-wrong-line-is-used-up
+effects:
+  - type: tool
+    name: go
+    provider: ask
+    on_error: continue
+    params: {question: "Publish these notes?", options: [publish, stop]}
+  - type: tool
+    name: again
+    provider: ask
+    params: {question: "Publish these notes?", options: [publish, stop]}

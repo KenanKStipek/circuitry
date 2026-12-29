@@ -1,0 +1,10 @@
+name: c1052-stdin-not-for-the-other-steps
+effects:
+  - type: tool
+    name: reads
+    provider: shell
+    params: {command: fake, allowed_commands: [fake], args: ["--cat"]}
+  - type: tool
+    name: go
+    provider: ask
+    params: {question: "Publish these notes?", options: [publish, stop]}

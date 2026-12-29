@@ -128,6 +128,7 @@ pub struct RunRequest {
     pub answers: Option<Dict>,
     /// `--no-ask`: the other questions take their defaults, and a run with one
     /// that has none doesn't start. So it is for whoever can't ask a person.
+    /// Without it, each takes a line of this process's stdin.
     pub no_ask: bool,
 }
 

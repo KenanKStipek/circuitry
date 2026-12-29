@@ -19,7 +19,10 @@ from circuitry.cli.last_run import read_last_run
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
 from circuitry.core.cancellation import get_token
 
-NOBODY = "nobody can answer this question: give the answer with --answers, or take its default with --no-ask"
+NOBODY = (
+    "nobody can answer this question: give the answer with --answers "
+    "or as a line on stdin, or take its default with --no-ask"
+)
 
 
 def ask(name: str = "approve", **params: Any) -> dict[str, Any]:

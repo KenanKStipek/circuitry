@@ -2,13 +2,15 @@
 //! of `cli/runtime_shim.py::run` that looks at the questions of a document, and
 //! the file with the answers.
 
-use electricity_ask::Answers;
+use electricity_ask::{Answers, Lines};
 use electricity_compiler::Loaded;
 use electricity_compiler::questions::{questions_of, unknown_answer, without_answer};
 use electricity_platform::errors::strerror;
 use electricity_platform::paths::written_by_python;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
+use std::io::{ErrorKind, IsTerminal, Read};
+use std::time::Duration;
 
 /// `ask/sources.py::read_answers`: what the file of `--answers` has, which is YAML
 /// or JSON.
@@ -29,6 +31,37 @@ pub fn read_answers(file: &str) -> Result<Dict, String> {
     }
 }
 
+/// `ask/lines.py::stdin_lines`: the lines of stdin, or None if it is a terminal.
+pub(crate) fn stdin_lines() -> Option<Lines> {
+    if std::io::stdin().is_terminal() {
+        return None;
+    }
+    let mut stdin = electricity_platform::stdin::unbuffered().ok()?;
+    Some(Lines::new(move || {
+        let mut byte = [0];
+        loop {
+            return match stdin.read(&mut byte) {
+                Ok(0) => Ok(None),
+                Ok(_) => Ok(Some(byte[0])),
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    // Whoever shares the pipe has set it to not wait.
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                Err(err) => Err(format!("it can't be read: {}", strerror(&err))),
+            };
+        }
+    }))
+}
+
+/// What is known of the questions before the first step.
+pub(crate) struct Checked {
+    pub(crate) warning: Option<String>,
+    /// If the document, or one that it uses, asks something, or lets a plan do it.
+    pub(crate) may_ask: bool,
+}
+
 /// The document that a run is of, and what is known of the run.
 pub(crate) struct Asked<'a> {
     pub(crate) loaded: &'a Loaded,
@@ -43,8 +76,8 @@ pub(crate) struct Asked<'a> {
 }
 
 impl Asked<'_> {
-    /// Why the run can't start, or a warning if there is one.
-    pub(crate) fn check(&self, answers: &Answers) -> Result<Option<String>, String> {
+    /// An `Err` says why the run can't start.
+    pub(crate) fn check(&self, answers: &Answers) -> Result<Checked, String> {
         let providers = |path: &str| {
             let own = self.overrides?.get(path)?;
             Some(own.get(&Value::from("provider"))?.as_str()?.to_string())
@@ -59,20 +92,23 @@ impl Asked<'_> {
                 &providers,
             )
         };
-        if answers.paths().next().is_some() {
-            let questions = questions_in(&self.loaded.document)?;
-            if let Some(problem) = unknown_answer(&questions, answers) {
-                return Err(problem);
-            }
+        let questions = questions_in(&self.loaded.document)?;
+        if let Some(problem) = unknown_answer(&questions, answers) {
+            return Err(problem);
         }
+        let may_ask = !questions.is_empty();
         if !answers.no_ask {
-            return Ok(None);
+            let warning = None;
+            return Ok(Checked { warning, may_ask });
         }
         let questions = questions_in(self.still_runs)?;
         let lacking = without_answer(&questions, answers, &|path| self.has_finished(path));
         match lacking.error {
             Some(problem) => Err(problem),
-            None => Ok(lacking.warning),
+            None => Ok(Checked {
+                warning: lacking.warning,
+                may_ask,
+            }),
         }
     }
 

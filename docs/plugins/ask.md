@@ -3,10 +3,10 @@
 An `ask` step puts a question into a run, and its value is the answer. A later
 step can go one way or another by it, as with any other value.
 
-**What it can do now.** You give the answers when you start the run, in a file
-(`--answers`), or let the questions take their defaults (`--no-ask`). A run
-can't stop and wait for a person yet: a question without an answer fails its
-step.
+**What it can do now.** You give the answers when you start the run, over stdin
+or in a file (`--answers`), or let the questions take their defaults
+(`--no-ask`). A run can't show you a question and wait for you yet: a question
+without an answer fails its step.
 
 ```yaml
 - type: tool
@@ -24,6 +24,7 @@ step.
 ```
 
 ```bash
+echo publish | cof run release.yml            # "publish"
 cof run release.yml --no-ask                  # "stop", the default
 cof run release.yml --answers answers.yml     # what the file says
 ```
@@ -103,10 +104,11 @@ Here `prime.approve.value` is `{"what": "stop", "change": null}` with the defaul
 
 1. **`--answers FILE`**, in YAML or JSON.
 2. **`--no-ask`**: the defaults.
-3. Otherwise nobody can answer, and the step fails. Its `on_error` counts.
+3. **stdin**, if it isn't a terminal: each line answers the next question.
+4. Otherwise nobody can answer, and the step fails. Its `on_error` counts.
 
 With both options, the file goes first. `cof run`, `cof run-library` and
-`electricity run` have them. Whoever runs a document in another way (the SDK,
+`electricity run` have them, and read stdin. Whoever runs a document in another way (the SDK,
 MCP, a web service, `cof tui`, `electricity <config> <document>`) gets the
 defaults, unless the program that starts the run says otherwise
 (`RunRequest(answers=..., no_ask=False)`).
@@ -140,6 +142,35 @@ prime.each.iter_2.go: stop
 - **A path where no step asks** is an error before the run.
 - **An answer that doesn't fit** fails the step, with every mistake in it.
 
+**Over stdin,** one line is one answer, in the order in which the questions are
+asked:
+
+```bash
+echo publish | cof run release.yml
+cof run notes.yml <<'END'
+{"what": "change", "change": "Shorter, please"}
+{"what": "publish"}
+END
+```
+
+- **For `question`**, the line is the answer, as it is: `publish`, `12`, or
+  `New, Fixed` for a list. **For `fields`**, it is a JSON object, as in the file.
+- **A line that doesn't fit** fails the step. It is used up: the next question
+  gets the next line. After the last line, nobody can answer.
+- **UTF-8**, whatever the terminal is set to, and at most 1 MiB for a line.
+- **Only what is needed is read,** when it is needed. A question waits until its
+  line is there, and other branches go on meanwhile. What a run doesn't need stays
+  in the pipe.
+- **Branches that run at the same time** take their lines in the order in which
+  they happen to ask. Use `--answers` there, and name the passes.
+- **The other steps get an empty stdin** in a run of a document that asks, or that
+  lets a plan ask, or that uses one of these, whichever way the answers come. So a
+  `shell` step before the question can't take its line away. In every other
+  document, a program that a step starts reads the stdin of the run. A document
+  that a step of the run has only just written counts from when it starts. If it
+  only asks through a document that it uses, it counts from when that one starts,
+  and a step before it can still take a line.
+
 **`--no-ask` looks first.** If a question has neither a default nor an answer,
 the run doesn't start, and says which. It looks into the documents that the
 document uses, too, and at a `reflector`'s own steps. Where an `on_error` takes
@@ -157,19 +188,19 @@ step fails:
 runs again. If `--from` starts inside a loop, a `reflector` or a document that is
 used, `--no-ask` also counts the questions in there that are answered already:
 give their answers with `--answers`. `--last` takes the same answers as the last
-run, from the same file. In a `finally:` after Ctrl-C, a question takes its
+run, from the same file; lines of stdin have to be given again. In a `finally:` after Ctrl-C, a question takes its
 default.
 
 ## On record
 
-`meta.question` of the step says when it was answered, from where, and how long
-that took:
+`meta.question` of the step says when it was answered, and from where:
 
 ```json
 {"answered_at": "2026-12-30T09:12:44.120000+00:00", "from": "answers", "waited_ms": 0}
 ```
 
-`from` is `answers` or `default`. `--events` has a line `answer` right before the
+`from` is `answers`, `stdin` or `default`. `waited_ms` is how long a person was
+waited for, so it is always 0 for now. `--events` has a line `answer` right before the
 `end` of the step, without the answer itself:
 
 ```json

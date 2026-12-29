@@ -24,7 +24,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from circuitry.adapters.scripted import (
     LEFTOVER_REPLIES_EXPORT_ENV_VAR,
@@ -273,6 +273,7 @@ _CASE_JSON_KEYS = frozenset(
         "third_party_text",
         "python_runner_versions",
         "windows_skip",
+        "stdin",
     }
 )
 
@@ -366,6 +367,7 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     metadata.setdefault("third_party_text", [])
     metadata.setdefault("python_runner_versions", None)
     metadata.setdefault("windows_skip", None)
+    metadata.setdefault("stdin", None)
 
     env = metadata["env"]
     if env is not None and (
@@ -397,6 +399,8 @@ def load_case(case_dir: Path) -> dict[str, Any]:
     windows_skip = metadata["windows_skip"]
     if windows_skip is not None and not (isinstance(windows_skip, str) and windows_skip.strip()):
         raise ValueError(f"{case_dir.name}: case.json 'windows_skip' must be a reason, as text")
+    if not isinstance(metadata["stdin"], str | None):
+        raise ValueError(f"{case_dir.name}: case.json 'stdin' must be a text")
     if not isinstance(metadata["electricity_preview_ok"], bool):
         raise ValueError(f"{case_dir.name}: case.json 'electricity_preview_ok' must be a bool")
     if not isinstance(metadata["sort_http_requests"], bool):
@@ -888,6 +892,19 @@ def case_redaction_replacements(
     return replacements
 
 
+@contextlib.contextmanager
+def stdin_of(metadata: dict[str, Any], tmp_dir: Path) -> Iterator[IO[bytes] | None]:
+    """A file with the case's own `stdin`, for `subprocess.run`. Without one the
+    program inherits that of the tests."""
+    if metadata.get("stdin") is None:
+        yield None
+        return
+    file = tmp_dir / "stdin"
+    file.write_bytes(metadata["stdin"].encode("utf-8"))
+    with open(file, "rb") as stdin:
+        yield stdin
+
+
 def run_case(
     case_dir: Path,
     metadata: dict[str, Any],
@@ -944,21 +961,23 @@ def run_case(
         metadata.get("cli_args", []), mock_http_port=mock_http_port, case_dir=case_dir
     )
 
-    proc = subprocess.run(
-        cmd,
-        cwd=case_dir,
-        env=_sandboxed_env(
-            case_dir,
-            home_dir,
-            leftover_replies_path=leftover_replies_path,
-            extra_env=materialize_env(metadata.get("env"), mock_http_port=mock_http_port),
-            fake_credentials=metadata.get("fake_credentials"),
-        ),
-        capture_output=True,
-        text=True,
-        timeout=metadata.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
-        check=False,
-    )
+    with stdin_of(metadata, out_path.parent) as stdin:
+        proc = subprocess.run(
+            cmd,
+            cwd=case_dir,
+            stdin=stdin,
+            env=_sandboxed_env(
+                case_dir,
+                home_dir,
+                leftover_replies_path=leftover_replies_path,
+                extra_env=materialize_env(metadata.get("env"), mock_http_port=mock_http_port),
+                fake_credentials=metadata.get("fake_credentials"),
+            ),
+            capture_output=True,
+            text=True,
+            timeout=metadata.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
+            check=False,
+        )
     return CaseResult(proc.returncode, proc.stdout, proc.stderr, out_path)
 
 

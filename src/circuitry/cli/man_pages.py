@@ -309,6 +309,11 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
                 ("Resumes the most recent interrupted or failed run of the "
                 "same orchestration from its saved state."),
             ),
+            (
+                "echo publish | cof run my-flow.yml",
+                ("Answers the question of an 'ask' step: each line of stdin is "
+                "the answer to the next one."),
+            ),
         ),
         environment=CONFIG_ENVIRONMENT,
         files=(*CONFIG_FILES, ("~/.config/circuitry/last-run.json", "This run's arguments, for a later --last or --resume last. Secret-looking values are redacted before being written, and --last refuses to replay a redacted run.")),
