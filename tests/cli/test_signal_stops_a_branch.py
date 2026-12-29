@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
+import select
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -437,12 +439,12 @@ def test_a_branch_that_asks_sees_which_signal_has_arrived(
     assert token.signum == signal.SIGHUP
 
 
-def test_a_branch_handles_a_signal_that_waits_for_another_thread(
+def test_a_branch_sees_a_signal_that_waits_for_another_thread(
     held_back_watcher: interrupts._SignalWatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The kernel has chosen a thread that isn't on a CPU, so nothing is in the
-    pipe. It delivers the signal to one that unblocks it. No test can hold back
-    a thread in the kernel, so the delivery is made here."""
+    pipe. On Linux it hands the signal to one that unblocks it. No test can hold
+    back a thread in the kernel, so that is made here."""
     set_mask = signal.pthread_sigmask
     asker: list[int] = []
 
@@ -460,10 +462,72 @@ def test_a_branch_handles_a_signal_that_waits_for_another_thread(
         asker.append(threading.get_ident())
         return get_token().is_set()
 
+    monkeypatch.setattr(held_back_watcher, "_kernel_queue", None)
     monkeypatch.setattr(signal, "pthread_sigmask", deliver)
     thread, answers = _on_a_thread(ask)
     thread.join(_LONG)
     assert answers == [True]
+
+
+needs_kqueue = pytest.mark.skipif(
+    not hasattr(select, "kqueue"), reason="macOS and the BSDs have it"
+)
+
+
+_ASKS_AFTER_A_SIGNAL = """
+import os, signal, sys, threading
+from circuitry.cli import interrupts
+from circuitry.core.cancellation import get_token
+
+signum, how = signal.Signals[sys.argv[1]], sys.argv[2]
+if how == "ignored":
+    signal.signal(signum, signal.SIG_IGN)
+if how == "blocked":
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signum})
+answers = []
+
+def send_and_ask():
+    os.kill(os.getpid(), signum)
+    answers.append(get_token().is_set())
+
+try:
+    with interrupts.sigterm_as_interrupt():
+        watcher = interrupts._active_watcher
+        its_own = watcher._read_fd
+        if how == "handled":
+            # Another pipe, so that what the handler writes tells nobody.
+            watcher._read_fd = os.pipe()[0]
+            os.set_blocking(watcher._read_fd, False)
+        thread = threading.Thread(target=send_and_ask)
+        try:
+            thread.start()
+            thread.join()
+        finally:
+            watcher._read_fd = its_own
+except KeyboardInterrupt:
+    thread.join()
+print(answers)
+"""
+
+
+@pytest.mark.parametrize(
+    ("signal_name", "how", "answer"),
+    [
+        pytest.param("SIGTERM", "handled", True, marks=needs_kqueue),
+        # Whoever started `cof` has seen to that, as `nohup` does.
+        ("SIGHUP", "ignored", False),
+        ("SIGTERM", "blocked", False),
+    ],
+)
+def test_a_branch_sees_a_signal_when_it_is_sent_if_it_has_an_effect(
+    tmp_path: Path, signal_name: str, how: str, answer: bool
+) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", _ASKS_AFTER_A_SIGNAL, signal_name, how],
+        capture_output=True, text=True, timeout=_LONG, cwd=tmp_path, check=False,
+        env={**os.environ, "HOME": str(tmp_path)},
+    )
+    assert (done.stdout, done.stderr) == (f"[{answer}]\n", "")
 
 
 def test_a_look_leaves_the_threads_signals_as_they_were(

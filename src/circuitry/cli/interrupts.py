@@ -83,6 +83,7 @@ handling — this module must never install anything on its behalf.
 from __future__ import annotations
 
 import os
+import select
 import selectors
 import signal
 import sys
@@ -90,6 +91,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import FrameType
+from typing import Any
 
 from ..core.cancellation import (
     defer_first_signal_exception,
@@ -257,6 +259,30 @@ def _watched_signals() -> frozenset[int]:
     return frozenset(signums)
 
 
+def _kernel_queue() -> Any:
+    """On macOS and the BSDs, a kqueue that notes each of a run's signals the
+    moment it is sent to this process. ``None`` elsewhere.
+
+    It notes one that has no effect too. So it isn't asked about a hangup that
+    is ignored (``nohup``), nor about a signal that this thread blocks, as every
+    thread it starts then does.
+    """
+    if sys.platform == "linux" or sys.platform == "win32":
+        return None
+    watched = _watched_signals() - signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    if signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
+        watched -= {signal.SIGHUP}
+    queue = select.kqueue()
+    queue.control(
+        [
+            select.kevent(signum, filter=select.KQ_FILTER_SIGNAL, flags=select.KQ_EV_ADD)
+            for signum in watched
+        ],
+        0,
+    )
+    return queue
+
+
 class _SignalWatcher:
     """Sets the run's cancellation flag (and kills every tracked process)
     directly off a SIGINT/SIGTERM/SIGHUP, on whichever thread the OS
@@ -296,6 +322,11 @@ class _SignalWatcher:
     that finds the pipe empty while it holds that lock knows that no other
     thread has read a signal and not said so yet.
 
+    What isn't in the pipe yet can still be there. The kernel gives a signal
+    to one thread, ordinarily the main one, and the handler that writes to the
+    pipe runs only once that thread is on a CPU, which can take milliseconds.
+    So :meth:`take` asks the kernel first (:meth:`_look_in_the_kernel`).
+
     Confirmed with a real test before relying on this (not just
     asyncio's own docs): a plain ``asyncio.run()`` with no signal handler
     of its own registered — exactly what ``plugins.mcp_client`` does for
@@ -326,6 +357,7 @@ class _SignalWatcher:
             selectors, "PollSelector", selectors.SelectSelector
         )()
         self._selector.register(read_fd, selectors.EVENT_READ)
+        self._kernel_queue = _kernel_queue()
         self._previous_wakeup_fd = signal.set_wakeup_fd(write_fd)
         self._thread = threading.Thread(
             target=self._run, name="circuitry-signal-watcher", daemon=True
@@ -347,6 +379,31 @@ class _SignalWatcher:
         while self.take():
             self._wait()
 
+    def _look_in_the_kernel(self) -> None:
+        """Act on a signal that has reached the process, but whose handler
+        waits for a thread that isn't on a CPU.
+
+        macOS and the BSDs note it in a kqueue when it is sent. Its handler
+        writes to the pipe later, and :meth:`take` requests the cancellation
+        again then, which changes nothing.
+
+        On Linux this thread handles it, before the second call here returns:
+        ``pthread_sigmask`` delivers one that it unblocks and that is pending
+        for the process (POSIX). What it can't see is a handler that has begun
+        on another CPU and is a few instructions short of its write.
+        """
+        if self._kernel_queue is not None:
+            # `select` first: macOS answers it many times as fast when there is
+            # nothing. It can't be asked about an fd above 1023.
+            fd = self._kernel_queue.fileno()
+            if fd < 1024 and not select.select([fd], [], [], 0)[0]:
+                return
+            for sent in self._kernel_queue.control(None, len(self._watched), 0):
+                get_token().request(signum=sent.ident)
+            return
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, self._watched)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
     def take(self) -> bool:
         """Read the signals that have arrived and request the cancellation
         for them, without waiting for one. ``False`` once no more can come.
@@ -355,14 +412,7 @@ class _SignalWatcher:
         interrupt here (see ``CancellationToken.is_set``).
         """
         with self._taking:
-            # The kernel gives a signal to one thread, ordinarily the main one,
-            # and the handler that writes to the pipe runs only once that
-            # thread is on a CPU: on a busy computer this one can be milliseconds
-            # ahead of it. A signal that still waits then is handled here:
-            # `pthread_sigmask` doesn't return before one that it unblocks, and
-            # that is pending for the process, has been delivered (POSIX).
-            mask = signal.pthread_sigmask(signal.SIG_BLOCK, self._watched)
-            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            self._look_in_the_kernel()
             try:
                 data = os.read(self._read_fd, 1024)
             except BlockingIOError:
@@ -404,6 +454,9 @@ class _SignalWatcher:
             with self._taking:
                 read_fd, self._read_fd = self._read_fd, -1
                 os.close(read_fd)
+                if self._kernel_queue is not None:
+                    self._kernel_queue.close()
+                    self._kernel_queue = None
         # else: something else still holds a copy of the write end open
         # (ordinarily `_reset_signal_state_in_fork_child` failing to run,
         # or running before this watcher was registered as active) and
