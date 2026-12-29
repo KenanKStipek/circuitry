@@ -198,6 +198,18 @@ def test_a_stop_ends_the_wait(start: Start, sent: signal.Signals, in_a_branch: b
     assert "question" not in json.dumps(told[0]["state"]["prime"]).replace('{"question": "Publish', "")
 
 
+def test_a_hangup_leaves_a_question_open_that_no_terminal_shows(start: Start) -> None:
+    told = []
+    for asking in start({"doc.yml": document(GO, X)}):
+        asking.waiting()
+        asking.process.send_signal(signal.SIGHUP)
+        time.sleep(0.5)
+        assert asking.answer("stop").kind == "taken"
+        told.append(asking.ends())
+    assert_same(*told)
+    assert told[0]["code"] == 0
+
+
 def test_a_stop_while_a_finally_waits_for_a_person(start: Start) -> None:
     told = []
     for asking in start({"doc.yml": document(X, **{"finally": [WITH_DEFAULT]})}):

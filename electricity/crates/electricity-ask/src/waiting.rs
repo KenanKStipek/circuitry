@@ -174,20 +174,24 @@ pub struct People {
     document: String,
     paused: Rc<PausedTime>,
     terminal: Option<Terminal>,
+    run: CancellationToken,
 }
 
 impl People {
+    /// *run* is what stops the run.
     pub fn new(
         folder: QuestionsOfRun,
         document: String,
         paused: Rc<PausedTime>,
         terminal: Option<Terminal>,
+        run: CancellationToken,
     ) -> Self {
         People {
             folder: RefCell::new(folder),
             document,
             paused,
             terminal,
+            run,
         }
     }
 
@@ -216,6 +220,7 @@ impl People {
         entries.push(("form", question.form.data.clone()));
         let entries = entries.into_iter().map(|(key, it)| (Value::from(key), it));
         let data: Dict = entries.collect();
+        let _is_open = self.run.waiting_for_a_person();
         let mut opened = self
             .folder
             .borrow_mut()

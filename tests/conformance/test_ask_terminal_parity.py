@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -32,7 +33,7 @@ from .test_ask_parity import (
     electricity_binary,  # noqa: F401  (the fixture)
     shell,
 )
-from .test_ask_stdin_parity import READS, node_at, wait_until
+from .test_ask_stdin_parity import READS, events_of, node_at, wait_until
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="it needs the terminals of a Unix")
 
@@ -54,7 +55,11 @@ class Typing:
 
     def ends(self) -> dict[str, Any]:
         code = self.terminal.ends()
-        return self._engines.saved(code, self._said.read_text(encoding="utf-8"))
+        said = self._said.read_text(encoding="utf-8") if self._said.exists() else "null"
+        return self._engines.saved(code, said)
+
+    def events(self, kind: str) -> list[str]:
+        return events_of(self._engines, kind)
 
     @property
     def screen(self) -> str:
@@ -83,7 +88,7 @@ def start(tmp_path: Path, electricity_binary: Path, questions: Path) -> Iterator
             started.append(Typing(engines, engine, *options, all_of_it=all_of_it))
             yield started[-1]
             assert started[-1].terminal.process.poll() is not None
-            assert list(questions.iterdir()) == [], engine
+            assert not questions.exists() or list(questions.iterdir()) == [], engine
 
     yield runs
     for each in started:
@@ -223,3 +228,60 @@ def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytes
         assert not (waiting.questions[0].folder / "hold.json").exists()
         run.type("here\n")
         assert run.terminal.ends() == 0
+
+
+def _answer(answer: str) -> None:
+    [waiting] = waiting_runs()
+    assert send(waiting, waiting.questions[0], answer, source="cof answer", wait_s=30).kind == "taken"
+
+
+@pytest.mark.parametrize("all_of_it", [False, True])
+def test_a_question_outlives_its_terminal(start: Start, all_of_it: bool) -> None:
+    """The second hangup is that of a shell that tells of it once more."""
+    report = {"type": "report", "name": "says", "message": "half way"}
+    steps = GO, report, shell("works", "sleep", "0.6"), ask("next", question="And now?"), X
+    told = []
+    for run in start({"doc.yml": document(*steps)}, all_of_it=all_of_it):
+        run.see(PROMPT)
+        run.terminal.hang_up()
+        time.sleep(0.5)
+        run.terminal.process.send_signal(signal.SIGHUP)
+        time.sleep(0.5)
+        _answer("publish")
+        wait_until(lambda: "prime.works" in run.events("start"), run.terminal.process, "it works")  # noqa: B023
+        run.terminal.process.send_signal(signal.SIGHUP)
+        wait_until(lambda: "prime.next" in run.events("ask"), run.terminal.process, "it asks again")  # noqa: B023
+        time.sleep(0.5)
+        _answer("go on")
+        told.append(run.ends())
+    assert_same(*told)
+    assert told[0]["code"] == 0
+    assert [node_at(told[0], name)["value"] for name in ("go", "next", "x")] == ["publish", "go on", "x"]
+
+
+@pytest.mark.parametrize("is_answered", [False, True])
+def test_a_terminal_that_closes_before_or_after_the_question_stops_the_run(start: Start, is_answered: bool) -> None:
+    works = shell("works", "sleep", "30")
+    told = []
+    for run in start({"doc.yml": document(GO, works) if is_answered else document(works, GO)}):
+        if is_answered:
+            run.answer(PROMPT, "stop")
+        wait_until(lambda: "prime.works" in run.events("start"), run.terminal.process, "it works")  # noqa: B023
+        run.terminal.hang_up()
+        told.append(run.ends())
+    assert_same(*told)
+    assert told[0]["code"] == 129
+
+
+@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM])
+def test_a_run_without_its_terminal_still_stops(start: Start, sent: signal.Signals) -> None:
+    told = []
+    for run in start({"doc.yml": document(GO, X)}):
+        run.see(PROMPT)
+        run.terminal.hang_up()
+        time.sleep(0.5)
+        run.terminal.process.send_signal(sent)
+        told.append(run.ends())
+    assert_same(*told)
+    # Saved, so this is the first signal that has counted.
+    assert (told[0]["code"], told[0]["said"]["ok"]) == (128 + sent, False)

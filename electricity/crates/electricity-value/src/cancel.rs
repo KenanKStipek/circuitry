@@ -29,13 +29,21 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::task::Poll;
 use tokio::sync::Notify;
 
 /// `0` means "unset" -- every real signal number (`SIGINT` 2, `SIGTERM`
 /// 15, `SIGHUP` 1) is positive, so it can never collide with the sentinel.
 const UNSET: i32 = 0;
+
+const SIGHUP: i32 = 1;
+
+/// What the first hangup has decided: nothing yet, that the run outlives it, or
+/// that it stops the run.
+const UNDECIDED: u8 = 0;
+const OUTLIVED: u8 = 1;
+const STOPS: u8 = 2;
 
 #[derive(Debug)]
 struct Inner {
@@ -44,6 +52,10 @@ struct Inner {
     /// can be from [`CancellationToken::mark`].
     requested: AtomicBool,
     notify: Notify,
+    /// How many questions wait for a person.
+    questions: AtomicUsize,
+    /// See [`CancellationToken::outlives_hangup`].
+    hangup: AtomicU8,
 }
 
 impl Inner {
@@ -52,6 +64,8 @@ impl Inner {
             signum: AtomicI32::new(UNSET),
             requested: AtomicBool::new(false),
             notify: Notify::new(),
+            questions: AtomicUsize::new(0),
+            hangup: AtomicU8::new(UNDECIDED),
         })
     }
 }
@@ -93,8 +107,13 @@ impl CancellationToken {
     /// ancestor's flag separately (a run-wide SIGINT after a branch was
     /// already cancelled on its own) is a distinct, independent "first"
     /// for that ancestor's own token. Safe to call from any thread,
-    /// including one that doesn't hold a Tokio runtime at all.
+    /// including one that doesn't hold a Tokio runtime at all. A hangup that the
+    /// run outlives ([`waiting_for_a_person`](Self::waiting_for_a_person))
+    /// requests nothing.
     pub fn request(&self, signum: i32) -> bool {
+        if signum == SIGHUP && self.outlives_hangup() {
+            return false;
+        }
         self.mark(signum);
         let first = !self.inner.requested.swap(true, Ordering::SeqCst);
         if first {
@@ -108,8 +127,36 @@ impl CancellationToken {
     /// of *signum*, unless there was one before. It wakes nobody, and the
     /// `request` that follows for the same signal does.
     pub fn mark(&self, signum: i32) {
+        if signum == SIGHUP && self.outlives_hangup() {
+            return;
+        }
         let signal = &self.inner.signum;
         let _ = signal.compare_exchange(UNSET, signum, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// While a question is open, until what this gives is dropped: whoever closes
+    /// the terminal meanwhile can still answer it from another one, so a hangup
+    /// doesn't stop the run. Under Windows it does: the system ends every program of
+    /// a console that closes, and all that is left is the time to save the run.
+    pub fn waiting_for_a_person(&self) -> WaitingForAPerson {
+        let mut root = self;
+        while let Some(parent) = &root.parent {
+            root = parent;
+        }
+        let run = Arc::clone(&root.inner);
+        run.questions.fetch_add(1, Ordering::SeqCst);
+        WaitingForAPerson { run }
+    }
+
+    /// Whether a hangup leaves the run alone, which the first one decides. A
+    /// terminal closes once, but can tell so twice, and two threads act on each
+    /// time: the question can have its answer in between.
+    fn outlives_hangup(&self) -> bool {
+        let is_open = cfg!(unix) && self.inner.questions.load(Ordering::SeqCst) > 0;
+        let decision = if is_open { OUTLIVED } else { STOPS };
+        let (hangup, order) = (&self.inner.hangup, Ordering::SeqCst);
+        let earlier = hangup.compare_exchange(UNDECIDED, decision, order, order);
+        earlier.map_or_else(|earlier| earlier == OUTLIVED, |_| is_open)
     }
 
     /// `true` once this token or any ancestor has been [`request`]ed.
@@ -193,10 +240,51 @@ impl CancellationToken {
     }
 }
 
+/// A question is open: [`CancellationToken::waiting_for_a_person`].
+#[derive(Debug)]
+pub struct WaitingForAPerson {
+    run: Arc<Inner>,
+}
+
+impl Drop for WaitingForAPerson {
+    fn drop(&mut self) {
+        self.run.questions.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_outlives_the_hangup_that_comes_while_a_question_is_open() {
+        const SIGTERM: i32 = 15;
+        let run = CancellationToken::new();
+        let open = run.child().waiting_for_a_person();
+        run.mark(SIGHUP);
+        // The answer comes before the thread that acts on the signal has its turn.
+        drop(open);
+        assert!(!run.request(SIGHUP));
+        // The terminal says it once more.
+        run.mark(SIGHUP);
+        assert!(!run.request(SIGHUP) && !run.is_set());
+        assert!(run.request(SIGTERM));
+        assert_eq!(run.signum(), Some(SIGTERM));
+    }
+
+    #[test]
+    fn a_hangup_before_or_after_a_question_stops_the_run() {
+        let before = CancellationToken::new();
+        before.mark(SIGHUP);
+        let _open = before.waiting_for_a_person();
+        assert!(before.request(SIGHUP));
+        let after = CancellationToken::new();
+        drop(after.waiting_for_a_person());
+        assert!(after.request(SIGHUP));
+        assert_eq!(after.signum(), Some(SIGHUP));
+    }
 
     #[test]
     fn a_fresh_token_is_not_set() {

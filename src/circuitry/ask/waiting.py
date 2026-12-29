@@ -174,6 +174,13 @@ class People:
             **({} if countdown_ms is None else {"countdown_ms": countdown_ms}),
             "form": question.form.data,
         }
+        with token.waiting_for_a_person():
+            return self._wait(path, question, data, started)
+
+    def _wait(
+        self, path: str, question: Question, data: Mapping[str, Any], started: float
+    ) -> Waited | None:
+        asked_at, countdown_ms = data["asked_at"], question.form.countdown_ms
         opened = self._folder.ask(data)
         asked = self._shown_as(data, question)
         said = None
