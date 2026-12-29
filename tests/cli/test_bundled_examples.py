@@ -142,6 +142,7 @@ def test_config_example_every_top_level_key_is_known() -> None:
         "persistence",
         "library",
         "mcp",
+        "limits",
         "max_concurrency",
         "concurrency_groups",
         "tools",

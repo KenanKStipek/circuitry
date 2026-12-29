@@ -148,6 +148,38 @@ This gives issue 9 to the same models that issue 7 had, even if `laptop.yml` has
 
 There is a fifth, and it is the important one: nobody has read the issue. This agent isn't made for that. It lets a model plan searches outside of any container. Chapter 20 builds one that can be left alone.
 
+## How much is too much
+
+A model that is slow today, a list with nine hundred lines, a planner that never finds enough: a run can take longer than you thought, and cost more. So say in advance how much is too much:
+
+```bash
+cof run triage.yml --state issue.json \
+  --max-time 30m --max-tokens 200000 --out run.json
+```
+
+After half an hour, or after 200,000 tokens, the run stops as after Ctrl-C. What is running is ended, the `finally` runs, and the state is saved. The error says which limit it was, and how many steps had run:
+
+```
+The run reached its limit: 30m of time (--max-time). 41 steps had run.
+Go on with --resume and a higher limit.
+```
+
+The exit code is 124 then, so that a script can tell this from a failure. If the work so far was worth it, the run can go on from there (chapter 17).
+
+A limit for every run belongs in your configuration:
+
+```json
+{
+  "runtime": {
+    "limits": {"time": "2h", "tokens": 1000000, "cost_usd": 5}
+  }
+}
+```
+
+A document can have the same block under `runtime`, and the smallest limit counts. So a document can ask for less than you allow, and never for more.
+
+**What a limit can't see.** `cost_usd`, or `--max-cost`, counts dollars. But few services say what a prompt has cost: `perplexity`, and the coding agents `pi` and `claude_code`. The run warns you when it uses a model without a price, and then `tokens` is the better limit. Tokens and dollars are counted when a step has ended. If four prompts are being written at that moment, theirs come on top.
+
 ## Before you spend anything
 
 Some commands tell you about a document without running it. `cof check` you know. `cof info` shows the inputs of a document from the library, and `cof score` how hard its prompts are (chapter 13). `cof run --dry-run` goes through the document without a model and without tools, and shows which prompts it would send. Chapter 18 is about that.
@@ -194,36 +226,40 @@ sentences for the users of the program."
 ```
 
 ```
-Warning: effects[1]: unknown key 'expect' on a 'prompt' effect is
-ignored. ...
 Generated: changelog.yml (checked: Valid)
-wizard  I wrote a single-chain orchestration: one deterministic
-`shell` step that asks git for the last commits, ... Two
-defaults I assumed since nothing was specified: ...
+wizard  I built a two-step chain: the git tool reads the last ten
+commits (subject and body, no merge commits) from the folder you
+pass as `folder`, and one prompt turns them into a changelog entry
+of exactly three sentences for users. I assumed that ...
 ```
 
-It wrote `changelog.yml`, 80 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took two and a half minutes. The small one didn't manage it: there was an error and no file. `cof gen` never writes a document that isn't valid.
+It wrote `changelog.yml`, 64 lines with an interface and comments, and says what it has assumed. This was our larger model, and it took twenty seconds. The small one didn't manage it: there was an error and no file. `cof gen` never writes a document that isn't valid. The wizard has its own check, too: it gives a draft with errors or warnings back to the model, three times at most. If a warning is left after that, you see it above the line `Generated`.
 
 Valid isn't the same as good. We ran it on our repository, which has two commits, one with the function and one with its tests:
 
 ```
-Users can now specify durations using two different units, making
-it easier to express and compare time spans. Parsing of duration
-inputs has been improved, resulting in faster and more reliable
-processing of time-related data. Previously problematic edge
-cases in duration parsing have been fixed, ensuring more accurate
-results.
+This update adds support for parsing durations using two different
+units, making it easier to input and work with time spans. The
+program now includes improved handling of duration data, enhancing
+its functionality for users who manage time-related information.
+No other user-facing changes were made in this release.
 ```
 
-Not one of these sentences is true. The second commit has only added tests that fail. The prompt in the document shows why it went wrong:
+The first sentence is wrong. Our program can't read a duration with two units. The second commit has only added tests for it, and they fail. That was the small model, but the larger one also wrote that two units work now. And the prompt in the document says it clearly: "State only what the commits support. Invent nothing." The step before it shows why it went wrong:
 
-```
-Write exactly three sentences, in plain prose, for the PEOPLE
-WHO USE THE PROGRAM: what they can now do that they could not
-before, what became better or faster, and what was fixed.
+```yaml
+    provider: git
+    params:
+      args:
+        - log
+        - "--max-count=10"
+        - "--no-merges"
+        - "--no-color"
+        - "--date=short"
+        - "--pretty=format:%h %ad %s%n%b"
 ```
 
-It asks for something new, something faster and something repaired, whether there was anything of the kind or not. You have seen this before, in chapter 1: the answer was wrong because of the question. So take what you get as a draft. Read every prompt, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
+It fetches the messages of the commits, and not what they have changed. All that the model got to see was "Parse durations" and "Test durations with two units", and the second one sounds like something new. You have seen this before, in chapter 1: look first at what the model really got. So take what you get as a draft. Read every step, repair it, and check it with `cof check`. And read what the tools do before you run it. You run this file by its name, so nobody will ask you about it.
 
 If you can't say in one sentence what you want, use the other command. `cof wizard` is a conversation. The model can ask you something before it writes, and you answer until it is done:
 
@@ -261,5 +297,6 @@ Run this agent on one issue after the other. When a document has to run beside i
 - Text by somebody else goes into a file, and the file into `--state`. Never paste it into a command line.
 - `--out` keeps everything. `--json` is for programs, and the terminal is for you.
 - The exit code says whether the run worked. Whether the result is good, the state says.
+- `--max-time`, `--max-tokens` and `--max-cost` stop a run that gets too long or too expensive.
 - `cof run --last` repeats a run. `cof tui` has a screen for most things.
 - `cof gen` and `cof wizard` write drafts. Read them as you'd read a stranger's document.

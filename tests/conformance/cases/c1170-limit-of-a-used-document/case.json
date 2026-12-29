@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1170: a limit for a whole run",
+  "description": "A document that another one uses has a limit of its own, which counts nowhere: only the settings of the document that is run do. The limit that does count is reached by the last step, so the run is a success. A step without a known cost is said once.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "config": "config.json",
+  "compare_run_warnings": true
+}

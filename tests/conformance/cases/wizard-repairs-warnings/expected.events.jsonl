@@ -1,0 +1,73 @@
+{"v":1,"seq":0,"ts":"2026-12-29T06:18:04.922Z","ev":"run_start","run_id":"a1561c0a-737c-4fae-9b56-3c92b970f399","orchestration":"orchestration.yml","label":"wizard-repairs-warnings","config":"config.json","engine":"cof 0.4.1","pid":83762}
+{"v":1,"seq":1,"ts":"2026-12-29T06:18:04.929Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T06:18:04.929Z","ev":"start","id":1,"path":"prime.repaired"}
+{"v":1,"seq":3,"ts":"2026-12-29T06:18:04.996Z","ev":"start","id":2,"path":"prime.repaired.turn"}
+{"v":1,"seq":4,"ts":"2026-12-29T06:18:04.996Z","ev":"start","id":3,"path":"prime.repaired.turn.interpret"}
+{"v":1,"seq":5,"ts":"2026-12-29T06:18:05.045Z","ev":"end","id":3,"path":"prime.repaired.turn.interpret","ok":true,"ms":49}
+{"v":1,"seq":6,"ts":"2026-12-29T06:18:05.047Z","ev":"decision","path":"prime.repaired.turn","kind":"if","mode":"cel","branch":"then","values":{"state.input.always_draft":true}}
+{"v":1,"seq":7,"ts":"2026-12-29T06:18:05.047Z","ev":"start","id":4,"path":"prime.repaired.turn.decide"}
+{"v":1,"seq":8,"ts":"2026-12-29T06:18:05.048Z","ev":"start","id":5,"path":"prime.repaired.turn.decide.respond"}
+{"v":1,"seq":9,"ts":"2026-12-29T06:18:05.050Z","ev":"end","id":5,"path":"prime.repaired.turn.decide.respond","ok":true,"ms":3}
+{"v":1,"seq":10,"ts":"2026-12-29T06:18:05.051Z","ev":"start","id":6,"path":"prime.repaired.turn.decide.check"}
+{"v":1,"seq":11,"ts":"2026-12-29T06:18:05.056Z","ev":"end","id":6,"path":"prime.repaired.turn.decide.check","ok":true,"ms":5}
+{"v":1,"seq":12,"ts":"2026-12-29T06:18:05.056Z","ev":"start","id":7,"path":"prime.repaired.turn.decide.kept"}
+{"v":1,"seq":13,"ts":"2026-12-29T06:18:05.056Z","ev":"end","id":7,"path":"prime.repaired.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":14,"ts":"2026-12-29T06:18:05.057Z","ev":"decision","path":"prime.repaired.turn.decide","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.turn.decide.check.value.ok":true,"state.prime.turn.decide.check.value.warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"]}}
+{"v":1,"seq":15,"ts":"2026-12-29T06:18:05.058Z","ev":"start","id":8,"path":"prime.repaired.turn.decide.respond"}
+{"v":1,"seq":16,"ts":"2026-12-29T06:18:05.060Z","ev":"end","id":8,"path":"prime.repaired.turn.decide.respond","ok":true,"ms":2}
+{"v":1,"seq":17,"ts":"2026-12-29T06:18:05.060Z","ev":"start","id":9,"path":"prime.repaired.turn.decide.check"}
+{"v":1,"seq":18,"ts":"2026-12-29T06:18:05.063Z","ev":"end","id":9,"path":"prime.repaired.turn.decide.check","ok":true,"ms":3}
+{"v":1,"seq":19,"ts":"2026-12-29T06:18:05.063Z","ev":"start","id":10,"path":"prime.repaired.turn.decide.kept"}
+{"v":1,"seq":20,"ts":"2026-12-29T06:18:05.064Z","ev":"end","id":10,"path":"prime.repaired.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":21,"ts":"2026-12-29T06:18:05.064Z","ev":"decision","path":"prime.repaired.turn.decide","kind":"while","mode":"cel","continue":false,"iteration":1,"values":{"state.prime.turn.decide.check.value.ok":true,"state.prime.turn.decide.check.value.warnings":[]}}
+{"v":1,"seq":22,"ts":"2026-12-29T06:18:05.064Z","ev":"start","id":11,"path":"prime.repaired.turn.decide.failed_call"}
+{"v":1,"seq":23,"ts":"2026-12-29T06:18:05.065Z","ev":"end","id":11,"path":"prime.repaired.turn.decide.failed_call","ok":true,"ms":1}
+{"v":1,"seq":24,"ts":"2026-12-29T06:18:05.066Z","ev":"decision","path":"prime.repaired.turn.decide","kind":"if","mode":"cel","branch":"else","values":{"state.prime.turn.decide.check.value":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greeting.value}}\"}"},"state.prime.turn.decide.kept.value.check":{"ok":true,"errors":[],"warnings":[],"yaml":"effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greeting.value}}\"}"},"state.prime.turn.decide.failed_call.value":[]}}
+{"v":1,"seq":25,"ts":"2026-12-29T06:18:05.066Z","ev":"start","id":12,"path":"prime.repaired.turn.decide.done"}
+{"v":1,"seq":26,"ts":"2026-12-29T06:18:05.066Z","ev":"end","id":12,"path":"prime.repaired.turn.decide.done","ok":true,"ms":0}
+{"v":1,"seq":27,"ts":"2026-12-29T06:18:05.066Z","ev":"end","id":4,"path":"prime.repaired.turn.decide","ok":true,"ms":19}
+{"v":1,"seq":28,"ts":"2026-12-29T06:18:05.066Z","ev":"end","id":2,"path":"prime.repaired.turn","ok":true,"ms":71}
+{"v":1,"seq":29,"ts":"2026-12-29T06:18:05.066Z","ev":"end","id":1,"path":"prime.repaired","ok":true,"ms":137}
+{"v":1,"seq":30,"ts":"2026-12-29T06:18:05.066Z","ev":"start","id":13,"path":"prime.left"}
+{"v":1,"seq":31,"ts":"2026-12-29T06:18:05.112Z","ev":"start","id":14,"path":"prime.left.turn"}
+{"v":1,"seq":32,"ts":"2026-12-29T06:18:05.112Z","ev":"start","id":15,"path":"prime.left.turn.interpret"}
+{"v":1,"seq":33,"ts":"2026-12-29T06:18:05.114Z","ev":"end","id":15,"path":"prime.left.turn.interpret","ok":true,"ms":2}
+{"v":1,"seq":34,"ts":"2026-12-29T06:18:05.114Z","ev":"decision","path":"prime.left.turn","kind":"if","mode":"cel","branch":"then","values":{"state.input.always_draft":true}}
+{"v":1,"seq":35,"ts":"2026-12-29T06:18:05.114Z","ev":"start","id":16,"path":"prime.left.turn.decide"}
+{"v":1,"seq":36,"ts":"2026-12-29T06:18:05.115Z","ev":"start","id":17,"path":"prime.left.turn.decide.respond"}
+{"v":1,"seq":37,"ts":"2026-12-29T06:18:05.149Z","ev":"end","id":17,"path":"prime.left.turn.decide.respond","ok":true,"ms":35}
+{"v":1,"seq":38,"ts":"2026-12-29T06:18:05.149Z","ev":"start","id":18,"path":"prime.left.turn.decide.check"}
+{"v":1,"seq":39,"ts":"2026-12-29T06:18:05.152Z","ev":"end","id":18,"path":"prime.left.turn.decide.check","ok":true,"ms":2}
+{"v":1,"seq":40,"ts":"2026-12-29T06:18:05.152Z","ev":"start","id":19,"path":"prime.left.turn.decide.kept"}
+{"v":1,"seq":41,"ts":"2026-12-29T06:18:05.152Z","ev":"end","id":19,"path":"prime.left.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":42,"ts":"2026-12-29T06:18:05.153Z","ev":"decision","path":"prime.left.turn.decide","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.turn.decide.check.value.ok":true,"state.prime.turn.decide.check.value.warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"]}}
+{"v":1,"seq":43,"ts":"2026-12-29T06:18:05.153Z","ev":"start","id":20,"path":"prime.left.turn.decide.respond"}
+{"v":1,"seq":44,"ts":"2026-12-29T06:18:05.155Z","ev":"end","id":20,"path":"prime.left.turn.decide.respond","ok":true,"ms":2}
+{"v":1,"seq":45,"ts":"2026-12-29T06:18:05.155Z","ev":"start","id":21,"path":"prime.left.turn.decide.check"}
+{"v":1,"seq":46,"ts":"2026-12-29T06:18:05.159Z","ev":"end","id":21,"path":"prime.left.turn.decide.check","ok":true,"ms":3}
+{"v":1,"seq":47,"ts":"2026-12-29T06:18:05.159Z","ev":"start","id":22,"path":"prime.left.turn.decide.kept"}
+{"v":1,"seq":48,"ts":"2026-12-29T06:18:05.160Z","ev":"end","id":22,"path":"prime.left.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":49,"ts":"2026-12-29T06:18:05.160Z","ev":"decision","path":"prime.left.turn.decide","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.turn.decide.check.value.ok":true,"state.prime.turn.decide.check.value.warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"]}}
+{"v":1,"seq":50,"ts":"2026-12-29T06:18:05.161Z","ev":"start","id":23,"path":"prime.left.turn.decide.respond"}
+{"v":1,"seq":51,"ts":"2026-12-29T06:18:05.163Z","ev":"end","id":23,"path":"prime.left.turn.decide.respond","ok":true,"ms":2}
+{"v":1,"seq":52,"ts":"2026-12-29T06:18:05.163Z","ev":"start","id":24,"path":"prime.left.turn.decide.check"}
+{"v":1,"seq":53,"ts":"2026-12-29T06:18:05.167Z","ev":"end","id":24,"path":"prime.left.turn.decide.check","ok":true,"ms":4}
+{"v":1,"seq":54,"ts":"2026-12-29T06:18:05.167Z","ev":"start","id":25,"path":"prime.left.turn.decide.kept"}
+{"v":1,"seq":55,"ts":"2026-12-29T06:18:05.168Z","ev":"end","id":25,"path":"prime.left.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":56,"ts":"2026-12-29T06:18:05.168Z","ev":"decision","path":"prime.left.turn.decide","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.turn.decide.check.value.ok":true,"state.prime.turn.decide.check.value.warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"]}}
+{"v":1,"seq":57,"ts":"2026-12-29T06:18:05.169Z","ev":"start","id":26,"path":"prime.left.turn.decide.respond"}
+{"v":1,"seq":58,"ts":"2026-12-29T06:18:05.194Z","ev":"end","id":26,"path":"prime.left.turn.decide.respond","ok":true,"ms":25}
+{"v":1,"seq":59,"ts":"2026-12-29T06:18:05.194Z","ev":"start","id":27,"path":"prime.left.turn.decide.check"}
+{"v":1,"seq":60,"ts":"2026-12-29T06:18:05.198Z","ev":"end","id":27,"path":"prime.left.turn.decide.check","ok":true,"ms":4}
+{"v":1,"seq":61,"ts":"2026-12-29T06:18:05.199Z","ev":"start","id":28,"path":"prime.left.turn.decide.kept"}
+{"v":1,"seq":62,"ts":"2026-12-29T06:18:05.199Z","ev":"end","id":28,"path":"prime.left.turn.decide.kept","ok":true,"ms":1}
+{"v":1,"seq":63,"ts":"2026-12-29T06:18:05.199Z","ev":"start","id":29,"path":"prime.left.turn.decide.failed_call"}
+{"v":1,"seq":64,"ts":"2026-12-29T06:18:05.200Z","ev":"end","id":29,"path":"prime.left.turn.decide.failed_call","ok":true,"ms":1}
+{"v":1,"seq":65,"ts":"2026-12-29T06:18:05.200Z","ev":"decision","path":"prime.left.turn.decide","kind":"if","mode":"cel","branch":"else","values":{"state.prime.turn.decide.check.value":{"ok":true,"errors":[],"warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"],"yaml":"effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}"},"state.prime.turn.decide.kept.value.check":{"ok":true,"errors":[],"warnings":["effects[1]: 'prime.greting' has no value \u2014 no step has this name. Did you mean 'prime.greeting'?"],"yaml":"effects:\n  - {type: yield, name: greeting, template: \"Hello\"}\n  - {type: prompt, name: longer, template: \"Make it longer: {{prime.greting.value}}\"}"},"state.prime.turn.decide.failed_call.value":[]}}
+{"v":1,"seq":66,"ts":"2026-12-29T06:18:05.201Z","ev":"start","id":30,"path":"prime.left.turn.decide.done"}
+{"v":1,"seq":67,"ts":"2026-12-29T06:18:05.201Z","ev":"end","id":30,"path":"prime.left.turn.decide.done","ok":true,"ms":0}
+{"v":1,"seq":68,"ts":"2026-12-29T06:18:05.201Z","ev":"end","id":16,"path":"prime.left.turn.decide","ok":true,"ms":87}
+{"v":1,"seq":69,"ts":"2026-12-29T06:18:05.201Z","ev":"end","id":14,"path":"prime.left.turn","ok":true,"ms":89}
+{"v":1,"seq":70,"ts":"2026-12-29T06:18:05.201Z","ev":"end","id":13,"path":"prime.left","ok":true,"ms":135}
+{"v":1,"seq":71,"ts":"2026-12-29T06:18:05.201Z","ev":"end","id":0,"path":"prime","ok":true,"ms":272}
+{"v":1,"seq":72,"ts":"2026-12-29T06:18:05.201Z","ev":"run_end","ok":true}

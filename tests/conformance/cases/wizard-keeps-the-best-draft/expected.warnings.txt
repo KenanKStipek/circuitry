@@ -1,0 +1,2 @@
+WARNING: Loop '<unnamed>': stopped after 3 iterations because max_iterations (3) was reached, not because the while-condition became false
+WARNING: Loop '<unnamed>': stopped after 3 iterations because max_iterations (3) was reached, not because the while-condition became false

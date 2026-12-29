@@ -1,0 +1,8 @@
+{
+  "spec_case": "plugins/validate_yaml.py, issue #1180",
+  "description": "`validate_yaml` returns the warnings of `cof check` beside its errors, in the same words: a path that no step writes and an ignored key, a step of another branch, a misspelled adapter, a split's merge, and a missing `ref` that an `on_error` absorbs. None of them changes `ok`. A `ref` that no library of the run has, a tool that doesn't exist and a `name:` that can't be read are errors, and the run's own library folder counts.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "cli_args": ["-e", "other_branch={flow: tree, effects: [{type: yield, name: a, template: x}, {type: yield, name: b, template: '{{> a}}'}]}"],
+  "expect": "success"
+}

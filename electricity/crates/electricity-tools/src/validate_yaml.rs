@@ -16,28 +16,27 @@
 use crate::fs::{as_bool, get, value_error};
 use crate::{CheckResult, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_compiler::draft_check::{DraftCheck, check_draft};
 use electricity_compiler::structural::py_class_name;
-use electricity_compiler::{DocumentOrigin, compile_document, structural_errors};
 use electricity_value::pycompat::py_int;
 use electricity_value::{Dict, Value};
 
 const DEFAULT_MAX_ERRORS: i64 = 20;
 
-/// `plugins/validate_yaml.py::_validate_document`: the first branch
-/// that applies returns its own error list; an empty list means the
-/// document (as cleaned, in *document*) validated.
+/// `plugins/validate_yaml.py::_parse`: the mapping in *document*, or why it has
+/// none that could be checked.
 ///
 /// A calendar-invalid timestamp (`x: 2024-02-30`) is the one way this
 /// can raise rather than return: `core/yaml_load.py::load_yaml` lets
 /// CPython's own `ValueError` (`day is out of range for month`, ...)
 /// escape uncaught, since it is never a `yaml.YAMLError` that
-/// `_validate_document`'s `except yaml.YAMLError` could catch
+/// `_parse`'s `except yaml.YAMLError` could catch
 /// (PR #524).
-fn validate_document(document: &str, run_compile: bool) -> Result<Vec<String>, ToolError> {
+fn parse(document: &str) -> Result<Result<Value, String>, ToolError> {
     if electricity_value::pycompat::py_strip(document).is_empty() {
-        return Ok(vec![
+        return Ok(Err(
             "Empty document \u{2014} expected a Circuitry orchestration YAML.".to_string(),
-        ]);
+        ));
     }
 
     let parsed = match electricity_yaml::load_yaml(document) {
@@ -45,36 +44,42 @@ fn validate_document(document: &str, run_compile: bool) -> Result<Vec<String>, T
         Err(electricity_yaml::YamlError::InvalidTimestampValue { message, .. }) => {
             return Err(value_error(message));
         }
-        Err(err) => return Ok(vec![format!("YAML parse error: {err}")]),
+        Err(err) => return Ok(Err(format!("YAML parse error: {err}"))),
     };
 
     let Some(dict) = parsed.as_dict() else {
-        return Ok(vec![format!(
+        return Ok(Err(format!(
             "Orchestration must be a YAML mapping with an 'effects' key, got {}.",
             py_class_name(&parsed)
-        )]);
+        )));
     };
     if !dict.contains_key(&Value::Str("effects".to_string())) {
-        return Ok(vec![
+        return Ok(Err(
             "Orchestration is missing the required top-level 'effects' key.".to_string(),
-        ]);
+        ));
     }
-
-    let errors = structural_errors(&parsed);
-    if !errors.is_empty() {
-        return Ok(errors);
-    }
-
-    if run_compile {
-        if let Err(err) = compile_document(&parsed, &DocumentOrigin::Generated) {
-            return Ok(vec![format!("Compile error: {err}")]);
-        }
-    }
-
-    Ok(Vec::new())
+    Ok(Ok(parsed))
 }
 
-pub struct ValidateYamlPlugin;
+/// `plugins/validate_yaml.py::_capped`.
+fn capped(mut sentences: Vec<String>, limit: usize, kind: &str) -> Vec<String> {
+    if sentences.len() > limit {
+        let hidden = sentences.len() - limit;
+        sentences.truncate(limit);
+        sentences.push(format!("... and {hidden} more {kind}(s)."));
+    }
+    sentences
+}
+
+fn list_of(sentences: Vec<String>) -> Value {
+    Value::List(sentences.into_iter().map(Value::Str).collect())
+}
+
+/// *runtime* is the run's own configuration, for the libraries and the names of
+/// adapters that it has.
+pub struct ValidateYamlPlugin {
+    pub runtime: Value,
+}
 
 #[async_trait(?Send)]
 impl ToolPlugin for ValidateYamlPlugin {
@@ -138,33 +143,28 @@ impl ToolPlugin for ValidateYamlPlugin {
         let run_compile = as_bool(get(&params, "compile"), true);
 
         // 5. Validate.
-        let mut errors = validate_document(&document, run_compile)?;
+        let checked = match parse(&document)? {
+            Ok(parsed) => check_draft(&parsed, run_compile, &self.runtime),
+            Err(problem) => DraftCheck {
+                errors: vec![problem],
+                warnings: Vec::new(),
+            },
+        };
 
         // 6. The cap.
         let limit = limit as usize;
-        if errors.len() > limit {
-            let hidden = errors.len() - limit;
-            errors.truncate(limit);
-            errors.push(format!("... and {hidden} more error(s)."));
-        }
+        let errors = capped(checked.errors, limit, "error");
+        let warnings = capped(checked.warnings, limit, "warning");
 
         // 7. The result.
-        let ok = errors.is_empty();
+        let stderr = (!errors.is_empty()).then(|| errors.join("\n"));
         let mut value = Dict::new();
-        value.insert(Value::Str("ok".to_string()), Value::Bool(ok));
-        value.insert(
-            Value::Str("errors".to_string()),
-            Value::List(errors.iter().cloned().map(Value::Str).collect()),
-        );
-        value.insert(Value::Str("yaml".to_string()), Value::Str(document));
+        value.insert(Value::from("ok"), Value::Bool(errors.is_empty()));
+        value.insert(Value::from("errors"), list_of(errors));
+        value.insert(Value::from("warnings"), list_of(warnings));
+        value.insert(Value::from("yaml"), Value::Str(document));
         let value = Value::Dict(value);
         let raw = value.clone();
-
-        let stderr = if errors.is_empty() {
-            None
-        } else {
-            Some(errors.join("\n"))
-        };
 
         Ok(ToolResult {
             value,
@@ -229,7 +229,8 @@ mod tests {
     async fn run(params: Value) -> Result<ToolResult, ToolError> {
         let token = CancellationToken::new();
         let config = Value::None;
-        ValidateYamlPlugin
+        let runtime = Value::None;
+        ValidateYamlPlugin { runtime }
             .execute(params, &call(&token, &config))
             .await
     }
@@ -492,7 +493,8 @@ mod tests {
 
     #[test]
     fn check_reports_ok_with_no_missing_dependencies() {
-        let result = ValidateYamlPlugin.check();
+        let runtime = Value::None;
+        let result = ValidateYamlPlugin { runtime }.check();
         assert!(result.ok);
         assert_eq!(result.missing, Vec::<String>::new());
         assert_eq!(result.message, None);

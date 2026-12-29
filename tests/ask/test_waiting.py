@@ -254,6 +254,8 @@ def test_what_runs_beside_a_question_is_no_pause() -> None:
         paused.on_start("prime.other.asks", {})
         with paused.asking("prime.other.asks"):
             now += 100
+            # Also while it goes on.
+            assert paused.seconds == 101
         now += 1000
     assert paused.seconds == 101
 
@@ -273,4 +275,4 @@ def test_the_time_that_is_paused_is_added_up_by_many_threads() -> None:
         thread.start()
     for thread in threads:
         thread.join(SECONDS)
-    assert (paused._running, paused._asking, paused._since) == ({}, {}, None)
+    assert (paused._running, paused._asking, paused._paused[1]) == ({}, {}, None)

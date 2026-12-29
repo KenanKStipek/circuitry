@@ -696,7 +696,13 @@ impl EventLog {
         self.write_line("progress", Value::Dict(payload));
     }
 
-    pub fn run_end(&self, ok: bool, error: Option<&str>, signal: Option<&str>) {
+    pub fn run_end(
+        &self,
+        ok: bool,
+        error: Option<&str>,
+        signal: Option<&str>,
+        limit: Option<&str>,
+    ) {
         if self.disabled.get() {
             return;
         }
@@ -725,6 +731,9 @@ impl EventLog {
                 Value::Str("signal".to_string()),
                 Value::Str(signal.to_string()),
             );
+        }
+        if let Some(limit) = limit {
+            payload.insert(Value::from("limit"), Value::from(limit));
         }
         self.write_line("run_end", Value::Dict(payload));
     }
@@ -764,7 +773,7 @@ mod tests {
         let path = temp_path("basic");
         let log = EventLog::open(&path);
         log.run_start("run-1", "doc.yml", None, None);
-        log.run_end(true, None, None);
+        log.run_end(true, None, None, None);
         assert!(!log.close());
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 2);
@@ -1458,7 +1467,7 @@ mod tests {
     fn write_line_matches_cof_s_compact_separators_for_a_known_payload() {
         let path = temp_path("separators");
         let log = EventLog::open(&path);
-        log.run_end(true, None, None);
+        log.run_end(true, None, None, None);
         log.close();
         let line = fs::read_to_string(&path).unwrap();
         let line = line.trim_end_matches('\n');

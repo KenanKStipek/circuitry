@@ -418,7 +418,7 @@ async fn decide_and_run<'a>(
                     }
                     b
                 }
-                Err(_) if token.is_set() => return Err(VmError::Cancelled),
+                Err(_) if token.is_signalled() => return Err(VmError::Cancelled),
                 Err(e) => {
                     let text = e.to_string();
                     if let Some(record) = record {
@@ -755,7 +755,7 @@ async fn decide_and_run<'a>(
         let resume = region.goes_into(index);
         let goes_on = resume != Resume::No;
         let place = records.as_ref().map(|records| records.place(index));
-        let result = if token.is_set() {
+        let result = if token.stops_before_next(stop.stopping().is_some()) {
             Err(VmError::Cancelled)
         } else {
             execute_op(

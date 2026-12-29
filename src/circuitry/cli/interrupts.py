@@ -91,7 +91,7 @@ import selectors
 import signal
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from types import FrameType
 from typing import Any
@@ -100,6 +100,7 @@ from ..core.cancellation import (
     defer_first_signal_exception,
     get_token,
     is_deferring_first_signal,
+    process_token,
 )
 
 #: Conventional POSIX exit code for each signal (128 + signal number) —
@@ -175,7 +176,7 @@ def _handlers_at(frame: FrameType | None) -> list[FrameType]:
 def _changes_nothing(handler: FrameType) -> bool:
     """If this is the frame of a handler for a hangup that the run outlives."""
     is_hangup = handler.f_locals["signum"] == getattr(signal, "SIGHUP", None)
-    return is_hangup and get_token().outlives_hangup()
+    return is_hangup and process_token().outlives_hangup()
 
 
 def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
@@ -190,7 +191,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         del frame
         if interrupted and is_hangup:
             return
-        if is_hangup and get_token().outlives_hangup():
+        if is_hangup and process_token().outlives_hangup():
             # A question is open. This is no first signal either: the next one is.
             return
         signal_count.stand_in_for(interrupted)
@@ -221,7 +222,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
             # why -- it touches `self._event`, a `Condition`-backed lock a
             # first signal's own handler raising mid-release of could leave
             # stuck (#404/#555).
-            get_token().end_process(_EXIT_CODES.get(signum, 128 + signum))
+            process_token().end_process(_EXIT_CODES.get(signum, 128 + signum))
             return
         # Idempotent, and still the only thing that sets the token's flag
         # and kills tracked processes on a platform with no `_SignalWatcher`
@@ -231,7 +232,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         # now ordinarily beats it to the same `request()`. Only reached
         # for a genuinely first signal (checked above) -- a second one
         # never calls this at all any more.
-        token = get_token()
+        token = process_token()
         token.request(signum=signum)
         if is_deferring_first_signal() or token.in_cleanup():
             # The main thread is inside a `core.cancellation.
@@ -385,7 +386,7 @@ class _SignalWatcher:
         # own docstring for why a forked child needs to know this.
         global _active_watcher
         _active_watcher = self
-        get_token().take_signals_with(self.take)
+        process_token().take_signals_with(self.take)
 
     def _wait(self) -> None:
         """Return once there is something to read, or nothing will come."""
@@ -416,7 +417,7 @@ class _SignalWatcher:
             if fd < 1024 and not select.select([fd], [], [], 0)[0]:
                 return
             for sent in self._kernel_queue.control(None, len(self._watched), 0):
-                get_token().request(signum=sent.ident)
+                process_token().request(signum=sent.ident)
             return
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, self._watched)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
@@ -438,7 +439,7 @@ class _SignalWatcher:
                 return False
             for signum in data:
                 if signum in self._watched:
-                    get_token().request(signum=signum)
+                    process_token().request(signum=signum)
             # Empty: `close` has closed the write end.
             return bool(data)
 
@@ -464,7 +465,7 @@ class _SignalWatcher:
         global _active_watcher
         signal.set_wakeup_fd(self._previous_wakeup_fd)
         _active_watcher = None
-        get_token().take_signals_with(None)
+        process_token().take_signals_with(None)
         os.close(self._write_fd)
         self._thread.join(timeout=5.0)
         if not self._thread.is_alive():
@@ -530,7 +531,7 @@ def _reset_signal_state_in_fork_child() -> None:
     if watcher is None:
         return
     signal.set_wakeup_fd(-1)
-    get_token().take_signals_with(None)
+    process_token().take_signals_with(None)
     for fd in (watcher._read_fd, watcher._write_fd):
         try:
             os.close(fd)
@@ -567,6 +568,35 @@ def _write_to_nowhere(fds: set[int]) -> None:
 
 
 @contextmanager
+def main_thread_waker() -> Iterator[Callable[[], None] | None]:
+    """A call with which another thread interrupts a step of the main thread
+    when the run's limit on its time is reached
+    (``core.cancellation.CancellationToken.interruptible``).
+
+    ``None`` where there is nothing to interrupt it with: off the main thread,
+    on Windows, and in a program that uses this package, whose signals are its
+    own. A step there that no program runs for ends by itself.
+
+    SIGURG, because a process that has no handler for it ignores it.
+    """
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or not process_token().armed
+        or not hasattr(signal, "SIGURG")
+    ):
+        yield None
+        return
+    main = threading.get_ident()
+    previous = signal.signal(
+        signal.SIGURG, lambda _signum, _frame: get_token().interrupt_main_for_limit()
+    )
+    try:
+        yield lambda: signal.pthread_kill(main, signal.SIGURG)
+    finally:
+        signal.signal(signal.SIGURG, previous)
+
+
+@contextmanager
 def sigterm_as_interrupt() -> Iterator[None]:
     """Make SIGINT/SIGTERM/SIGHUP cancel the ``with`` body's run promptly (#356).
 
@@ -577,7 +607,7 @@ def sigterm_as_interrupt() -> Iterator[None]:
         yield
         return
 
-    token = get_token()
+    token = process_token()
     token.reset()
     token.arm()
     terminals = _terminals()

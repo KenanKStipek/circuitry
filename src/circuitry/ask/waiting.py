@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.cancellation import get_token
+from ..core.cancellation import deferred_signal_region, get_token, process_token
 from .folder import OpenQuestion, QuestionsOfRun, hold, let_go, timestamp, unusable
 from .form import Form, Places, check_answer, default_answer, joined
 from .plain import PlainForm, has_its_answer, introduction
@@ -93,8 +93,9 @@ class PausedTime:
         self._lock = threading.Lock()
         self._running: Counter[str] = Counter()
         self._asking: Counter[str] = Counter()
-        self._since: float | None = None
-        self._seconds = 0.0
+        #: The seconds up to the last change, and since when it is paused again. One
+        #: value, so that it is read without the lock: the handler of a signal does.
+        self._paused: tuple[float, float | None] = (0.0, None)
 
     def on_start(self, path: str, _node: Mapping[str, Any]) -> None:
         self._change(self._running, path, 1)
@@ -112,8 +113,8 @@ class PausedTime:
 
     @property
     def seconds(self) -> float:
-        with self._lock:
-            return self._seconds
+        seconds, since = self._paused
+        return seconds if since is None else seconds + self._now() - since
 
     def _change(self, of: Counter[str], path: str, by: int) -> None:
         with self._lock:
@@ -121,11 +122,8 @@ class PausedTime:
             if of[path] <= 0:
                 del of[path]
             is_paused = bool(self._asking) and self._nothing_runs()
-            if is_paused and self._since is None:
-                self._since = self._now()
-            elif not is_paused and self._since is not None:
-                self._seconds += self._now() - self._since
-                self._since = None
+            if is_paused is not (self._paused[1] is not None):
+                self._paused = (self.seconds, self._now() if is_paused else None)
 
     def _nothing_runs(self) -> bool:
         """Every step that runs has asked, or has another one in it that runs."""
@@ -174,14 +172,15 @@ class People:
             **({} if countdown_ms is None else {"countdown_ms": countdown_ms}),
             "form": question.form.data,
         }
-        with token.waiting_for_a_person():
+        with process_token().waiting_for_a_person():
             return self._wait(path, question, data, started)
 
     def _wait(
         self, path: str, question: Question, data: Mapping[str, Any], started: float
     ) -> Waited | None:
         asked_at, countdown_ms = data["asked_at"], question.form.countdown_ms
-        opened = self._folder.ask(data)
+        with deferred_signal_region():
+            opened = self._folder.ask(data)
         asked = self._shown_as(data, question)
         said = None
         try:
@@ -215,7 +214,8 @@ class People:
 
     def close(self) -> None:
         """The run has ended."""
-        self._folder.close()
+        with deferred_signal_region():
+            self._folder.close()
         if self._terminal is not None:
             self._terminal.stop()
 

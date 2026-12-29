@@ -183,7 +183,7 @@ silently: a modal asks first (`y` overwrites, `n`/`Esc` keeps the file), and
 the status line reports what happened. The default eject destination is
 `<category>/<name>.yml`, relative to the current directory, and `<name>.yml` for
 an entry of a library of yours, wherever its file is in there. A library entry
-stays limited to `runtime.complexity` / `runtime.state` when run this way,
+stays limited to `runtime.complexity`, `runtime.limits` and `runtime.state` when run this way,
 whatever its source — bundled, folder or github — the same as `cof run
 <library name>`; see [Host settings versus orchestration documents](threat-model.md#6-host-settings-versus-orchestration-documents).
 
@@ -577,6 +577,7 @@ worker thread, and paints what comes back:
 | `say` | the next bubble in the conversation |
 | `yaml` | the pane on the right, under the validator's verdict |
 | `done` | the save hint, once the draft is also valid |
+| `warnings` | under the verdict, above the draft |
 
 The wizard handles one turn; the host owns the loop. That host —
 `circuitry.tui.wizard_host` — is deliberately free of Textual: the seed, the
@@ -588,7 +589,10 @@ line, which is what makes the flow testable without a screen.
 `runtime_shim.validate` — the gate `cof check` runs, minus preflight — rather
 than trusting the `valid` flag the wizard reports about its own work. A green
 `✔ Valid` means the file that would be written passes; a red `✘ N problems`
-lists the validator's own messages. Saving is gated on that verdict in
+lists the validator's own messages. What the wizard's check still warns about
+after its repairs is counted beside the verdict (`✔ Valid, 1 warning`) and listed
+under it; it doesn't keep you from saving. A draft that the wizard's own check
+rejects isn't valid here either. Saving is gated on that verdict in
 `wizard_host`, not in the screen, so there is no path from an invalid draft to
 a file on disk.
 
@@ -611,7 +615,7 @@ slot on mount: it selects the saved file (adding it to the picker if the scan
 never saw it) and clears `pending_run`, so returning to Run later opens clean.
 The Profile view uses the same seam, additionally setting `app.pending_profile`.
 Trust travels with the hand-off rather than being guessed from where the file
-ended up: Chat's draft stays limited to `runtime.complexity` / `runtime.state`
+ended up: Chat's draft stays limited to `runtime.complexity`, `runtime.limits` and `runtime.state`
 even once it is on disk, because it is still what the model just generated,
 not a file you named yourself. Run that saved file with `cof run f.yml`, or
 pick it from the Run view's own local-file list, and it trusts like any other

@@ -268,7 +268,7 @@ pub async fn execute_yield_with_ctx<R: ScopeRoot>(
             Ok(())
         }
         // As a tool's failure: once the signal is there, it is the interrupt's.
-        Err(_) if token.is_set() => Err(VmError::Cancelled),
+        Err(_) if token.is_signalled() => Err(VmError::Cancelled),
         Err(message) => {
             // `meta.error = redact(str(e))` -- the *stored* error text
             // is redacted; the propagated failure (below, under

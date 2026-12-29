@@ -11,10 +11,10 @@ use crate::{
 };
 use electricity_platform::terminal::END_KEY;
 use electricity_value::{CancellationToken, Dict, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often a question that waits looks for its answer.
@@ -97,10 +97,15 @@ impl Countdown {
 /// The time in which a question was open and no step did anything.
 #[derive(Debug, Default)]
 pub struct PausedTime {
+    counted: Mutex<Counted>,
+}
+
+#[derive(Debug, Default)]
+struct Counted {
     /// How many steps run at a path, and how many of them ask.
-    steps: RefCell<BTreeMap<String, (usize, usize)>>,
-    since: Cell<Option<Instant>>,
-    paused: Cell<Duration>,
+    steps: BTreeMap<String, (usize, usize)>,
+    since: Option<Instant>,
+    paused: Duration,
 }
 
 impl PausedTime {
@@ -113,7 +118,15 @@ impl PausedTime {
     }
 
     pub fn so_far(&self) -> Duration {
-        self.paused.get()
+        let counted = self.counted();
+        counted.paused
+            + counted
+                .since
+                .map_or(Duration::ZERO, |since| since.elapsed())
+    }
+
+    fn counted(&self) -> MutexGuard<'_, Counted> {
+        self.counted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The step at *path* asks until this is dropped.
@@ -123,15 +136,15 @@ impl PausedTime {
     }
 
     fn change(&self, path: &str, how: impl Fn(&mut (usize, usize))) {
-        let mut steps = self.steps.borrow_mut();
-        how(steps.entry(path.to_string()).or_default());
-        steps.retain(|_, counts| *counts != (0, 0));
-        let is_paused = is_paused(&steps);
-        match self.since.get() {
-            None if is_paused => self.since.set(Some(Instant::now())),
+        let mut counted = self.counted();
+        how(counted.steps.entry(path.to_string()).or_default());
+        counted.steps.retain(|_, counts| *counts != (0, 0));
+        let is_paused = is_paused(&counted.steps);
+        match counted.since {
+            None if is_paused => counted.since = Some(Instant::now()),
             Some(since) if !is_paused => {
-                self.paused.set(self.paused.get() + since.elapsed());
-                self.since.set(None);
+                counted.paused += since.elapsed();
+                counted.since = None;
             }
             _ => {}
         }
@@ -172,7 +185,7 @@ impl Drop for Asking<'_> {
 pub struct People {
     folder: RefCell<QuestionsOfRun>,
     document: String,
-    paused: Rc<PausedTime>,
+    paused: Arc<PausedTime>,
     terminal: Option<Terminal>,
     run: CancellationToken,
 }
@@ -182,7 +195,7 @@ impl People {
     pub fn new(
         folder: QuestionsOfRun,
         document: String,
-        paused: Rc<PausedTime>,
+        paused: Arc<PausedTime>,
         terminal: Option<Terminal>,
         run: CancellationToken,
     ) -> Self {

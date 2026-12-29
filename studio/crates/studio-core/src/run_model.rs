@@ -128,8 +128,11 @@ pub fn for_run(
         document,
         None,
         None,
-        chosen.map(|it| &*it.provider),
-        chosen.map(|it| &*it.model).filter(|it| !it.is_empty()),
+        electricity_config::RunOptions {
+            adapter: chosen.map(|it| &*it.provider),
+            model: chosen.map(|it| &*it.model).filter(|it| !it.is_empty()),
+            limits: None,
+        },
         !is_cached(path, config.runtime.as_ref()),
     );
     let settings = settings.map_err(|error| error.0)?;

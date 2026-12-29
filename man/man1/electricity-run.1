@@ -78,6 +78,19 @@ name: template. Never rendered. Cleaned the same way either way: whitespace
 collapsed to one space, control characters and escape sequences dropped,
 trimmed, cut at 64 characters; empty after cleaning means no label.
 .TP
+.B --max-time
+\fIduration\fR Stop the run once it has worked this long, as 90s, 30m or
+1h30m. The smallest of this, the document's and the config's runtime.limits
+counts; so for --max-tokens and --max-cost.
+.TP
+.B --max-tokens
+\fIn\fR Stop the run once its models have used this many tokens, sent and
+received.
+.TP
+.B --max-cost
+\fIdollars\fR Stop the run once it has cost this many US dollars, as far as
+its steps report a cost.
+.TP
 .B --quiet
 Suppress non-essential output: with --out, a run that succeeds prints nothing.
 .TP
@@ -235,6 +248,9 @@ read.
 .B 2
 A usage error -- an unrecognized option, a missing required argument, or an
 unknown electricity man page.
+.TP
+.B 124
+The run reached a limit on its time, tokens or cost, and was stopped.
 .TP
 .B 129
 The run was interrupted by SIGHUP.
