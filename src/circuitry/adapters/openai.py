@@ -19,6 +19,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._openai_compat import (
     StreamAssembly,
     chat_messages,
@@ -65,7 +66,7 @@ class OpenAIAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         options = options or GenerateOptions()
@@ -99,6 +100,7 @@ class OpenAIAdapter:
             "Authorization": f"Bearer {api_key}",
         }
         assembly = StreamAssembly(options.on_progress) if self.streams else None
+        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
         try:
             if self.streams:
                 assert assembly is not None
@@ -106,7 +108,7 @@ class OpenAIAdapter:
                     url=url,
                     headers=headers,
                     data=json.dumps(payload),
-                    timeout_seconds=timeout_seconds,
+                    limit=limit,
                     on_line=assembly.on_line,
                 )
             else:
@@ -114,7 +116,7 @@ class OpenAIAdapter:
                     url=url,
                     headers=headers,
                     data=json.dumps(payload),
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=limit,
                 )
         except FileNotFoundError as e:
             raise RuntimeError("curl is not installed or not on PATH") from e

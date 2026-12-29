@@ -520,7 +520,7 @@ mod tests {
                 adapters: &self.adapters,
                 default_adapter: std::rc::Rc::new(crate::adapter::NoopAdapter),
                 model_locked,
-                adapter_timeout_seconds: 120,
+                adapter_timeout: Some(120.into()),
                 complexity,
                 decomposition_depth: 0,
                 orchestration_dir: &self.dir,

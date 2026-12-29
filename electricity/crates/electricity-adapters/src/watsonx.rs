@@ -8,6 +8,7 @@ use crate::config::{
     rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
+use crate::reply_limit::reply_limit;
 use crate::transport::{TransportFailure, run_curl};
 use async_trait::async_trait;
 use electricity_value::{Dict, Value};
@@ -76,6 +77,9 @@ impl TokenCache {
             .insert(api_key.to_string(), (token, expires_at));
     }
 }
+
+/// For the token, which is no call to a model, when nobody set a limit.
+const TOKEN_TIMEOUT_SECONDS: u32 = 120;
 
 /// `adapters/watsonx.py::_exchange_iam_token` -- *iam_url* is injected
 /// so Rust tests can point this at a mock server instead of the real,
@@ -247,7 +251,9 @@ impl Adapter for WatsonXAdapter {
             &self.token_cache,
             &self.iam_url,
             &api_key,
-            call.timeout_seconds,
+            call.timeout
+                .as_ref()
+                .map_or(TOKEN_TIMEOUT_SECONDS, |timeout| timeout.seconds),
         )
         .await?;
         let target_model = self.default_model.or(model);
@@ -288,7 +294,8 @@ impl Adapter for WatsonXAdapter {
             ("Content-Type".to_string(), "application/json".to_string()),
             ("Authorization".to_string(), format!("Bearer {token}")),
         ];
-        let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let outcome = run_curl(&url, &headers, Some(&body), &limit)
             .await
             .map_err(transport_failure_error)?;
 
@@ -476,7 +483,7 @@ mod tests {
         let path = EffectPath::root();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -582,7 +589,7 @@ mod tests {
         let path = EffectPath::root();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -640,7 +647,7 @@ mod tests {
         let path = EffectPath::root();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };
@@ -712,7 +719,7 @@ mod tests {
         let path = EffectPath::root();
         let call = CallContext {
             path: &path,
-            timeout_seconds: 5,
+            timeout: Some(5.into()),
             token: &token,
             on_progress: None,
         };

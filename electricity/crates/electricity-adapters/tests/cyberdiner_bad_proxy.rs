@@ -44,7 +44,7 @@ async fn a_bad_proxy_is_refused_before_any_request_reaches_the_server() {
     let path = electricity_bytecode::EffectPath::root();
     let call = CallContext {
         path: &path,
-        timeout_seconds: 5,
+        timeout: Some(5.into()),
         token: &token,
         on_progress: None,
     };

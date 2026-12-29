@@ -14,7 +14,7 @@
 //! double a `use` prefix).
 
 use super::decision::Decision;
-use crate::adapter::{CallContext, GenerateOptions, GenerateResult};
+use crate::adapter::{CallContext, GenerateOptions, GenerateResult, SetTimeout};
 use crate::{CancellationToken, NodeRef, RunContext, VmError};
 use electricity_bytecode::{Condition, DecisionDef, EffectPath, Escape, TemplateText};
 use electricity_template::ScopeRoot;
@@ -288,7 +288,7 @@ pub async fn evaluate_model_condition<R: ScopeRoot>(
     match dispatch(
         &prompt,
         path,
-        run_ctx.adapter_timeout_seconds,
+        run_ctx.adapter_timeout.clone(),
         run_ctx,
         token,
     )
@@ -442,7 +442,7 @@ impl<R: ScopeRoot> ScopeRoot for ExpectOverlay<'_, R> {
 }
 
 /// `core/expect.py::evaluate_expect`'s own `mode: model` half.
-/// *timeout_seconds* is the caller's own choice (issue #513 Scope §7:
+/// *timeout* is the caller's own choice (issue #513 Scope §7:
 /// the tool's own resolved timeout for a `tool` expect, the run
 /// adapter budget for a `use` expect) -- this function has no opinion
 /// of its own about which. *ctx* is the effect's own live state
@@ -459,7 +459,7 @@ pub async fn evaluate_model_expect<R: ScopeRoot>(
     meta: &Value,
     ctx: &R,
     path: &EffectPath,
-    timeout_seconds: u32,
+    timeout: Option<SetTimeout>,
     run_ctx: &RunContext<'_>,
     token: &CancellationToken,
 ) -> Result<ModelExpectOutcome, ExpectCallError> {
@@ -484,7 +484,7 @@ pub async fn evaluate_model_expect<R: ScopeRoot>(
         "Evaluate the following and respond with ONLY 'yes' or 'no':\n\n{rendered}\n\nAnswer (yes/no):"
     );
 
-    let result = dispatch(&prompt, path, timeout_seconds, run_ctx, token)
+    let result = dispatch(&prompt, path, timeout, run_ctx, token)
         .await
         .map_err(ExpectCallError::Fatal)?
         .map_err(|err| ExpectCallError::Raised {
@@ -576,7 +576,7 @@ pub(crate) fn expect_model_summary(source: &str) -> String {
 async fn dispatch(
     prompt: &str,
     path: &EffectPath,
-    timeout_seconds: u32,
+    timeout: Option<SetTimeout>,
     run_ctx: &RunContext<'_>,
     token: &CancellationToken,
 ) -> Result<Result<GenerateResult, crate::adapter::AdapterError>, VmError> {
@@ -585,7 +585,7 @@ async fn dispatch(
     }
     let call = CallContext {
         path,
-        timeout_seconds,
+        timeout,
         token,
         on_progress: None,
     };
@@ -624,13 +624,15 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
+    type Call = (String, String, GenerateOptions, Option<SetTimeout>);
+
     /// Records every call it was given and answers however the test
     /// configured it to -- a reply, an error, or (for the cancellation
     /// test) hangs until its caller is dropped.
     struct FakeAdapter {
         reply: RefCell<Option<Result<GenerateResult, AdapterError>>>,
         pending: bool,
-        calls: RefCell<Vec<(String, String, GenerateOptions, u32)>>,
+        calls: RefCell<Vec<Call>>,
     }
 
     impl FakeAdapter {
@@ -668,7 +670,7 @@ mod tests {
                 model.to_string(),
                 prompt.to_string(),
                 options.clone(),
-                call.timeout_seconds,
+                call.timeout.clone(),
             ));
             if self.pending {
                 std::future::pending::<()>().await;
@@ -750,7 +752,7 @@ mod tests {
             adapters,
             default_adapter,
             model_locked: false,
-            adapter_timeout_seconds: 42,
+            adapter_timeout: Some(42.into()),
             complexity,
             decomposition_depth: 0,
             orchestration_dir: Path::new("."),
@@ -1146,7 +1148,7 @@ mod tests {
                 &Value::None,
                 &live_root,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1173,7 +1175,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1206,7 +1208,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1236,7 +1238,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1266,7 +1268,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1310,7 +1312,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1357,7 +1359,7 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                7,
+                Some(7.into()),
                 &run_ctx,
                 &token,
             )
@@ -1383,16 +1385,16 @@ mod tests {
                 &Value::None,
                 &ctx,
                 &path,
-                99,
+                Some(99.into()),
                 &run_ctx,
                 &token,
             )
             .await
             .expect("not cancelled");
             // 99, the tool's own resolved timeout -- not `run_ctx.
-            // adapter_timeout_seconds` (42), which a model `if`/`while`
+            // adapter_timeout` (42), which a model `if`/`while`
             // uses instead (issue #513 Scope §7).
-            assert_eq!(adapter.calls.borrow()[0].3, 99);
+            assert_eq!(adapter.calls.borrow()[0].3, Some(99.into()));
         });
     }
 
@@ -1407,7 +1409,7 @@ mod tests {
             evaluate_model_condition(ConditionKind::If, &template, &ctx, &path, &run_ctx, &token)
                 .await
                 .expect("not cancelled");
-            assert_eq!(adapter.calls.borrow()[0].3, run_ctx.adapter_timeout_seconds);
+            assert_eq!(adapter.calls.borrow()[0].3, run_ctx.adapter_timeout);
         });
     }
 

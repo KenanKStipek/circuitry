@@ -15,6 +15,10 @@ use electricity_template::TemplateError;
 use electricity_tools::{ErrorCause, PyExc, ToolError};
 use electricity_value::{Dict, Value};
 
+/// For the server's answer, a few numbers and no written reply, when the
+/// run's adapter has no `timeout_seconds`.
+const DECISION_TIMEOUT_SECONDS: u32 = 120;
+
 /// A decision model's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Decision {
@@ -174,7 +178,10 @@ pub(crate) async fn ask_decision<R: ParamsCtx>(
             DECISION_PROVIDER,
             params,
             run_ctx.runtime_config,
-            run_ctx.adapter_timeout_seconds,
+            run_ctx
+                .adapter_timeout
+                .as_ref()
+                .map_or(DECISION_TIMEOUT_SECONDS, |timeout| timeout.seconds),
             token,
             run_ctx.armed,
             &[],
@@ -328,7 +335,7 @@ mod tests {
             adapters: &adapters,
             default_adapter,
             model_locked: false,
-            adapter_timeout_seconds: 42,
+            adapter_timeout: Some(42.into()),
             complexity: &complexity,
             decomposition_depth: 0,
             orchestration_dir: std::path::Path::new("."),

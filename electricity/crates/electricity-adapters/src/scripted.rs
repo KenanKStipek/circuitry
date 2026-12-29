@@ -916,7 +916,7 @@ mod tests {
     fn call_ctx<'a>(path: &'a EffectPath, token: &'a CancellationToken) -> CallContext<'a> {
         CallContext {
             path,
-            timeout_seconds: 30,
+            timeout: Some(30.into()),
             token,
             on_progress: None,
         }
