@@ -122,6 +122,38 @@ fn a_question_is_listed_refused_and_taken() {
 }
 
 #[test]
+fn an_answer_counts_that_comes_while_a_refused_one_is_cleared_away() {
+    let place = Place::new();
+    let mut run = place.run();
+    let mut question = run.ask(go()).unwrap();
+    let folder = question.folder.clone();
+    let waiting = &place.waiting();
+    let answer = |text: &str, source: &str| {
+        let answer = Value::from(text);
+        send(waiting, &waiting.questions[0], answer, source, WAIT).unwrap()
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| answer("no", "osi"));
+        while question.answer().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A run says first why it refuses an answer, and then clears it away: here in between.
+        let wrong = std::fs::read_to_string(folder.join("answer.json")).unwrap();
+        let refused = wrong.trim_end().strip_suffix('}').unwrap();
+        let refused = format!("{refused}, \"errors\": [\"that is wrong\"]}}");
+        std::fs::write(folder.join("refused.json"), refused).unwrap();
+        let why = vec!["that is wrong".to_string()];
+        assert_eq!(first.join().unwrap(), Outcome::Refused(why));
+        let second = scope.spawn(|| answer("yes", "studio"));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!second.is_finished());
+        std::fs::remove_file(folder.join("answer.json")).unwrap();
+        assert_eq!(answered(&mut question), Value::from("yes"));
+        assert_eq!(second.join().unwrap(), Outcome::Taken);
+    });
+}
+
+#[test]
 fn of_many_answers_in_one_moment_one_counts() {
     let place = Place::new();
     let mut run = place.run();
