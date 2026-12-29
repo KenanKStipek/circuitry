@@ -201,7 +201,8 @@ class People:
             given, source, value = taken
             elsewhere = None if source == "terminal" else source
             said = has_its_answer(path, question.form.data, value, source=elsewhere)
-            waited_ms = max(0, round((self._now() - started) * 1000))
+            # 0 says that nobody was waited for, however quick somebody was.
+            waited_ms = max(1, round((self._now() - started) * 1000))
             return Waited(given, source, record, waited_ms)
         except FileNotFoundError:
             raise ValueError(FOLDER_REMOVED) from None

@@ -241,6 +241,22 @@ def test_an_error_before_the_question_is_shown_is_the_one_that_is_told(questions
     assert list(questions.iterdir()) == []
 
 
+def test_whoever_answers_at_once_was_waited_for(questions: Path) -> None:
+    """A ``waited_ms`` of 0 says that nobody was."""
+    form = read_form(GO["params"], step="go").form
+    assert form is not None
+
+    def at_once(record: dict[str, Any]) -> None:
+        [run] = waiting_runs()
+        send(run, run.questions[0], "stop", source="osi", wait_s=0)
+
+    people = People(QuestionsOfRun("1f0c", dict), document="doc.yml", paused=PausedTime(), now=lambda: 0.0)
+    waited = people.wait("prime.go", Question(form, on_open=at_once))
+    people.close()
+    assert waited is not None
+    assert (waited.given, waited.waited_ms) == ("stop", 1)
+
+
 def test_a_countdown_when_the_computer_sleeps() -> None:
     now = 100.0
     countdown = Countdown(60_000, now=lambda: now)

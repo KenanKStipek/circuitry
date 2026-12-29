@@ -65,6 +65,9 @@
   .value.decision .value-sign {
     color: var(--c-accent-secondary);
   }
+  .value.asks .value-sign {
+    color: var(--c-accent-secondary);
+  }
   .value.running .value-sign {
     color: var(--c-accent-primary);
   }

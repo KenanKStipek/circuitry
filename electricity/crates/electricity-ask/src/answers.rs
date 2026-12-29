@@ -63,6 +63,74 @@ pub fn default_answer(form: &Value, places: Option<&dyn Places>) -> Result<Value
     values.map(Value::Dict)
 }
 
+/// What there is to say of an answer that somebody still writes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Looked {
+    /// The names of the fields that are asked now, in their order: those without a
+    /// `when`, and those whose `when` is true. One that depends on a wrong answer
+    /// isn't among them.
+    pub asked: Vec<String>,
+    /// The answer without the fields that aren't asked: what is to be sent.
+    pub answer: Value,
+    /// One for a field, whose name is in `at`.
+    pub problems: Vec<Problem>,
+    /// The step's value, if there are no problems.
+    pub value: Option<Value>,
+}
+
+/// As [`check_answer`], for a form that is being filled in: what was written into a
+/// field that isn't asked any more isn't a mistake, and which ones are asked is said.
+pub fn look_at_answer(form: &Value, answer: &Value, places: Option<&dyn Places>) -> Looked {
+    let (fields, single) = fields_of(form);
+    let given = match (single, answer) {
+        (true, answer) => {
+            let mut given = Dict::new();
+            given.insert("value".into(), answer.clone());
+            given
+        }
+        (false, Value::Dict(given)) => given.clone(),
+        (false, _) => {
+            let problems = check_answer(form, answer, places).err().unwrap_or_default();
+            return Looked {
+                asked: Vec::new(),
+                answer: answer.clone(),
+                problems,
+                value: None,
+            };
+        }
+    };
+    let mut asked = Vec::new();
+    let values = judge(&fields, &given, places, &mut |field, is_asked| {
+        if is_asked {
+            asked.push(field.name.clone());
+        }
+        is_asked
+    });
+    let is_sent = |name: &Value| match name {
+        Value::Str(name) => asked.contains(name) || !fields.iter().any(|field| field.name == *name),
+        _ => true,
+    };
+    let answer = match single {
+        true => answer.clone(),
+        false => {
+            let mut sent = given.clone();
+            sent.retain(|name, _| is_sent(name));
+            Value::Dict(sent)
+        }
+    };
+    let (value, problems) = match values {
+        Ok(values) if single => (get(&values, "value").cloned(), Vec::new()),
+        Ok(values) => (Some(Value::Dict(values)), Vec::new()),
+        Err(problems) => (None, problems),
+    };
+    Looked {
+        asked,
+        answer,
+        problems,
+        value,
+    }
+}
+
 pub(crate) fn fields_of(form: &Value) -> (Vec<Field>, bool) {
     let Some(form) = form.as_dict() else {
         return (Vec::new(), false);
@@ -91,6 +159,18 @@ fn values(
     fields: &[Field],
     answer: &Dict,
     places: Option<&dyn Places>,
+) -> Result<Dict, Vec<Problem>> {
+    // An answer to a field that isn't asked is a mistake.
+    judge(fields, answer, places, &mut |_, _| true)
+}
+
+/// *takes* hears of each field whether it is asked, and says whether what the answer
+/// has for it counts.
+fn judge(
+    fields: &[Field],
+    answer: &Dict,
+    places: Option<&dyn Places>,
+    takes: &mut dyn FnMut(&Field, bool) -> bool,
 ) -> Result<Dict, Vec<Problem>> {
     let mut problems = Vec::new();
     for name in answer.keys() {
@@ -125,13 +205,18 @@ fn values(
                 .iter()
                 .filter_map(|(name, value): (&Value, &Value)| Some((name.as_str()?, value)));
             if reads.iter().any(|name| unsure.contains(name)) {
+                takes(field, false);
                 Err(None)
             } else {
-                match shows(when, known) {
+                let is_asked = shows(when, known);
+                let counts = takes(field, is_asked == Some(true));
+                match is_asked {
                     None => Err(Some(format!(
                         "its 'when' gives neither true nor false here: {when}"
                     ))),
-                    Some(false) if answer.get(&key).is_some_and(|value| !value.is_none()) => {
+                    Some(false)
+                        if counts && answer.get(&key).is_some_and(|value| !value.is_none()) =>
+                    {
                         Err(Some(format!(
                             "isn't asked here, because its 'when' is false: {when}"
                         )))
@@ -141,6 +226,7 @@ fn values(
                 }
             }
         } else {
+            takes(field, true);
             answered(field, answer.get(&key), places).map_err(Some)
         };
         let value = value.unwrap_or_else(|why| {

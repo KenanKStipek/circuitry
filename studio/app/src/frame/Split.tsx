@@ -1,6 +1,6 @@
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/solid/resizable";
 import type { JSX } from "@solidjs/web";
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { useStudio } from "../studio";
 
 export type SplitPart = {
@@ -18,6 +18,8 @@ export type SplitProps = {
   id: string;
   orientation?: "horizontal" | "vertical";
   parts: SplitPart[];
+  /** Other sizes for as long as this is given, remembered under a name of their own. */
+  instead?: { id: string; sizes: number[] } | null;
 };
 
 /**
@@ -26,16 +28,20 @@ export type SplitProps = {
  */
 export function Split(props: SplitProps) {
   const studio = useStudio();
+  const id = () => props.instead?.id ?? props.id;
   const sizes = () => {
-    const saved = studio.settings().panes[props.id];
-    return saved?.length === props.parts.length ? saved : props.parts.map((part) => part.size);
+    const saved = studio.settings().panes[id()];
+    if (saved?.length === props.parts.length) return saved;
+    return props.instead?.sizes ?? props.parts.map((part) => part.size);
   };
+  const [layout, setLayout] = createSignal(sizes);
   return (
     <Resizable
       class="split"
       orientation={props.orientation ?? "horizontal"}
-      defaultLayout={sizes()}
-      onLayoutCommit={(layout) => studio.rememberPanes(props.id, layout)}
+      layout={layout()}
+      onLayoutChange={(layout) => setLayout(layout)}
+      onLayoutCommit={(layout) => studio.rememberPanes(id(), layout)}
     >
       <For each={props.parts}>
         {(part, index) => (

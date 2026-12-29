@@ -4,6 +4,7 @@ import type {
   Core,
   EarlierLine,
   LastRun,
+  Questions,
   RunDocument,
   RunInput,
   RunList,
@@ -20,7 +21,8 @@ import { applyRunChange, applyRunListChange } from "../core/run-changes";
 import type { StepId } from "../drawing/overlay";
 import { wordsOf } from "../kit/words-of";
 import { createAsking } from "./asking";
-import { isGoing, loopOf, placeOfWork, type Place } from "./on-document";
+import { isTyping } from "../commands/keys";
+import { isGoing, loopOf, placeOfWork, questionAt, type Place } from "./on-document";
 
 /** How often a clock on the page moves while a run goes. */
 export const TICK_MS = 100;
@@ -43,6 +45,8 @@ export type WatchingStart = {
   failed: (error: unknown) => void;
   /** Hears the news of a try. */
   heardTry?: (news: RunNews) => void;
+  /** Hears which questions are open, of all runs. */
+  heardQuestions?: (questions: Questions) => void;
 };
 
 /** The value of the step that ended last, while the run goes. */
@@ -67,7 +71,7 @@ function sameRows(before: Values | null, now: Values): Values {
  * The runs, and the one that is open: what all screens share of them. The core tells what changes, at
  * most ten times a second. What didn't change stays the same object, and so its part of the page as it is.
  */
-export function createWatching({ core, failed, heardTry }: WatchingStart) {
+export function createWatching({ core, failed, heardTry, heardQuestions }: WatchingStart) {
   // Plain values, for a signal has its new value only later. The signals are what the page shows of them.
   let view: RunView | null = null;
   let runs: RunList | null = null;
@@ -76,6 +80,9 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
   let store: Values | null = null;
   let listShown = false;
   let storeShown = false;
+  let hasHeardQuestions = false;
+  /** The questions that are open, of all runs. The Runs screen has them above the runs. */
+  let waiting: string[] = [];
   let valueId: string | null = null;
   let searched = "";
   let lastPath: string | null = null;
@@ -105,7 +112,8 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
   let ticking: ReturnType<typeof setInterval> | undefined;
   /** The clock only goes while something that it is for is on the page. */
   const keepTime = () => {
-    const goes = isGoing(view?.run.status) || (listShown && runs?.lines.some(({ group }) => group === "running"));
+    const isListGoing = listShown && runs?.lines.some(({ group }) => group === "running");
+    const goes = isGoing(view?.run.status) || isListGoing || waiting.length > 0;
     if (!goes) {
       clearInterval(ticking);
       ticking = undefined;
@@ -188,9 +196,34 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
     setFollowing(false);
   };
   const follow = () => {
+    // Somebody is at a question, and what else goes on doesn't take it away.
+    if (view && questionAt(view, place) !== null) return;
     const work = view && placeOfWork(view);
     // Between two steps nothing runs for a moment.
     if (work) goTo(work);
+  };
+  /** The questions of the open run that somebody was already shown. */
+  let shownQuestions = new Set<string>();
+  /** The one that came up last, while the run was watched. */
+  let newQuestion: string | null = null;
+  /** Goes to a question that is new, but not while somebody types: then it is looked at again with the next news. */
+  const goToQuestion = (isWatched: boolean) => {
+    if (!view || isTyping(globalThis.document.activeElement)) return;
+    const asks = view.steps.filter(
+      ({ status, question }) => status === "asks" && question?.id && !shownQuestions.has(question.id),
+    );
+    const first = asks[0];
+    if (!first?.step) return;
+    for (const { question } of asks) shownQuestions.add(question!.id!);
+    if (questionAt(view, place) !== null) return;
+    if (isWatched) newQuestion = first.question!.id;
+    goTo({ step: first.step, row: first.id });
+  };
+
+  /** The keys of the Runs screen always have something to act on. */
+  const keepLine = () => {
+    const all = [...waiting, ...(runs?.lines.map(({ id }) => id) ?? [])];
+    setLine((id) => (id !== null && all.includes(id) ? id : (all[0] ?? null)));
   };
 
   const goToWanted = () => {
@@ -204,13 +237,17 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
 
   const hear = (news: RunNews) => {
     if (news.try) heardTry?.(news);
-    else if (news.runs || news.runs_change) {
+    else if (news.questions) {
+      hasHeardQuestions = true;
+      waiting = news.questions.questions.map(({ id }) => id);
+      heardQuestions?.(news.questions);
+      keepLine();
+    } else if (news.runs || news.runs_change) {
       runs =
         news.runs ?? applyRunListChange(runs ?? { totals: { runs: 0, tokens: "", cost: null }, lines: [] }, news.runs_change!);
       for (const { id, can_stop } of runs.lines) if (can_stop) own.add(id);
       setList(runs);
-      // The keys always have something to act on.
-      setLine((id) => (runs!.lines.some((line) => line.id === id) ? id : (runs!.lines[0]?.id ?? null)));
+      keepLine();
     } else if (news.run) {
       const isAnother = news.run.run.id !== view?.run.id;
       view = news.run;
@@ -230,7 +267,9 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
         goTo(null);
         isFollowing = true;
         setFollowing(true);
+        shownQuestions = new Set();
       }
+      goToQuestion(false);
       goToWanted();
       if (isFollowing) follow();
       if (storeShown) askForStore();
@@ -238,6 +277,7 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
       const before = view;
       view = applyRunChange(view, news.run_change);
       setRun(view);
+      goToQuestion(true);
       goToWanted();
       if (isFollowing) follow();
       const rowIn = ({ steps }: RunView) => steps.find(({ id }) => id === place?.row);
@@ -277,19 +317,27 @@ export function createWatching({ core, failed, heardTry }: WatchingStart) {
 
   return {
     /** Once, before anything else is asked. */
-    begin: () => core.onRunNews(hear),
+    async begin() {
+      await core.onRunNews(hear);
+      const questions = await core.questions();
+      // The news can overtake the reply, and then they are newer.
+      if (!hasHeardQuestions) hear({ questions });
+    },
     /** The run that is open, as it is now. */
     run,
     /** The document that it is of, as it was then. */
     document,
     /** The runs, while they are shown. */
     list,
-    /** The selected one of them. */
+    /** The selected one of them, or of the questions above them. */
     line,
     selectLine: setLine,
     /** The step that is selected in the run, and which of its passes. */
     selected,
     detail,
+    /** The question that the selected step asks, or has asked. */
+    question: () => run()?.steps.find(({ id }) => id === selected()?.row)?.question?.id ?? null,
+    isNewQuestion: (id: string | null) => id !== null && id === newQuestion,
     following,
     values,
     selectedValue,

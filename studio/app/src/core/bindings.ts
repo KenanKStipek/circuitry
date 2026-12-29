@@ -156,6 +156,29 @@ export const commands = {
 	 * what the page has in its editors. Nothing is written.
 	 */
 	keep: (run: string, step: string, changed: TryWith_Deserialize, open: OpenText[], options?: InvokeOptions) => __TAURI_INVOKE<Keep>("keep", { run, step, changed, open }, options),
+	/** Every question to a person that is open on this computer. What changes in it is told. */
+	questions: (options?: InvokeOptions) => __TAURI_INVOKE<Questions_Serialize>("questions", undefined, options),
+	/** A question with its form, and what somebody has begun to write into it. */
+	question: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedQuestion_Serialize>("question", { id }, options),
+	/** Keeps what somebody writes, lets the countdown stand meanwhile, and says what is wrong with it. */
+	writeAnswer: (id: string, draft: FieldDraft_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<LookedAt_Serialize>("write_answer", { id, draft }, options),
+	/** The countdown of a question goes on. */
+	putOff: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("put_off", { id }, options),
+	/** Answers a question. It waits until the run has looked at the answer. */
+	answer: (id: string, draft: FieldDraft_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<AnswerSent_Serialize>("answer", { id, draft }, options),
+	/** Why a question isn't open any more. */
+	whatBecameOf: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Became>("what_became_of", { id }, options),
+	/**
+	 * Asks for a file or a folder as an answer to a question, with the system's own dialog. Answers with
+	 * its path from the folder that the run works in, and with nothing when the person changed their
+	 * mind.
+	 */
+	choosePath: (question: string, folder: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("choose_path", { question, folder }, options),
+	/**
+	 * The form of a step of the open folder's document `path` that asks a person, as a run would show
+	 * it, with what is tried in it. Nothing is sent.
+	 */
+	previewForm: (path: string, text: string, step: string, draft: FieldDraft_Deserialize[] | null, options?: InvokeOptions) => __TAURI_INVOKE<FormPreview_Serialize | null>("preview_form", { path, text, step, draft }, options),
 };
 
 /** Events */
@@ -211,6 +234,35 @@ export type AdapterName = {
 
 export type Answer = Answer_Serialize | Answer_Deserialize;
 
+/**  What became of an answer that was sent. */
+export type AnswerSent = AnswerSent_Serialize | AnswerSent_Deserialize;
+
+/**  What became of an answer that was sent. */
+export type AnswerSent_Deserialize = 
+/**  The run goes on with it. */
+"taken" | 
+/**  It isn't an answer yet: the run hasn't seen it, or has refused it. */
+({ wrong: LookedAt_Deserialize }) & { too_late?: never } | 
+/**  It is there, and the run hasn't looked at it yet. */
+"waits" | 
+/**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
+"another_waits" | 
+/**  The question was closed before. */
+({ too_late: Became }) & { wrong?: never };
+
+/**  What became of an answer that was sent. */
+export type AnswerSent_Serialize = 
+/**  The run goes on with it. */
+"taken" | 
+/**  It isn't an answer yet: the run hasn't seen it, or has refused it. */
+({ wrong: LookedAt_Serialize }) & { too_late?: never } | 
+/**  It is there, and the run hasn't looked at it yet. */
+"waits" | 
+/**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
+"another_waits" | 
+/**  The question was closed before. */
+({ too_late: Became }) & { wrong?: never };
+
 export type Answer_Deserialize = {
 	/**  The pass it was asked in or after. */
 	pass?: string | null,
@@ -248,6 +300,29 @@ export type AppInfo = {
 	platform: Platform,
 };
 
+/**  The question of a step that asks a person. */
+export type AskedStep = AskedStep_Serialize | AskedStep_Deserialize;
+
+/**  The question of a step that asks a person. */
+export type AskedStep_Deserialize = {
+	/**  `<run id>/1`. Not there if nobody had to wait for the answer. */
+	id?: string | null,
+	/**  `in the terminal`, `from a file`: where the answer came from, once there is one. */
+	answered?: string | null,
+	/**  `3m12s`, once it is answered. */
+	waited?: string | null,
+};
+
+/**  The question of a step that asks a person. */
+export type AskedStep_Serialize = {
+	/**  `<run id>/1`. Not there if nobody had to wait for the answer. */
+	id: string | null,
+	/**  `in the terminal`, `from a file`: where the answer came from, once there is one. */
+	answered: string | null,
+	/**  `3m12s`, once it is answered. */
+	waited: string | null,
+};
+
 export type Attempt = Attempt_Serialize | Attempt_Deserialize;
 
 export type Attempt_Deserialize = {
@@ -269,7 +344,9 @@ export type Attempt_Serialize = {
 /**  A call, or the asking of a question. */
 export type Bar = Bar_Serialize | Bar_Deserialize;
 
-export type BarKind = "call" | "decision" | "plan";
+export type BarKind = "call" | "decision" | "plan" | 
+/**  It waited for a person. */
+"question";
 
 /**  A call, or the asking of a question. */
 export type Bar_Deserialize = {
@@ -294,6 +371,17 @@ export type Bar_Serialize = {
 	end: number | null,
 	status: StepStatus,
 };
+
+/**  What became of a question that isn't open any more. */
+export type Became = 
+/**  `in the terminal` */
+({ answered: string }) & { over?: never } | 
+/**  Nobody answered within the countdown, and the defaults count. */
+"time_over" | 
+/**  Its run has ended, was stopped, or isn't there any more. */
+({ over: RunStatus }) & { answered?: never } | 
+/**  Nothing more is known. */
+"closed";
 
 export type BeforeRun = BeforeRun_Serialize | BeforeRun_Deserialize;
 
@@ -533,6 +621,29 @@ export type Condition_Serialize = {
 	span: Span,
 };
 
+/**  The time after which the defaults count, or the step fails. */
+export type CountdownLine = CountdownLine_Serialize | CountdownLine_Deserialize;
+
+/**  The time after which the defaults count, or the step fails. */
+export type CountdownLine_Deserialize = {
+	/**  As ISO 8601. None while it stands. */
+	ends_at?: string | null,
+	/**  The seconds that were left when it was last noted. */
+	left: number,
+	/**  The defaults are no answer: the step fails when the time is over. */
+	fails: boolean,
+};
+
+/**  The time after which the defaults count, or the step fails. */
+export type CountdownLine_Serialize = {
+	/**  As ISO 8601. None while it stands. */
+	ends_at: string | null,
+	/**  The seconds that were left when it was last noted. */
+	left: number,
+	/**  The defaults are no answer: the step fails when the time is over. */
+	fails: boolean,
+};
+
 /**  A question that decides what runs, with every time it was asked. */
 export type Decision = Decision_Serialize | Decision_Deserialize;
 
@@ -734,6 +845,55 @@ export type Field = {
 	alias: boolean,
 };
 
+/**  What somebody has put into one field so far. */
+export type FieldDraft = FieldDraft_Serialize | FieldDraft_Deserialize;
+
+/**  What somebody has put into one field so far. */
+export type FieldDraft_Deserialize = {
+	/**  What is typed. Of a list without options, each line is an entry. */
+	text?: string,
+	/**
+	 *  The places of what is chosen, in the order in which it is to be. The entries of `own` have
+	 *  the places after the last option.
+	 */
+	chosen?: number[],
+	/**  The answers of one's own beside the options. Only the chosen ones count. */
+	own?: string[],
+	yes?: boolean | null,
+};
+
+/**  What somebody has put into one field so far. */
+export type FieldDraft_Serialize = {
+	/**  What is typed. Of a list without options, each line is an entry. */
+	text: string,
+	/**
+	 *  The places of what is chosen, in the order in which it is to be. The entries of `own` have
+	 *  the places after the last option.
+	 */
+	chosen: number[],
+	/**  The answers of one's own beside the options. Only the chosen ones count. */
+	own: string[],
+	yes: boolean | null,
+};
+
+export type FieldKind = "text" | "integer" | "number" | "boolean" | "list";
+
+export type FieldProblem = FieldProblem_Serialize | FieldProblem_Deserialize;
+
+export type FieldProblem_Deserialize = {
+	/**  The field's place. None if it is about the whole answer. */
+	field?: number | null,
+	/**  `needs an answer` */
+	message: string,
+};
+
+export type FieldProblem_Serialize = {
+	/**  The field's place. None if it is about the whole answer. */
+	field: number | null,
+	/**  `needs an answer` */
+	message: string,
+};
+
 export type FileKind = 
 /**  It has `effects`. */
 "document" | 
@@ -779,6 +939,102 @@ export type Folder_Serialize = {
 	files: ProjectFile[],
 	/**  There is more in the folder than is looked at. */
 	cut: boolean,
+};
+
+export type Form = Form_Serialize | Form_Deserialize;
+
+export type FormField = FormField_Serialize | FormField_Deserialize;
+
+export type FormField_Deserialize = {
+	name: string,
+	question: string,
+	kind: FieldKind,
+	/**  None if the answer is written, not chosen. */
+	options?: FormOption_Deserialize[] | null,
+	/**  Beside the options one can write an answer of one's own. */
+	takes_own: boolean,
+	/**  The options are put in an order. */
+	is_ordered: boolean,
+	/**  How many lines there are to write in, if more than one. */
+	lines?: number | null,
+	min?: number | null,
+	max?: number | null,
+	format?: string | null,
+	is_required: boolean,
+	page?: string | null,
+};
+
+export type FormField_Serialize = {
+	name: string,
+	question: string,
+	kind: FieldKind,
+	/**  None if the answer is written, not chosen. */
+	options: FormOption_Serialize[] | null,
+	/**  Beside the options one can write an answer of one's own. */
+	takes_own: boolean,
+	/**  The options are put in an order. */
+	is_ordered: boolean,
+	/**  How many lines there are to write in, if more than one. */
+	lines: number | null,
+	min: number | null,
+	max: number | null,
+	format: string | null,
+	is_required: boolean,
+	page: string | null,
+};
+
+export type FormOption = FormOption_Serialize | FormOption_Deserialize;
+
+export type FormOption_Deserialize = {
+	label: string,
+	description?: string | null,
+	preview?: string | null,
+};
+
+export type FormOption_Serialize = {
+	label: string,
+	description: string | null,
+	preview: string | null,
+};
+
+export type FormPreview = FormPreview_Serialize | FormPreview_Deserialize;
+
+export type FormPreview_Deserialize = {
+	/**  None if there is too much wrong with it to show it. */
+	form?: Form_Deserialize | null,
+	draft: FieldDraft_Deserialize[],
+	looked: LookedAt_Deserialize,
+	/**  What is wrong with the form: `fields.what.options: is empty`. */
+	problems: string[],
+	/**  Some of it is only known when the step runs. Where a text is, its template is shown. */
+	is_open: boolean,
+};
+
+export type FormPreview_Serialize = {
+	/**  None if there is too much wrong with it to show it. */
+	form: Form_Serialize | null,
+	draft: FieldDraft_Serialize[],
+	looked: LookedAt_Serialize,
+	/**  What is wrong with the form: `fields.what.options: is empty`. */
+	problems: string[],
+	/**  Some of it is only known when the step runs. Where a text is, its template is shown. */
+	is_open: boolean,
+};
+
+export type Form_Deserialize = {
+	title: string,
+	details?: string | null,
+	/**  It has one field, and the answer is its value. */
+	is_single: boolean,
+	fields: FormField_Deserialize[],
+};
+
+export type Form_Serialize = {
+	title: string,
+	details: string | null,
+	/**  It has one field, and the answer is its value. */
+	is_single: boolean,
+	fields: FormField_Serialize[],
 };
 
 /**  A library document that needs something. */
@@ -981,6 +1237,23 @@ export type Look_Serialize = {
 	changed: ChangedFile_Serialize[],
 };
 
+/**  What there is to say of a draft. */
+export type LookedAt = LookedAt_Serialize | LookedAt_Deserialize;
+
+/**  What there is to say of a draft. */
+export type LookedAt_Deserialize = {
+	/**  Of each field, whether it is asked now. */
+	asked: boolean[],
+	problems: FieldProblem_Deserialize[],
+};
+
+/**  What there is to say of a draft. */
+export type LookedAt_Serialize = {
+	/**  Of each field, whether it is asked now. */
+	asked: boolean[],
+	problems: FieldProblem_Serialize[],
+};
+
 /**  The person chose a command in the native menu. */
 export type MenuChosen = {
 	id: string,
@@ -1112,20 +1385,24 @@ export type News = News_Serialize | News_Deserialize;
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News_Deserialize = 
 /**  The run that was opened. */
-({ run: RunView_Deserialize }) & { run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Deserialize }) & { run?: never; runs?: never; runs_change?: never; try?: never } | 
+({ run: RunView_Deserialize }) & { questions?: never; run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Deserialize }) & { questions?: never; run?: never; runs?: never; runs_change?: never; try?: never } | 
 /**  The list that was asked for. */
-({ runs: RunList_Deserialize }) & { run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Deserialize }) & { run?: never; run_change?: never; runs?: never; try?: never } | 
+({ runs: RunList_Deserialize }) & { questions?: never; run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Deserialize }) & { questions?: never; run?: never; run_change?: never; runs?: never; try?: never } | 
 /**  A try as it is now, whenever something about it is new. */
-({ try: TryView_Deserialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never };
+({ try: TryView_Deserialize }) & { questions?: never; run?: never; run_change?: never; runs?: never; runs_change?: never } | 
+/**  Every question that is open, whenever one is new or gone, or its countdown changes. */
+({ questions: Questions_Deserialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never; try?: never };
 
 /**  What the page is told, in this order: something whole, then its changes. */
 export type News_Serialize = 
 /**  The run that was opened. */
-({ run: RunView_Serialize }) & { run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Serialize }) & { run?: never; runs?: never; runs_change?: never; try?: never } | 
+({ run: RunView_Serialize }) & { questions?: never; run_change?: never; runs?: never; runs_change?: never; try?: never } | ({ run_change: RunChange_Serialize }) & { questions?: never; run?: never; runs?: never; runs_change?: never; try?: never } | 
 /**  The list that was asked for. */
-({ runs: RunList_Serialize }) & { run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Serialize }) & { run?: never; run_change?: never; runs?: never; try?: never } | 
+({ runs: RunList_Serialize }) & { questions?: never; run?: never; run_change?: never; runs_change?: never; try?: never } | ({ runs_change: RunListChange_Serialize }) & { questions?: never; run?: never; run_change?: never; runs?: never; try?: never } | 
 /**  A try as it is now, whenever something about it is new. */
-({ try: TryView_Serialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never };
+({ try: TryView_Serialize }) & { questions?: never; run?: never; run_change?: never; runs?: never; runs_change?: never } | 
+/**  Every question that is open, whenever one is new or gone, or its countdown changes. */
+({ questions: Questions_Serialize }) & { run?: never; run_change?: never; runs?: never; runs_change?: never; try?: never };
 
 /**  Somebody else's electricity, which the Studio's own could replace. */
 export type OlderElectricity = OlderElectricity_Serialize | OlderElectricity_Deserialize;
@@ -1175,6 +1452,31 @@ export type OpenedFolder_Serialize = {
 	/**  With `~` for the home folder. */
 	path: string,
 	folder: Folder_Serialize,
+};
+
+/**  A question with all that is needed to answer it. */
+export type OpenedQuestion = OpenedQuestion_Serialize | OpenedQuestion_Deserialize;
+
+/**  A question with all that is needed to answer it. */
+export type OpenedQuestion_Deserialize = {
+	id: string,
+	form: Form_Deserialize,
+	/**  For each field, what somebody has begun to write, or else its default. */
+	draft: FieldDraft_Deserialize[],
+	/**  The draft isn't only the defaults. */
+	is_begun: boolean,
+	looked: LookedAt_Deserialize,
+};
+
+/**  A question with all that is needed to answer it. */
+export type OpenedQuestion_Serialize = {
+	id: string,
+	form: Form_Serialize,
+	/**  For each field, what somebody has begun to write, or else its default. */
+	draft: FieldDraft_Serialize[],
+	/**  The draft isn't only the defaults. */
+	is_begun: boolean,
+	looked: LookedAt_Serialize,
 };
 
 export type Outline = Outline_Serialize | Outline_Deserialize;
@@ -1271,6 +1573,25 @@ export type PathAdvice_Serialize = {
 	line: string,
 	/**  The file that the line belongs in. Without one, it is a command to run once. */
 	file: string | null,
+};
+
+/**  The time in which a question was open and nothing else ran. */
+export type Paused = Paused_Serialize | Paused_Deserialize;
+
+/**  The time in which a question was open and nothing else ran. */
+export type Paused_Deserialize = {
+	/**  Milliseconds that are over. */
+	before: number,
+	/**  Since when, in milliseconds after the start, it is so now. */
+	since?: number | null,
+};
+
+/**  The time in which a question was open and nothing else ran. */
+export type Paused_Serialize = {
+	/**  Milliseconds that are over. */
+	before: number,
+	/**  Since when, in milliseconds after the start, it is so now. */
+	since: number | null,
 };
 
 export type Phase = Phase_Serialize | Phase_Deserialize;
@@ -1418,6 +1739,61 @@ export type QuestionAfter_Serialize = {
 	leads: string | null,
 	/**  `0.83`, from a decision model. */
 	probability: string | null,
+};
+
+export type QuestionLine = QuestionLine_Serialize | QuestionLine_Deserialize;
+
+export type QuestionLine_Deserialize = {
+	/**  `<run id>/1` */
+	id: string,
+	/**  What its run is opened by. None if nothing but its question is known of it. */
+	run?: string | null,
+	run_name: string,
+	/**  The file name of the document that asks. */
+	document: string,
+	/**  The step that asks: its row in the run's view. */
+	step: string,
+	title: string,
+	/**  As ISO 8601. */
+	asked_at: string,
+	/**  A model wrote it. */
+	by_model: boolean,
+	countdown?: CountdownLine_Deserialize | null,
+};
+
+export type QuestionLine_Serialize = {
+	/**  `<run id>/1` */
+	id: string,
+	/**  What its run is opened by. None if nothing but its question is known of it. */
+	run: string | null,
+	run_name: string,
+	/**  The file name of the document that asks. */
+	document: string,
+	/**  The step that asks: its row in the run's view. */
+	step: string,
+	title: string,
+	/**  As ISO 8601. */
+	asked_at: string,
+	/**  A model wrote it. */
+	by_model: boolean,
+	countdown: CountdownLine_Serialize | null,
+};
+
+/**  Every question that is open, the oldest first. */
+export type Questions = Questions_Serialize | Questions_Deserialize;
+
+/**  Every question that is open, the oldest first. */
+export type Questions_Deserialize = {
+	questions: QuestionLine_Deserialize[],
+	/**  Why the folder of the questions can't be read. */
+	trouble?: string | null,
+};
+
+/**  Every question that is open, the oldest first. */
+export type Questions_Serialize = {
+	questions: QuestionLine_Serialize[],
+	/**  Why the folder of the questions can't be read. */
+	trouble: string | null,
 };
 
 export type Read = Read_Serialize | Read_Deserialize;
@@ -1603,6 +1979,9 @@ export type RunHead_Deserialize = {
 	totals: Totals_Deserialize,
 	/**  The earlier run that it goes on in. */
 	from?: CameFrom_Deserialize | null,
+	/**  How many questions to a person are open. */
+	questions: number,
+	paused?: Paused_Deserialize | null,
 };
 
 /**  The run itself. Every other time is in milliseconds after `started`. */
@@ -1627,6 +2006,9 @@ export type RunHead_Serialize = {
 	totals: Totals_Serialize,
 	/**  The earlier run that it goes on in. */
 	from: CameFrom_Serialize | null,
+	/**  How many questions to a person are open. */
+	questions: number,
+	paused: Paused_Serialize | null,
 };
 
 /**  An input's name and its value, as text. */
@@ -1673,6 +2055,8 @@ export type RunLine_Deserialize = {
 	can_open: boolean,
 	/**  The Studio started it, and it goes. */
 	can_stop: boolean,
+	/**  How many questions to a person are open. */
+	questions: number,
 };
 
 export type RunLine_Serialize = {
@@ -1711,6 +2095,8 @@ export type RunLine_Serialize = {
 	can_open: boolean,
 	/**  The Studio started it, and it goes. */
 	can_stop: boolean,
+	/**  How many questions to a person are open. */
+	questions: number,
 };
 
 export type RunList = RunList_Serialize | RunList_Deserialize;
@@ -1865,6 +2251,8 @@ export type RunOptions_Serialize = {
 export type RunStatus = 
 /**  The engine reads the document. Nothing of it has run. */
 "starting" | "running" | 
+/**  A question to a person is open, and nothing else runs. */
+"waits" | 
 /**  Asked to stop: `finally:` runs. */
 "stopping" | "ended" | "failed" | "stopped" | 
 /**  The engine is gone, and nobody asked it to stop. */
@@ -2108,6 +2496,8 @@ export type StepRow_Deserialize = {
 	is_reused: boolean,
 	/**  The person wrote its value. */
 	is_edited: boolean,
+	/**  It asks a person. */
+	question?: AskedStep_Deserialize | null,
 };
 
 /**  One step, in the order of the document. A pass is a row too. */
@@ -2141,9 +2531,15 @@ export type StepRow_Serialize = {
 	is_reused: boolean,
 	/**  The person wrote its value. */
 	is_edited: boolean,
+	/**  It asks a person. */
+	question: AskedStep_Serialize | null,
 };
 
-export type StepStatus = "waiting" | "running" | "done" | "failed" | 
+export type StepStatus = 
+/**  Its turn hasn't come yet. */
+"waiting" | "running" | 
+/**  It waits for the answer of a person. */
+"asks" | "done" | "failed" | 
 /**  Failed, and the run went on: `on_error`. */
 "handled" | "skipped" | 
 /**  In the branch that wasn't chosen. */
@@ -2244,7 +2640,9 @@ export type StoryLine_Serialize = {
 	row: string | null,
 };
 
-export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning";
+export type StorySign = "start" | "end" | "decision" | "loop" | "plan" | "failed" | "handled" | "report" | "warning" | 
+/**  To a person, and the answer. */
+"question";
 
 export type Text = {
 	text: string,

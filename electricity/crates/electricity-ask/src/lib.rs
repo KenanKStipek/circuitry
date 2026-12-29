@@ -22,7 +22,7 @@ pub mod terminal;
 mod texts;
 mod waiting;
 
-pub use answers::{check_answer, default_answer};
+pub use answers::{Looked, check_answer, default_answer, look_at_answer};
 pub use form::{Form, ReadOptions, Reading, read_form};
 pub use lines::{Lines, MAX_LINE_BYTES};
 pub use plain::{PlainForm, Reply, has_its_answer, introduction};

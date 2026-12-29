@@ -176,7 +176,7 @@ function OneBar(props: { lane: LaneBar; xOf: (at: number) => number; now: () => 
   const bar = () => props.lane.bar;
   const left = () => props.xOf(bar().start);
   const width = () => Math.max(props.xOf(bar().end ?? props.now()) - left() - 2, 3);
-  const isSelected = () => watching.selected()?.row === bar().row && bar().kind === "call";
+  const isSelected = () => watching.selected()?.row === bar().row && (bar().kind === "call" || bar().kind === "question");
   const started = () => Date.parse(watching.run()?.run.started ?? "");
   const title = () => untrack(() => wordsOf(props.lane, watching.run()!, (at) => clockText(started() + at)));
   return (

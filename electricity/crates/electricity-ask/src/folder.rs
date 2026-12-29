@@ -6,6 +6,7 @@
 //! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
 //! [`waiting_runs`] and answers it with [`send`].
 
+use crate::texts::one_line;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use electricity_json::WriteMode;
 use electricity_platform::errors::strerror;
@@ -14,6 +15,7 @@ use electricity_platform::private_files::{
 };
 use electricity_value::pycompat::is_py_printable;
 use electricity_value::{Dict, IntValue, Value};
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read, Write};
@@ -72,7 +74,20 @@ fn unusable_at(folder: &Path) -> impl Fn(std::io::Error) -> FolderError {
 ///
 /// If the user has no folder of their own.
 pub fn questions_dir() -> Result<PathBuf, FolderError> {
-    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let home = electricity_platform::paths::home().map(PathBuf::from);
+    questions_dir_of(home.as_deref(), |name| std::env::var_os(name))
+}
+
+/// As [`questions_dir`], for a user with this *home* folder and these variables.
+///
+/// # Errors
+///
+/// As [`questions_dir`].
+pub fn questions_dir_of(
+    home: Option<&Path>,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, FolderError> {
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
     if let Some(given) = set("CIRCUITRY_QUESTIONS_DIR") {
         let given = PathBuf::from(given);
         return std::path::absolute(&given).map_err(unusable_at(&given));
@@ -80,8 +95,8 @@ pub fn questions_dir() -> Result<PathBuf, FolderError> {
     let state = set("XDG_STATE_HOME").map(PathBuf::from);
     let base = match state.filter(|path| path.is_absolute()) {
         Some(state) => state,
-        None => electricity_platform::paths::home()
-            .map(|home| PathBuf::from(home).join(".local").join("state"))
+        None => home
+            .map(|home| home.join(".local").join("state"))
             .ok_or_else(|| unusable("you have no home folder."))?,
     };
     Ok(base.join("circuitry").join("questions"))
@@ -673,17 +688,40 @@ impl WaitingQuestion {
 
     /// How long the countdown still takes, and if it stands. None without one.
     pub fn remaining(&self) -> Option<(Duration, bool)> {
-        let clock = read(&self.folder.join("clock.json")).file()?;
-        let at = moment(&clock, "at")?;
-        let remaining = int_of(&clock, "remaining_ms")?;
-        let stands = get(&clock, "stands").and_then(Value::as_bool) == Some(true);
-        let passed = match stands {
+        let clock = self.clock()?;
+        let passed = match clock.stands {
             true => 0,
-            false => (Utc::now() - at).num_milliseconds().max(0),
+            false => (Utc::now() - clock.at).num_milliseconds().max(0),
         };
-        let left = u64::try_from(remaining.saturating_sub(passed)).unwrap_or(0);
-        Some((Duration::from_millis(left), stands))
+        let left = clock.remaining_ms.saturating_sub(passed);
+        let left = u64::try_from(left).unwrap_or(0);
+        Some((Duration::from_millis(left), clock.stands))
     }
+
+    /// What its run wrote last of the countdown.
+    pub fn clock(&self) -> Option<Clock> {
+        let clock = read(&self.folder.join("clock.json")).file()?;
+        Some(Clock {
+            remaining_ms: int_of(&clock, "remaining_ms")?,
+            at: moment(&clock, "at")?,
+            stands: get(&clock, "stands").and_then(Value::as_bool) == Some(true),
+        })
+    }
+
+    /// Where the answer comes from that its run looks at just now, if there is one.
+    pub fn answered_from(&self) -> Option<String> {
+        let answer = read(&self.folder.join("answer.json")).file()?;
+        Some(one_line(get(&answer, "from")?.as_str()?))
+    }
+}
+
+/// The countdown as it was at a moment. It stays the same until something about it is
+/// different: [`WaitingQuestion::remaining`] works out what is left now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub remaining_ms: i64,
+    pub at: DateTime<Utc>,
+    pub stands: bool,
 }
 
 #[derive(Debug, Clone)]
