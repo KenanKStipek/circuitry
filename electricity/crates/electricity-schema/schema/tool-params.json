@@ -3169,7 +3169,7 @@
     },
     "imagemagick": {
       "group": "Pictures, sound and documents",
-      "about": "Edits pictures.",
+      "about": "Edits pictures, and makes one of a PDF's page.",
       "electricity": true,
       "programs": [
         "magick",
@@ -4202,7 +4202,7 @@
     },
     "pdf_render": {
       "group": "Pictures, sound and documents",
-      "about": "Makes a PDF.",
+      "about": "Makes a PDF of HTML.",
       "electricity": true,
       "programs": [
         "weasyprint",
@@ -6082,7 +6082,7 @@
           "kinds": [
             "int"
           ],
-          "about": "How many errors to give at most.",
+          "about": "How many errors to give at most, and how many warnings.",
           "needed": false,
           "default": 20
         }

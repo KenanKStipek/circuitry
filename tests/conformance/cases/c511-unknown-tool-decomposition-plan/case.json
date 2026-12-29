@@ -1,6 +1,6 @@
 {
-  "spec_case": "issue #511",
-  "description": "A decomposition plan names a tool provider that is not a cof plugin at all, under on_failure: fail: the run's own failure is decomposition of 'big' failed (execution_failed), carrying the real Unknown plugin text, not the preview refusal.",
+  "spec_case": "issues #511, #1180",
+  "description": "A decomposition plan names a tool provider that is not a cof plugin at all, under on_failure: fail. The planner's own validate_yaml calls that an error (issue #1180), three repairs keep it, and the run's own failure is decomposition of 'big' failed (invalid_plan), before a chunk runs.",
   "engines": ["python", "electricity"],
   "config": "config.json",
   "expect": "failure",

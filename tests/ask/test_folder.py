@@ -272,7 +272,7 @@ def test_a_full_disk_leaves_nothing_behind(
     with monkeypatch.context() as patched:
         patched.setattr(folder_module.json, "dumps", lambda _data: _Unwritable("x"))
         patched.setattr(_Unwritable, "encode", full)
-        with pytest.raises(OSError, match="No space left"):
+        with pytest.raises(FolderError, match="No space left on device"):
             send(waiting, waiting.questions[0], 1, source="osi")
         with pytest.raises(FolderError, match="No space left on device"):
             run.ask({"path": "prime.again"})

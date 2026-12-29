@@ -177,10 +177,11 @@ cof run triage.yml --state runs/7.json --resume file \
 | Ctrl-C | 130 | is written |
 | the terminal is closed | 129 | is written |
 | `kill`, or the computer shuts down | 143 | is written |
+| the run reaches a limit (chapter 15) | 124 | is written |
 | a second Ctrl-C | 130 | is not written |
 | `kill -9`, no more power | | is not written |
 
-In the first four cases the `finally` runs, then the state is written, and then `cof` ends. A second Ctrl-C ends it at once, without either.
+In the first five cases the `finally` runs, then the state is written, and then `cof` ends. A second Ctrl-C ends it at once, without either.
 
 For the last two there is a net: `--live-state` from chapter 16. Its file is written during the run, and it is a state like any other. We killed a run with `kill -9`. There was no file from `--out`, but the live one was there, and the run could go on from it:
 

@@ -21,7 +21,7 @@ from ._subprocess import (
 
 PARAMS = command_params(
     group="Pictures, sound and documents",
-    about="Edits pictures.",
+    about="Edits pictures, and makes one of a PDF's page.",
     programs=("magick", "convert"),
     args="What comes after `magick`, or after `convert` with ImageMagick 6: the picture, what to do with it, and the new file.",
     electricity=True,

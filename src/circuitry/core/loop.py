@@ -22,6 +22,7 @@ from ..output import console as _console
 from ..output import live_region as _live_region
 from .answers import parse_boolean_answer
 from .cancellation import (
+    RunCancelledBySignal,
     as_completed_promptly,
     copy_signal_outranked_tag,
     deferred_signal_region,
@@ -858,6 +859,9 @@ class LoopRuntime:
                                         unfinished.append(i)
                                     else:
                                         results[i] = finished_pass
+                                except RunCancelledBySignal:
+                                    unfinished.append(i)
+                                    raise
                                 except Exception as exc:
                                     errors[i] = exc
                                 finally:
@@ -1675,7 +1679,7 @@ class LoopRuntime:
         if self.defn.while_def.mode == "cel":
             return self._evaluate_cel(ctx=ctx)
         if self.defn.while_def.decision is not None:
-            return self._evaluate_decision(self.defn.while_def.decision, ctx=ctx)
+            return self._evaluate_decision(self.defn.while_def.decision, store=store, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
 
     def _decision_inputs(self, *, ctx: dict[str, Any]) -> dict[str, Any]:
@@ -1774,21 +1778,26 @@ Answer (yes/no):"""
         # doesn't unambiguously read as one (see core.answers).
         return parse_boolean_answer(res.text or "")
 
-    def _evaluate_decision(self, defn: DecisionDef, *, ctx: dict[str, Any]) -> bool:
+    def _evaluate_decision(
+        self, defn: DecisionDef, *, store: Store, ctx: dict[str, Any]
+    ) -> bool:
         """Cybernetic evaluation by a decision model (#1000)."""
         self._decision = None
         self._model_tokens_sent = None
         self._model_tokens_received = None
         if self.dry_run:
             return False  # Stop loop in dry run after first iteration
-        self._decision = ask_decision(
-            defn,
-            field="while",
-            effect_label=self.defn.name or "<unnamed>",
-            ctx=ctx,
-            runtime_config=self.runtime_config,
-            timeout_seconds=self.timeout_seconds,
-        )
+        # As for a question in model mode: a run that was stopped doesn't ask,
+        # and a limit on its time ends the wait for the answer.
+        with model_call(store, None):
+            self._decision = ask_decision(
+                defn,
+                field="while",
+                effect_label=self.defn.name or "<unnamed>",
+                ctx=ctx,
+                runtime_config=self.runtime_config,
+                timeout_seconds=self.timeout_seconds,
+            )
         sent, received = self._decision.tokens_sent, self._decision.tokens_received
         self._model_tokens_sent, self._model_tokens_received = sent, received
         if sent is not None:
@@ -2057,7 +2066,7 @@ Answer (yes/no):"""
             # failure (ToolRuntime.execute et al. return normally instead
             # of raising) would otherwise let this loop start the next
             # effect's subprocess with nothing left to kill it.
-            get_token().check()
+            get_token().check(done=stop.stopping)
             question_only = stop.only_asks(effect)
             effect_record = {
                 "type": type(effect).__name__,

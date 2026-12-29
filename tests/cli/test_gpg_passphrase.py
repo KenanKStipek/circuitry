@@ -31,6 +31,8 @@ MODES: dict[str, dict[str, Any]] = {
     "verify": {"signature": "a signature"},
 }
 ENDINGS = ("success", "failure", "timeout", "cancelled", "not_started", "second_signal")
+#: A run with a limit has a cancellation token of its own (#1170).
+LIMITED = ("--max-time", "1h")
 #: The stand-in starts well within it, also on a busy computer.
 TIMEOUT_MS = 8000
 PATIENCE_SECONDS = 60
@@ -107,6 +109,7 @@ def _start(
     in_finally: bool = False,
     at_once: int = 1,
     script: str = GPG,
+    options: tuple[str, ...] = (),
 ) -> Run:
     (folder / "bin").mkdir(parents=True)
     (folder / "temp").mkdir()
@@ -130,7 +133,10 @@ def _start(
     env["TMPDIR"] = str(folder / "temp")
     env["GPG_DOES"] = does
     process = subprocess.Popen(
-        [*engine, "run", "orchestration.yml", "--out", "out.json", "--events", "events.jsonl"],
+        [
+            *engine, "run", "orchestration.yml",
+            "--out", "out.json", "--events", "events.jsonl", *options,
+        ],
         cwd=folder, env=env, text=True,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
@@ -143,9 +149,15 @@ def _stop(runs: dict[str, Run]) -> None:
         run.process.wait()
 
 
-@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize(
+    ("ending", "options"),
+    [
+        *(pytest.param(ending, (), id=ending) for ending in ENDINGS),
+        pytest.param("second_signal", LIMITED, id="second_signal-limited"),
+    ],
+)
 def test_nobody_else_can_read_the_passphrase_and_nothing_of_it_is_left(
-    tmp_path: Path, engine: list[str], ending: str
+    tmp_path: Path, engine: list[str], ending: str, options: tuple[str, ...]
 ) -> None:
     does = {"success": "succeed", "not_started": "succeed", "failure": "fail"}.get(ending, "hang")
     runs = {
@@ -158,6 +170,7 @@ def test_nobody_else_can_read_the_passphrase_and_nothing_of_it_is_left(
             in_finally=ending == "second_signal",
             # Found on PATH, but the system can't start it.
             script="#!/no/such/program\n" if ending == "not_started" else GPG,
+            options=options,
         )
         for mode, params in MODES.items()
     }
@@ -203,9 +216,10 @@ def test_nobody_else_can_read_the_passphrase_and_nothing_of_it_is_left(
         assert not _pid_alive(seen["pid"]), mode
 
 
+@pytest.mark.parametrize("options", [(), LIMITED], ids=["", "limited"])
 @pytest.mark.parametrize("ending", ("cancelled", "second_signal"))
 def test_steps_that_run_at_the_same_time_leave_nothing_either(
-    tmp_path: Path, engine: list[str], ending: str
+    tmp_path: Path, engine: list[str], ending: str, options: tuple[str, ...]
 ) -> None:
     """In a parallel group `cof` makes the files on other threads than the one that gets the signal."""
     of_its_own = GPG.replace('"seen.part"', 'f"{os.getpid()}.part"').replace(
@@ -219,6 +233,7 @@ def test_steps_that_run_at_the_same_time_leave_nothing_either(
         in_finally=ending == "second_signal",
         at_once=3,
         script=of_its_own,
+        options=options,
     )
     try:
         until = time.monotonic() + PATIENCE_SECONDS

@@ -24,7 +24,7 @@ _CANDIDATES = ("weasyprint", "wkhtmltopdf")
 
 PARAMS = ToolParams(
     group="Pictures, sound and documents",
-    about="Makes a PDF.",
+    about="Makes a PDF of HTML.",
     takes=(
         Param("input", "text", "The HTML to make it from, or the path of a file (see `from_path`).", needed=True),
         Param("output", "text", "The path of the new PDF.", needed=True),

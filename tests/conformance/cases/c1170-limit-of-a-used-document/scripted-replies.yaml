@@ -1,0 +1,4 @@
+prime.child.first:
+  - {text: "1", tokens_sent: 5, tokens_received: 6}
+prime.child.second:
+  - {text: "2", tokens_sent: 5, tokens_received: 6}

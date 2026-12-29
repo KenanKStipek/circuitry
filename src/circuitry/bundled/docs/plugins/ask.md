@@ -256,6 +256,8 @@ Number or name (Enter: "Stop Here"):
 - **Ctrl-D** (Ctrl-Z and Enter under Windows) puts a question off, and the run goes
   on waiting. Enter shows it again.
 - **Several questions at the same time** come one after the other, the oldest first.
+- **It isn't time that the run works.** A [limit on its time](../orchestration-reference.md#limits-for-a-whole-run)
+  stands still while nothing else works.
 - **Other branches go on.** What they print stands above the question, which is then
   shown again. A question takes no place of `runtime.max_concurrency`.
 - It is written to stderr, also with `--quiet` and `--json`, so `cof run ... > out.json`

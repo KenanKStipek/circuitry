@@ -158,6 +158,57 @@ def test_only_the_time_in_which_nothing_works_is_paused(start: Start) -> None:
     assert_same(*told)
 
 
+def test_the_limit_on_the_time_stands_still_while_a_question_waits(start: Start) -> None:
+    told = []
+    for asking in start({"doc.yml": document(GO, X, runtime={"limits": {"time": "4s"}})}):
+        asking.waiting()
+        time.sleep(5)
+        assert asking.answer("stop").kind == "taken"
+        told.append(asking.ends())
+        assert told[-1]["code"] == 0, asking.engine
+    assert_same(*told)
+
+
+def test_the_limit_on_the_time_goes_on_after_the_answer(start: Start) -> None:
+    """In the middle of a step, which has to be ended then."""
+    told = []
+    for asking in start({"doc.yml": document(GO, shell("works", "sleep", "60"), runtime={"limits": {"time": "3s"}})}):
+        asking.waiting()
+        time.sleep(3.5)
+        assert asking.answer("stop").kind == "taken"
+        answered = time.monotonic()
+        told.append(asking.ends())
+        assert time.monotonic() - answered < 20, asking.engine
+        assert events_of(asking.engines, "start")[-1] == "prime.works", asking.engine
+    assert_same(*told)
+    assert told[0]["code"] == 124
+
+
+@pytest.mark.parametrize("limits", [{"time": "3s"}, {"tokens": 10}], ids=["time", "tokens"])
+def test_a_limit_that_another_branch_reaches_ends_the_wait(start: Start, limits: dict[str, Any]) -> None:
+    says = {"type": "prompt", "name": "says", "template": "Hello"}
+    after = shell("after", "sleep", "60")
+    works = {"type": "dynamic", "name": "works", "effects": [shell("a", "sleep", "1"), says, after]}
+    tree = {"type": "dynamic", "name": "both", "flow": "tree", "effects": [GO, works]}
+    replies = {"runtime": {"adapters": {"scripted": {"replies_file": "replies.yml"}}}}
+    files: Files = {
+        "doc.yml": document(tree, X, adapter="scripted", model="m", runtime={"limits": limits}),
+        "replies.yml": {"prime.both.works.says": [{"text": "Hi", "tokens_sent": 5, "tokens_received": 6}]},
+        "config.json": replies,
+    }
+    told = []
+    for asking in start(files):
+        asking.waiting()
+        told.append(asking.ends())
+        assert json.loads(told[-1]["events"].splitlines()[-1])["limit"] in limits, asking.engine
+        assert '"asked_at"' not in json.dumps(told[-1]["state"]["prime"]), asking.engine
+        assert ("prime.both.works.after" in events_of(asking.engines, "start")) is ("time" in limits), asking.engine
+        # The moment between the end of the branch and that of the wait, if it is long enough.
+        told[-1]["state"]["runtime"]["last_run"]["totals"].pop("paused_s", None)
+    assert_same(*told)
+    assert told[0]["code"] == 124
+
+
 def test_questions_at_the_same_time_each_get_their_answer(start: Start) -> None:
     steps = [{**GO, "name": f"go{number}"} for number in range(5)]
     tree = {"type": "dynamic", "name": "all", "flow": "tree", "effects": steps}
@@ -208,6 +259,22 @@ def test_a_hangup_leaves_a_question_open_that_no_terminal_shows(start: Start) ->
         told.append(asking.ends())
     assert_same(*told)
     assert told[0]["code"] == 0
+
+
+def test_a_run_with_a_limit_outlives_a_hangup_and_ends_at_its_limit(start: Start) -> None:
+    told = []
+    for asking in start({"doc.yml": document(GO, shell("works", "sleep", "60"), runtime={"limits": {"time": "3s"}})}):
+        asking.waiting()
+        asking.process.send_signal(signal.SIGHUP)
+        time.sleep(0.5)
+        assert asking.answer("stop").kind == "taken", asking.engine
+        wait_until(lambda: "prime.works" in events_of(asking.engines, "start"), asking.process, "it works")  # noqa: B023
+        # It tells of itself once more.
+        asking.process.send_signal(signal.SIGHUP)
+        told.append(asking.ends())
+        assert json.loads(told[-1]["events"].splitlines()[-1])["limit"] == "time", asking.engine
+    assert_same(*told)
+    assert told[0]["code"] == 124
 
 
 def test_a_stop_while_a_finally_waits_for_a_person(start: Start) -> None:

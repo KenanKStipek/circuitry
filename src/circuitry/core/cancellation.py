@@ -99,6 +99,14 @@ class RunCancelledBySignal(BaseException):
     """
 
 
+class RunLimitInterrupt(KeyboardInterrupt):
+    """Raised in the main thread when the run's limit on its time is reached
+    in the middle of a step there (:meth:`CancellationToken.interruptible`).
+
+    A ``KeyboardInterrupt``, like ``cli.interrupts.SigTermInterrupt``: it can
+    come anywhere in a step, and nothing there may take it for a failure."""
+
+
 #: Attribute name set on an exception a ``dynamic``'s own ``on_error:
 #: fail`` (the default) deliberately let win over a signal detected at
 #: the very same point — a signal that arrived during that dynamic's own
@@ -346,8 +354,17 @@ class CancellationToken:
     worker thread a tree-flow branch is running on.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, parent: CancellationToken | None = None) -> None:
         self._event = _Event()
+        #: The token of the process, for that of a run with a limit
+        #: (:func:`limited_run`). What stops the process stops the run, too.
+        self._parent = parent
+        #: The runs with a limit that are going on. Their processes are theirs.
+        self._runs: dict[CancellationToken, None] = {}
+        #: Says why the run's limit stops it, or ``None`` while it doesn't.
+        self._limit_reached: Callable[[], str | None] | None = None
+        #: Whether the main thread is inside :meth:`interruptible`.
+        self._main_interruptible = False
         # No lock around any of what follows. A signal's handler reads it on
         # the main thread, wherever that was interrupted, and for a second
         # signal waits there for what other threads are starting: one that
@@ -490,6 +507,8 @@ class CancellationToken:
             kill_process_group(proc)
         for mp_proc in mp_procs:
             kill_tracked_process(mp_proc)
+        for run in self._runs.copy():
+            run.request(signum)
         return first
 
     def end_process(self, exit_code: int) -> None:
@@ -527,15 +546,20 @@ class CancellationToken:
             while self._others_starting and time.monotonic() < deadline:
                 time.sleep(0.001)
         self._kill_every_process()
-        for folder in self._folders.copy():
-            shutil.rmtree(folder, ignore_errors=True)
+        for token in (self, *self._every_run()):
+            for folder in token._folders.copy():
+                shutil.rmtree(folder, ignore_errors=True)
         os._exit(exit_code)
 
     def _kill_every_process(self) -> None:
         procs = self._processes.copy()
+        mp_procs = self._mp_processes.copy()
+        for run in self._every_run():
+            procs.update(run._processes.copy())
+            mp_procs.update(run._mp_processes.copy())
         for proc in procs:
             kill_process_group(proc)
-        for mp_proc in self._mp_processes.copy():
+        for mp_proc in mp_procs:
             kill_tracked_process(mp_proc)
         # One kill can miss what a member of a group is just forking (see
         # `_repeat_group_kill`), and there is no later slice here to try
@@ -554,6 +578,11 @@ class CancellationToken:
                 return
             time.sleep(0.001)
 
+    def _every_run(self) -> Iterator[CancellationToken]:
+        for run in self._runs.copy():
+            yield run
+            yield from run._every_run()
+
     @contextmanager
     def starting(self) -> Iterator[None]:
         """Around the start of a process, until :meth:`track` or
@@ -567,6 +596,11 @@ class CancellationToken:
         Raises as :meth:`check` does, right before the start: a first signal
         may have come since the step began, while it waited for a lock, say.
         """
+        if self._parent is not None:
+            with self._parent.starting():
+                self.check()
+                yield
+            return
         if threading.current_thread() is threading.main_thread():
             self.check()
             self._main_starting += 1
@@ -616,7 +650,56 @@ class CancellationToken:
     @property
     def signum(self) -> int | None:
         """The signal that triggered cancellation, or ``None`` if none has."""
+        if self._signum is None and self._parent is not None:
+            return self._parent.signum
         return self._signum
+
+    def limit_error(self) -> str | None:
+        """What the run says that its limit has stopped (``core.run_limits``),
+        or ``None``: no limit is reached, or a signal came as well, which is
+        what the run then ends with."""
+        if self._limit_reached is None or self.signum is not None:
+            return None
+        return self._limit_reached()
+
+    def raise_if_limit_stopped(self, failure: BaseException | None = None) -> None:
+        """Raise :class:`RunCancelledBySignal` for a step that has failed once
+        the run's limit was reached: its program was ended, or its request.
+        Never inside :meth:`cleanup`, which no limit ends."""
+        if not self.in_cleanup() and self.limit_error() is not None:
+            raise RunCancelledBySignal() from failure
+
+    @contextmanager
+    def interruptible(self) -> Iterator[None]:
+        """Around the call that a step makes. On the main thread, a limit on
+        the run's time that is reached in here raises
+        :class:`RunLimitInterrupt`, as a signal would, wherever that thread
+        waits. Between two steps nothing is raised: the next one asks the
+        token, and after the last one the run has done its work."""
+        if (
+            self._limit_reached is None
+            or self.in_cleanup()
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            yield
+            return
+        before, self._main_interruptible = self._main_interruptible, True
+        try:
+            self.check()
+            yield
+        finally:
+            self._main_interruptible = before
+
+    def interrupt_main_for_limit(self) -> None:
+        """What the handler of the limit's wake-up does (``cli.interrupts``),
+        on the main thread."""
+        if not self._main_interruptible or self.in_cleanup() or self.limit_error() is None:
+            return
+        self._main_interruptible = False
+        if is_deferring_first_signal():
+            defer_first_signal_exception(RunLimitInterrupt())
+            return
+        raise RunLimitInterrupt()
 
     def take_signals_with(self, take: Callable[[], object] | None) -> None:
         """Have a thread that asks this token call *take* first, or nothing
@@ -646,6 +729,10 @@ class CancellationToken:
         """
         if self._event.is_set():
             return True
+        if self._limit_reached is not None and self._limit_reached() is not None:
+            return True
+        if self._parent is not None:
+            return self._parent.is_set()
         take = self._take_signals
         if take is None or threading.current_thread() is threading.main_thread():
             return False
@@ -666,6 +753,8 @@ class CancellationToken:
         external SIGKILL sent to that group still reaches it — at the
         cost of ``request()`` having no process group of its own to kill
         if that embedder is cancelled some other way.
+
+        Always true for a run with a limit, which ends its programs itself.
         """
         return self._armed
 
@@ -675,10 +764,15 @@ class CancellationToken:
     def disarm(self) -> None:
         self._armed = False
 
-    def check(self) -> None:
+    def check(self, *, done: bool = False) -> None:
         """Raise :class:`RunCancelledBySignal` if cancellation has been
         requested — unless the current context is inside :meth:`cleanup`.
+
+        *done* says that the run has come to the step that it ends after
+        (``--until``): no limit counts then.
         """
+        if done and self.limit_error() is not None:
+            return
         if not self.in_cleanup() and self.is_set():
             raise RunCancelledBySignal("run cancelled")
 
@@ -871,6 +965,9 @@ class CancellationToken:
     def _wait_for_the_end(self) -> None:
         """Go no further once a second signal is ending this process. (The
         main thread is the one that ends it, in the signal's handler.)"""
+        if self._parent is not None:
+            self._parent._wait_for_the_end()
+            return
         ending = self._ending
         if ending is not None and threading.current_thread() is not threading.main_thread():
             ending.wait()
@@ -878,9 +975,44 @@ class CancellationToken:
 
 _token = CancellationToken()
 
+#: The token of the run that this context belongs to, if that run has a limit.
+_run_token: contextvars.ContextVar[CancellationToken | None] = contextvars.ContextVar(
+    "circuitry_run_cancellation_token", default=None
+)
+
+
+@contextmanager
+def limited_run(limit_reached: Callable[[], str | None]) -> Iterator[CancellationToken]:
+    """Give the run in the ``with`` body a token of its own, which
+    :func:`get_token` then returns here and in the run's branches.
+
+    *limit_reached* is asked whenever the token is, and says what the run ends
+    with once its limit is reached. A server has several runs at once, and the
+    limit of one must not stop the others. A signal stops this one as well.
+    """
+    parent = get_token()
+    token = CancellationToken(parent)
+    token._limit_reached = limit_reached
+    token.arm()
+    parent._runs[token] = None
+    if parent._event.is_set():
+        token.request(parent.signum)
+    context = _run_token.set(token)
+    try:
+        yield token
+    finally:
+        _run_token.reset(context)
+        del parent._runs[token]
+
 
 def get_token() -> CancellationToken:
-    """Return the one :class:`CancellationToken` for this process.
+    """The token that says whether the run around the caller has been stopped:
+    :func:`process_token`, or the run's own if it has a limit."""
+    return _run_token.get() or _token
+
+
+def process_token() -> CancellationToken:
+    """Return the one :class:`CancellationToken` that signals request.
 
     A bare module-level singleton, not threaded through ``runtime_config``
     like :class:`core.concurrency.RunConcurrencyLimiter`: cancellation is a
@@ -905,8 +1037,13 @@ def raise_if_interrupted_outside_cleanup() -> None:
     ``finally:``'s own :meth:`CancellationToken.cleanup` scope, exactly
     like :meth:`CancellationToken.check` -- a signal there is parked, not
     yet live, until the outermost cleanup scope is done.
+
+    Not for a limit of the run: a step that it stopped has said so itself, and
+    the failure of any other is over. If there is more to do, the next step
+    asks the token; if not, the run has done its work.
     """
-    if get_token().is_set() and not get_token().in_cleanup():
+    token = get_token()
+    if token.is_set() and not token.in_cleanup() and token.limit_error() is None:
         raise RunCancelledBySignal()
 
 

@@ -37,7 +37,7 @@ serde = { version = "1", features = ["derive"] }
 # knowledge of the language itself, so it moved down here instead) --
 # `sync` only, no runtime/IO features, since this crate never spawns a
 # task of its own.
-tokio = { version = "1", features = ["sync", "macros"] }
+tokio = { version = "1", features = ["sync", "macros", "time"] }
 
 [dev-dependencies]
 serde_json = "1"

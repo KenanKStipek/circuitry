@@ -15,6 +15,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -32,6 +33,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -53,6 +55,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -100,6 +103,7 @@
       "stderr": "Empty document — expected a Circuitry orchestration YAML.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": ""
     },
     {
@@ -122,6 +126,7 @@
       "stderr": "Orchestration must be a YAML mapping with an 'effects' key, got date.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "2024-01-01"
     },
     {
@@ -144,6 +149,7 @@
       "stderr": "Orchestration must be a YAML mapping with an 'effects' key, got NoneType.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "# only a comment"
     },
     {
@@ -166,6 +172,7 @@
       "stderr": "Orchestration must be a YAML mapping with an 'effects' key, got list.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "- a"
     },
     {
@@ -188,6 +195,7 @@
       "stderr": "Orchestration is missing the required top-level 'effects' key.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "name: x"
     },
     {
@@ -210,6 +218,7 @@
       "stderr": "effects[0]: unknown key 'discription' on a 'tool' effect — did you mean 'description'? As written it is ignored.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "effects:\n  - type: tool\n    name: a\n    provider: json\n    discription: oops\n    params: {mode: parse, input: \"1\"}"
     },
     {
@@ -232,6 +241,9 @@
       "stderr": "effects[0]: 'group' is only allowed on tool/prompt effects (it names a concurrency-group slot a leaf effect holds at dispatch) — found on a 'dynamic' effect.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [
+        "effects[0]: unknown key 'group' on a 'dynamic' effect is ignored. Known keys: description, effects, finally, flow, label, labels, max_concurrency, name, on_error, resume, steps, stop_on_error, strategy, type."
+      ],
       "yaml_echo": "effects:\n  - type: dynamic\n    name: d\n    group: mygroup\n    effects:\n      - type: tool\n        name: a\n        provider: json\n        params: {mode: parse, input: \"1\"}"
     },
     {
@@ -254,6 +266,7 @@
       "stderr": "interface.inputs.x.type: 'wat' is not a recognized type — expected one of string, number, integer, boolean, array, object.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "interface:\n  inputs:\n    x:\n      type: wat\neffects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}"
     },
     {
@@ -276,6 +289,7 @@
       "stderr": "interface.inputs.x.default: declared type 'number' but '5' is str — quoting it makes it a string; remove the quotes to declare it as number.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "interface:\n  inputs:\n    x:\n      type: number\n      default: \"5\"\neffects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}"
     },
     {
@@ -319,6 +333,7 @@
       "stderr": "Compile error: Duplicate effect name 'a' in scope 'prime'. Seen at 'prime.effects[0]' and 'prime.effects[1]'.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}"
     },
     {
@@ -340,6 +355,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects:\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}\n  - type: tool\n    name: a\n    provider: json\n    params: {mode: parse, input: \"1\"}"
     },
     {
@@ -362,6 +378,7 @@
       "stderr": "Compile error: Template at 'effects[0].template': bare '{{x}}' refers to declared interface input 'x'. Caller inputs live under the 'input' namespace; write '{{input.x}}'.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": "interface:\n  inputs:\n    x: {type: string}\neffects:\n  - type: yield\n    name: a\n    template: \"{{x}}\""
     },
     {
@@ -1117,6 +1134,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1143,6 +1161,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1164,6 +1183,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1185,6 +1205,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1206,6 +1227,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -1227,6 +1249,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -1248,6 +1271,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -1269,6 +1293,7 @@
       "stderr": null,
       "tool_ok": true,
       "value_ok": true,
+      "warnings": [],
       "yaml_echo": "effects: []"
     },
     {
@@ -1286,6 +1311,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1303,6 +1329,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1320,6 +1347,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1342,6 +1370,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1370,6 +1399,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1387,6 +1417,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1404,6 +1435,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1422,6 +1454,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1443,6 +1476,7 @@
       "stderr": null,
       "tool_ok": null,
       "value_ok": null,
+      "warnings": null,
       "yaml_echo": null
     },
     {
@@ -1460,6 +1494,7 @@
       "stderr": "Empty document — expected a Circuitry orchestration YAML.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": ""
     },
     {
@@ -1481,7 +1516,352 @@
       "stderr": "Empty document — expected a Circuitry orchestration YAML.",
       "tool_ok": true,
       "value_ok": false,
+      "warnings": [],
       "yaml_echo": ""
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_path_that_no_step_writes",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects:\n  - {type: yield, name: first, template: x}\n  - {type: yield, name: second, template: \"{{prime.frist.value}}\"}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "effects[1]: 'prime.frist' has no value — no step has this name. Did you mean 'prime.first'?"
+      ],
+      "yaml_echo": "effects:\n  - {type: yield, name: first, template: x}\n  - {type: yield, name: second, template: \"{{prime.frist.value}}\"}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_key_that_is_ignored",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects: []\nwatchers: [x]"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version."
+      ],
+      "yaml_echo": "effects: []\nwatchers: [x]"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_an_old_spelling",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "flow: cot\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "top level: flow 'cot' is a deprecated alias — write 'flow: chain'. Both parse; only 'chain' is documented."
+      ],
+      "yaml_echo": "flow: cot\neffects: []"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_step_of_another_branch",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "flow: tree\neffects:\n  - {type: yield, name: a, template: x}\n  - {type: yield, name: b, template: \"{{> a}}\"}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "effects[1]: '{{> a}}' names 'a', and both it and this reference sit inside the document's own top-level 'flow: tree' — tree children dispatch in no fixed order, so this can render '' whenever 'a' has not completed yet."
+      ],
+      "yaml_echo": "flow: tree\neffects:\n  - {type: yield, name: a, template: x}\n  - {type: yield, name: b, template: \"{{> a}}\"}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_misspelled_adapter",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "adapter: olama\neffects:\n  - {type: prompt, name: a, template: x, provider: \"antropic:claude\"}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "adapter: there is no adapter 'olama' — did you mean 'ollama'?",
+        "effects[0].provider: there is no adapter 'antropic' — did you mean 'anthropic'?"
+      ],
+      "yaml_echo": "adapter: olama\neffects:\n  - {type: prompt, name: a, template: x, provider: \"antropic:claude\"}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_split_by_its_own_budget",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects:\n  - type: dynamic\n    name: d\n    effects:\n      - {type: prompt, name: a, template: x, prompt_type: number, split: {budget_tokens: 9}}\n      - {type: prompt, name: b, template: x, split: {budget_tokens: 9}}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "effects[0].effects[0] ('a'): this prompt's own split.budget_tokens splits it and prompt_type 'number' has no split.merge.template — a split over budget will record no_merge and run as-is (or fail under on_failure: fail)."
+      ],
+      "yaml_echo": "effects:\n  - type: dynamic\n    name: d\n    effects:\n      - {type: prompt, name: a, template: x, prompt_type: number, split: {budget_tokens: 9}}\n      - {type: prompt, name: b, template: x, split: {budget_tokens: 9}}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_split_that_its_runtime_turns_on",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "runtime:\n  complexity: {splitting: {enabled: true, max_input_tokens: 9}}\neffects:\n  - {type: prompt, name: a, template: x, prompt_type: boolean}\n  - {type: prompt, name: b, template: x, prompt_type: boolean, split: {enabled: false}}\n  - type: prompt\n    name: c\n    template: x\n    prompt_type: boolean\n    split: {merge: {template: \"{{parts}}\"}}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "effects[0] ('a'): runtime.complexity.splitting is enabled and prompt_type 'boolean' has no split.merge.template — a split over budget will record no_merge and run as-is (or fail under on_failure: fail)."
+      ],
+      "yaml_echo": "runtime:\n  complexity: {splitting: {enabled: true, max_input_tokens: 9}}\neffects:\n  - {type: prompt, name: a, template: x, prompt_type: boolean}\n  - {type: prompt, name: b, template: x, prompt_type: boolean, split: {enabled: false}}\n  - type: prompt\n    name: c\n    template: x\n    prompt_type: boolean\n    split: {merge: {template: \"{{parts}}\"}}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "warns_of_a_missing_ref_that_an_on_error_absorbs",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects:\n  - {type: use, name: u, ref: utilities/nothing, on_error: continue}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "Use effect 'u': ref 'utilities/nothing' did not resolve in any configured library source (curation). Run `cof list` to see available entries."
+      ],
+      "yaml_echo": "effects:\n  - {type: use, name: u, ref: utilities/nothing, on_error: continue}"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "the_cap_is_for_warnings_too",
+      "params": {
+        "max_errors": {
+          "t": "int",
+          "v": "1"
+        },
+        "yaml": {
+          "t": "str",
+          "v": "a: 1\nb: 1\nc: 1\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [
+        "top level: unknown key 'a' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "... and 2 more warning(s)."
+      ],
+      "yaml_echo": "a: 1\nb: 1\nc: 1\neffects: []"
+    },
+    {
+      "error": null,
+      "errors": [],
+      "errors_unordered": false,
+      "name": "says_nothing_of_a_ref_that_is_there_or_a_template",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects:\n  - {type: use, name: a, ref: utilities/critique}\n  - {type: use, name: b, ref: \"{{input.which}}\"}"
+        }
+      },
+      "raised": false,
+      "stderr": null,
+      "tool_ok": true,
+      "value_ok": true,
+      "warnings": [],
+      "yaml_echo": "effects:\n  - {type: use, name: a, ref: utilities/critique}\n  - {type: use, name: b, ref: \"{{input.which}}\"}"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_tool_that_does_not_exist",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "watchers: [x]\neffects:\n  - {type: tool, name: a, provider: nothing}"
+        }
+      },
+      "raised": false,
+      "stderr": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [
+        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version."
+      ],
+      "yaml_echo": "watchers: [x]\neffects:\n  - {type: tool, name: a, provider: nothing}"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "name: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed was opened at line 1"
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_name_that_does_not_parse",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "name: \"{{#x}}\"\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": "name: malformed Mustache template: Unexpected EOF the tag \"x\" was never closed was opened at line 1",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [],
+      "yaml_echo": "name: \"{{#x}}\"\neffects: []"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "Use effect 'u': ref 'utilities/nothing' did not resolve in any configured library source (curation). Run `cof list` to see available entries."
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_ref_that_no_library_has",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "effects:\n  - type: dynamic\n    name: d\n    effects:\n      - {type: use, name: u, ref: utilities/nothing}"
+        }
+      },
+      "raised": false,
+      "stderr": "Use effect 'u': ref 'utilities/nothing' did not resolve in any configured library source (curation). Run `cof list` to see available entries.",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [],
+      "yaml_echo": "effects:\n  - type: dynamic\n    name: d\n    effects:\n      - {type: use, name: u, ref: utilities/nothing}"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "runtime.max_concurrency must be a positive integer, got 0."
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_setting_that_is_wrong",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "runtime: {max_concurrency: 0}\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": "runtime.max_concurrency must be a positive integer, got 0.",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [],
+      "yaml_echo": "runtime: {max_concurrency: 0}\neffects: []"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got 'soon'."
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_limit_that_is_wrong",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "runtime: {limits: {time: soon}}\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": "runtime.limits.time of the document must be a duration with its unit, as 90s, 30m, 2h or 1h30m, got 'soon'.",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [],
+      "yaml_echo": "runtime: {limits: {time: soon}}\neffects: []"
+    },
+    {
+      "error": null,
+      "errors": [
+        {
+          "kind": "exact",
+          "text": "runtime.complexity.splitting must be an object; found a number."
+        }
+      ],
+      "errors_unordered": false,
+      "name": "a_complexity_setting_that_is_wrong",
+      "params": {
+        "yaml": {
+          "t": "str",
+          "v": "runtime: {complexity: {splitting: 3}}\neffects: []"
+        }
+      },
+      "raised": false,
+      "stderr": "runtime.complexity.splitting must be an object; found a number.",
+      "tool_ok": true,
+      "value_ok": false,
+      "warnings": [],
+      "yaml_echo": "runtime: {complexity: {splitting: 3}}\neffects: []"
     }
   ]
 }

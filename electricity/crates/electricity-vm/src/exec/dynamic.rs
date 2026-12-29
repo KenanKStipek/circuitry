@@ -373,7 +373,7 @@ pub(crate) fn execute_dynamic<'a>(
         // its own, and it always runs whole.
         let ended = frame.stop_after().and_then(StopAfter::take);
         let finally_frame = frame.until(None).cleaning_up(token);
-        let was_set_before_finally = token.is_set();
+        let was_set_before_finally = token.is_signalled();
         // A signal that came when the last step was about to end: nothing in the
         // body has noticed it, and the run doesn't end as a success (#1147).
         let body_result = match body_result {
@@ -429,15 +429,17 @@ pub(crate) fn execute_dynamic<'a>(
             // signal landed during `finally:` that nothing else already
             // raised for, is reported as the interrupt, not as itself
             // (#799) -- the same replacement `was_set_before_finally &&
-            // token.is_set()` already makes below for a `finally:` that
+            // token.is_signalled()` already makes below for a `finally:` that
             // raised nothing at all. Never for a failure that is already
             // fatal (`is_fatal`): a second signal, or this cleanup's own
             // cancellation, keeps its own identity.
-            Some(Err(e)) if !was_set_before_finally && token.is_set() && !e.is_fatal() => {
+            Some(Err(e)) if !was_set_before_finally && token.is_signalled() && !e.is_fatal() => {
                 Some(VmError::Cancelled)
             }
             Some(Err(e)) => Some(e),
-            Some(Ok(())) if !was_set_before_finally && token.is_set() => Some(VmError::Cancelled),
+            Some(Ok(())) if !was_set_before_finally && token.is_signalled() => {
+                Some(VmError::Cancelled)
+            }
             Some(Ok(())) => None,
         };
 
@@ -505,7 +507,7 @@ pub(crate) fn execute_dynamic<'a>(
             // the body's own, unrelated, already-handled failure (#799)
             // -- inert while *token* is a `finally:`'s own disconnected
             // scope, exactly like every other check against it.
-            if token.is_set() {
+            if token.is_signalled() {
                 return Err(VmError::Cancelled);
             }
             return Ok(());
@@ -527,7 +529,7 @@ pub(crate) fn execute_dynamic<'a>(
                 error_text(&fe, token),
                 on_error_str(op.on_error)
             );
-            if token.is_set() {
+            if token.is_signalled() {
                 return Err(VmError::Cancelled);
             }
             return Ok(());
@@ -651,7 +653,7 @@ fn execute_chain<'a>(
             }
         });
         for (index, child_op) in ops.iter().enumerate() {
-            if token.is_set() {
+            if token.stops_before_next(stop.stopping().is_some()) {
                 return Err(VmError::Cancelled);
             }
             let question_only = stop.only_asks(child_op, &region)?;
@@ -931,7 +933,9 @@ fn execute_tree<'a>(
                         }
                     }
                 }
-                if token.is_set() {
+                // For a limit, a branch that hasn't begun asks by itself, and
+                // without one the work is done.
+                if token.is_signalled() {
                     interrupted = true;
                 }
                 if interrupted || stopped {

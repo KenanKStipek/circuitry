@@ -25,19 +25,39 @@
 //! the token sees the signal from then on (#1147). The thread's
 //! [`CancellationToken::request`] wakes what waits, and tells a first signal
 //! from a second one.
+//!
+//! A run with a limit (`runtime.limits`, #1170) has a child of that token,
+//! [`CancellationToken::with_limit`], which is also set once the limit is
+//! reached. Such a stop has no signal: [`CancellationToken::signum`] stays
+//! `None`, and [`CancellationToken::limit_error`] says what the run ends with.
 
+use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::task::Poll;
+use std::time::Duration;
 use tokio::sync::Notify;
+
+/// What stops a run besides a signal: `electricity::run_limits::LimitWatch`.
+pub trait RunLimit: Debug + Send + Sync {
+    /// What the run ends with once a limit is reached, `None` before that.
+    /// Looks at the clock itself.
+    fn error(&self) -> Option<String>;
+    /// The time that is left, `None` without a limit on the time.
+    fn remaining(&self) -> Option<Duration>;
+}
 
 /// `0` means "unset" -- every real signal number (`SIGINT` 2, `SIGTERM`
 /// 15, `SIGHUP` 1) is positive, so it can never collide with the sentinel.
 const UNSET: i32 = 0;
 
 const SIGHUP: i32 = 1;
+
+/// The shortest that a wait for a limit takes: while the run waits for a person, the
+/// time that is left doesn't change.
+const SHORTEST_WAIT: Duration = Duration::from_millis(50);
 
 /// What the first hangup has decided: nothing yet, that the run outlives it, or
 /// that it stops the run.
@@ -51,6 +71,7 @@ struct Inner {
     /// Whether somebody called [`CancellationToken::request`]: a `signum` alone
     /// can be from [`CancellationToken::mark`].
     requested: AtomicBool,
+    limit: Option<Arc<dyn RunLimit>>,
     notify: Notify,
     /// How many questions wait for a person.
     questions: AtomicUsize,
@@ -59,14 +80,23 @@ struct Inner {
 }
 
 impl Inner {
-    fn unset() -> Arc<Self> {
+    fn unset(limit: Option<Arc<dyn RunLimit>>) -> Arc<Self> {
         Arc::new(Inner {
             signum: AtomicI32::new(UNSET),
             requested: AtomicBool::new(false),
+            limit,
             notify: Notify::new(),
             questions: AtomicUsize::new(0),
             hangup: AtomicU8::new(UNDECIDED),
         })
+    }
+
+    fn is_set(&self) -> bool {
+        self.signum.load(Ordering::SeqCst) != UNSET || self.limit_error().is_some()
+    }
+
+    fn limit_error(&self) -> Option<String> {
+        self.limit.as_ref()?.error()
     }
 }
 
@@ -93,7 +123,7 @@ impl CancellationToken {
     /// A fresh, unset root token.
     pub fn new() -> Self {
         CancellationToken {
-            inner: Inner::unset(),
+            inner: Inner::unset(None),
             parent: None,
         }
     }
@@ -159,10 +189,10 @@ impl CancellationToken {
         earlier.map_or_else(|earlier| earlier == OUTLIVED, |_| is_open)
     }
 
-    /// `true` once this token or any ancestor has been [`request`]ed.
+    /// `true` once this token or any ancestor has been [`request`]ed, or its
+    /// run has reached a limit.
     pub fn is_set(&self) -> bool {
-        self.inner.signum.load(Ordering::SeqCst) != UNSET
-            || self.parent.as_ref().is_some_and(|parent| parent.is_set())
+        self.inner.is_set() || self.parent.as_ref().is_some_and(|parent| parent.is_set())
     }
 
     /// The first signal this token (or, failing that, the nearest
@@ -175,11 +205,50 @@ impl CancellationToken {
         self.parent.as_ref().and_then(|parent| parent.signum())
     }
 
+    /// Whether a signal has come. Where a step's own failure may stand beside
+    /// a limit that is reached, this is what counts and not [`is_set`]: the
+    /// next step asks for the limit, and without one the run's work is done.
+    pub fn is_signalled(&self) -> bool {
+        self.signum().is_some()
+    }
+
+    /// Whether the next step of a list doesn't begin. *done* says that the run has
+    /// come to the step that it ends after (`--until`): no limit counts then.
+    pub fn stops_before_next(&self, done: bool) -> bool {
+        self.is_signalled() || (!done && self.is_set())
+    }
+
+    /// What the run says that its limit has stopped, or `None`: no limit is
+    /// reached, or a signal came as well, which is what the run then ends with.
+    pub fn limit_error(&self) -> Option<String> {
+        if self.is_signalled() {
+            return None;
+        }
+        self.inner
+            .limit_error()
+            .or_else(|| self.parent.as_ref().and_then(|parent| parent.limit_error()))
+    }
+
+    /// Wakes what waits after a step has taken the run to a limit. (For the
+    /// time, [`cancelled`](Self::cancelled) has a timer.)
+    pub fn wake(&self) {
+        self.inner.notify.notify_waiters();
+    }
+
+    /// A [`child`](Self::child) for a run that *limit* stops as well.
+    pub fn with_limit(&self, limit: Arc<dyn RunLimit>) -> CancellationToken {
+        self.child_with(Some(limit))
+    }
+
     /// A new, independently-cancellable child token whose own
     /// [`is_set`]/[`signum`] also see *self*'s cancellation.
     pub fn child(&self) -> CancellationToken {
+        self.child_with(None)
+    }
+
+    fn child_with(&self, limit: Option<Arc<dyn RunLimit>>) -> CancellationToken {
         CancellationToken {
-            inner: Inner::unset(),
+            inner: Inner::unset(limit),
             parent: Some(Arc::new(self.clone())),
         }
     }
@@ -213,10 +282,11 @@ impl CancellationToken {
         })
     }
 
-    /// Resolves once *this token's own* flag (not an ancestor's) is set.
+    /// Resolves once *this token's own* flag (not an ancestor's) is set, or
+    /// its limit is reached.
     async fn wait_own(&self) {
         loop {
-            if self.inner.signum.load(Ordering::SeqCst) != UNSET {
+            if self.inner.is_set() {
                 return;
             }
             // Registered *before* the re-check below: a `request()`
@@ -225,13 +295,25 @@ impl CancellationToken {
             // reach futures already created (not yet polled is fine) by
             // the time it runs.
             let notified = self.inner.notify.notified();
-            if self.inner.signum.load(Ordering::SeqCst) != UNSET {
+            if self.inner.is_set() {
                 return;
             }
             tokio::pin!(notified);
+            let left = self
+                .inner
+                .limit
+                .as_ref()
+                .and_then(|limit| limit.remaining());
+            let mut time_is_over =
+                left.map(|left| Box::pin(tokio::time::sleep(left.max(SHORTEST_WAIT))));
             std::future::poll_fn(|cx| {
-                if self.inner.signum.load(Ordering::SeqCst) != UNSET {
+                if self.inner.is_set() {
                     return Poll::Ready(());
+                }
+                if let Some(timer) = &mut time_is_over {
+                    if timer.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(());
+                    }
                 }
                 notified.as_mut().poll(cx)
             })
@@ -440,5 +522,87 @@ mod tests {
         token.mark(2);
         assert!(token.request(2));
         waiter.await.unwrap();
+    }
+
+    /// A limit that the test itself reaches.
+    #[derive(Debug, Default)]
+    struct TestLimit {
+        reached: AtomicBool,
+        remaining: Option<Duration>,
+    }
+
+    impl RunLimit for TestLimit {
+        fn error(&self) -> Option<String> {
+            let is_reached = self.reached.load(Ordering::SeqCst);
+            is_reached.then(|| "over".to_string())
+        }
+
+        fn remaining(&self) -> Option<Duration> {
+            self.remaining
+        }
+    }
+
+    #[test]
+    fn a_limit_stops_its_own_run_and_everything_in_it() {
+        let limit = Arc::new(TestLimit::default());
+        let process = CancellationToken::new();
+        let run = process.with_limit(limit.clone());
+        let branch = run.child();
+        assert!(!branch.is_set() && branch.limit_error().is_none());
+        limit.reached.store(true, Ordering::SeqCst);
+        assert!(branch.is_set() && !branch.is_signalled());
+        assert_eq!(branch.limit_error().as_deref(), Some("over"));
+        assert!(branch.stops_before_next(false) && !branch.stops_before_next(true));
+        assert!(!process.is_set());
+    }
+
+    #[test]
+    fn a_signal_after_the_limit_is_what_counts() {
+        let limit = Arc::new(TestLimit::default());
+        limit.reached.store(true, Ordering::SeqCst);
+        let process = CancellationToken::new();
+        let run = process.with_limit(limit);
+        assert!(process.request(15));
+        assert_eq!((run.signum(), run.limit_error()), (Some(15), None));
+        assert!(run.stops_before_next(true));
+    }
+
+    /// The branch waits for a tool, and another step takes the run to its limit.
+    #[tokio::test]
+    async fn a_limit_that_a_step_reaches_wakes_what_waits() {
+        let limit = Arc::new(TestLimit::default());
+        let run = CancellationToken::new().with_limit(limit.clone());
+        let branch = run.child();
+        let waiter = tokio::spawn(async move { branch.cancelled().await });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        limit.reached.store(true, Ordering::SeqCst);
+        run.wake();
+        tokio::time::timeout(Duration::from_secs(30), waiter)
+            .await
+            .expect("wake() must wake a child's cancelled()")
+            .unwrap();
+    }
+
+    /// Nobody wakes it: `cancelled()` has a timer of its own.
+    #[tokio::test]
+    async fn a_limit_on_the_time_wakes_what_waits() {
+        #[derive(Debug)]
+        struct Until(std::time::Instant);
+        impl RunLimit for Until {
+            fn error(&self) -> Option<String> {
+                (self.remaining() == Some(Duration::ZERO)).then(String::new)
+            }
+            fn remaining(&self) -> Option<Duration> {
+                Some(self.0.saturating_duration_since(std::time::Instant::now()))
+            }
+        }
+        let ends = std::time::Instant::now() + Duration::from_millis(20);
+        let run = CancellationToken::new().with_limit(Arc::new(Until(ends)));
+        let branch = run.child();
+        tokio::time::timeout(Duration::from_secs(30), branch.cancelled())
+            .await
+            .expect("cancelled() must resolve when the time is over");
+        assert!(branch.is_set());
     }
 }
