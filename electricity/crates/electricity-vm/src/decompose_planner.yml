@@ -385,9 +385,10 @@ effects:
         Code: docker; gh runs gh, GitHub's command line; git; kubectl; linter runs ruff
           or eslint; pytest; ripgrep searches files with rg.
         Programs, agents and other tools: agent gives a task to pi or Claude Code; ask
-          asks a person, or takes the answer from a file; mcp calls a tool on an MCP
-          server; python_eval evaluates restricted Python; service starts a background
-          process, and stops it; shell runs one program from a list of allowed ones.
+          asks a question, answered from a file, over stdin or with its default; mcp
+          calls a tool on an MCP server; python_eval evaluates restricted Python;
+          service starts a background process, and stops it; shell runs one program from
+          a list of allowed ones.
         The internet: http sends a request, or downloads a file; playwright drives a
           browser; rss reads an RSS or Atom feed; screenshot takes a picture of a web
           page; weather looks up the weather; web_fetch reads the main text of a web
@@ -475,15 +476,15 @@ effects:
         never the file.
 
         === NOT POSSIBLE YET ===
-        A run that waits for a person: `ask` takes only answers given at the start. Say so
-        in `say`; don't build around it.
+        A run that waits for a person (`ask` doesn't). Say so in `say`; don't build around
+        it.
 
         === COMPOSING PROMPTS ===
         A top-level `prompts:` map declares named text. `{{> name}}` splices in a
         declared prompt, or the text of a `yield`/text `prompt` effect, into a prompt
         template or messages, a declared prompt, a tool's params/prompt, or a use
         effect's inputs/inline — never HTML-escaped. Do not use `{file: <path>}` here:
-        the validate_yaml tool rejects it in a text that is no file yet.
+        validate_yaml rejects it in a text that is no file yet.
           prompts:
             voice: "Plain, direct sentences."
           effects:
