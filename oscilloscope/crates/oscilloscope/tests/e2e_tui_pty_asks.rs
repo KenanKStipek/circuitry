@@ -1,17 +1,21 @@
-//! Bare `osi` while runs wait for a person. It needs no engine: the
+//! `osi` while runs wait for a person. Most of it needs no engine: the
 //! folder of questions is all that these runs write, and the test holds
-//! their locks.
+//! their locks. One test is on both engines, gated as in
+//! `e2e_tui_pty.rs`.
 
 mod support;
 
 use std::path::Path;
 use std::time::Duration;
 
-use electricity_ask::folder::{OpenQuestion, QuestionsOfRun, timestamp};
+use electricity_ask::folder::{
+    OpenQuestion, Outcome, QuestionsOfRun, look_at_runs_in, send, timestamp,
+};
 use electricity_value::{Dict, Value};
 use support::{
-    AutoKill, DrainedPty, TestHome, drain_continuously, open_pty, osi_command, send_bytes,
-    spawn_osi_on_pty, wait_for_screen_texts, wait_with_timeout,
+    AutoKill, DrainedPty, TestHome, drain_continuously, e2e_electricity_enabled, e2e_enabled,
+    open_pty, osi_command, send_bytes, spawn_osi_on_pty, wait_for_screen_texts, wait_with_timeout,
+    write_doc,
 };
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -102,4 +106,88 @@ fn without_a_terminal_the_list_says_which_run_waits_and_what_to_type() {
         "{stdout}"
     );
     assert!(said.stderr.is_empty() && said.status.success());
+}
+
+/// One branch asks and one works for two seconds. Then the run only waits, until it has
+/// an answer from somewhere else.
+const DOCUMENT: &str = "\
+name: ship
+effects:
+  - type: dynamic
+    name: both
+    flow: tree
+    effects:
+      - type: tool
+        name: work
+        provider: shell
+        params: {command: sleep, args: [\"2\"], allowed_commands: [sleep]}
+      - {type: tool, name: go, provider: ask, params: {question: Publish this?, options: [now, later]}}
+";
+
+fn a_run_waits_until_it_has_an_answer(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let document = write_doc(work.path(), "ship.yml", DOCUMENT);
+    let config = write_doc(work.path(), "config.json", "{}");
+    let run_dir = work.path().join("run");
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let args = [
+        document.as_os_str(),
+        config.as_os_str(),
+        "--engine".as_ref(),
+        engine.as_ref(),
+        "--out-dir".as_ref(),
+        run_dir.as_os_str(),
+    ];
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &args));
+    wait_for(&captured, &["● Running", "both › go asks", "Publish this?"]);
+    wait_for(&captured, &["? Waits for You", "both › go asks"]);
+    assert_eq!(bells(&captured), 1);
+
+    std::thread::sleep(Duration::from_millis(1500));
+    let waiting = look_at_runs_in(&home.path().join("questions")).unwrap();
+    let [run] = waiting.as_slice() else {
+        panic!("{} runs wait", waiting.len());
+    };
+    let answer = Value::from("now");
+    let taken = send(run, &run.questions[0], answer, "cof answer", WAIT).unwrap();
+    assert!(matches!(taken, Outcome::Taken));
+    wait_for(&captured, &["✓ Ended"]);
+    send_bytes(&mut master, b"0");
+    send_bytes(&mut master, b"g");
+    wait_for(&captured, &["Tape ·", "Waited", "for you"]);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+
+    let records = oscilloscope_core::history::read_all_records(&home.path().join("history"));
+    let [record] = records.as_slice() else {
+        panic!("{} records", records.len());
+    };
+    let from_start_to_end =
+        oscilloscope_core::observe::duration_seconds(&record.started_at, &record.ended_at);
+    let waited = from_start_to_end.unwrap() - record.wall_s;
+    assert!(
+        waited > 1.4,
+        "{waited} s of waiting aren't in the run's time"
+    );
+}
+
+#[test]
+fn a_run_waits_until_it_has_an_answer_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set");
+        return;
+    }
+    a_run_waits_until_it_has_an_answer("cof");
+}
+
+#[test]
+fn a_run_waits_until_it_has_an_answer_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set");
+        return;
+    }
+    a_run_waits_until_it_has_an_answer("electricity");
 }
