@@ -209,7 +209,8 @@ def record_from_a_step(electricity: Path, folder: Path) -> None:
 
 def main() -> None:
     if sys.argv[1] == "--claude":
-        return play_claude(Path(sys.argv[2]))
+        play_claude(Path(sys.argv[2]))
+        return
     electricity, *names = sys.argv[1:]
     program = Path(electricity).resolve()
     for folder in sorted([*RUNS.iterdir(), *FROM_A_STEP.iterdir()]):

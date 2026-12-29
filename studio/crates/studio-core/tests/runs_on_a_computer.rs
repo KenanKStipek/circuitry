@@ -1332,7 +1332,11 @@ fn a_step_is_tried_with_another_prompt_and_with_three_models() {
     let records = oscilloscope_core::history::read_all_records(&desk.places.history);
     assert_eq!(records.len(), 1);
 
-    // The run goes on with the reply of the second one.
+    // The run goes on with the reply of the second one, and only after the step that it is of.
+    let reply = GoOnWith::Try(ids[1].clone());
+    let patch = "prime.bug.fix.iter_1.patch";
+    let refused = page.runs.before_go_on(&first, patch, &reply);
+    assert_eq!(refused.unwrap_err(), "This try is of another step");
     let second = page.go_on(&first, REVIEW, &GoOnWith::Try(ids[1].clone()));
     page.run_to_its_end(&second);
     let after = desk.saved(&second);

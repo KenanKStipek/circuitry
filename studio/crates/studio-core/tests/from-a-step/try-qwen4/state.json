@@ -1,0 +1,309 @@
+{
+ "input": {
+  "issue": "parse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n"
+ },
+ "runtime": {
+  "last_run": {
+   "run_id": "e9b0b5e9-9f5f-4914-9500-71b446bc071d",
+   "orchestration_path": "issue.yml",
+   "document_hash": "e57475d80147ab5c6e054b5a7e064117ce6421ecc10ea6419dafda698e5da7d1",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-29T01:06:13.142881+00:00",
+   "completed_at": "2026-12-29T01:08:11.421790+00:00",
+   "from": {
+    "run_id": "c23f7201-39ad-44f1-926e-c994e67b4651",
+    "step": "prime.triage.fix.iter_1.review",
+    "edited": []
+   },
+   "reused": {
+    "effects": 4,
+    "ms": 22275,
+    "tokens_sent": 15978,
+    "tokens_received": 1457,
+    "tokens_cached_in": 2596,
+    "tokens_cache_write": 13374,
+    "cost_usd": 0.055224699999999995
+   },
+   "stopped_after": "prime.triage.fix.iter_1.review",
+   "totals": {
+    "wall_time_s": 118.282246792,
+    "effects_run": 2,
+    "tokens_sent": 4187,
+    "tokens_received": 3306,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "c23f7201-39ad-44f1-926e-c994e67b4651",
+ "_timestamp": "20261224_210943",
+ "prime": {
+  "value": null,
+  "meta": {
+   "created_at": "2026-12-29T01:06:13.292947+00:00",
+   "completed_at": null,
+   "adapter": "claude_code",
+   "model": "sonnet",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": null,
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "goal": {
+   "value": "Resolve this issue: parse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n",
+   "meta": {
+    "created_at": "2026-12-24T21:09:43.520253+00:00",
+    "completed_at": "2026-12-24T21:09:43.520622+00:00",
+    "error": null,
+    "dry_run": false
+   }
+  },
+  "triage": {
+   "value": null,
+   "meta": {
+    "created_at": "2026-12-29T01:06:13.293017+00:00",
+    "completed_at": null,
+    "error": null,
+    "mode": "model",
+    "threshold": 0.5,
+    "labels": null,
+    "condition_result": true,
+    "branch": "then",
+    "answer": "yes",
+    "adapter": "claude_code",
+    "model": "sonnet"
+   },
+   "fix": {
+    "value": {
+     "iterations": 2,
+     "termination": {
+      "reason": "condition_false"
+     },
+     "effects_by_iteration": [
+      {
+       "executed_effects": [
+        {
+         "type": "PromptDefinition",
+         "name": "patch"
+        },
+        {
+         "type": "PromptDefinition",
+         "name": "review"
+        }
+       ],
+       "count": 2
+      },
+      {
+       "executed_effects": [
+        {
+         "type": "PromptDefinition",
+         "name": "patch"
+        },
+        {
+         "type": "PromptDefinition",
+         "name": "review"
+        }
+       ],
+       "count": 2
+      }
+     ]
+    },
+    "meta": {
+     "created_at": "2026-12-29T01:06:13.293160+00:00",
+     "completed_at": "2026-12-29T01:08:11.421032+00:00",
+     "error": null,
+     "max_iterations": 5,
+     "min_iterations": 1,
+     "labels": null,
+     "mode": "model",
+     "progress": {
+      "done": 2,
+      "total": 5,
+      "elapsed_s": 114.012732042,
+      "eta_s": 171.019098063
+     },
+     "answer": "no",
+     "adapter": "claude_code",
+     "model": "sonnet",
+     "completed_passes": [
+      0,
+      1
+     ],
+     "tokens_sent": 3890,
+     "tokens_received": 3,
+     "tokens_sent_total": 3890,
+     "tokens_received_total": 3
+    },
+    "iter_0": {
+     "patch": {
+      "value": "```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```",
+      "meta": {
+       "created_at": "2026-12-24T21:09:48.881925+00:00",
+       "completed_at": "2026-12-24T21:09:54.145929+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Patch this. Reply with the code only.\nparse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\n\n\n",
+       "prompt_sent_sha256": "4b28dbf2bd574b7a1d9135e4f0e015b00fab178e1a00654c546f2f43e3f53766",
+       "prompt_chars": 325,
+       "tokens_sent": 3870,
+       "tokens_received": 131,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3219,
+       "tokens_sent_total": 3870,
+       "tokens_received_total": 131,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3219,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 3870,
+         "tokens_received": 131,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3219
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.014254900000000001
+      }
+     },
+     "review": {
+      "value": "**One change requested: please add a docstring and a test.** The patch as shown has neither, and we need both to merge.\n\nFor example:\n\n```python\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n```\n\n```python\nimport pytest\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n\nThe docstring and test describe what the code does now, including accepting `1m1m`. I haven't run the test. If the snippet is the whole file, it also needs `import re`.",
+      "meta": {
+       "created_at": "2026-12-24T21:09:54.146616+00:00",
+       "completed_at": "2026-12-24T21:10:01.989698+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "We merge a patch that has a docstring and a test.\nAsk for one change, or approve it.\n```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```\n",
+       "prompt_sent_sha256": "eacf7bf11f3d491a15321c060f9a47698ca465ab6d40d477f2d958c387b8a252",
+       "prompt_chars": 342,
+       "tokens_sent": 3875,
+       "tokens_received": 542,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3224,
+       "tokens_sent_total": 3875,
+       "tokens_received_total": 542,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3224,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 3875,
+         "tokens_received": 542,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3224
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.0183849
+      }
+     }
+    },
+    "iter_1": {
+     "patch": {
+      "value": "```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```",
+      "meta": {
+       "created_at": "2026-12-24T21:10:06.377328+00:00",
+       "completed_at": "2026-12-24T21:10:15.545667+00:00",
+       "adapter": "claude_code",
+       "model": "sonnet",
+       "model_reason": "default",
+       "prompt_type": "text",
+       "prompt_sent": "Patch this. Reply with the code only.\nparse_duration(\"1h30m\") raises ValueError: invalid duration. \"90m\" works.\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    m = re.fullmatch(r\"(\\d+)([hms])\", text)\n    if not m:\n        raise ValueError(f\"invalid duration: {text}\")\n    return int(m[1]) * UNIT[m[2]]\n\n```python\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n```\n**One change requested: please add a docstring and a test.** The patch as shown has neither, and we need both to merge.\n\nFor example:\n\n```python\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n```\n\n```python\nimport pytest\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n\nThe docstring and test describe what the code does now, including accepting `1m1m`. I haven't run the test. If the snippet is the whole file, it also needs `import re`.\n",
+       "prompt_sent_sha256": "426376e6ff0cdcf2030123cd407ff6fbb5a002fa1c5358dfb84b6e4804f5743d",
+       "prompt_chars": 1476,
+       "tokens_sent": 4330,
+       "tokens_received": 780,
+       "tokens_cached_in": 649,
+       "tokens_cache_write": 3679,
+       "tokens_sent_total": 4330,
+       "tokens_received_total": 780,
+       "tokens_cached_in_total": 649,
+       "tokens_cache_write_total": 3679,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "claude_code",
+         "model": "sonnet",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 4330,
+         "tokens_received": 780,
+         "tokens_cached_in": 649,
+         "tokens_cache_write": 3679
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "end_turn",
+       "cost_usd": 0.022584899999999998
+      }
+     },
+     "review": {
+      "value": "**Approved.**\n\nI checked the parts a caller could actually trip over, and the implementation matches the docstring:\n\n- **Grammar enforcement**: `re.fullmatch(r\"(\\d+[hms])+\", text)` accepts one-or-more pairs and rejects every case the test throws at it (`\"\"`, `\"10\"`, `\"1d\"`, `\"1h 30m\"`, `\"-5s\"`), all with `ValueError`.\n- **Agreement between the two regexes**: any string that passes `fullmatch` is by construction a sequence of `<digits><unit>` runs, so the later `findall(r\"(\\d+)([hms])\")` always re-parses exactly the same spans. There's no input where validation and summation disagree.\n- **Arithmetic**: `45s`→45, `90m`→5400, `1h30m`→3600+1800=5400, `1m1m`→120. The two 5400 assertions are a coincidence, not a copy-paste error.\n- **No ReDoS**: `(\\d+[hms])+` looks like a nested-quantifier hazard, but `[hms]` and `\\d` are disjoint, so there's exactly one valid split per iteration and backtracking stays linear on malformed input.\n- **Case**: `\"1H30M\"` raises `ValueError`, which is what \"units h, m or s\" promises.\n\nTwo things I noticed but am deliberately *not* asking for:\n\n- `parse_duration(None)` raises `TypeError` from `re.fullmatch`, not `ValueError`. The docstring's \"any other input\" is read by me as \"any other *string*\"; nobody calling this with a non-string is relying on the current contract, and tightening it would be a signature-level change for no caller benefit.\n- Digit strings longer than Python's `int()` conversion limit (4300 digits, 3.11+) surface `ValueError` with a less specific message — still the documented exception type.\n\nShip it.",
+      "meta": {
+       "created_at": "2026-12-29T01:06:13.293563+00:00",
+       "completed_at": "2026-12-29T01:08:07.306761+00:00",
+       "adapter": "ollama",
+       "model": "qwen4",
+       "model_reason": "explicit",
+       "prompt_type": "text",
+       "prompt_sent": "We merge a patch that has a docstring and a test.\nAsk for one change only if a caller would notice it. Otherwise approve it.\n```python\nimport re\n\nimport pytest\n\nUNIT = {\"h\": 3600, \"m\": 60, \"s\": 1}\n\ndef parse_duration(text):\n    \"\"\"Convert a duration such as \"1h30m\" to seconds.\n\n    Accepts one or more <integer><unit> pairs, with units h, m or s.\n    Pairs may appear in any order, and repeated units are added together.\n    Raises ValueError for any other input.\n    \"\"\"\n    if not re.fullmatch(r\"(\\d+[hms])+\", text):\n        raise ValueError(f\"invalid duration: {text}\")\n    return sum(int(n) * UNIT[u] for n, u in re.findall(r\"(\\d+)([hms])\", text))\n\ndef test_parse_duration():\n    assert parse_duration(\"45s\") == 45\n    assert parse_duration(\"90m\") == 5400\n    assert parse_duration(\"1h30m\") == 5400\n    assert parse_duration(\"1m1m\") == 120\n    for bad in (\"\", \"10\", \"1d\", \"1h 30m\", \"-5s\"):\n        with pytest.raises(ValueError):\n            parse_duration(bad)\n```\n",
+       "prompt_sent_sha256": "c692877076a6a48ea4f471358bdaeb3934c1d915196ecb1d56e160dd768fd301",
+       "prompt_chars": 971,
+       "tokens_sent": 297,
+       "tokens_received": 3303,
+       "tokens_sent_total": 297,
+       "tokens_received_total": 3303,
+       "error": null,
+       "dry_run": false,
+       "fallback_attempts": [
+        {
+         "adapter": "ollama",
+         "model": "qwen4",
+         "status": "succeeded",
+         "error": null,
+         "tokens_sent": 297,
+         "tokens_received": 3303
+        }
+       ],
+       "fallback_recovered": false,
+       "waiting_for": null,
+       "finish_reason": "stop"
+      }
+     }
+    },
+    "last": {
+     "$ref": "iter_1"
+    }
+   }
+  }
+ }
+}
