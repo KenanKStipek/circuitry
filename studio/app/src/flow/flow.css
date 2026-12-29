@@ -233,6 +233,8 @@
   }
   .parts-words {
     position: absolute;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--c-accent-secondary);
     font: 600 13.5px/24px var(--sans);
     white-space: nowrap;

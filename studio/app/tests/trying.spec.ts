@@ -245,6 +245,23 @@ test("the replies scroll in the smallest window, and the prompt stays", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("a run that goes on fits in the smallest window", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await run(page, 90_000);
+  await selectReview(page);
+  await page.keyboard.press("g");
+  await page.getByRole("dialog", { name: "Go On from Here" }).getByRole("button", { name: "Go On" }).click();
+  const top = page.getByRole("banner");
+  await expect(top).toContainText("quiet-otter");
+  // On macOS the window's buttons are in the same line.
+  await page.locator(".top").evaluate((top) => top.classList.add("with-window-buttons"));
+  await page.clock.runFor(17_100);
+  await expect(top.getByRole("button", { name: "■ Stop" })).toBeInViewport({ ratio: 1 });
+  await expect(top.getByRole("button", { name: /^from/ })).toBeInViewport({ ratio: 1 });
+  await page.clock.runFor(20_000);
+  await expect(top.getByRole("button", { name: "▶ Run Again" })).toBeInViewport({ ratio: 1 });
+});
+
 test.describe("pictures", () => {
   // For a picture Playwright adds a style of its own, which the page's policy refuses.
   test.use({ bypassCSP: true });

@@ -88,7 +88,7 @@ export function TwoRuns(props: { earlier: EarlierLine }) {
   );
 
   function wordsAt() {
-    return isAtLeft() ? { left: `${xOf(partsAt()) + 10}px` } : { right: `${room() - xOf(partsAt()) + 10}px` };
+    return isAtLeft() ? { left: `${xOf(partsAt()) + 10}px`, right: "0" } : { right: `${room() - xOf(partsAt()) + 10}px` };
   }
 
   function Lines(of: { lines: RunBar[][]; top: number; from: number; isNew?: boolean }) {
