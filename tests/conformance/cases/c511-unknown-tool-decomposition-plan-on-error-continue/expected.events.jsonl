@@ -1,48 +1,48 @@
-{"v":1,"seq":0,"ts":"2026-12-29T06:18:00.205Z","ev":"run_start","run_id":"c5ab55cd-d311-4848-b20c-e5e2d0a0cf77","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.4.1","pid":83474}
-{"v":1,"seq":1,"ts":"2026-12-29T06:18:00.207Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-29T06:18:00.217Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-29T06:18:00.458Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-29T06:18:00.516Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":58}
-{"v":1,"seq":5,"ts":"2026-12-29T06:18:00.516Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-29T06:18:00.520Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":4}
-{"v":1,"seq":7,"ts":"2026-12-29T06:18:00.520Z","ev":"start","id":4,"path":"prime.big.fits"}
-{"v":1,"seq":8,"ts":"2026-12-29T06:18:00.521Z","ev":"end","id":4,"path":"prime.big.fits","ok":true,"ms":1}
-{"v":1,"seq":9,"ts":"2026-12-29T06:18:00.521Z","ev":"start","id":5,"path":"prime.big.kept"}
-{"v":1,"seq":10,"ts":"2026-12-29T06:18:00.521Z","ev":"end","id":5,"path":"prime.big.kept","ok":true,"ms":0}
-{"v":1,"seq":11,"ts":"2026-12-29T06:18:00.522Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":12,"ts":"2026-12-29T06:18:00.535Z","ev":"start","id":6,"path":"prime.big.plan"}
-{"v":1,"seq":13,"ts":"2026-12-29T06:18:00.562Z","ev":"end","id":6,"path":"prime.big.plan","ok":true,"ms":27}
-{"v":1,"seq":14,"ts":"2026-12-29T06:18:00.562Z","ev":"start","id":7,"path":"prime.big.check"}
-{"v":1,"seq":15,"ts":"2026-12-29T06:18:00.573Z","ev":"end","id":7,"path":"prime.big.check","ok":true,"ms":11}
-{"v":1,"seq":16,"ts":"2026-12-29T06:18:00.574Z","ev":"start","id":8,"path":"prime.big.fits"}
-{"v":1,"seq":17,"ts":"2026-12-29T06:18:00.575Z","ev":"end","id":8,"path":"prime.big.fits","ok":true,"ms":2}
-{"v":1,"seq":18,"ts":"2026-12-29T06:18:00.575Z","ev":"start","id":9,"path":"prime.big.kept"}
-{"v":1,"seq":19,"ts":"2026-12-29T06:18:00.576Z","ev":"end","id":9,"path":"prime.big.kept","ok":true,"ms":1}
-{"v":1,"seq":20,"ts":"2026-12-29T06:18:00.580Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":21,"ts":"2026-12-29T06:18:00.586Z","ev":"start","id":10,"path":"prime.big.plan"}
-{"v":1,"seq":22,"ts":"2026-12-29T06:18:00.588Z","ev":"end","id":10,"path":"prime.big.plan","ok":true,"ms":2}
-{"v":1,"seq":23,"ts":"2026-12-29T06:18:00.589Z","ev":"start","id":11,"path":"prime.big.check"}
-{"v":1,"seq":24,"ts":"2026-12-29T06:18:00.594Z","ev":"end","id":11,"path":"prime.big.check","ok":true,"ms":6}
-{"v":1,"seq":25,"ts":"2026-12-29T06:18:00.594Z","ev":"start","id":12,"path":"prime.big.fits"}
-{"v":1,"seq":26,"ts":"2026-12-29T06:18:00.595Z","ev":"end","id":12,"path":"prime.big.fits","ok":true,"ms":1}
-{"v":1,"seq":27,"ts":"2026-12-29T06:18:00.595Z","ev":"start","id":13,"path":"prime.big.kept"}
-{"v":1,"seq":28,"ts":"2026-12-29T06:18:00.596Z","ev":"end","id":13,"path":"prime.big.kept","ok":true,"ms":1}
-{"v":1,"seq":29,"ts":"2026-12-29T06:18:00.596Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":30,"ts":"2026-12-29T06:18:00.602Z","ev":"start","id":14,"path":"prime.big.plan"}
-{"v":1,"seq":31,"ts":"2026-12-29T06:18:00.638Z","ev":"end","id":14,"path":"prime.big.plan","ok":true,"ms":36}
-{"v":1,"seq":32,"ts":"2026-12-29T06:18:00.638Z","ev":"start","id":15,"path":"prime.big.check"}
-{"v":1,"seq":33,"ts":"2026-12-29T06:18:00.641Z","ev":"end","id":15,"path":"prime.big.check","ok":true,"ms":2}
-{"v":1,"seq":34,"ts":"2026-12-29T06:18:00.641Z","ev":"start","id":16,"path":"prime.big.fits"}
-{"v":1,"seq":35,"ts":"2026-12-29T06:18:00.642Z","ev":"end","id":16,"path":"prime.big.fits","ok":true,"ms":1}
-{"v":1,"seq":36,"ts":"2026-12-29T06:18:00.642Z","ev":"start","id":17,"path":"prime.big.kept"}
-{"v":1,"seq":37,"ts":"2026-12-29T06:18:00.642Z","ev":"end","id":17,"path":"prime.big.kept","ok":true,"ms":1}
-{"v":1,"seq":38,"ts":"2026-12-29T06:18:00.642Z","ev":"start","id":18,"path":"prime.big.failed_call"}
-{"v":1,"seq":39,"ts":"2026-12-29T06:18:00.643Z","ev":"end","id":18,"path":"prime.big.failed_call","ok":true,"ms":0}
-{"v":1,"seq":40,"ts":"2026-12-29T06:18:00.643Z","ev":"decision","path":"prime.big","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":false,"errors":["effects[1]: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: tool\n    name: b\n    provider: nonexistent_tool\n    params: {}\n  - type: prompt\n    name: merge\n    template: \"Combine the chunks.\""},"state.prime.kept.value.check":{"ok":false,"errors":["effects[1]: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: tool\n    name: b\n    provider: nonexistent_tool\n    params: {}\n  - type: prompt\n    name: merge\n    template: \"Combine the chunks.\""},"state.prime.failed_call.value":[]}}
-{"v":1,"seq":41,"ts":"2026-12-29T06:18:00.643Z","ev":"start","id":19,"path":"prime.big.result_path"}
-{"v":1,"seq":42,"ts":"2026-12-29T06:18:00.643Z","ev":"end","id":19,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":43,"ts":"2026-12-29T06:18:00.643Z","ev":"start","id":20,"path":"prime.big.done"}
-{"v":1,"seq":44,"ts":"2026-12-29T06:18:00.644Z","ev":"end","id":20,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":45,"ts":"2026-12-29T06:18:00.647Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":430,"error":"decomposition of 'big' failed (invalid_plan): the planner's own done gate is false (its output never validated within budget)"}
-{"v":1,"seq":46,"ts":"2026-12-29T06:18:00.647Z","ev":"end","id":0,"path":"prime","ok":true,"ms":440}
-{"v":1,"seq":47,"ts":"2026-12-29T06:18:00.647Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T06:35:21.615Z","ev":"run_start","run_id":"289154aa-f62d-4fd5-bd7f-241cdbbe0d22","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.4.1","pid":71825}
+{"v":1,"seq":1,"ts":"2026-12-29T06:35:21.617Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T06:35:21.619Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-29T06:35:21.723Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-29T06:35:21.760Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":36}
+{"v":1,"seq":5,"ts":"2026-12-29T06:35:21.760Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-29T06:35:21.765Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":5}
+{"v":1,"seq":7,"ts":"2026-12-29T06:35:21.765Z","ev":"start","id":4,"path":"prime.big.fits"}
+{"v":1,"seq":8,"ts":"2026-12-29T06:35:21.766Z","ev":"end","id":4,"path":"prime.big.fits","ok":true,"ms":1}
+{"v":1,"seq":9,"ts":"2026-12-29T06:35:21.766Z","ev":"start","id":5,"path":"prime.big.kept"}
+{"v":1,"seq":10,"ts":"2026-12-29T06:35:21.766Z","ev":"end","id":5,"path":"prime.big.kept","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2026-12-29T06:35:21.767Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":12,"ts":"2026-12-29T06:35:21.778Z","ev":"start","id":6,"path":"prime.big.plan"}
+{"v":1,"seq":13,"ts":"2026-12-29T06:35:21.780Z","ev":"end","id":6,"path":"prime.big.plan","ok":true,"ms":2}
+{"v":1,"seq":14,"ts":"2026-12-29T06:35:21.780Z","ev":"start","id":7,"path":"prime.big.check"}
+{"v":1,"seq":15,"ts":"2026-12-29T06:35:21.784Z","ev":"end","id":7,"path":"prime.big.check","ok":true,"ms":4}
+{"v":1,"seq":16,"ts":"2026-12-29T06:35:21.785Z","ev":"start","id":8,"path":"prime.big.fits"}
+{"v":1,"seq":17,"ts":"2026-12-29T06:35:21.786Z","ev":"end","id":8,"path":"prime.big.fits","ok":true,"ms":2}
+{"v":1,"seq":18,"ts":"2026-12-29T06:35:21.786Z","ev":"start","id":9,"path":"prime.big.kept"}
+{"v":1,"seq":19,"ts":"2026-12-29T06:35:21.788Z","ev":"end","id":9,"path":"prime.big.kept","ok":true,"ms":2}
+{"v":1,"seq":20,"ts":"2026-12-29T06:35:21.789Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":21,"ts":"2026-12-29T06:35:21.797Z","ev":"start","id":10,"path":"prime.big.plan"}
+{"v":1,"seq":22,"ts":"2026-12-29T06:35:21.799Z","ev":"end","id":10,"path":"prime.big.plan","ok":true,"ms":2}
+{"v":1,"seq":23,"ts":"2026-12-29T06:35:21.799Z","ev":"start","id":11,"path":"prime.big.check"}
+{"v":1,"seq":24,"ts":"2026-12-29T06:35:21.803Z","ev":"end","id":11,"path":"prime.big.check","ok":true,"ms":4}
+{"v":1,"seq":25,"ts":"2026-12-29T06:35:21.803Z","ev":"start","id":12,"path":"prime.big.fits"}
+{"v":1,"seq":26,"ts":"2026-12-29T06:35:21.804Z","ev":"end","id":12,"path":"prime.big.fits","ok":true,"ms":1}
+{"v":1,"seq":27,"ts":"2026-12-29T06:35:21.804Z","ev":"start","id":13,"path":"prime.big.kept"}
+{"v":1,"seq":28,"ts":"2026-12-29T06:35:21.805Z","ev":"end","id":13,"path":"prime.big.kept","ok":true,"ms":1}
+{"v":1,"seq":29,"ts":"2026-12-29T06:35:21.806Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.prime.check.value.ok":false,"state.prime.check.value.warnings":[],"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":30,"ts":"2026-12-29T06:35:21.840Z","ev":"start","id":14,"path":"prime.big.plan"}
+{"v":1,"seq":31,"ts":"2026-12-29T06:35:21.842Z","ev":"end","id":14,"path":"prime.big.plan","ok":true,"ms":2}
+{"v":1,"seq":32,"ts":"2026-12-29T06:35:21.843Z","ev":"start","id":15,"path":"prime.big.check"}
+{"v":1,"seq":33,"ts":"2026-12-29T06:35:21.851Z","ev":"end","id":15,"path":"prime.big.check","ok":true,"ms":8}
+{"v":1,"seq":34,"ts":"2026-12-29T06:35:21.851Z","ev":"start","id":16,"path":"prime.big.fits"}
+{"v":1,"seq":35,"ts":"2026-12-29T06:35:21.852Z","ev":"end","id":16,"path":"prime.big.fits","ok":true,"ms":1}
+{"v":1,"seq":36,"ts":"2026-12-29T06:35:21.852Z","ev":"start","id":17,"path":"prime.big.kept"}
+{"v":1,"seq":37,"ts":"2026-12-29T06:35:21.853Z","ev":"end","id":17,"path":"prime.big.kept","ok":true,"ms":1}
+{"v":1,"seq":38,"ts":"2026-12-29T06:35:21.853Z","ev":"start","id":18,"path":"prime.big.failed_call"}
+{"v":1,"seq":39,"ts":"2026-12-29T06:35:21.854Z","ev":"end","id":18,"path":"prime.big.failed_call","ok":true,"ms":0}
+{"v":1,"seq":40,"ts":"2026-12-29T06:35:21.857Z","ev":"decision","path":"prime.big","kind":"if","mode":"cel","branch":"else","values":{"state.prime.check.value":{"ok":false,"errors":["effects[1]: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: tool\n    name: b\n    provider: nonexistent_tool\n    params: {}\n  - type: prompt\n    name: merge\n    template: \"Combine the chunks.\""},"state.prime.kept.value.check":{"ok":false,"errors":["effects[1]: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."],"warnings":[],"yaml":"effects:\n  - type: prompt\n    name: a\n    template: \"Chunk A.\"\n  - type: tool\n    name: b\n    provider: nonexistent_tool\n    params: {}\n  - type: prompt\n    name: merge\n    template: \"Combine the chunks.\""},"state.prime.failed_call.value":[]}}
+{"v":1,"seq":41,"ts":"2026-12-29T06:35:21.857Z","ev":"start","id":19,"path":"prime.big.result_path"}
+{"v":1,"seq":42,"ts":"2026-12-29T06:35:21.857Z","ev":"end","id":19,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":43,"ts":"2026-12-29T06:35:21.857Z","ev":"start","id":20,"path":"prime.big.done"}
+{"v":1,"seq":44,"ts":"2026-12-29T06:35:21.857Z","ev":"end","id":20,"path":"prime.big.done","ok":true,"ms":0}
+{"v":1,"seq":45,"ts":"2026-12-29T06:35:21.864Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":245,"error":"decomposition of 'big' failed (invalid_plan): the planner's own done gate is false (its output never validated within budget); effects[1]: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, j\u2026"}
+{"v":1,"seq":46,"ts":"2026-12-29T06:35:21.864Z","ev":"end","id":0,"path":"prime","ok":true,"ms":247}
+{"v":1,"seq":47,"ts":"2026-12-29T06:35:21.864Z","ev":"run_end","ok":true}

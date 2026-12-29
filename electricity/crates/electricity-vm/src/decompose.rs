@@ -45,13 +45,18 @@ pub const DEFAULT_RESULT_PATH: &str = "prime.merge.value";
 
 /// `core/decompose.py::_CANONICAL_PLANNER_OUTPUTS`, Python's own
 /// dict order.
-pub const PLANNER_OUTPUTS: [(&str, &str); 5] = [
+pub const PLANNER_OUTPUTS: [(&str, &str); 6] = [
     ("say", "prime.kept.value.say"),
     ("chunks", "prime.kept.value.chunks"),
     ("yaml", "prime.check.value.yaml"),
+    ("errors", "prime.check.value.errors"),
     ("done", "prime.done.value"),
     ("result_path", "prime.result_path.value"),
 ];
+
+/// `core/decompose.py::_MAX_PLANNER_ERRORS`, `_MAX_PLANNER_ERROR_LENGTH`.
+const MAX_PLANNER_ERRORS: usize = 3;
+const MAX_PLANNER_ERROR_LENGTH: usize = 300;
 
 /// `core/state_ns.py::NAMESPACES`.
 const NAMESPACES: [&str; 3] = ["input", "prime", "runtime"];
@@ -65,6 +70,8 @@ pub struct Plan {
     pub yaml: Option<String>,
     pub done: Value,
     pub result_path: String,
+    /// What the planner's own check has against the YAML.
+    pub errors: Value,
 }
 
 /// What a decomposition attempt decided to do next, once its own
@@ -244,7 +251,7 @@ pub fn planner_input(
 
 /// `core/decompose.py::_run_planner`'s own read half (`:504-519`,
 /// `_planner_outputs`'s canonical half only -- #448's Settled question
-/// 11): reads [`PLANNER_OUTPUTS`]' five paths out of *planner_state*
+/// 11): reads [`PLANNER_OUTPUTS`]' paths out of *planner_state*
 /// with [`resolve_dot_path`].
 pub fn read_plan(planner_state: &Value) -> Plan {
     let resolved: Dict = PLANNER_OUTPUTS
@@ -277,6 +284,7 @@ pub fn read_plan(planner_state: &Value) -> Plan {
         yaml,
         done: get("done"),
         result_path,
+        errors: get("errors"),
     }
 }
 
@@ -382,6 +390,7 @@ fn validate_generated_yaml(
         yaml: Some(yaml.to_string()),
         done: Value::None,
         result_path: result_path.to_string(),
+        errors: Value::None,
     };
     let parsed = match electricity_yaml::load_yaml(yaml) {
         Err(err) => return vec![format!("YAML parse error: {err}")],
@@ -476,6 +485,7 @@ pub fn validate_plan(
         Some(text) if !py_strip(text).is_empty() => text.clone(),
         _ => {
             problems.push("the planner returned no orchestration YAML".to_string());
+            problems.extend(planner_errors(plan));
             return Ok(problems);
         }
     };
@@ -485,6 +495,7 @@ pub fn validate_plan(
             "the planner's own done gate is false (its output never validated within budget)"
                 .to_string(),
         );
+        problems.extend(planner_errors(plan));
     }
 
     match &plan.chunks {
@@ -504,6 +515,16 @@ pub fn validate_plan(
         _ => problems.push("the planner returned no chunk list".to_string()),
     }
 
+    // The planner's check has said some of it already.
+    let add = |mut problems: Vec<String>, found: Vec<String>| {
+        for problem in found {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        problems
+    };
+
     let parsed = match electricity_yaml::load_yaml(&yaml) {
         // `core/decompose.py::_validate_plan`'s own `_validate_inline_yaml`
         // call never catches a calendar-invalid timestamp's bare
@@ -519,25 +540,47 @@ pub fn validate_plan(
             return Err(message);
         }
         Err(err) => {
-            problems.push(format!("YAML parse error: {err}"));
-            return Ok(problems);
+            return Ok(add(problems, vec![format!("YAML parse error: {err}")]));
         }
         Ok(value) => value,
     };
     if let Err(errors) = validate_inline_yaml(&parsed) {
-        problems.extend(errors);
-        return Ok(problems);
+        return Ok(add(problems, errors));
     }
 
-    problems.extend(check_merge_contract(plan));
-    problems.extend(check_allowlists(plan, runtime_config));
-    problems.extend(check_capability_ceiling(&yaml, runtime_config));
-    problems.extend(check_generated_tool_ceiling(
+    let mut found = check_merge_contract(plan);
+    found.extend(check_allowlists(plan, runtime_config));
+    found.extend(check_capability_ceiling(&yaml, runtime_config));
+    found.extend(check_generated_tool_ceiling(
         &yaml,
         frame,
         generating_effect_path,
     ));
-    Ok(problems)
+    Ok(add(problems, found))
+}
+
+/// `core/decompose.py::_planner_errors`: the first of the errors that the
+/// planner's own check left.
+fn planner_errors(plan: &Plan) -> Vec<String> {
+    let Value::List(items) = &plan.errors else {
+        return Vec::new();
+    };
+    let errors: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+    let mut told: Vec<String> = errors
+        .iter()
+        .take(MAX_PLANNER_ERRORS)
+        .map(
+            |error| match error.char_indices().nth(MAX_PLANNER_ERROR_LENGTH) {
+                Some((end, _)) => format!("{}…", &error[..end]),
+                None => error.to_string(),
+            },
+        )
+        .collect();
+    if errors.len() > told.len() {
+        let left = errors.len() - told.len();
+        told.push(format!("... and {left} more error(s)."));
+    }
+    told
 }
 
 /// `core/decompose.py::maybe_decompose`'s own `base` dict (`:171-180`).
@@ -2961,11 +3004,12 @@ mod tests {
             yaml: yaml.map(str::to_string),
             done,
             result_path: result_path.to_string(),
+            errors: Value::None,
         }
     }
 
     #[test]
-    fn read_plan_resolves_the_five_canonical_paths_and_cleans_the_yaml() {
+    fn read_plan_resolves_the_canonical_paths_and_cleans_the_yaml() {
         let mut prime = Dict::new();
         prime.insert(
             Value::Str("kept".to_string()),
@@ -2981,10 +3025,10 @@ mod tests {
             Value::Str("check".to_string()),
             dict(vec![(
                 "value",
-                dict(vec![(
-                    "yaml",
-                    Value::Str("```\neffects: []\n```".to_string()),
-                )]),
+                dict(vec![
+                    ("yaml", Value::Str("```\neffects: []\n```".to_string())),
+                    ("errors", Value::List(vec![Value::from("e")])),
+                ]),
             )]),
         );
         prime.insert(

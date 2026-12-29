@@ -41,6 +41,7 @@ from circuitry.core.decompose import (
     _Plan,
     _route_up_model,
     _run_planner,
+    _validate_inline_yaml,
     _validate_plan,
     maybe_decompose,
 )
@@ -395,13 +396,21 @@ def build_validate_plan_cases() -> list[dict[str, Any]]:
         chunks: Any = None,
         yaml_text: str | None = None,
         done: Any = None,
+        errors: Any = None,
         result_path: str = "prime.merge.value",
         max_chunks: int = 5,
         runtime_config: dict[str, Any] | None = None,
         third_party_prefix: str | None = None,
         raises: bool = False,
     ) -> None:
-        plan = _Plan(say=None, chunks=chunks, yaml=yaml_text, done=done, result_path=result_path)
+        plan = _Plan(
+            say=None,
+            chunks=chunks,
+            yaml=yaml_text,
+            done=done,
+            result_path=result_path,
+            errors=errors,
+        )
         if raises:
             # `_validate_plan`'s own uncaught-`ValueError` escape (issue
             # #528's own comment): discards every problem already
@@ -420,6 +429,7 @@ def build_validate_plan_cases() -> list[dict[str, Any]]:
                     "chunks": encode(chunks),
                     "yaml": encode_opt_str(yaml_text),
                     "done": encode(done),
+                    "errors": encode(errors),
                     "result_path": result_path,
                     "max_chunks": max_chunks,
                     "runtime_config": encode(runtime_config or {}),
@@ -444,6 +454,7 @@ def build_validate_plan_cases() -> list[dict[str, Any]]:
                 "chunks": encode(chunks),
                 "yaml": encode_opt_str(yaml_text),
                 "done": encode(done),
+                "errors": encode(errors),
                 "result_path": result_path,
                 "max_chunks": max_chunks,
                 "runtime_config": encode(runtime_config or {}),
@@ -456,6 +467,30 @@ def build_validate_plan_cases() -> list[dict[str, Any]]:
     case("blank_yaml_absent", result_path="prime.merge.value")
     case("blank_yaml_whitespace", yaml_text="   ")
     case("done_false_and_too_few_chunks", chunks=[1], yaml_text=_YAML_ONE_EFFECT, done=False)
+    case(
+        "done_false_with_the_planners_errors",
+        chunks=[1, 2],
+        yaml_text=_YAML_OK,
+        done=False,
+        errors=["effects[0].provider: no tool is called 'nope'"],
+    )
+    case(
+        "the_planners_errors_are_bounded",
+        chunks=[1, 2],
+        yaml_text=_YAML_OK,
+        done=False,
+        errors=["é" * 300, "é" * 301, "third", "fourth", "fifth"],
+    )
+    case(
+        "an_error_that_both_checks_have_is_said_once",
+        chunks=[1, 2],
+        yaml_text=_YAML_MISSING_EFFECTS_KEY,
+        done=False,
+        errors=_validate_inline_yaml(_YAML_MISSING_EFFECTS_KEY)[1],
+    )
+    case("the_planners_errors_are_no_list", chunks=[1, 2], yaml_text=_YAML_OK, done=False, errors="x")
+    case("no_yaml_with_the_planners_errors", yaml_text="", done=False, errors=["offline"])
+    case("errors_of_a_plan_that_is_done", chunks=[1, 2], yaml_text=_YAML_OK, done=True, errors=["x"])
     case("done_none_is_not_rejected", chunks=[1, 2], yaml_text=_YAML_OK, done=None)
     case("done_zero_is_not_rejected", chunks=[1, 2], yaml_text=_YAML_OK, done=0)
     case("no_chunk_list_at_all", chunks=None, yaml_text=_YAML_OK, done=True)
