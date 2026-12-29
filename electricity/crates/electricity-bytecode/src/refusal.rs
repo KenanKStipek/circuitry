@@ -93,6 +93,8 @@ const TOOL_SYSTEMONE_PROVIDERS: &[&str] = &["systemone"];
 /// process the tool itself owns, built on its own record/lock rather
 /// than any other provider's machinery.
 const TOOL_SERVICE_PROVIDERS: &[&str] = &["service"];
+/// The `ask` provider (#1052): a question to a person, answered by its own effect.
+const TOOL_ASK_PROVIDERS: &[&str] = &["ask"];
 /// The `agent` provider (#720): a headless `pi`/Claude Code session,
 /// built on [`crate::plugin_names`]'s own shared `agent_cli` half (#520)
 /// but with its own flag, since it was added after every set above.
@@ -248,6 +250,8 @@ pub struct Supported<'a> {
     pub tool_service: bool,
     /// Issue #720: `agent` ([`TOOL_AGENT_PROVIDERS`]).
     pub tool_agent: bool,
+    /// Issue #1052: `ask` ([`TOOL_ASK_PROVIDERS`]).
+    pub tool_ask: bool,
     /// Whether scoring and routing are wired into `prompt` (#448,
     /// #516) -- read nowhere by the walker itself (nothing in a
     /// compiled [`Program`] says "this effect is scored"; that's
@@ -312,6 +316,7 @@ impl<'a> Supported<'a> {
             tool_systemone: false,
             tool_service: false,
             tool_agent: false,
+            tool_ask: false,
             complexity: false,
             decomposition: false,
             secrets: false,
@@ -379,6 +384,8 @@ impl<'a> Supported<'a> {
             tool_service: true,
             // issue #720
             tool_agent: true,
+            // issue #1052
+            tool_ask: true,
             // issue #448, #516
             complexity: true,
             // issue #448, #522
@@ -410,6 +417,7 @@ impl<'a> Supported<'a> {
             || (self.tool_systemone && TOOL_SYSTEMONE_PROVIDERS.contains(&name))
             || (self.tool_service && TOOL_SERVICE_PROVIDERS.contains(&name))
             || (self.tool_agent && TOOL_AGENT_PROVIDERS.contains(&name))
+            || (self.tool_ask && TOOL_ASK_PROVIDERS.contains(&name))
     }
 
     /// Why a `tool` effect with this `provider:` is refused, or `None`.

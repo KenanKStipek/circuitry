@@ -154,6 +154,15 @@ impl LastRun {
         self.str_field("until")
     }
 
+    /// The whole path of its `--answers` file.
+    pub fn answers(&self) -> Option<String> {
+        self.str_field("answers")
+    }
+
+    pub fn no_ask(&self) -> bool {
+        self.bool_field("no_ask")
+    }
+
     fn pairs(&self, key: &str) -> Vec<String> {
         match self.args.get(&Value::from(key)) {
             Some(Value::List(items)) => items

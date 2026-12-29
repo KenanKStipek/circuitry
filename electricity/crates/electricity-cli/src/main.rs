@@ -59,7 +59,7 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
                     [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
                     [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
                     [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
-                    [--as PATH]
+                    [--as PATH] [--answers FILE] [--no-ask]
        electricity man [run] [--roff]
 
 electricity is a preview: it runs tool/dynamic/if/finally/loop/use/yield/prompt/reflector documents
@@ -198,6 +198,9 @@ struct RunArgs {
     as_path: Option<String>,
     /// `--from`, `--set` and `--until` (`run` only).
     steps: StepRange,
+    /// `--answers` and `--no-ask` (`run` only).
+    answers: Option<String>,
+    no_ask: bool,
     /// `--force` (issue #727, `run` only).
     force: bool,
     /// `--last` (issue #760, `run` only) -- replay the most recently
@@ -446,6 +449,21 @@ const OPTION_TABLE: &[OptionRow] = &[
                That is a success. --resume goes on from there by its own rules, and can run \
                some finished steps again: see 'From a step, and up to a step' in the \
                orchestration reference.",
+    },
+    OptionRow {
+        flags: "--answers",
+        metavar: Some("file"),
+        scope: Scope::Run,
+        help: "Answers to the questions of 'ask' steps, as YAML or JSON: the path of a step \
+               and its answer (prime.approve: publish). A list has one answer for each time \
+               that the question is asked.",
+    },
+    OptionRow {
+        flags: "--no-ask",
+        metavar: None,
+        scope: Scope::Run,
+        help: "Ask nobody: the questions of 'ask' steps take their defaults. The run doesn't \
+               start if one has neither a default nor an answer in --answers.",
     },
     OptionRow {
         flags: "--force",
@@ -1013,6 +1031,8 @@ const RUN_FLAGS: &[(&str, Arity)] = &[
     ("--from", Arity::Value),
     ("--set", Arity::Value),
     ("--until", Arity::Value),
+    ("--answers", Arity::Value),
+    ("--no-ask", Arity::Boolean),
     ("--force", Arity::Boolean),
     ("--last", Arity::Boolean),
 ];
@@ -1196,6 +1216,12 @@ fn last_run_stash_args(
     );
     args.insert(Value::Str("tail".to_string()), Value::Bool(false));
     args.insert(Value::Str("skip_preflight".to_string()), Value::Bool(false));
+    let answers = run_args.answers.as_deref().map(|file| {
+        let file = normalize_path_str(file);
+        path_to_string(cwd.map_or_else(|| PathBuf::from(&file), |cwd| cwd.join(&file)))
+    });
+    args.insert(Value::from("answers"), opt_text(answers.as_ref()));
+    args.insert(Value::from("no_ask"), Value::Bool(run_args.no_ask));
     args.insert(
         Value::Str("profile".to_string()),
         opt_text(run_args.profile.as_ref()),
@@ -1263,6 +1289,8 @@ struct ParsedFlags {
     resume: Option<String>,
     as_path: Option<String>,
     steps: StepRange,
+    answers: Option<String>,
+    no_ask: bool,
     force: bool,
     last: bool,
     positionals: Vec<String>,
@@ -1291,6 +1319,8 @@ fn parse_flags(
         resume: None,
         as_path: None,
         steps: StepRange::default(),
+        answers: None,
+        no_ask: false,
         force: false,
         last: false,
         positionals: Vec::new(),
@@ -1336,6 +1366,7 @@ fn parse_flags(
                     "--pretty" => parsed.pretty = true,
                     "--quiet" => parsed.quiet = true,
                     "--force" => parsed.force = true,
+                    "--no-ask" => parsed.no_ask = true,
                     "--last" => parsed.last = true,
                     _ => unreachable!("every Arity::Boolean flag is handled above"),
                 }
@@ -1365,6 +1396,7 @@ fn parse_flags(
                     "--from" => parsed.steps.from = Some(value),
                     "--set" => parsed.steps.set.push(value),
                     "--until" => parsed.steps.until = Some(value),
+                    "--answers" => parsed.answers = Some(value),
                     _ => unreachable!("every Arity::Value flag is handled above"),
                 }
                 i += if inline_value.is_some() { 1 } else { 2 };
@@ -1475,6 +1507,9 @@ fn classify(args: &[String]) -> Action {
             resume: None,
             as_path: None,
             steps: StepRange::default(),
+            answers: None,
+            // Only `run` can ask.
+            no_ask: true,
             force: false,
             last: false,
             via_run: false,
@@ -1529,6 +1564,8 @@ fn classify_run(args: &[String]) -> Action {
             resume: parsed.resume,
             as_path: parsed.as_path,
             steps: parsed.steps,
+            answers: parsed.answers,
+            no_ask: parsed.no_ask,
             force: parsed.force,
             last: true,
             via_run: true,
@@ -1550,6 +1587,8 @@ fn classify_run(args: &[String]) -> Action {
             resume: parsed.resume,
             as_path: parsed.as_path,
             steps: parsed.steps,
+            answers: parsed.answers,
+            no_ask: parsed.no_ask,
             force: parsed.force,
             last: parsed.last,
             via_run: true,
@@ -1962,6 +2001,8 @@ fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
         (!run_args.inputs.is_empty(), "-e"),
         (run_args.as_path.is_some(), "--as"),
         (run_args.force, "--force"),
+        (run_args.answers.is_some(), "--answers"),
+        (run_args.no_ask, "--no-ask"),
         (run_args.profile.is_some(), "--profile"),
         (run_args.adapter.is_some(), "--adapter"),
     ] {
@@ -2225,7 +2266,22 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         // run, and what a library child does may have changed since the last.
         run_args.profile = stash.profile();
         run_args.adapter = stash.adapter();
+        run_args.answers = stash.answers();
+        run_args.no_ask = stash.no_ask();
     }
+
+    let answers = match run_args
+        .answers
+        .as_deref()
+        .map(electricity::read_answers)
+        .transpose()
+    {
+        Ok(answers) => answers,
+        Err(message) => {
+            write_stdout(&format!("Error: --answers: {message}\n"));
+            return ExitCode::from(1);
+        }
+    };
 
     // Armed *before* config load (issue
     // #431's own step 1), on a dedicated OS thread with its own Tokio
@@ -2490,6 +2546,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         resume_default_out: resume_default_out_path.clone(),
         force: run_args.force,
         steps: run_args.steps.clone(),
+        answers,
+        no_ask: run_args.no_ask,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

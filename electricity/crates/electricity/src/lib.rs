@@ -21,6 +21,8 @@ pub mod label;
 pub mod live_state;
 pub mod out;
 pub mod preflight;
+mod questions;
+pub use questions::read_answers;
 pub mod run;
 pub mod state;
 
@@ -2525,6 +2527,22 @@ pub async fn run_orchestration_with_config(
         &adapters,
     ));
 
+    let given = req.answers.clone().unwrap_or_default();
+    let answers = electricity_ask::Answers::new(&given, req.no_ask);
+    let saved = req.resume.then(|| store.snapshot(&store.root));
+    let asked = questions::Asked {
+        loaded: &loaded,
+        root_name: program.root.name.as_deref().unwrap_or("prime"),
+        runtime: effective.runtime.as_ref(),
+        overrides,
+        still_runs: &taken,
+        saved: saved.as_ref(),
+    };
+    match asked.check(&answers) {
+        Ok(warning) => warnings.extend(warning),
+        Err(problem) => fail!(problem),
+    }
+
     // Step 14: the adapter build. `cli/runtime_shim.py::run`'s own
     // `_require_resolved_settings`, deferred to this same relative
     // position (right before the adapter is actually built) -- Python
@@ -2732,6 +2750,7 @@ pub async fn run_orchestration_with_config(
         token,
         begin.resume,
         begin.stop_after.clone(),
+        Some(Rc::new(answers)),
     ));
     let exec_result = match &live_mirror {
         Some(mirror) => {

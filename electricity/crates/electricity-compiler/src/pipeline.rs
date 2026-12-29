@@ -29,6 +29,7 @@ use crate::{
     load_document, provider_names, structural, structural_errors,
 };
 use electricity_bytecode::{DocumentInfo, Program};
+use electricity_value::number_text::{py_float_of_text, py_int_of_text};
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::collections::BTreeSet;
@@ -433,23 +434,23 @@ const FALSE_WORDS: [&str; 6] = ["false", "f", "no", "n", "off", "0"];
 /// arms intentionally differ: only `"integer"`'s message is truncated.
 fn coerce_interface_value(raw: &str, declared_type: &str) -> Result<Value, String> {
     match declared_type {
-        "number" => parse_python_int(raw)
+        "number" => py_int_of_text(raw)
             .map(Value::Int)
-            .or_else(|| parse_python_float(raw).map(Value::Float))
+            .or_else(|| py_float_of_text(raw).map(Value::Float))
             .ok_or_else(|| {
                 format!(
                     "could not convert string to float: {}",
                     python_repr_str(raw)
                 )
             }),
-        "integer" => parse_python_int(raw).map(Value::Int).ok_or_else(|| {
+        "integer" => py_int_of_text(raw).map(Value::Int).ok_or_else(|| {
             format!(
                 "invalid literal for int() with base 10: {}",
                 truncate_int_repr(raw)
             )
         }),
         "boolean" => {
-            let lowered = raw.trim_matches(is_python_strip_whitespace).to_lowercase();
+            let lowered = electricity_value::pycompat::py_strip(raw).to_lowercase();
             if TRUE_WORDS.contains(&lowered.as_str()) {
                 Ok(Value::Bool(true))
             } else if FALSE_WORDS.contains(&lowered.as_str()) {
@@ -470,74 +471,6 @@ fn coerce_interface_value(raw: &str, declared_type: &str) -> Result<Value, Strin
 /// repr -- quotes, escapes and all -- is always returned unchanged).
 fn truncate_int_repr(raw: &str) -> String {
     python_repr_str(raw).chars().take(200).collect()
-}
-
-/// Python's own underscore-digit-separator rule (PEP 515), applied to
-/// any numeric-literal text before [`parse_python_int`]/
-/// [`parse_python_float`] see it: an `_` is valid only directly between
-/// two ASCII digits -- never leading, trailing, doubled, or next to a
-/// sign/`.`/`e`/`E`. Returns `None` (an invalid literal, same as
-/// CPython's `int()`/`float()` would raise on it) on any other
-/// placement; otherwise every `_` is stripped and the remaining text
-/// returned. A CLI `-e` value with no `_` at all (the overwhelming
-/// majority) is returned unchanged.
-fn strip_python_underscores(s: &str) -> Option<String> {
-    if !s.contains('_') {
-        return Some(s.to_string());
-    }
-    let chars: Vec<char> = s.chars().collect();
-    for (i, c) in chars.iter().enumerate() {
-        if *c != '_' {
-            continue;
-        }
-        let prev_digit = i > 0 && chars[i - 1].is_ascii_digit();
-        let next_digit = i + 1 < chars.len() && chars[i + 1].is_ascii_digit();
-        if !prev_digit || !next_digit {
-            return None;
-        }
-    }
-    Some(chars.into_iter().filter(|c| *c != '_').collect())
-}
-
-/// Python `int(s)`: optional surrounding whitespace, an optional
-/// leading `+`/`-`, then one or more ASCII digits (PEP 515 underscores
-/// allowed between digits, via [`strip_python_underscores`]) --
-/// arbitrary precision, via [`electricity_value::IntValue::parse_decimal`].
-fn parse_python_int(raw: &str) -> Option<electricity_value::IntValue> {
-    let trimmed = raw.trim_matches(is_python_strip_whitespace);
-    let destressed = strip_python_underscores(trimmed)?;
-    let (negative, digits) = match destressed.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (
-            false,
-            destressed.strip_prefix('+').unwrap_or(destressed.as_str()),
-        ),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let signed = if negative {
-        format!("-{digits}")
-    } else {
-        digits.to_string()
-    };
-    electricity_value::IntValue::parse_decimal(&signed)
-}
-
-/// Python `float(s)`: PEP 515 underscores (via
-/// [`strip_python_underscores`]), then Rust's own `f64::from_str` --
-/// which already accepts the same decimal/exponent grammar plus
-/// `inf`/`infinity`/`nan` case-insensitively with an optional sign, so
-/// nothing further is needed. Only reached from [`coerce_interface_value`]'s
-/// `"number"` arm, where any successfully parsed `f64` already satisfies
-/// `matches_type(_, "number")` regardless of its actual value -- so unlike
-/// [`parse_python_int`], precision edge cases here can never change
-/// [`check_interface_inputs_error`]'s verdict, only whether parsing
-/// succeeds at all.
-fn parse_python_float(raw: &str) -> Option<f64> {
-    let trimmed = raw.trim_matches(is_python_strip_whitespace);
-    let destressed = strip_python_underscores(trimmed)?;
-    destressed.parse::<f64>().ok()
 }
 
 /// The CLI's own `-e` entries, JSON-sniffed per key
@@ -920,7 +853,7 @@ pub(crate) fn check_document(
     let program = match compile(document) {
         Ok(program) => &*checked.program.insert(program),
         Err(err) => {
-            checked.errors = vec![err.into_finding()];
+            checked.errors = err.into_findings();
             return checked;
         }
     };

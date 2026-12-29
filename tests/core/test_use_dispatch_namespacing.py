@@ -21,8 +21,8 @@ from circuitry.core.store import Store
 from circuitry.core.use import (
     _namespaced_branch_settled_cb,
     _namespaced_dispatch_cb,
-    _namespaced_open_instance_id_cb,
     _namespaced_progress_cb,
+    _namespaced_query,
 )
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -163,18 +163,18 @@ def test_namespaced_progress_cb_nests_under_node_path() -> None:
     assert seen == [("prime.sub.step", {"chars_received": 6})]
 
 
-def test_namespaced_open_instance_id_cb_is_none_when_callback_is_none() -> None:
-    assert _namespaced_open_instance_id_cb(None, "prime.sub") is None
+def test_namespaced_query_is_none_when_callback_is_none() -> None:
+    assert _namespaced_query(None, "prime.sub") is None
 
 
-def test_namespaced_open_instance_id_cb_nests_under_node_path_and_returns_the_answer() -> None:
+def test_namespaced_query_nests_under_node_path_and_returns_the_answer() -> None:
     seen: list[str] = []
 
     def _query(path: str) -> tuple[int, float] | None:
         seen.append(path)
         return (1, 2.0)
 
-    wrapped = _namespaced_open_instance_id_cb(_query, "prime.sub")
+    wrapped = _namespaced_query(_query, "prime.sub")
     assert wrapped is not None
 
     assert wrapped("prime.step") == (1, 2.0)

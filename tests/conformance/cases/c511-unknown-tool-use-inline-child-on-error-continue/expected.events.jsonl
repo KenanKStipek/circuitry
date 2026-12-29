@@ -1,6 +1,6 @@
-{"v":1,"seq":0,"ts":"2026-12-27T08:50:03.687Z","ev":"run_start","run_id":"b36919fe-ddb3-4a34-bec8-80d8b1d756db","orchestration":"orchestration.yml","label":"c511-unknown-tool-use-inline-child-on-error-continue","config":"config.json","engine":"cof 0.3.0","pid":29721}
-{"v":1,"seq":1,"ts":"2026-12-27T08:50:03.690Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-27T08:50:03.690Z","ev":"start","id":1,"path":"prime.u"}
-{"v":1,"seq":3,"ts":"2026-12-27T08:50:03.693Z","ev":"end","id":1,"path":"prime.u","ok":false,"ms":3,"error":"prime.x: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s"}
-{"v":1,"seq":4,"ts":"2026-12-27T08:50:03.693Z","ev":"end","id":0,"path":"prime","ok":true,"ms":3}
-{"v":1,"seq":5,"ts":"2026-12-27T08:50:03.693Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-29T04:06:10.575Z","ev":"run_start","run_id":"bd1a42c7-114a-4fe3-97ae-d17ba0c9e0d9","orchestration":"orchestration.yml","label":"c511-unknown-tool-use-inline-child-on-error-continue","config":"config.json","engine":"cof 0.4.1","pid":98450}
+{"v":1,"seq":1,"ts":"2026-12-29T04:06:10.577Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-29T04:06:10.578Z","ev":"start","id":1,"path":"prime.u"}
+{"v":1,"seq":3,"ts":"2026-12-29T04:06:10.582Z","ev":"end","id":1,"path":"prime.u","ok":false,"ms":4,"error":"prime.x: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, r"}
+{"v":1,"seq":4,"ts":"2026-12-29T04:06:10.582Z","ev":"end","id":0,"path":"prime","ok":true,"ms":5}
+{"v":1,"seq":5,"ts":"2026-12-29T04:06:10.582Z","ev":"run_end","ok":true}

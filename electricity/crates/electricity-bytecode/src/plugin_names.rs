@@ -13,6 +13,7 @@
 pub const PLUGIN_NAMES: &[&str] = &[
     "7z",
     "agent",
+    "ask",
     "awk",
     "base64",
     "cel",
