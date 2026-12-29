@@ -6,6 +6,7 @@
 //! token kills every tracked process group at once on `request()`, and
 //! a per-call *timeout* still applies independently.
 
+use crate::programs_of_run;
 use crate::run_processes::{self, Listed};
 use crate::{OutputLimit, PyExc, ToolError};
 use electricity_platform::errors::{errno, strerror};
@@ -504,12 +505,13 @@ pub async fn run_tracked(
             command.env(name, value);
         }
     }
+    programs_of_run::tell(command.as_std_mut());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
     if opts.input.is_some() {
         command.stdin(Stdio::piped());
     } else {
-        command.stdin(crate::program_stdin::program_stdin());
+        command.stdin(programs_of_run::program_stdin());
     }
     platform::prepare(command.as_std_mut(), opts.new_session);
 

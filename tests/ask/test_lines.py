@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 import threading
@@ -20,10 +21,12 @@ from circuitry.ask.sources import Answers
 from circuitry.ask.waiting import Question
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.cancellation import RunCancelledBySignal, get_token
-from circuitry.core.program_stdin import (
+from circuitry.core.programs_of_run import (
     empty_program_stdin,
+    program_env,
     program_stdin,
-    program_stdin_of_a_run,
+    programs_of_a_run,
+    tell_programs,
 )
 
 
@@ -160,10 +163,14 @@ def test_programs_get_an_empty_stdin_only_in_a_run_that_may_ask(
 
 
 def test_what_one_run_says_of_its_programs_holds_for_no_other() -> None:
-    with program_stdin_of_a_run():
+    with programs_of_a_run():
         empty_program_stdin()
-        with program_stdin_of_a_run():
-            assert program_stdin() is None
+        tell_programs("outer")
+        with programs_of_a_run():
+            assert (program_stdin(), program_env(None)) == (None, None)
         assert program_stdin() == subprocess.DEVNULL
+        assert program_env({"A": "b"}) == {"A": "b", "CIRCUITRY_RUN_ID": "outer"}
+        assert program_env(None) == {**os.environ, "CIRCUITRY_RUN_ID": "outer"}
     empty_program_stdin()
-    assert program_stdin() is None
+    tell_programs("nobody")
+    assert (program_stdin(), program_env(None)) == (None, None)

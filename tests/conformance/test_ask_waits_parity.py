@@ -229,3 +229,28 @@ def test_a_folder_that_others_can_open_fails_the_step(start: Start, questions: P
         "prime.go: The folder for questions can't be used: Other users can open "
         f"{questions}. Run: chmod 700 '{questions}'"
     )
+
+
+def test_every_program_knows_the_run_that_started_it(tmp_path: Path, electricity_binary: Path) -> None:  # noqa: F811
+    writes = {"command": "sh", "args": ["-c", "echo $CIRCUITRY_RUN_ID"], "allowed_commands": ["sh"]}
+    own = {**writes, "env": {"CIRCUITRY_RUN_ID": "mine"}}
+    serves = {
+        "name": "s", "action": "start", "command": ["sh", "-c", "echo $CIRCUITRY_RUN_ID > served; sleep 60"],
+        "allowed_commands": ["sh"], "log": "log",
+    }  # fmt: skip
+    steps = [
+        {"type": "tool", "name": "one", "provider": "shell", "params": writes},
+        {"type": "tool", "name": "two", "provider": "shell", "params": own},
+        {"type": "tool", "name": "serves", "provider": "service", "params": serves},
+        {"type": "tool", "name": "waits", "provider": "shell", "params": {**writes, "args": ["-c", "until [ -s served ]; do sleep 0.05; done; cat served"]}},
+        {"type": "tool", "name": "ends", "provider": "service", "params": {"name": "s", "action": "stop"}},
+    ]
+    config = {"runtime": {"plugins": {"service": {"state_dir": "services", "allowed_commands": ["sh"]}}}}
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(*steps), "config.json": config})
+    for engine in ENGINES:
+        (tmp_path / "served").unlink(missing_ok=True)
+        told = engines.told(engine)
+        assert told["code"] == 0, told["said"]
+        run_id = told["state"]["runtime"]["last_run"]["run_id"]
+        for name in ("one", "two", "waits"):
+            assert str(node_at(told, name)["value"]).strip() == run_id, (engine, name)

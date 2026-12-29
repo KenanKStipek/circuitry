@@ -51,6 +51,7 @@ from ..tui.wizard_host import (
     save_to_library,
     wizard_path,
 )
+from .answer import answer_cmd
 from .complexity_config import ComplexitySettings
 from .config import (
     CircuitryConfig,
@@ -3795,6 +3796,9 @@ def tui_cmd():
         console.print(MISSING_EXTRA_MESSAGE, markup=False, highlight=False)
         raise typer.Exit(1)
     run_tui()
+
+
+app.command("answer", help="Show the questions that wait for a person, and answer one.")(answer_cmd)
 
 
 @app.command("version", help="Print version. (also: `cof --version`)")

@@ -185,7 +185,7 @@ class People:
             question.on_open(dict(record))
             self._on_ask(path, countdown_ms)
             if self._terminal is None:
-                say(announcement(path, asked.title, asked.elsewhere))
+                say(announcement(asked))
             else:
                 self._terminal.ask(asked)
             with self._paused.asking(path):

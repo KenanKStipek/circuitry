@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -31,7 +32,7 @@ from .test_ask_parity import (
     electricity_binary,  # noqa: F401  (the fixture)
     shell,
 )
-from .test_ask_stdin_parity import READS, node_at
+from .test_ask_stdin_parity import READS, node_at, wait_until
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="it needs the terminals of a Unix")
 
@@ -174,3 +175,51 @@ def test_no_step_takes_what_is_typed(start: Start) -> None:
         told.append(run.ends())
     assert_same(*told)
     assert node_at(told[0], "reads")["value"] == ""
+
+
+def test_another_terminal_answers_with_cof_answer(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CIRCUITRY_RUN_ID", raising=False)
+    fields = {"a": {"question": "A?"}, "b": {"question": "B?", "format": "file"}}
+    screens = []
+    for run in start({"doc.yml": document(ask(fields=fields, countdown="2h")), "sub/x.txt": "x"}):
+        run.see("A?\nText: ")
+        env = {**os.environ, "HOME": str(tmp_path / "home"), "TERM": "xterm"}
+        other = OnTerminal([sys.executable, "-m", "circuitry.cli.app", "answer"], cwd=tmp_path / "home", env=env)
+        try:
+            other.answer("A?\nText: ", "from elsewhere")
+            [waiting] = waiting_runs()
+            wait_until(lambda: (waiting.questions[0].remaining_ms() or (0, False))[1], run.terminal.process, "it stands")  # noqa: B023
+            other.answer("B?\nPath of a file: ", "sub/x.txt")
+            other.answer("changes that one: ", "")
+            assert other.ends() == 0
+        finally:
+            other.close()
+        assert other.screen.startswith("\ndoc.yml asks at prime.go:\ngo\n\nWithout an answer, this step fails in ")
+        assert "Ctrl-D leaves the question open.\n" in other.screen
+        assert other.screen.endswith("\nprime.go has its answer: a: from elsewhere; b: sub/x.txt\n")
+        assert node_at(run.ends(), "go")["value"] == {"a": "from elsewhere", "b": "sub/x.txt"}
+        screens.append(run.screen)
+    assert screens[0] == screens[1]
+    assert screens[0].endswith("\nprime.go has its answer from cof answer: a: from elsewhere; b: sub/x.txt\n")
+
+
+@pytest.mark.parametrize("key", ["\x03", "\x04"])
+def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    monkeypatch.delenv("CIRCUITRY_RUN_ID", raising=False)
+    for run in start({"doc.yml": document(ask(question="A?", countdown="2h"))}):
+        run.see("Text: ")
+        env = {**os.environ, "HOME": str(tmp_path / "home"), "TERM": "xterm"}
+        other = OnTerminal([sys.executable, "-m", "circuitry.cli.app", "answer"], cwd=tmp_path, env=env)
+        try:
+            other.answer("Text: ", "")
+            other.see("This needs an answer.")
+            other.type(key)
+            assert other.ends() == (0 if key == "\x04" else 130)
+        finally:
+            other.close()
+        [waiting] = waiting_runs()
+        assert not (waiting.questions[0].folder / "hold.json").exists()
+        run.type("here\n")
+        assert run.terminal.ends() == 0

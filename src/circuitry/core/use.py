@@ -43,7 +43,7 @@ from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
 from .outputs import normalize_outputs
-from .program_stdin import empty_program_stdin
+from .programs_of_run import empty_program_stdin
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
     declared_prompts,

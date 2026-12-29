@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
-from .program_stdin import program_stdin
+from .programs_of_run import program_env, program_stdin
 
 logger = logging.getLogger(__name__)
 
@@ -2238,7 +2238,7 @@ def run_tracked(
     # finally block below then has no deadline of its own.
     call_deadline = None if timeout is None else time.monotonic() + timeout
     cmd = list(cmd)
-    popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": env}
+    popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": program_env(env)}
     if capture_output:
         popen_kwargs["stdout"] = subprocess.PIPE
         popen_kwargs["stderr"] = subprocess.PIPE

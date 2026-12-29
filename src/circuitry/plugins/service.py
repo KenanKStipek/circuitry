@@ -58,6 +58,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ..core.cancellation import deferred_signal_region, get_token
+from ..core.programs_of_run import program_env
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 from .shell import is_bare_command_name
@@ -723,7 +724,7 @@ class ServicePlugin:
                             proc = subprocess.Popen(
                                 argv,
                                 cwd=cwd,
-                                env=env,
+                                env=program_env(env),
                                 stdin=subprocess.DEVNULL,
                                 stdout=log_fh,
                                 stderr=subprocess.STDOUT,

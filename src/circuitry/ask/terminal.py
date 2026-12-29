@@ -58,8 +58,9 @@ class Asked:
     title: str
     introduction: str
     form: PlainForm
-    #: What else can be done if it is put off, or can't be shown.
-    elsewhere: str
+    #: What else can be done if it is put off, or can't be shown. None if this
+    #: program ends then.
+    elsewhere: str | None
     is_put_off: bool = False
     was_announced: bool = False
 
@@ -160,7 +161,7 @@ class Terminal:
             if not asked.was_announced:
                 asked.was_announced = True
                 self.others_write()
-                self._write(announcement(asked.path, asked.title, asked.elsewhere))
+                self._write(announcement(asked))
             self._leave()
             return None
         current = next((each for each in self._open if not each.is_put_off), None)
@@ -188,7 +189,8 @@ class Terminal:
                 asked.is_put_off = True
                 again = " Enter shows it again." if all(each.is_put_off for each in self._open) else ""
                 self.others_write()
-                self._write(f"Put off.{again}\n{asked.elsewhere}\n")
+                if asked.elsewhere is not None:
+                    self._write(f"Put off.{again}\n{asked.elsewhere}\n")
                 self._leave()
                 return Typed(is_put_off=True)
             self._screen.is_at_prompt = False
@@ -226,8 +228,8 @@ class Terminal:
         self._write_out(text)
 
 
-def announcement(path: str, title: str, elsewhere: str) -> str:
-    return f"{path} waits for an answer: {title}\n{elsewhere}\n"
+def announcement(asked: Asked) -> str:
+    return f"{asked.path} waits for an answer: {asked.title}\n{asked.elsewhere or ''}\n"
 
 
 class _UnixInput:
@@ -299,7 +301,7 @@ class _WindowsInput:
             self._lines.get()
 
 
-def terminal_of_run() -> Terminal | None:
+def own_terminal() -> Terminal | None:
     """The terminal that this program was started in, or None if its stdin or its
     stderr isn't one."""
     # A spinner that is shown stands in for it.
@@ -312,7 +314,8 @@ def terminal_of_run() -> Terminal | None:
         return None
 
     def write(text: str) -> None:
-        stderr.write(text)
+        bell = "\a" if text.startswith("\a") else ""
+        stderr.write(bell + output.without_controls(text))
         stderr.flush()
 
     typed: Input = _WindowsInput(sys.stdin) if os.name == "nt" else _UnixInput(fd)

@@ -7,14 +7,13 @@ its answers, instead of :meth:`AskPlugin.execute`.
 
 from __future__ import annotations
 
-import os.path
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 from ..ask.form import FORMATS, MAX_FIELDS, MAX_LINES, MAX_OPTIONS, TYPES, joined
-from ..ask.sources import Answer, value_of
+from ..ask.sources import Answer, PlacesOfRun, value_of
 from ..ask.step import form_of_run
 from ..ask.waiting import Question
 from ..preflight import CheckResult
@@ -45,7 +44,7 @@ _FIELD = (
 
 PARAMS = ToolParams(
     group="Programs, agents and other tools",
-    about="Asks a question, answered from a file, over stdin or with its default.",
+    about="Asks a person a question, and waits for the answer.",
     takes=(
         Param("question", "text", "What to ask. The answer is the value of the step."),
         Param(
@@ -61,11 +60,11 @@ PARAMS = ToolParams(
         ),
         Param("title", "text", "One line above the form.", default_about="the `question`, or the name of the step"),
         Param("details", "text", "A text to read before answering, over several lines."),
-        Param("countdown", "text | bool", "How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It does nothing yet, because a run can't wait for a person yet.", default=False),
+        Param("countdown", "text | bool", "How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. Without it, the run waits as long as it takes.", default=False),
         *(param if param.only_with else replace(param, only_with=When("question")) for param in _FIELD),
     ),
     one_of=(OneOf(("question", "fields")),),
-    setup="A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
+    setup="You answer in the terminal that the run was started in, or with `cof answer` from another one. `--answers` takes the answers from a file, and `--no-ask` the defaults. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`.",
     electricity=True,
     example="""
 - type: tool
@@ -77,19 +76,6 @@ PARAMS = ToolParams(
     default: stop
 """,
 )
-
-
-class _RunPlaces:
-    """The files of this computer, from the folder that the run works in."""
-
-    def kind(self, path: str) -> Literal["file", "folder"] | None:
-        if "\0" in path or not os.path.exists(path):
-            return None
-        return "folder" if os.path.isdir(path) else "file"
-
-    def home(self) -> str | None:
-        home = os.path.expanduser("~")
-        return None if home == "~" else home
 
 
 @dataclass(frozen=True)
@@ -108,7 +94,7 @@ class AskPlugin:
         """The step's result, and what goes on record of the question. *take* gives
         the answer that the run has for it; it isn't called for a wrong form.
         *on_open* gets the record as it is while a person is waited for."""
-        places = _RunPlaces()
+        places = PlacesOfRun()
         reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
             raise ValueError(joined(p.sentence("params") for p in reading.problems))
