@@ -168,11 +168,16 @@ def one_line(text: str) -> str:
 
 def several_lines(text: str) -> str:
     """*text* as it may be shown over several lines, and not too long."""
-    text = text.replace("\r\n", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
-    text = "".join(char for char in text if char in "\n\t" or not _hidden_control(char))
+    text = all_lines(text)
     if len(text) <= MAX_TEXT:
         return text
     return f"{text[:MAX_TEXT]}\n… and {len(text) - MAX_TEXT} more characters"
+
+
+def all_lines(text: str) -> str:
+    """All of *text*, without its control characters."""
+    text = text.replace("\r\n", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
+    return "".join(char for char in text if char in "\n\t" or not _hidden_control(char))
 
 
 def _hidden_control(char: str) -> bool:

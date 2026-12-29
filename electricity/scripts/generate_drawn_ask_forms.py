@@ -115,6 +115,8 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
     (one(options=CITIES, type="array", other=True, min=2, max=3), (80, 22),
      [text(" "), "down", text(" "), text("g"), text(" "), "backspace", *["down"] * 9, *typing("my own"), "down",
       *typing("2"), "enter", "delete-line", "enter"]),
+    ({"fields": {"a": {"options": CITIES, "default": "Biel", "other": True}, "b": {"required": False}}}, (80, 22),
+     [*typing("zü"), "tab", "shift+tab", *typing("rx"), "tab", "enter"]),
     (one(options=["a", "b", "c"], type="array", order=True, default=["c", "a"], other=True), (80, 22),
      ["alt+down", "alt+down", "alt+up", text(" "), text("1"), "down", *["down"] * 3, text("d"), "alt+up", "alt+up", "enter"]),
     (one(type="array", default=[1, "two"]), (80, 22), ["newline", *typing("three"), "enter"]),

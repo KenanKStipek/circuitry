@@ -244,17 +244,23 @@ def _clock(question: WaitingQuestion) -> Clock:
 
 def _end_with_cleanup() -> dict[signal.Signals, Any]:
     """A signal that would end this program at once ends it with its ``finally:``: the
-    terminal has the settings of the form. What the signals did before."""
+    terminal has the settings of the form. And Ctrl-C in an editor is for the editor.
+    What the signals did before."""
+    from ..core.cancellation import process_token
 
     def end(signum: int, _frame: Any) -> None:
         raise SystemExit(128 + signum)
 
-    signums = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    def interrupt(signum: int, frame: Any) -> None:
+        if not process_token().leaves_alone(signum):
+            signal.default_int_handler(signum, frame)
+
+    signums = [signal.SIGINT, signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
     before = {signum: signal.getsignal(signum) for signum in signums}
     # Under `nohup`, a hangup changes nothing.
     before = {signum: handler for signum, handler in before.items() if handler is not signal.SIG_IGN}
     for signum in before:
-        signal.signal(signum, end)
+        signal.signal(signum, interrupt if signum == signal.SIGINT else end)
     return before
 
 

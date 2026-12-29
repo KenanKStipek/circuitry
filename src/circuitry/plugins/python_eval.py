@@ -89,7 +89,12 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from ..core.cancellation import deferred_signal_region, get_token, poll_promptly
+from ..core.cancellation import (
+    deferred_signal_region,
+    get_token,
+    poll_promptly,
+    process_token,
+)
 from ..preflight import CheckResult
 from .base import ToolResult
 from .tool_params import Mode, Param, ToolParams
@@ -276,11 +281,14 @@ def _run_sandboxed(
     cannot kill it, and this child shares that process group -- resetting
     an inherited ``SIG_IGN`` to ``SIG_DFL`` would make the same hangup
     kill this step's child when the run itself should carry on (issue
-    #357).
+    #357). While a run listens to signals (``CancellationToken.armed``), a
+    SIGINT is ignored here: it can be meant for an editor on the same terminal,
+    and if it stops the run, that kills this child.
     """
     for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None)):
         if sig is not None and signal.getsignal(sig) is not signal.SIG_IGN:
-            signal.signal(sig, signal.SIG_DFL)
+            is_left_to_the_run = sig == signal.SIGINT and process_token().armed
+            signal.signal(sig, signal.SIG_IGN if is_left_to_the_run else signal.SIG_DFL)
     try:
         _run_sandboxed_inner(code, mode, inputs, cpu_seconds, result_conn)
     finally:

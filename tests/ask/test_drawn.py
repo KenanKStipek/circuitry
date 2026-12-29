@@ -116,6 +116,26 @@ def test_a_text_can_be_of_any_length() -> None:
     assert form.key(Key("enter")) == Did("answer", "word " * 20_000 + "x")
 
 
+@pytest.mark.parametrize("lines", [1, 3])
+def test_a_long_text_is_the_answer_as_it_was_typed(lines: int) -> None:
+    """Only texts that are shown are cut, with a line that says so."""
+    text = "word " * 50_000 + "end"
+    form = drawn(question="Which?", lines=lines)
+    form.key(Key("paste", text))
+    assert form.text_to_edit() == text
+    form.edited(f"{text}\x1b[2J{text}\n")
+    assert form.key(Key("enter")) == Did("answer", f"{text}[2J{text}")
+
+
+def test_typing_in_a_long_list_chooses_what_it_finds() -> None:
+    names = [f"name {number}" for number in range(10)]
+    form = drawn(fields={"a": {"options": names, "default": "name 0"}, "b": {"required": False}})
+    form.key(Key("text", "7"))
+    form.key(Key("tab"))
+    form.key(Key("enter"))
+    assert form.key(Key("enter")).answer == {"a": "name 7", "b": ""}
+
+
 def test_a_list_is_put_in_order() -> None:
     form = drawn(question="Which?", type="array", options=["a", "b", "c"], order=True)
     for key in (Key("text", "1"), Key("text", "3"), Key("alt+up"), Key("alt+up")):

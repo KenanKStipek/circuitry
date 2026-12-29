@@ -280,13 +280,16 @@ fn a_text_can_be_of_any_length() {
     let form = load_json(form).expect("JSON");
     let today = NaiveDate::from_ymd_opt(2026, 12, 28).expect("a day");
     let mut drawn = DrawnForm::new(form.as_dict().expect("a form"), (80, 22), today, None);
-    let long = "wörd ".repeat(20_000);
+    // Only texts that are shown are cut, with a line that says so.
+    let long = "wörd ".repeat(50_000);
     assert_eq!(drawn.key(&Key::Paste(long.clone())), Did::Something);
     assert_eq!(drawn.key(&Key::Text("x".to_string())), Did::Something);
     let shown = as_text(&drawn.lines(&Clock::default()));
     assert!(shown.contains("wörd x"), "{shown}");
+    assert_eq!(drawn.text_to_edit(), format!("{long}x"));
+    drawn.edited(&format!("{long}\x1b[2J{long}y\n"));
     assert_eq!(
         drawn.key(&Key::Enter),
-        Did::Answer(Value::from(format!("{long}x")))
+        Did::Answer(Value::from(format!("{long}[2J{long}y")))
     );
 }

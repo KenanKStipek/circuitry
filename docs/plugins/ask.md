@@ -253,19 +253,19 @@ The last line always says which keys work where you are:
 
 | Key | What it does |
 | --- | --- |
-| `enter` | Chooses, and goes on to the next question. At the last one it sends the answer. |
+| `enter` | Chooses, and goes on to the next question. If there are several pages, it goes from a text, a number or yes and no to the next page. At the end it sends the answer. |
 | `↑` `↓` | Go through a list, and through the lines of a text. |
 | `1` to `9` | Choose an option of a list at once, and go on to the next question. At the last one, `enter` sends the answer. |
 | `space` | Ticks an entry, where several can be chosen. |
 | `alt+↑` `alt+↓` | Move an entry of a list with an order. |
 | `←` `→` | Change a number, yes and no, or the choice in a row of options. |
 | `tab` `shift+tab` | Go to the next field and back. In a path, `tab` completes it. |
-| typing | Fills in a text, and searches in a list of nine or more. |
+| typing | Fills in a text, and searches in a list of nine or more: the first one that fits is chosen. |
 | `v` | Shows all of a long text, and goes back to the form. While you type a text, it is `pgdn`. |
 | `ctrl+j` | A new line, in a text with `lines`. |
 | `ctrl+g` | Opens a text with `lines` in your editor: `$VISUAL`, else `$EDITOR`, else `vi`. |
 | `esc` | Later: the form goes away, and the run goes on waiting. `enter` shows it again, with what you had filled in. |
-| `ctrl+c` | Stops the run. |
+| `ctrl+c` | Stops the run. In your editor, it is for the editor. |
 
 - **A form shows all fields of a page.** If the fields are on several pages
   (`page`), you see all your answers at the end, before they are sent.
@@ -274,10 +274,14 @@ The last line always says which keys work where you are:
 - **It isn't time that the run works.** A [limit on its time](../orchestration-reference.md#limits-for-a-whole-run)
   stands still while nothing else works.
 - **Other branches go on.** What they print stands above the form. A question takes no
-  place of `runtime.max_concurrency`.
+  place of `runtime.max_concurrency`. While your editor is open, there is no form to
+  stand above, so what they print lands on the editor's screen. In Vim, `:redraw!`
+  clears it away.
 - It is written to stderr, also with `--quiet` and `--json`, so `cof run ... > out.json`
   can ask, too. What is typed before a question is there doesn't count.
-- **Colors** are those of your terminal. With `NO_COLOR`, there are none.
+- **Colors** are the 16 of your terminal. If it says that it has all of them
+  (`COLORTERM=truecolor`) and which background it has, the form has colors of its own
+  for a dark or a light one. With `NO_COLOR`, there are none.
 - **The terminal is as it was** when the form goes, whatever ends the run, also after
   Ctrl-Z. Only for `kill -KILL` and `kill -STOP` no program can do anything: if your
   terminal doesn't show what you type after one of these, `stty sane` or `reset` helps.

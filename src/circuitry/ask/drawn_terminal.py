@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import output
-from ..core.cancellation import deferred_signal_region
+from ..core.cancellation import deferred_signal_region, process_token
 from .drawn import DrawnForm, Key, answered, put_off
 from .keys import Keys
 from .screen import Colors, Screen, is_in_front
@@ -36,6 +36,10 @@ _CLOCK_S = 0.2
 #: How often whoever works in an editor counts as typing.
 _EDITING_S = 30.0
 _CLOSES_S = 2.0
+#: How long the end of this program waits for the end of an editor.
+_CLOSES_AT_THE_END_S = 0.3
+#: The Ctrl-C that has ended an editor can still be on its way to this program.
+_ON_ITS_WAY_S = 0.05
 _ASK_FOR_BACKGROUND = "\x1b]11;?\x1b\\"
 
 
@@ -254,8 +258,13 @@ class DrawnTerminal:
         """This program ends without its cleanup. Takes no lock."""
         shows = self._shows
         if shows is not None and shows.editor is not None:
-            shows.editor.program.terminate()
+            program = shows.editor.program
+            program.terminate()
+            deadline = time.monotonic() + _CLOSES_AT_THE_END_S
+            while program.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
             self._screen.settle()
+            shutil.rmtree(shows.editor.file.parent, ignore_errors=True)
         self._screen.put_back_at_the_end()
 
     def _has_line(self) -> bool:
@@ -278,12 +287,14 @@ class DrawnTerminal:
         folder = Path(tempfile.mkdtemp(prefix="circuitry-answer-"))
         file = folder / "answer.txt"
         file.write_text(shows.form.text_to_edit(), encoding="utf-8")
-        self._screen.put_back()
+        self._screen.lend()
+        process_token().has_editor = True
         try:
             # stdout can be a file.
             shown = self._screen.shown
             program = subprocess.Popen([*shlex.split(command), str(file)], stdin=self._typed, stdout=shown, stderr=shown)
         except (OSError, ValueError) as exc:
+            process_token().has_editor = False
             shutil.rmtree(folder, ignore_errors=True)
             why = exc.strerror if isinstance(exc, OSError) else str(exc)
             shows.form.not_edited(f"The editor '{command}' can't be opened: {why}. Set VISUAL or EDITOR to another one.")
@@ -309,9 +320,13 @@ class DrawnTerminal:
         return Typed()
 
     def _end(self, editor: _Editor) -> None:
-        if editor.program.poll() is None:
-            editor.program.terminate()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                editor.program.wait(_CLOSES_S)
-            self._screen.settle()
-        shutil.rmtree(editor.file.parent, ignore_errors=True)
+        try:
+            if editor.program.poll() is None:
+                editor.program.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    editor.program.wait(_CLOSES_S)
+                self._screen.settle()
+            time.sleep(_ON_ITS_WAY_S)
+        finally:
+            process_token().has_editor = False
+            shutil.rmtree(editor.file.parent, ignore_errors=True)

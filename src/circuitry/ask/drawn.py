@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date
+from functools import lru_cache
 from typing import Any, Literal
 
 from .cells import (
@@ -31,11 +32,11 @@ from .draft import Draft, first_drafts, is_switch, look_at_drafts
 from .form import (
     NEEDS_AN_ANSWER,
     Places,
+    all_lines,
     as_text,
     default_answer,
     joined,
     one_line,
-    several_lines,
 )
 from .plain import is_numbered, shown_value, whole_answer
 
@@ -161,7 +162,7 @@ class DrawnForm:
 
     def edited(self, text: str) -> None:
         if self._focus is not None:
-            text = several_lines(text).rstrip("\n")
+            text = all_lines(text).rstrip("\n")
             self._drafts[self._focus].text = text
             self._views[self._focus].caret = len(text)
             self._message = None
@@ -482,6 +483,8 @@ class DrawnForm:
             if edited is None or key.name in ("left", "right", "home", "end", "word-left", "word-right"):
                 return False
             view.filter, view.at = edited[0], 0
+            if self._rows(at):
+                self._move_to(at, 0)
             return True
         if key.name == "text" and key.text in tuple("123456789") and is_numbered(entry):
             to = int(key.text) - 1
@@ -718,16 +721,16 @@ class DrawnForm:
 
     def _read(self, reader: _Reader, room: int) -> _Body:
         del room
-        return _Body([[(" │ ", "dim"), (line, "")] for line in wrapped(reader.text, self._size[0] - 4)])
+        return _Body([[(" │ ", "dim"), (line, "")] for line in _wrapped_once(reader.text, self._size[0] - 4)])
 
     def _more_to_read(self, at: int) -> str | None:
         """The text that isn't shown to its end: that of the option at the cursor, else
         that above the form."""
         preview = self._preview(at)
-        if preview is not None and len(wrapped(preview, self._preview_width())) > self._most_quoted():
+        if preview is not None and len(_wrapped_once(preview, self._preview_width())) > self._most_quoted():
             return preview
         details = self._details(at)
-        if details is not None and len(wrapped(details, self._size[0] - 4)) > self._most_quoted():
+        if details is not None and len(_wrapped_once(details, self._size[0] - 4)) > self._most_quoted():
             return details
         return None
 
@@ -760,7 +763,7 @@ class DrawnForm:
 
     def _quoted(self, text: str, wide: int, hint: str, before: str) -> list[Line]:
         """*text* with a line at its side, and not all of it if it is long."""
-        shown = wrapped(text, wide)
+        shown = _wrapped_once(text, wide)
         most = self._most_quoted()
         kept = shown if len(shown) <= most else shown[: most - 1]
         lines: list[Line] = [[(before, "dim"), (line, "")] for line in kept]
@@ -1084,6 +1087,12 @@ def _cleaned(line: Line, wide: int) -> Line:
     return cleaned
 
 
+@lru_cache(maxsize=8)
+def _wrapped_once(text: str, wide: int) -> tuple[str, ...]:
+    """For a text that can be long, and is drawn again with every key."""
+    return tuple(wrapped(text, wide))
+
+
 def _width_of(line: Line) -> int:
     return sum(width(text) for text, _style in line)
 
@@ -1201,7 +1210,7 @@ def _edit(text: str, caret: int, key: Key, *, has_lines: bool) -> tuple[str, int
     """*text* and the caret after *key*, or None if it isn't one for a text."""
     name = key.name
     if name in ("text", "paste") or (name == "newline" and has_lines):
-        new = "\n" if name == "newline" else several_lines(key.text.replace("\r\n", "\n").replace("\r", "\n"))
+        new = "\n" if name == "newline" else all_lines(key.text.replace("\r\n", "\n").replace("\r", "\n"))
         new = new if has_lines else one_line_as_it_is(new)
         return text[:caret] + new + text[caret:], caret + len(new)
     before, after = clusters(text[:caret]), clusters(text[caret:])

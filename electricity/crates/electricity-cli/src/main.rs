@@ -1775,6 +1775,10 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
                         _ = stop_for_thread.notified() => return signals,
                         signum = signals.next() => signum,
                     };
+                    if token.leaves_alone(signum) {
+                        // It isn't for the run, so it is no first signal either.
+                        continue;
+                    }
                     let first = token.request(signum);
                     if !first {
                         if signum == SIGHUP {

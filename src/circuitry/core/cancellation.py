@@ -401,6 +401,9 @@ class CancellationToken:
         self._questions: set[object] = set()
         #: See :meth:`outlives_hangup`. Has at most one entry.
         self._hangup: dict[str, bool] = {}
+        #: Set while somebody writes an answer in an editor on this terminal
+        #: (``ask.drawn_terminal``). See :meth:`leaves_alone`.
+        self.has_editor = False
 
     def reset(self) -> None:
         """Clear cancellation state for a fresh run.
@@ -438,6 +441,7 @@ class CancellationToken:
         self._signum = None
         self._exit_code_after_start = None
         self._hangup = {}
+        self.has_editor = False
         ending, self._ending = self._ending, None
         if ending is not None:
             ending.set()
@@ -484,9 +488,9 @@ class CancellationToken:
         ``cli.interrupts._SignalCount`` tracks that instead, independent
         of this call's own return value.
 
-        A SIGHUP that the run outlives requests nothing (:meth:`outlives_hangup`).
+        A signal that isn't for the run requests nothing (:meth:`leaves_alone`).
         """
-        if signum == getattr(signal, "SIGHUP", None) and self.outlives_hangup():
+        if signum is not None and self.leaves_alone(signum):
             return False
         first = not self._event.is_set()
         if first:
@@ -637,6 +641,15 @@ class CancellationToken:
             yield
         finally:
             self._questions.discard(this_question)
+
+    def leaves_alone(self, signum: int) -> bool:
+        """Whether *signum* changes nothing for the run: a hangup that it outlives,
+        or a Ctrl-C while an editor has the terminal. That is for the editor, and the
+        terminal sends it to every program in front. Once the run is being stopped,
+        it is a second signal, as always."""
+        if signum == getattr(signal, "SIGHUP", None):
+            return self.outlives_hangup()
+        return signum == signal.SIGINT and self.has_editor and not self._event.is_set()
 
     def outlives_hangup(self) -> bool:
         """Whether a SIGHUP leaves the run alone, which the first one decides. A

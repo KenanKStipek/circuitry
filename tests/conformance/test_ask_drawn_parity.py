@@ -66,6 +66,26 @@ def pasted(text: str) -> str:
     return f"\x1b[200~{text}\x1b[201~"
 
 
+Answering = Callable[..., OnTerminal]
+
+
+@pytest.fixture
+def answering(tmp_path: Path) -> Iterator[Answering]:
+    """`cof answer` on another terminal."""
+    env = {name: value for name, value in os.environ.items() if name != "CIRCUITRY_RUN_ID"}
+    env |= {"HOME": str(tmp_path / "home"), "TERM": "xterm"}
+    begun: list[OnTerminal] = []
+
+    def begin(**environ: str) -> OnTerminal:
+        program = [sys.executable, "-m", "circuitry.cli.app", "answer"]
+        begun.append(OnTerminal(program, cwd=tmp_path / "home", env={**env, **environ}, size=SIZE))
+        return begun[-1]
+
+    yield begin
+    for each in begun:
+        each.close()
+
+
 def seen(run: Typing | OnTerminal) -> str:
     """What stands there, but for times and ids."""
     terminal = run if isinstance(run, OnTerminal) else run.terminal
@@ -258,14 +278,18 @@ def test_no_text_does_anything_to_the_terminal(start: Start) -> None:  # noqa: F
     assert looks[0] == looks[1]
 
 
-def test_a_text_can_have_any_length(start: Start) -> None:  # noqa: F811
-    """A terminal that gives whole lines takes 1,024 bytes of one on macOS."""
-    text = "\n".join(f"line {number} " + "x" * 200 for number in range(200))
+@pytest.mark.parametrize("comes_from", ["a paste", "an editor"])
+def test_a_text_can_have_any_length(start: Start, tmp_path: Path, comes_from: str) -> None:  # noqa: F811
+    """A terminal that gives whole lines takes 1,024 bytes of one on macOS, and a text
+    that is only shown is cut after 200,000 characters."""
+    text = "\n".join(f"line {number} " + "x" * 200 for number in range(1200))
+    (tmp_path / "long.txt").write_text(text, encoding="utf-8")
+    edits = editor(tmp_path, f"cat '{tmp_path / 'long.txt'}' > \"$1\"")
     told = []
-    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE):
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR=edits):
         run.terminal.shows("A?", STOPS)
-        run.type(pasted(text))
-        run.terminal.shows("line 199")
+        run.type("\x07" if comes_from == "an editor" else pasted(text))
+        run.terminal.shows("line 1199")
         run.type(ENTER)
         told.append(run.ends())
     assert_same(*told)
@@ -416,6 +440,123 @@ def test_a_text_can_be_written_in_an_editor(start: Start, tmp_path: Path) -> Non
     assert node_at(told[0], "go")["value"] == "typed, and from the editor\nof more lines"
 
 
+#: An editor that does something else on Ctrl-C. It can still be read what the terminal
+#: is like when it has come.
+CATCHES = """trap 'touch caught' INT
+touch opened
+until [ -e caught ]; do sleep 0.1; done
+stty -a > modes
+until [ -e saves ]; do sleep 0.1; done
+printf 'all of it' > "$1"
+"""
+
+
+def _opens(terminal: OnTerminal, folder: Path) -> None:
+    for name in ("opened", "caught", "saves"):
+        (folder / name).unlink(missing_ok=True)
+    terminal.shows("A?")
+    terminal.type("\x07")
+    terminal.waits_for((folder / "opened").exists, "the editor is open")
+
+
+def _is_left_to_the_editor(terminal: OnTerminal, folder: Path) -> None:
+    """Ctrl-C there, once and twice, and Ctrl-\\."""
+    _opens(terminal, folder)
+    terminal.type("\x1c")
+    terminal.type(CTRL_C)
+    terminal.waits_for((folder / "caught").exists, "the editor has got Ctrl-C")
+    terminal.type(CTRL_C)
+    time.sleep(0.5)
+    assert terminal.process.poll() is None
+    (folder / "saves").touch()
+    terminal.shows("all of it", "ctrl+c")
+
+
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+def test_ctrl_c_in_an_editor_is_for_the_editor(start: Start, tmp_path: Path, flow: str) -> None:  # noqa: F811
+    """In a tree, the step that asks isn't on the thread that gets signals."""
+    effects = [shell("works", "sh", "works.sh"), ask(question="A?", lines=4)]
+    if flow == "chain":
+        effects = effects[1:]
+    doc = document({"type": "dynamic", "name": "all", "flow": flow, "effects": effects})
+    waits = "until [ -e saves ]; do sleep 0.1; done"
+    told = []
+    for run in start({"doc.yml": doc, "works.sh": waits}, size=SIZE, EDITOR=editor(tmp_path, CATCHES)):
+        before = run.terminal.settings()
+        _is_left_to_the_editor(run.terminal, tmp_path)
+        run.type(ENTER)
+        told.append(run.ends())
+        is_left_alone(run.terminal, before)
+    assert_same(*told)
+    assert told[0]["code"] == 0
+    assert node_at(told[0], "all.go")["value"] == "all of it"
+
+
+def test_ctrl_c_stops_the_run_again_after_the_editor(start: Start, tmp_path: Path) -> None:  # noqa: F811
+    """Also if it has ended the editor: the form is there again with what was saved."""
+    edits = editor(tmp_path, "printf 'saved' > \"$1\"\ntouch opened\nexec sleep 50")
+    doc = document(ask(question="A?", lines=4), X)
+    for run in start({"doc.yml": doc}, size=SIZE, EDITOR=edits):
+        before = run.terminal.settings()
+        _opens(run.terminal, tmp_path)
+        run.type(CTRL_C)
+        run.terminal.shows("A?", "saved", STOPS)
+        run.type(CTRL_C)
+        assert run.terminal.ends() == 130, run.engine
+        is_left_alone(run.terminal, before)
+
+
+def test_ctrl_c_in_an_editor_of_cof_answer_is_for_the_editor(
+    start: Start,  # noqa: F811
+    answering: Answering,
+    tmp_path: Path,
+) -> None:
+    edits = editor(tmp_path, f"cd '{tmp_path}'\n{CATCHES}")
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE):
+        run.terminal.shows("A?", STOPS)
+        other = answering(VISUAL=edits)
+        before = other.settings()
+        _is_left_to_the_editor(other, tmp_path)
+        other.type(ENTER)
+        assert other.ends() == 0
+        is_left_alone(other, before)
+        assert node_at(run.ends(), "go")["value"] == "all of it"
+
+
+@pytest.mark.parametrize("who", ["the run", "cof answer"])
+def test_a_second_signal_takes_the_text_of_the_editor_along(
+    start: Start,  # noqa: F811
+    answering: Answering,
+    questions: Path,  # noqa: F811
+    tmp_path: Path,
+    who: str,
+) -> None:
+    """The editor doesn't end at the first one, so the second comes while it is there."""
+    texts = tmp_path / "texts"
+    texts.mkdir()
+    edits = editor(tmp_path, f"trap '' TERM\ncd '{tmp_path}'\ntouch opened\nsleep 4")
+    environ = {"VISUAL": edits, "TMPDIR": str(texts)}
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, **environ):
+        before = run.terminal.settings()
+        run.terminal.shows("A?", STOPS)
+        asks = run.terminal
+        if who == "cof answer":
+            asks = answering(**environ)
+            before = asks.settings()
+        _opens(asks, tmp_path)
+        assert list(texts.glob("circuitry-answer-*"))
+        asks.process.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        asks.process.send_signal(signal.SIGTERM)
+        assert asks.ends() == 143, run.engine
+        assert list(texts.glob("circuitry-answer-*")) == []
+        is_left_alone(asks, before)
+        if who == "cof answer":
+            run.type(CTRL_C)
+            assert run.terminal.ends() == 130
+        shutil.rmtree(questions, ignore_errors=True)
+
+
 def test_an_editor_that_is_not_there(start: Start) -> None:  # noqa: F811
     looks = []
     for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR="no-such-editor -x"):
@@ -479,26 +620,6 @@ def test_colors_are_those_that_the_terminal_has(start: Start) -> None:  # noqa: 
 
 
 # `cof answer`, which shows the same form for a run of either engine.
-
-
-@pytest.fixture
-def answering(tmp_path: Path) -> Iterator[Callable[[], OnTerminal]]:
-    """`cof answer` on another terminal."""
-    env = {name: value for name, value in os.environ.items() if name != "CIRCUITRY_RUN_ID"}
-    env |= {"HOME": str(tmp_path / "home"), "TERM": "xterm"}
-    begun: list[OnTerminal] = []
-
-    def begin() -> OnTerminal:
-        program = [sys.executable, "-m", "circuitry.cli.app", "answer"]
-        begun.append(OnTerminal(program, cwd=tmp_path / "home", env=env, size=SIZE))
-        return begun[-1]
-
-    yield begin
-    for each in begun:
-        each.close()
-
-
-Answering = Callable[[], OnTerminal]
 
 
 def test_cof_answer_shows_the_same_form(start: Start, answering: Answering) -> None:  # noqa: F811

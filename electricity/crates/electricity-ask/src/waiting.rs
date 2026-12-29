@@ -337,7 +337,7 @@ impl People {
             Some(RunTerminal::Drawn(terminal)) => {
                 let today = chrono::Local::now().date_naive();
                 let form = DrawnForm::new(data, (0, 0), today, places);
-                OnTerminal::Drawn(Box::new(terminal.ask(asked, form)))
+                OnTerminal::Drawn(Box::new(terminal.ask(asked, form, self.run.clone())))
             }
             None => {
                 say(&asked.announcement());

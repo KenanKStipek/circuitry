@@ -1,5 +1,6 @@
 use crate::terminal::TypedLines;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
@@ -8,16 +9,22 @@ const TYPED: libc::c_int = 0;
 const SHOWN: libc::c_int = 2;
 /// How long the end of the program waits for what is just being drawn.
 const DRAWN_WITHIN: Duration = Duration::from_millis(200);
+/// How long the end of the program waits for the end of an editor.
+const CLOSES_WITHIN: Duration = Duration::from_millis(300);
 
 // The terminal of the process, which any thread can end at any moment.
 /// If a form is on it, with settings of its own.
 static IS_TAKEN: AtomicBool = AtomicBool::new(false);
+/// If an editor has it.
+static IS_LENT: AtomicBool = AtomicBool::new(false);
 static IS_OVER: AtomicBool = AtomicBool::new(false);
 /// The settings before a form was last on it. Only held to copy them.
 static BEFORE: Mutex<Option<libc::termios>> = Mutex::new(None);
 static WRITES: Mutex<()> = Mutex::new(());
 /// 0 if there is none.
 static EDITOR: AtomicI32 = AtomicI32::new(0);
+/// What the editor writes in, which goes with it.
+static EDITOR_FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Of this process's stdin and stderr.
 #[derive(Debug, Default)]
@@ -54,6 +61,9 @@ impl Screen {
         if IS_OVER.load(Ordering::SeqCst) || self.is_taken() {
             return Ok(());
         }
+        if IS_LENT.load(Ordering::SeqCst) {
+            self.put_back();
+        }
         // Also for a second signal, which leaves out every cleanup but this.
         // SAFETY: the function takes nothing, and unwinds nowhere.
         AT_EXIT.call_once(|| unsafe {
@@ -67,8 +77,7 @@ impl Screen {
         now.c_cc[libc::VTIME] = 0;
         // Ctrl-C is the signal that it always is. Ctrl-Z has to put the terminal back
         // first, so it comes as a key.
-        // SAFETY: it takes no pointer.
-        let no_key = unsafe { libc::fpathconf(TYPED, libc::_PC_VDISABLE) } as libc::cc_t;
+        let no_key = no_key();
         now.c_cc[libc::VSUSP] = no_key;
         now.c_cc[libc::VQUIT] = no_key;
         #[cfg(target_vendor = "apple")]
@@ -135,6 +144,18 @@ impl Screen {
         put_back(None);
     }
 
+    /// To an editor, until [`Self::put_back`] or [`Self::take`]. The terminal is as it
+    /// was, but for the key that ends every program in front at once (Ctrl-\).
+    pub fn lend(&mut self) {
+        self.put_back();
+        let before = *BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut lent) = before.filter(|_| TypedLines::default().are_ours()) {
+            lent.c_cc[libc::VQUIT] = no_key();
+            IS_LENT.store(true, Ordering::SeqCst);
+            let _ = change(&lent);
+        }
+    }
+
     /// Another program has the terminal now, with settings of its own.
     pub fn lose(&mut self) {
         IS_TAKEN.store(false, Ordering::SeqCst);
@@ -160,8 +181,11 @@ impl Screen {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    /// The editor *pid* has the terminal, and ends with this program.
-    pub fn an_editor_runs(&self, pid: u32) {
+    /// The editor *pid* has the terminal, and ends with this program, as does the
+    /// *folder* that it writes in.
+    pub fn an_editor_runs(&self, pid: u32, folder: &Path) {
+        let mut kept = EDITOR_FOLDER.lock().unwrap_or_else(PoisonError::into_inner);
+        *kept = Some(folder.to_path_buf());
         EDITOR.store(i32::try_from(pid).unwrap_or(0), Ordering::SeqCst);
     }
 
@@ -185,6 +209,11 @@ impl Screen {
     pub fn is_typed(&self) -> bool {
         TypedLines::default().has_line()
     }
+}
+
+fn no_key() -> libc::cc_t {
+    // SAFETY: it takes no pointer.
+    (unsafe { libc::fpathconf(TYPED, libc::_PC_VDISABLE) }) as libc::cc_t
 }
 
 fn settings() -> io::Result<libc::termios> {
@@ -211,10 +240,14 @@ fn change(settings: &libc::termios) -> io::Result<()> {
 /// *wait* is how long it waits for another thread that writes; None as long as it takes.
 fn put_back(wait: Option<Duration>) {
     // In the background, the terminal is another program's, with settings of its own.
-    if !IS_TAKEN.swap(false, Ordering::SeqCst) || !TypedLines::default().are_ours() {
+    let was_taken = IS_TAKEN.swap(false, Ordering::SeqCst);
+    let was_lent = IS_LENT.swap(false, Ordering::SeqCst);
+    if !(was_taken || was_lent) || !TypedLines::default().are_ours() {
         return;
     }
-    write_the_last("\x1b[?2004l\x1b7\x1b[r\x1b8\x1b[J\x1b[?25h", wait);
+    if was_taken {
+        write_the_last("\x1b[?2004l\x1b7\x1b[r\x1b8\x1b[J\x1b[?25h", wait);
+    }
     let before = *BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
     let _ = before.map(|before| change(&before));
 }
@@ -235,7 +268,17 @@ extern "C" fn put_back_at_the_end() {
     if editor > 0 {
         // SAFETY: it takes no pointer.
         unsafe { libc::kill(editor, libc::SIGTERM) };
+        let asked = Instant::now();
+        // SAFETY: it waits for a child of this process, whose status nobody needs.
+        while unsafe { libc::waitpid(editor, std::ptr::null_mut(), libc::WNOHANG) } == 0
+            && asked.elapsed() < CLOSES_WITHIN
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         settle();
+        if let Ok(Some(folder)) = EDITOR_FOLDER.try_lock().as_deref() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
     put_back(Some(DRAWN_WITHIN));
 }

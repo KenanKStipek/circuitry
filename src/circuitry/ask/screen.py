@@ -107,6 +107,7 @@ class Screen:
         #: The settings of the terminal before a form was on it, while one is.
         self._before: list[Any] | None = None
         self._last_before: list[Any] | None = None
+        self._is_lent = False
         self._size = (0, 0)
         self._lines: list[str] = []
         self._is_over = False
@@ -127,6 +128,8 @@ class Screen:
 
         if self._is_over or self._before is not None:
             return
+        if self._is_lent:
+            self.put_back()
         try:
             before = termios.tcgetattr(self._typed)
             now = termios.tcgetattr(self._typed)
@@ -135,10 +138,9 @@ class Screen:
             now[6][termios.VMIN], now[6][termios.VTIME] = 1, 0
             # Ctrl-C is the signal that it always is. Ctrl-Z has to put the terminal
             # back first, so it comes as a key.
-            off = os.fpathconf(self._typed, "PC_VDISABLE") if "PC_VDISABLE" in os.pathconf_names else 0
             for key in (termios.VSUSP, termios.VQUIT, getattr(termios, "VDSUSP", None)):
                 if key is not None:
-                    now[6][key] = bytes([off & 0xFF])
+                    now[6][key] = self._no_key()
             self._before = self._last_before = before
             termios.tcsetattr(self._typed, termios.TCSANOW, now)
         except termios.error as exc:
@@ -146,6 +148,25 @@ class Screen:
             raise OSError(*exc.args) from exc
         self._size, self._lines = (0, 0), []
         self._write(f"{first}\x1b[?25l\x1b[?2004h")
+
+    def _no_key(self) -> bytes:
+        off = os.fpathconf(self._typed, "PC_VDISABLE") if "PC_VDISABLE" in os.pathconf_names else 0
+        return bytes([off & 0xFF])
+
+    def lend(self) -> None:
+        """To an editor, until :meth:`put_back` or :meth:`take`. The terminal is as it
+        was, but for the key that ends every program in front at once (Ctrl-\\)."""
+        import termios
+
+        self.put_back()
+        if self._last_before is None or not is_in_front(self._typed):
+            return
+        *others, keys = self._last_before
+        keys = [*keys]
+        keys[termios.VQUIT] = self._no_key()
+        self._is_lent = True
+        with contextlib.suppress(termios.error):
+            termios.tcsetattr(self._typed, termios.TCSANOW, [*others, keys])
 
     def draw(self, lines: Sequence[str], *, is_whole: bool) -> None:
         """*lines* is what stands at the bottom now. Unless *is_whole*, only what has
@@ -179,18 +200,21 @@ class Screen:
     def put_back(self) -> None:
         """The terminal is as it was before :meth:`take`, and the form is gone. Takes no
         lock, and can be called at any moment."""
-        before, self._before = self._before, None
-        if before is None or os.getpid() != self._pid:
+        was_taken, self._before = self._before is not None, None
+        was_lent, self._is_lent = self._is_lent, False
+        if not (was_taken or was_lent) or os.getpid() != self._pid:
             return
         if not is_in_front(self._typed):
             # The terminal is another program's now, which has settings of its own.
             return
         import termios
 
-        with contextlib.suppress(OSError):
-            self._write("\x1b[?2004l\x1b7\x1b[r\x1b8\x1b[J\x1b[?25h")
-        with contextlib.suppress(termios.error):
-            termios.tcsetattr(self._typed, termios.TCSANOW, before)
+        if was_taken:
+            with contextlib.suppress(OSError):
+                self._write("\x1b[?2004l\x1b7\x1b[r\x1b8\x1b[J\x1b[?25h")
+        if self._last_before is not None:
+            with contextlib.suppress(termios.error):
+                termios.tcsetattr(self._typed, termios.TCSANOW, self._last_before)
 
     def lose(self) -> None:
         """Another program has the terminal now, with settings of its own."""

@@ -13,8 +13,9 @@ use electricity_platform::errors::strerror;
 use electricity_platform::private_files::temp_dir;
 use electricity_platform::screen::Screen;
 use electricity_platform::terminal::TypedLines;
-use electricity_value::Value;
+use electricity_value::cancel::WithAnEditor;
 use electricity_value::pycompat::shlex_split;
+use electricity_value::{CancellationToken, Value};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
@@ -28,6 +29,8 @@ const CLOCK: Duration = Duration::from_millis(200);
 /// How often whoever works in an editor counts as typing.
 const EDITING: Duration = Duration::from_secs(30);
 const CLOSES: Duration = Duration::from_secs(2);
+/// The Ctrl-C that has ended an editor can still be on its way to this program.
+const ON_ITS_WAY: Duration = Duration::from_millis(50);
 const ASK_FOR_BACKGROUND: &str = "\x1b]11;?\x1b\\";
 
 /// Whether a form can be drawn on a terminal of *size*, and is wanted.
@@ -91,8 +94,13 @@ impl DrawnTerminal {
         })
     }
 
-    /// A question that waits until what this gives is dropped.
-    pub fn ask<'a>(&'a self, asked: Asked, form: DrawnForm<'a>) -> ShownForm<'a> {
+    /// A question of *run* that waits until what this gives is dropped.
+    pub fn ask<'a>(
+        &'a self,
+        asked: Asked,
+        form: DrawnForm<'a>,
+        run: CancellationToken,
+    ) -> ShownForm<'a> {
         let mut state = self.state.borrow_mut();
         state.count += 1;
         let number = state.count;
@@ -104,6 +112,7 @@ impl DrawnTerminal {
         ShownForm {
             terminal: self,
             number,
+            run,
             asked,
             form,
             keys: Keys::default(),
@@ -140,12 +149,15 @@ struct Editor {
     program: Child,
     folder: PathBuf,
     counted_at: Instant,
+    /// Ctrl-C is for it.
+    _has_terminal: WithAnEditor,
 }
 
 /// A question that waits, on the terminal of its run.
 pub struct ShownForm<'a> {
     terminal: &'a DrawnTerminal,
     number: usize,
+    run: CancellationToken,
     asked: Asked,
     form: DrawnForm<'a>,
     keys: Keys,
@@ -337,7 +349,8 @@ impl ShownForm<'_> {
         let folder = temp_dir(&std::env::temp_dir().join("circuitry-answer-"))?;
         let file = folder.join("answer.txt");
         std::fs::write(&file, self.form.text_to_edit())?;
-        state.screen.put_back();
+        state.screen.lend();
+        let has_terminal = self.run.with_an_editor();
         let started = shlex_split(&command).and_then(|words| {
             let mut words = words.into_iter();
             let mut program = Command::new(words.next().unwrap_or_default());
@@ -347,11 +360,12 @@ impl ShownForm<'_> {
         });
         match started {
             Ok(program) => {
-                state.screen.an_editor_runs(program.id());
+                state.screen.an_editor_runs(program.id(), &folder);
                 self.editor = Some(Editor {
                     program,
                     folder,
                     counted_at: Instant::now(),
+                    _has_terminal: has_terminal,
                 });
                 Ok(())
             }
@@ -402,6 +416,7 @@ impl ShownForm<'_> {
             }
             state.screen.no_editor_runs(true);
         }
+        std::thread::sleep(ON_ITS_WAY);
         let _ = std::fs::remove_dir_all(&editor.folder);
     }
 }

@@ -1,4 +1,5 @@
 use std::io;
+use std::path::Path;
 
 /// A console has other ways for keys and for its size, so nothing is drawn on one yet.
 #[derive(Debug, Default)]
@@ -24,6 +25,8 @@ impl Screen {
 
     pub fn put_back(&mut self) {}
 
+    pub fn lend(&mut self) {}
+
     pub fn lose(&mut self) {}
 
     pub fn write(&self, _text: &str) -> io::Result<()> {
@@ -32,7 +35,7 @@ impl Screen {
 
     pub fn pause_program(&mut self) {}
 
-    pub fn an_editor_runs(&self, _pid: u32) {}
+    pub fn an_editor_runs(&self, _pid: u32, _folder: &Path) {}
 
     pub fn ask_to_end(&self, _editor: u32) {}
 

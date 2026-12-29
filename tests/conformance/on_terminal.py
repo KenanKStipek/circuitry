@@ -10,7 +10,7 @@ import struct
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from .screen import Screen
@@ -52,6 +52,8 @@ while True:
     except (PermissionError, ProcessLookupError):
         pass  # It has ended.
 """
+#: Those of a test.
+_OPEN: list[OnTerminal] = []
 _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -89,6 +91,7 @@ class OnTerminal:
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._is_open = True
         self._has_shell = has_shell
+        _OPEN.append(self)
 
     @property
     def written(self) -> str:
@@ -102,7 +105,14 @@ class OnTerminal:
         return _ESCAPES.sub("", text)
 
     def _read(self, seconds: float) -> bool:
-        """False once the program has closed its side."""
+        """False once the program has closed its side. What the others show meanwhile is
+        read, too: a program waits as soon as its terminal takes no more."""
+        for other in _OPEN:
+            if other is not self:
+                other._read_own(0)
+        return self._read_own(seconds)
+
+    def _read_own(self, seconds: float) -> bool:
         if select.select([self._keys], [], [], seconds)[0]:
             try:
                 read = os.read(self._keys, 65536)
@@ -139,6 +149,14 @@ class OnTerminal:
             goes_on = self._read(0.05)
             if not goes_on or time.monotonic() > deadline:
                 raise AssertionError(f"{codes!r} never came. There is:\n{self.written[-3000:]!r}")
+
+    def waits_for(self, is_there: Callable[[], bool], what: str) -> None:
+        """Read on until something that isn't on the terminal *is_there*."""
+        deadline = time.monotonic() + SECONDS
+        while not is_there():
+            goes_on = self._read(0.05)
+            if not goes_on or time.monotonic() > deadline:
+                raise AssertionError(f"it never came that {what}. There is:\n{self.screen}")
 
     def write_from_elsewhere(self, text: str) -> None:
         """As a program that writes to the terminal itself."""
@@ -179,6 +197,7 @@ class OnTerminal:
     def hang_up(self) -> None:
         """Close the terminal."""
         self._is_open = False
+        _OPEN.remove(self)
         os.close(self._keys)
 
     def ends(self) -> int:
@@ -202,6 +221,10 @@ class OnTerminal:
                 self.process.terminate()
                 time.sleep(0.2)
             self.process.kill()
-            self.process.wait()
+            deadline = time.monotonic() + SECONDS
+            while self.process.poll() is None and time.monotonic() < deadline:
+                # macOS doesn't end a program before all that it wrote was read.
+                if not self._is_open or not self._read(0.05):
+                    time.sleep(0.05)
         if self._is_open:
             self.hang_up()

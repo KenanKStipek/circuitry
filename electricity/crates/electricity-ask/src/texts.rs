@@ -28,17 +28,21 @@ pub(crate) fn one_line_as_it_is(text: &str) -> String {
 
 /// *text* as it may be shown over several lines, and not too long.
 pub fn several_lines(text: &str) -> String {
-    let text: String = text
-        .replace("\r\n", "\n")
-        .replace(['\u{2028}', '\u{2029}'], "\n")
-        .chars()
-        .filter(|ch| matches!(ch, '\n' | '\t') || !is_hidden_control(*ch))
-        .collect();
+    let text = all_lines(text);
     let Some((cut, _)) = text.char_indices().nth(MAX_TEXT) else {
         return text;
     };
     let more = text[cut..].chars().count();
     format!("{}\n… and {more} more characters", &text[..cut])
+}
+
+/// All of *text*, without its control characters.
+pub(crate) fn all_lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace(['\u{2028}', '\u{2029}'], "\n")
+        .chars()
+        .filter(|ch| matches!(ch, '\n' | '\t') || !is_hidden_control(*ch))
+        .collect()
 }
 
 /// Control characters, and those that turn the direction of a text.

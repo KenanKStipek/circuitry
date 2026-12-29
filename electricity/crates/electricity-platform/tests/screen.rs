@@ -6,11 +6,14 @@ use electricity_platform::screen::Screen;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
 const ENDS_BY: &str = "SCREEN_TEST_ENDS_BY";
+/// Of an editor.
+const FOLDER: &str = "SCREEN_TEST_FOLDER";
 const FORM_GOES: &str = "\x1b[r\x1b8\x1b[J\x1b[?25h";
 const WITHIN: Duration = Duration::from_secs(30);
 
@@ -34,17 +37,21 @@ fn a_program_with_a_form() {
             std::process::exit(3);
         }
         "an exit from an editor" => {
-            screen.put_back();
+            let folder = PathBuf::from(std::env::var(FOLDER).expect("a folder"));
+            screen.lend();
             let editor = Command::new("sh")
                 .args(["-c", "stty raw -echo; exec sleep 30"])
                 .spawn()
                 .expect("a shell");
-            screen.an_editor_runs(editor.id());
+            screen.an_editor_runs(editor.id(), &folder);
             let terminal = std::io::stdin().as_fd().try_clone_to_owned();
             let terminal = File::from(terminal.expect("the terminal"));
             while settings(&terminal).0[3] & libc::ICANON != 0 {
                 std::thread::sleep(Duration::from_millis(10));
             }
+            // SAFETY: it takes no pointer.
+            let no_key = unsafe { libc::fpathconf(0, libc::_PC_VDISABLE) } as libc::cc_t;
+            assert_eq!(settings(&terminal).1[libc::VQUIT], no_key);
             std::process::exit(3);
         }
         _ => std::process::exit(3),
@@ -87,12 +94,16 @@ fn terminal() -> (File, File) {
 }
 
 fn is_as_it_was_after(ends_by: &str, last: &str) {
+    let folder = std::env::temp_dir().join(format!("screen-test-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("answer.txt"), "typed").expect("a file");
     let (mut ours, theirs) = terminal();
     let before = settings(&theirs);
     let side = || Stdio::from(theirs.try_clone().expect("a file"));
     let mut program = Command::new(std::env::current_exe().expect("this program"))
         .args(["--exact", "a_program_with_a_form", "--nocapture"])
         .env(ENDS_BY, ends_by)
+        .env(FOLDER, &folder)
         .stdin(side())
         .stdout(Stdio::null())
         .stderr(side())
@@ -120,6 +131,8 @@ fn is_as_it_was_after(ends_by: &str, last: &str) {
     wait_for(last);
     assert!(!program.wait().expect("its end").success());
     assert_eq!(settings(&theirs), before, "after {ends_by}");
+    assert_eq!(folder.exists(), !ends_by.contains("editor"));
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]

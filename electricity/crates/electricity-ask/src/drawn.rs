@@ -15,7 +15,7 @@ use crate::draft::{Draft, first_drafts, is_switch, look_at_drafts};
 use crate::folder::small_int;
 use crate::form::{Choice, Field, Kind, Slot};
 use crate::plain::{has_lines, is_numbered, is_on, kind_of, known_text, label_of};
-use crate::texts::{as_text, get, json, one_line_as_it_is, several_lines};
+use crate::texts::{all_lines, as_text, get, json, one_line_as_it_is};
 use crate::{PlaceKind, Places, joined};
 use chrono::NaiveDate;
 use electricity_value::pycompat::py_strip;
@@ -222,7 +222,7 @@ impl<'a> DrawnForm<'a> {
 
     pub fn edited(&mut self, text: &str) {
         if let Some(at) = self.focus {
-            let text = several_lines(text).trim_end_matches('\n').to_string();
+            let text = all_lines(text).trim_end_matches('\n').to_string();
             self.views[at].caret = text.chars().count();
             self.drafts[at].text = text;
             self.message = None;
@@ -653,6 +653,9 @@ impl<'a> DrawnForm<'a> {
             return match edit(&view.filter, end, key, false).filter(|_| !is_a_move) {
                 Some((filter, _)) => {
                     (view.filter, view.at) = (filter, 0);
+                    if !self.rows(at).is_empty() {
+                        self.move_to(at, 0);
+                    }
                     true
                 }
                 None => false,
@@ -950,7 +953,7 @@ fn edit(text: &str, caret: usize, key: &Key, has_lines: bool) -> Option<(String,
     let new = match key {
         Key::NewLine if has_lines => Some("\n".to_string()),
         Key::Text(new) | Key::Paste(new) => {
-            let new = several_lines(&new.replace("\r\n", "\n").replace('\r', "\n"));
+            let new = all_lines(&new.replace("\r\n", "\n").replace('\r', "\n"));
             Some(match has_lines {
                 true => new,
                 false => one_line_as_it_is(&new),
