@@ -3092,7 +3092,12 @@ fn the_first_time_that_the_prompts_leave_this_computer_it_is_said() {
         return;
     }
     let desk = Desk::new();
-    let document = desk.with_adapters(ONE_STEP, json!({}), None);
+    // Another step has the document's model also while the first one is tried with its own.
+    let two_steps = ONE_STEP.replace("}]", "}, {type: prompt, name: more, template: Go on}]");
+    let document = desk.with_adapters(&two_steps, json!({}), None);
+    let more = "prime.more: [{text: More, tokens_sent: 3, tokens_received: 1}]\n";
+    let replies = document.with_file_name("replies.yaml");
+    std::fs::write(replies, format!("{SAID}{more}")).unwrap();
     let config = desk.places.home.join(".config/circuitry/config.json");
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
     let adapters = &mut settings["runtime"]["adapters"];
@@ -3128,6 +3133,10 @@ fn the_first_time_that_the_prompts_leave_this_computer_it_is_said() {
     };
     let before = page.runs.before_try(&first, "prime.say", &other).unwrap();
     assert_eq!(before.run.model.leaves, None);
+    // A try is no run of the document: the next one says it again.
+    let id = page.try_step(&first, "prime.say", &TryWith::default());
+    assert_eq!(page.end_of_try(&id).status, TryStatus::Done);
+    assert_eq!(leaves(&page).as_deref(), far);
     // A run from before the Studio remembered it says it by its own files.
     let known = desk.places.studio_state.join("documents.json");
     std::fs::remove_file(known).unwrap();
