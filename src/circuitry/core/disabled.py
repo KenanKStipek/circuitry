@@ -21,6 +21,7 @@ subtree: the container node is written as disabled and nothing inside it runs.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Set
 from datetime import datetime, timezone
 from typing import Any
 
@@ -78,3 +79,30 @@ def write_disabled_node(
     if store.on_write:
         store.on_write(store.root_state)
     return node
+
+
+def without_disabled(document: Mapping[str, Any], switched_off: Set[str]) -> dict[str, Any]:
+    """*document* without the effects that a profile switches off, by their paths
+    there (``compiler.apply_effect_overrides``) *switched_off*."""
+    return _without_disabled(document, "", switched_off)
+
+
+def _without_disabled(
+    container: Mapping[str, Any], path: str, switched_off: Set[str]
+) -> dict[str, Any]:
+    out = dict(container)
+    for field in ("effects", "steps", "then", "else", "body", "finally"):
+        children = container.get(field)
+        if not isinstance(children, list):
+            continue
+        out[field] = left = []
+        for child in children:
+            if not isinstance(child, dict):
+                left.append(child)
+                continue
+            name = child.get("name")
+            has_name = isinstance(name, str) and name.strip()
+            own_path = ".".join(filter(None, (path, name))) if has_name else path
+            if not has_name or own_path not in switched_off:
+                left.append(_without_disabled(child, own_path, switched_off))
+    return out

@@ -15,10 +15,11 @@ ref always resolves to what the cache has now, and only ``cof library refresh``
 changes that. A resumed run goes on with the saved list, and warns about a ref
 that is at another commit since.
 
-A ref whose source has never been refreshed is a *configuration* failure, not a
-runtime one: :func:`check_use_refs` walks the static `use` graph at
-validate/preflight time and reports the exact ``cof library refresh <source>``
-command needed, so a run never dies half-way through for a missing cache.
+A ref whose source has never been refreshed, or that no source has, is a
+*configuration* failure, not a runtime one: :func:`check_use_refs` walks the
+static `use` graph at validate/preflight time and reports the exact ``cof
+library refresh <source>`` command needed, or the name that isn't there, so a
+run never dies half-way through for a document that it can't find.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry, LibrarySource
@@ -206,51 +207,94 @@ def is_first_time(runtime_config: dict[str, Any], message: str) -> bool:
     return said.is_first_time(message)
 
 
+class RefProblem(NamedTuple):
+    """A `use: ref:` that a run couldn't follow."""
+
+    ref: str
+    message: str
+    #: Whether the run goes on without it, by an `on_error` on the way there.
+    is_absorbed: bool = False
+
+
 def check_use_refs(
     orch: dict[str, Any],
     *,
     root_path: Document | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
-) -> list[tuple[str, str]]:
-    """Walk the static `use` graph, reporting refs that need a refresh.
+) -> list[RefProblem]:
+    """Walk the static `use` graph, reporting each `ref:` that a run couldn't
+    follow: one into a source that was never fetched, with the command for it,
+    and one that no source has, in the words that its step would have.
 
-    Returns ``(ref, message)`` pairs — empty when every reachable `ref:` can be
-    served from what is on disk right now. Unresolvable refs are *not* reported
-    here: only a never-fetched source is, because that is the failure a command
-    can fix. Traversal follows resolved children across sources (cache paths
-    included) so a ref buried three orchestrations deep still fails early.
-    *came_in* as in :func:`~circuitry.core.cycle_check.iter_use_children`.
+    It is empty when every reachable `ref:` can be served from what is on disk
+    right now; nothing is fetched. A document is followed wherever its `use`
+    leads, library caches included, so a ref buried three orchestrations deep
+    still fails early. Left to the run are the text of an `inline:` child, a
+    name with a template in it, and a library document's link to a file of the
+    user's, which it may have to ask for.
+
+    An `on_error` that absorbs a missing entry makes it a problem that
+    `is_absorbed`. A source that was never fetched stays one that a command has
+    to fix first. *came_in* as in
+    :func:`~circuitry.core.cycle_check.iter_use_children`.
     """
-    from .cycle_check import _start, collect_use_refs, follow_use, load_orch
+    from .cycle_check import (
+        _start,
+        _text_in,
+        _use_effects_by_tolerance,
+        follow_use,
+        load_orch,
+    )
+    from .use import ref_not_found_message
 
     registry = build_registry(runtime)
-    problems: list[tuple[str, str]] = []
-    seen_refs: set[str] = set()
-    visited: set[str] = set()
+    #: By their sentence, each once. It is only absorbed if it is everywhere.
+    problems: dict[str, RefProblem] = {}
+    visited: set[tuple[Path, Path | None, bool]] = set()
 
-    def walk(node: dict[str, Any], folder: Path | None, came_in: Path | None) -> None:
-        for kind, value in collect_use_refs(node):
-            if kind == "ref":
-                if value in seen_refs:
-                    continue
-                seen_refs.add(value)
-                try:
-                    resolve_ref(value, registry=registry)
-                except LibraryRefError as exc:
-                    problems.append((value, str(exc)))
-                    continue
+    def report(problem: RefProblem) -> None:
+        known = problems.get(problem.message)
+        if known is None or known.is_absorbed:
+            problems[problem.message] = problem
+
+    def is_there(ref: str, name: str, absorbed: bool, came_in: Path | None) -> bool:
+        if "{{" in ref:
+            return False
+        try:
+            if resolve_ref(ref, registry=registry) is not None:
+                return True
+        except LibraryRefError as exc:
+            report(RefProblem(ref, str(exc)))
+            return False
+        if came_in is not None and registry.leads_to_the_users(ref, came_in):
+            return False
+        message = ref_not_found_message(name, ref, registry, came_in=came_in)
+        report(RefProblem(ref, message, absorbed))
+        return False
+
+    def walk(
+        node: dict[str, Any], folder: Path | None, came_in: Path | None, absorbed: bool
+    ) -> None:
+        for effect, is_absorbed in _use_effects_by_tolerance(node, tolerant=absorbed):
+            named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
+            kind, value = next((each for each in named if each[1]), ("", ""))
+            if not value:
+                continue
+            name = _text_in(effect, "name") or "use"
+            if kind == "ref" and not is_there(value, name, is_absorbed, came_in):
+                continue
             found = follow_use(
                 kind, value, parent_dir=folder, came_in=came_in, registry=registry,
                 runtime=runtime,
             )  # fmt: skip
-            if found is None or str(found.path) in visited:
+            if found is None or (found.path, found.came_in, is_absorbed) in visited:
                 continue
-            visited.add(str(found.path))
-            walk(load_orch(found.named), found.path.parent, found.came_in)
+            visited.add((found.path, found.came_in, is_absorbed))
+            walk(load_orch(found.named), found.path.parent, found.came_in, is_absorbed)
 
-    walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime))
-    return problems
+    walk(orch, *_start(root_path, came_in, registry=registry, runtime=runtime), False)
+    return list(problems.values())
 
 
 # ── internals ────────────────────────────────────────────────────────────────

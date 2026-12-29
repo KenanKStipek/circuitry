@@ -389,6 +389,8 @@ Write `prime.tests.value.report`. If what you need isn't among the outputs, add 
 
 **Two documents call each other.** That would never end, and `cof check` refuses it. It says `Cycle:` and shows the way round.
 
+**The document isn't there.** For a `ref` that none of your libraries has, `cof check` says "did not resolve in any configured library source" and names the libraries it asked. `cof run` refuses to start for the same reason, so no step is wasted. `cof list` shows the names there are.
+
 **The wrong file.** A `path` is looked for beside the document that names it first, and only then in the folder in which you run `cof`. So `agent/bug.yml` gets `agent/tests.yml`, also when there happens to be another `tests.yml` where you are; `cof check` and the run warn you that there are two. `meta.resolved_path` says which file it was.
 
 ## In short
