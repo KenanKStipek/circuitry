@@ -312,7 +312,7 @@ class DynamicRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # Gates the single updating loop-progress line (``shots 7/32, ~4
         # min left``) a verbose interactive run prints — distinct from

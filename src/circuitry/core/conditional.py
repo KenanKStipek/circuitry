@@ -9,11 +9,12 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 from ..adapters import Adapter
+from ..adapters.base import call_generate
 from ..capability_gate import without_the_users_addresses
 from ..default_models import model_argument
 from ..output import console as _console
 from .answers import parse_boolean_answer
-from .cancellation import copy_signal_outranked_tag
+from .cancellation import copy_signal_outranked_tag, get_token
 from .decision import (
     Decision,
     DecisionDef,
@@ -138,7 +139,7 @@ class ConditionalRuntime:
         model_locked: bool = False,
         runtime_config: dict[str, Any] | None = None,
         dry_run: bool = False,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         verbose: bool = False,
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to every child runtime a branch builds.
@@ -492,6 +493,8 @@ class ConditionalRuntime:
             )
 
             for idx, effect in enumerate(effects_to_run):
+                # As in a chain: a cancelled run starts no further effect.
+                get_token().check()
                 if idx == saved_next:
                     region.ran()
                 question_only = stop.only_asks(effect)
@@ -908,7 +911,8 @@ Answer (yes/no):"""
         # rather than ``self.defn.name`` again, which would double it
         # (``prime.gate.gate``) (#370).
         with model_call(store, None), without_the_users_addresses(self.runtime_config):
-            res = self.adapter.generate(
+            res = call_generate(
+                self.adapter,
                 model=model_argument(self.adapter, self.model, self.runtime_config),
                 prompt=prompt,
                 timeout_seconds=self.timeout_seconds,

@@ -1097,7 +1097,8 @@ async fn the_truncation_warning_is_appended_after_the_replys_own_warnings() {
             Value::Str("adapter 'scripted' ignored: max_tokens".to_string()),
             Value::Str(
                 "the reply was cut off by the length limit (finish_reason: length); raise \
-                 params.max_tokens"
+                 params.max_tokens, or, if the model's context window is full, shorten the \
+                 prompt or use a model with a larger context"
                     .to_string()
             ),
         ]

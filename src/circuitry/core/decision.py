@@ -81,6 +81,11 @@ def condition_tool(effect: Any) -> str | None:
     return None
 
 
+#: For the ``systemone`` server's answer, a few numbers and no written reply,
+#: when the run's adapter has no ``timeout_seconds``.
+_DECISION_TIMEOUT_SECONDS = 120
+
+
 def ask_decision(
     defn: DecisionDef,
     *,
@@ -88,7 +93,7 @@ def ask_decision(
     effect_label: str,
     ctx: dict[str, Any],
     runtime_config: Mapping[str, Any],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
 ) -> Decision:
     """Ask *defn*'s question. Anything but a usable answer raises, and the
     condition's own ``on_error`` decides what that means.
@@ -137,7 +142,9 @@ def ask_decision(
     with without_the_users_addresses(config):
         result = build_plugin(plugin_name=DECISION_PROVIDER, runtime=config).execute(
             params={"model": defn.model, "state": state, "questions": {QUESTION_ID: question}},
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=(
+                _DECISION_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+            ),
         )
         if not result.ok:
             raise RuntimeError(result.stderr or f"{DECISION_PROVIDER} gave no answer")

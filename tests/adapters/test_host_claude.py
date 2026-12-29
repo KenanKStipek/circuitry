@@ -27,7 +27,7 @@ def test_generate_invokes_handler_and_returns_text() -> None:
     assert len(captured) == 1
     assert captured[0].prompt == "ping"
     assert captured[0].model == "claude-sonnet-4"
-    assert captured[0].timeout_seconds == 120
+    assert captured[0].timeout_seconds is None
 
 
 def test_rejects_non_claude_model_by_default() -> None:

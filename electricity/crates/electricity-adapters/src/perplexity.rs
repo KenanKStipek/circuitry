@@ -8,6 +8,7 @@ use crate::openai_compat::{
     OpenAiCompatibleConfig, chat_messages, check_dependencies, request_headers,
     transport_failure_error,
 };
+use crate::reply_limit::reply_limit;
 use crate::temperature::without_refused_temperature;
 use crate::transport::{CurlOutcome, run_curl, run_curl_streaming};
 use crate::with_warnings;
@@ -587,19 +588,13 @@ impl Adapter for PerplexityAdapter {
                 }
             })?;
         let headers = request_headers(&api_key, &[]);
+        let limit = reply_limit(&self.name, call.timeout.as_ref(), self.cfg.streams);
         let outcome = if self.cfg.streams {
             let on_progress = call.on_progress;
             let mut on_line = |line: &str| stream_on_line_progress(line, on_progress);
-            run_curl_streaming(
-                &url,
-                &headers,
-                Some(&body),
-                call.timeout_seconds,
-                &mut on_line,
-            )
-            .await
+            run_curl_streaming(&url, &headers, Some(&body), &limit, &mut on_line).await
         } else {
-            run_curl(&url, &headers, Some(&body), call.timeout_seconds).await
+            run_curl(&url, &headers, Some(&body), &limit).await
         }
         .map_err(transport_failure_error)?;
         let result = interpret_outcome(

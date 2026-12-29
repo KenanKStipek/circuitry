@@ -180,7 +180,7 @@ The atomic execution unit. Performs exactly one model invocation and writes a ty
 | `provider` | string | no | — | Per-effect provider override |
 | `provider_fallbacks` | array | no | — | Ordered fallback providers. Tried on a dispatch failure *and* on a reply this effect can't use (an unreadable boolean/number, schema-invalid JSON) — either moves to the next provider before a retry is counted. Each attempt lands in `meta.fallback_attempts` with its own `tokens_sent`/`tokens_received`, a failed dispatch's own `error_code`/`http_status` (see below) when the provider reports them, and, for an unusable reply, a size-capped `raw_reply` and a `decode_failed`/`schema_invalid` status |
 | `params` | object | no | — | Generation parameters. `temperature`, `max_tokens` and `stop` are mapped to each provider's own names; every other key goes to the provider unchanged (e.g. ollama `num_ctx`, OpenAI `top_p`) — see [Generation options](#generation-options-messages-and-images) |
-| `timeout_ms` | integer or `{from, default}` | no | — | Per-attempt timeout in milliseconds, capped by the timeout of whichever adapter that attempt actually dispatches to (`runtime.adapters.<name>.timeout_seconds` for *that* adapter — not necessarily the run default's, if `provider:`/`provider_fallbacks` sends the attempt elsewhere); rounded up to whole seconds. `0` or absent: the adapter's timeout. Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
+| `timeout_ms` | integer or `{from, default}` | no | — | Per-attempt timeout in milliseconds, for the whole call, streamed or not, and rounded up to whole seconds. It is capped by the timeout that is set for whichever adapter that attempt actually dispatches to (`runtime.adapters.<name>.timeout_seconds` for *that* adapter — not necessarily the run default's, if `provider:`/`provider_fallbacks` sends the attempt elsewhere). `0` or absent: [the adapter's limit](#how-long-a-call-to-a-model-may-take). Or read it from state, `{from: <path>, default: <int>}`: see [`timeout_ms` from state](#timeout_ms-from-state) |
 | `deterministic` | boolean | no | `false` | Temperature 0 unless `params.temperature` is set, plus a fixed seed on ollama and openai unless `params.seed` is set. Current Claude and OpenAI models take no temperature — see [Models that can't be made deterministic](#models-that-cant-be-made-deterministic) |
 | `inputs` | object | no | — | Prompt-local key/value pairs for template rendering |
 | `assets` | array | no | — | Images for a vision model: `[{kind: "image", ref: "path/to/img"}]`. `ref` is a Mustache template rendering to a local path or an `http(s)` URL. Other kinds are skipped with a warning |
@@ -251,7 +251,7 @@ behaviour and failure semantics.
 | `meta.tokens_sent` | `prompt_eval_count`, no cache field | `usage.prompt_tokens`, which already includes the cache | `usage.input_tokens` plus `cache_read_input_tokens`/`cache_creation_input_tokens` when the response carries them |
 | `meta.tokens_cached_in` / `tokens_cache_write` | not reported | `usage.prompt_tokens_details.cached_tokens` / not reported | `usage.cache_read_input_tokens` / `usage.cache_creation_input_tokens`, each only when present |
 
-The Anthropic API wants a limit on every reply, so `anthropic` always sends one: `params.max_tokens`, else `runtime.adapters.anthropic.max_tokens` in config, else 64000. What a model thinks before it answers counts too. Every model that Anthropic's own API serves takes 64000. A retired model that only other clouds still have can take less (Claude Opus 4.1: 32000), and so can another server behind `base_url`. Such a server refuses the request, and the prompt's error shows its answer; set `max_tokens` in the config to what it takes. A reply of many thousand tokens can take longer than the two minutes a call gets by default: raise `runtime.adapters.anthropic.timeout_seconds` for it, and leave `stream` on, because some networks drop a connection on which nothing comes for minutes.
+The Anthropic API wants a limit on every reply, so `anthropic` always sends one: `params.max_tokens`, else `runtime.adapters.anthropic.max_tokens` in config, else 64000. What a model thinks before it answers counts too. Every model that Anthropic's own API serves takes 64000. A retired model that only other clouds still have can take less (Claude Opus 4.1: 32000), and so can another server behind `base_url`. Such a server refuses the request, and the prompt's error shows its answer; set `max_tokens` in the config to what it takes. Leave `stream` on for a reply of many thousand tokens: a streamed one [goes on for as long as something comes](#how-long-a-call-to-a-model-may-take), and some networks drop a connection on which nothing comes for minutes.
 
 A `tool` turn has no standalone form in the OpenAI-compatible or Anthropic APIs, so those adapters send it as a user turn prefixed `tool:`. Images go with the last user turn. Every other adapter (`litellm`, `replicate`, `watsonx`, `cyberdiner`, `pi`, `claude_code`, `host_claude`, and an out-of-tree adapter whose `generate()` has no `options` keyword) runs the prompt as before, with `messages` flattened into one `role: content` string, and records one warning naming what it ignored. `cof check` and run preflight warn when a prompt's image assets go to an adapter that cannot send images.
 
@@ -260,7 +260,7 @@ What lands in `meta` beyond the usual keys, each only when it has something to s
 - `meta.assets` — one `{kind, ref, media_type, size, sha256}` per local image (`{kind, ref}` for a URL). The image bytes never enter state.
 - `meta.finish_reason` — the provider's stop reason (`stop`, `length`, `end_turn`, `max_tokens`, ...) when it reports one.
 - `meta.citations` — the sources of the answer, one `{id, title, url, date, last_updated}` per source, from an adapter that searches the web (`perplexity`); an empty list when the reply names none. See [Perplexity](#perplexity-an-answer-with-its-sources).
-- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
+- `meta.warnings` — a reply cut off at the length limit (`finish_reason` `length`/`max_tokens`/`max_output_tokens`) or because prompt and reply together fill the model's context window (`model_context_window_exceeded` from Anthropic, `model_length` from Mistral, where a higher `max_tokens` doesn't help: shorten the prompt, or use a model with a larger context; many other servers say `length` for both, so that warning names both remedies), options an adapter ignored, an asset kind no adapter sends, or a prompt with more than 1 MB of text, which few models read whole: it is sent all the same, and the warning says how large it is and which value in it is the largest, by its path (`the prompt has 65.2 MB of text, more than most models read; the largest value in it is prime.search.value, with 65.1 MB`).
 - `meta.cost_usd` — the winning attempt's cost in US dollars, when its adapter reports one (`pi`, `claude_code`, `perplexity`). The run's `runtime.last_run.totals.cost_usd` sums it.
 - `meta.prompt_sent` / `meta.prompt_sent_sha256` / `meta.prompt_chars` — the text sent (as `runtime.state.prompt_sent` leaves it), and its SHA-256 and length in characters; always present. See [Recording the prompt text](#recording-the-prompt-text-runtimestateprompt_sent).
 - `meta.template_files` — one `{field, path, sha256, chars}` per `file: {from: ...}` source read at dispatch. See [Reading a prompt file at dispatch](#reading-a-prompt-file-at-dispatch-file-from-state-path).
@@ -301,7 +301,27 @@ The rule goes by the model's name, so it also covers these models behind `openro
   template: "List the distinct regions of this image. Return ONLY a JSON object with \"regions\"."
 ```
 
-A slow model needs a longer adapter timeout, `runtime.adapters.ollama.timeout_seconds: 1800` in config: a prompt's `timeout_ms` is capped by the timeout of whichever adapter the attempt actually dispatches to, so it can only shorten the wait — that's `ollama`'s own configured timeout here even when `ollama` isn't the run's default adapter, as long as this prompt's `provider:` (or a fallback) names it. Write `ref` with triple braces (`{{{...}}}`): double braces HTML-escape the value, which breaks a URL with `&` in its query string.
+A model that needs more than [ten minutes](#how-long-a-call-to-a-model-may-take) before its first word gets them from the config, `runtime.adapters.ollama.timeout_seconds: 1800`. Write `ref` with triple braces (`{{{...}}}`): double braces HTML-escape the value, which breaks a URL with `&` in its query string.
+
+#### How long a call to a model may take
+
+Without a setting, a limit is there only for a call that hangs:
+
+- **A streamed reply**, which is the default for most adapters (the table below), goes on for as long as something comes. Only silence ends it: ten minutes before the first byte, because a model on your computer may have to be loaded first and some models think without a word, and five minutes after that. A comment or a `ping` from the server counts as something. `pi` and `claude_code` get half an hour of silence instead of five minutes: their programs print a line when they start and then nothing while the model thinks, which can take a quarter of an hour at the highest thinking level. Set `timeout_seconds` if yours needs more.
+- **A reply that isn't streamed** gets ten minutes in all: every adapter with `stream: false`, and `litellm`, `watsonx`, `replicate` and `cyberdiner`. (`replicate`'s server itself waits no longer than a minute for the model.) For `pi` and `claude_code` with `stream: false` it is half an hour.
+
+What you set limits the whole call instead, streamed or not: `runtime.adapters.<name>.timeout_seconds` in the config, for every call to that adapter, and a prompt's `timeout_ms`, for each of its attempts. With both, the shorter one holds. An adapter that a `provider:` names and that has no `timeout_seconds` of its own takes the one of the run's default adapter, if that is set.
+
+The error says which limit it was and what to set, for example:
+
+```
+nothing more came for 5 minutes. To wait longer, set `runtime.adapters.ollama.timeout_seconds`: it limits the whole call instead.
+the call took longer than the 60 seconds of the prompt's `timeout_ms`. Raise it to wait longer.
+```
+
+The attempt has failed then, and `retries` asks again. What had come of the reply isn't kept.
+
+A question to a model in an `if`, a `while` or an `expect:`, and a planner's call, have the limits of a prompt without `timeout_ms`. The `expect:` of a tool has the tool's own: its `timeout_ms`, or `runtime.tools.timeout_seconds`.
 
 #### Streaming adapters and a prompt's live progress
 
@@ -494,7 +514,7 @@ The child gets the caller's environment minus the variables that make a CLI thin
 | `default_model` | — (the CLI's own default) | Used when nobody chose a model: no `model:` in the document, no `--model`, no profile's, and no top-level `default_model` in config. A model chosen there goes to this CLI too, so it has to be one the CLI knows |
 | `thinking` | — (pi's default) | `pi` only: `--thinking` level |
 | `stream` | `true` | Whether this call streams its reply (above) — `pi`'s own argv never changes either way; `claude_code` sends plain `--output-format json` when `false` |
-| `timeout_seconds` | the run's adapter timeout | Per-call budget. A CLI retries a failing request on its own before it gives up, which can take minutes |
+| `timeout_seconds` | — ([the limits of every call](#how-long-a-call-to-a-model-may-take)) | Limits the whole call. A CLI retries a failing request on its own before it gives up, which can take minutes |
 | `unset_env` | `["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]` | Variables removed from the CLI's environment; replaces the default list (`[]` keeps both) |
 | `extra_args` | `[]` | Extra CLI arguments, added before the prompt (`pi`) or last (`claude_code`) |
 | `env` | `{}` | Variables set in the CLI's environment, after the always-removed variables and `unset_env` are taken out, so a variable named in both `unset_env` and `env` gets the `env` value. Values are strings; a leading `~/` is the home directory, nothing else is expanded. Only that CLI's child process sees them. The values never appear in saved state, events, logs, error messages or `cof doctor` output (see [Adapter aliases](#adapter-aliases)) |
@@ -731,7 +751,7 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
       template: "Draft a reply for tomorrow: {{input.message}}"
 ```
 
-A decision model answers the question with the probability that the answer is yes. The call is one `noul` question of the [`systemone` tool](./plugins/systemone.md): the same request, host settings (`runtime.plugins.systemone`), limits and checks on the answer, with no retry and the timeout of the run's model calls (its adapter's `timeout_seconds`, or 120 seconds when it uses none), not `runtime.tools.timeout_seconds`. It uses no adapter. The node records `meta.probability`, `meta.threshold`, `meta.model` (the name the server reports) and the tokens. A call that fails, and an answer that is no probability, raise, so `on_error` applies; `meta.probability` is then `null`. It counts as using the `systemone` tool for a server's tool allowlist, [capability consent](./threat-model.md) and what a generated document may use.
+A decision model answers the question with the probability that the answer is yes. The call is one `noul` question of the [`systemone` tool](./plugins/systemone.md): the same request, host settings (`runtime.plugins.systemone`), limits and checks on the answer, with no retry and the timeout of the run's model calls (its adapter's `timeout_seconds`, or 120 seconds when none is set), not `runtime.tools.timeout_seconds`. It uses no adapter. The node records `meta.probability`, `meta.threshold`, `meta.model` (the name the server reports) and the tokens. A call that fails, and an answer that is no probability, raise, so `on_error` applies; `meta.probability` is then `null`. It counts as using the `systemone` tool for a server's tool allowlist, [capability consent](./threat-model.md) and what a generated document may use.
 
 > **Note:** Use the same `name` for inner effects in both `then` and `else` branches so that state paths are deterministic regardless of which branch executes.
 
@@ -3756,17 +3776,15 @@ running until the server responds or its own timeout, regardless of the
 signal), the `service` tool's own `start`/`stop` calls (a service is
 meant to outlive the run, so cancelling the run must not orphan a
 half-started or half-stopped one), and any plain Python-level step that
-never polls back in. Cancellation itself — the flag every other step's
-own check/poll sees, and the kill of every tracked process — is set
-directly off the raw signal, on whichever thread the OS happens to
-deliver it to, not only once this process's own main thread next gets
-around to running the signal's Python-level handler: a dedicated
-watcher thread reacts to the signal itself (via `signal.set_wakeup_fd`),
-so a branch still running at the moment of the signal can no longer
-reach its own next step first just because the main thread was slow to
-notice — only a step the kill genuinely cannot reach (the three kinds
-listed above) can still run past the signal, exactly as described
-above. The main-thread handler keeps deciding exit codes and the
+never polls back in. A signal counts from the moment it arrives, for a
+branch too, however busy the computer is: no step of it, no attempt, no pass
+and no question to a model starts after that, except in a `finally:`. (On
+Windows, what starts before `cof`'s main thread gets its turn still starts. On
+Linux, a step can still start in the instant in which another CPU is taking
+the signal in, which is rare.)
+Only a step the kill genuinely cannot reach (the three kinds listed above)
+can still run past the signal, exactly as described above.
+The main-thread handler keeps deciding exit codes and the
 second-signal behaviour below. A killed
 child is sent SIGKILL directly, not the SIGINT/SIGTERM the signal itself
 carried, so a tool with its own graceful-shutdown handling (`ffmpeg`

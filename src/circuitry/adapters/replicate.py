@@ -33,6 +33,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
@@ -52,7 +53,7 @@ class ReplicateAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         api_token = os.environ.get(self.api_key_env, "")
@@ -66,7 +67,7 @@ class ReplicateAdapter:
 
         # Cap the synchronous wait at the lesser of timeout and 60s
         # (Replicate's own per-request hold limit).
-        wait = max(1, min(int(timeout_seconds), 60))
+        wait = 60 if timeout_seconds is None else max(1, min(int(timeout_seconds), 60))
         url = f"{self.base_url.rstrip('/')}/models/{target_model}/predictions"
         payload = {"input": {"prompt": prompt}}
 
@@ -79,7 +80,7 @@ class ReplicateAdapter:
                     "Prefer": f"wait={wait}",
                 },
                 data=json.dumps(payload),
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=reply_limit(self.name, timeout_seconds, streamed=False),
             )
         except FileNotFoundError as exc:
             raise RuntimeError("curl is not installed or not on PATH") from exc

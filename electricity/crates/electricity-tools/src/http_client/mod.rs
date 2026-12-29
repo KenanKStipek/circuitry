@@ -164,6 +164,12 @@ pub struct RawResponse {
 pub enum TimeoutModel {
     PerOperation(Duration),
     Total(Duration),
+    /// Only silence ends the call (issue #1164): *first_byte* from the start
+    /// to the first byte of the body, *between* after each later one.
+    Silence {
+        first_byte: Duration,
+        between: Duration,
+    },
 }
 
 /// Which phase/cause a [`SendError::Connect`] failure stems from --
@@ -386,6 +392,10 @@ impl tokio::io::AsyncWrite for AnyStream {
     }
 }
 
+/// How long a connection is idle before TCP asks whether the other side is
+/// still there, and the pause between two such questions: curl's defaults.
+const KEEPALIVE: Duration = Duration::from_secs(60);
+
 /// Connects to *target*'s own TCP endpoint (the origin, or a proxy),
 /// tunnels and/or layers TLS as *target* asks for, and returns the one
 /// stream [`send`] speaks HTTP/1.1 over. *connect_deadline* is only
@@ -420,6 +430,14 @@ async fn connect(
             })
         })?;
     tcp.set_nodelay(true).ok();
+    // As curl does by default, so that a connection that is gone is noticed
+    // while a model thinks without a word.
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE)
+        .with_interval(KEEPALIVE);
+    socket2::SockRef::from(&tcp)
+        .set_tcp_keepalive(&keepalive)
+        .ok();
 
     let tcp = if let Some(proxy) = target
         .proxy
@@ -605,7 +623,7 @@ pub async fn send(
                 .await
                 .unwrap_or(Err(SendError::Timeout))
         }
-        TimeoutModel::PerOperation(_) => {
+        TimeoutModel::PerOperation(_) | TimeoutModel::Silence { .. } => {
             send_inner(client, target, request, timeout, None, None).await
         }
     }
@@ -641,7 +659,7 @@ pub async fn send_capped(
         )
         .await
         .unwrap_or(Err(SendError::Timeout)),
-        TimeoutModel::PerOperation(_) => {
+        TimeoutModel::PerOperation(_) | TimeoutModel::Silence { .. } => {
             send_inner(
                 client,
                 target,
@@ -707,7 +725,7 @@ pub async fn send_streaming(
         )
         .await
         .unwrap_or(Err(SendError::Timeout)),
-        TimeoutModel::PerOperation(_) => {
+        TimeoutModel::PerOperation(_) | TimeoutModel::Silence { .. } => {
             send_inner(client, target, request, timeout, Some(on_chunk), None).await
         }
     }
@@ -784,7 +802,7 @@ pub async fn send_to_sink(
         )
         .await
         .unwrap_or(Err(SendError::Timeout)),
-        TimeoutModel::PerOperation(_) => {
+        TimeoutModel::PerOperation(_) | TimeoutModel::Silence { .. } => {
             send_inner(
                 client,
                 target,
@@ -820,12 +838,22 @@ async fn send_inner(
     mut on_chunk: Option<OnChunk<'_>>,
     body_cap: Option<BodyCap>,
 ) -> Result<RawResponse, SendError> {
-    let (connect_deadline, response_deadline, body_deadline) = match timeout {
-        TimeoutModel::PerOperation(d) => (d, d, d),
-        TimeoutModel::Total(d) => (d, d, d),
+    let started_at = tokio::time::Instant::now();
+    // What a phase before the first byte of the body may still take.
+    let phase_deadline = || match timeout {
+        TimeoutModel::PerOperation(d) | TimeoutModel::Total(d) => d,
+        TimeoutModel::Silence { first_byte, .. } => first_byte.saturating_sub(started_at.elapsed()),
     };
 
-    let stream = connect(client, target, connect_deadline).await?;
+    let connect_deadline = phase_deadline();
+    // Around all of `connect`, whose steps each get the deadline anew.
+    let connected = connect(client, target, connect_deadline);
+    let stream = match timeout {
+        TimeoutModel::Silence { .. } => tokio::time::timeout(connect_deadline, connected)
+            .await
+            .unwrap_or(Err(SendError::Timeout))?,
+        _ => connected.await?,
+    };
     let io = TokioIo::new(stream);
     // urllib title-cases every header name on the wire
     // (`http.client.HTTPConnection.putheader`'s own
@@ -834,7 +862,7 @@ async fn send_inner(
     // lower-case. Header *order* on the wire is not required to
     // match (the mock harness compares by name, case-insensitively).
     let handshake = http1::Builder::new().title_case_headers(true).handshake(io);
-    let (mut sender, conn) = tokio::time::timeout(connect_deadline, handshake)
+    let (mut sender, conn) = tokio::time::timeout(phase_deadline(), handshake)
         .await
         .map_err(|_| SendError::Connect {
             kind: ConnectKind::Timeout,
@@ -874,7 +902,7 @@ async fn send_inner(
         .body(body)
         .map_err(|e| SendError::Other(e.to_string()))?;
 
-    let response = tokio::time::timeout(response_deadline, sender.send_request(http_request))
+    let response = tokio::time::timeout(phase_deadline(), sender.send_request(http_request))
         .await
         .map_err(|_| SendError::Timeout)?
         .map_err(classify_response_phase_error)?;
@@ -967,6 +995,10 @@ async fn send_inner(
         }
     }
     while body_error.is_none() {
+        let body_deadline = match timeout {
+            TimeoutModel::Silence { between, .. } if !body_bytes.is_empty() => between,
+            _ => phase_deadline(),
+        };
         let frame = match tokio::time::timeout(body_deadline, incoming.frame()).await {
             Ok(frame) => frame,
             Err(_) => {

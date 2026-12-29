@@ -40,6 +40,7 @@ from ..plugins.http import HttpPlugin
 from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
 from ..plugins.web_search import WebSearchPlugin
+from ..reply_limit import SetTimeout
 from ..secrets import (
     SecretError,
     SecretRef,
@@ -585,6 +586,10 @@ class ToolDefinition:
 #: ToolRuntime._resolve_timeout_seconds.
 DEFAULT_TOOL_TIMEOUT_SECONDS = 300
 
+#: What an error of a tool's ``expect:`` calls the limit that it has.
+_EFFECT_TIMEOUT_SETTING = "the tool's `timeout_ms`"
+_CONFIG_TIMEOUT_SETTING = "`runtime.tools.timeout_seconds`"
+
 
 class ToolRuntime:
     """
@@ -699,8 +704,9 @@ class ToolRuntime:
         self._ancestors = ancestors or []
         self._drop_parsed_stdout = drops_parsed_stdout(self.runtime_config)
 
-    def _resolve_timeout_seconds(self, ctx: dict[str, Any]) -> int:
-        """The tool's own timeout budget for one attempt, in whole seconds.
+    def _resolve_timeout_seconds(self, ctx: dict[str, Any]) -> SetTimeout:
+        """The tool's own timeout budget for one attempt, in whole seconds,
+        and the setting that changes it.
 
         ``timeout_ms`` on the effect wins when set (a ``{from: <path>}`` one
         is read from *ctx* now, #564), rounded up so a
@@ -717,20 +723,21 @@ class ToolRuntime:
             self.defn.timeout_ms, ctx, effect_label=f"Tool effect '{self.defn.name}'"
         )
         if timeout_ms:
-            return max(1, math.ceil(timeout_ms / 1000))
+            return SetTimeout(max(1, math.ceil(timeout_ms / 1000)), _EFFECT_TIMEOUT_SETTING)
+        default = SetTimeout(DEFAULT_TOOL_TIMEOUT_SECONDS, _CONFIG_TIMEOUT_SETTING)
         tools_cfg = self.runtime_config.get("tools")
         raw = tools_cfg.get("timeout_seconds") if isinstance(tools_cfg, dict) else None
         if raw is None:
-            return DEFAULT_TOOL_TIMEOUT_SECONDS
+            return default
         try:
-            return max(1, int(raw))
+            return SetTimeout(max(1, int(raw)), _CONFIG_TIMEOUT_SETTING)
         except (TypeError, ValueError):
             logger.warning(
                 "Invalid runtime.tools.timeout_seconds=%r; using %ds",
                 raw,
                 DEFAULT_TOOL_TIMEOUT_SECONDS,
             )
-            return DEFAULT_TOOL_TIMEOUT_SECONDS
+            return default
 
     def _secret_headers(self, rendered: dict[str, Any]) -> dict[str, SecretRef]:
         """The ``http`` headers whose value is a ``{secret: ...}`` reference
@@ -1173,7 +1180,8 @@ class ToolRuntime:
                 # reference that can't resolve is not retried: a retry reads
                 # the same state.
                 try:
-                    timeout_seconds = self._resolve_timeout_seconds(ctx)
+                    limit = self._resolve_timeout_seconds(ctx)
+                    timeout_seconds = int(limit)
                 except ValueError:
                     timeout_unresolved = True
                     raise
@@ -1226,6 +1234,9 @@ class ToolRuntime:
                 # step must never sleep while holding its group, and a
                 # model-mode expect: must not hold it either (#333 x #273).
                 with concurrency_cm:
+                    # The last look before the plugin runs: the signal may
+                    # have come while this attempt waited for its slot.
+                    get_token().check()
                     # Show spinner while running (if verbose and no external cb_start — same pattern as PromptRuntime)
                     if self.verbose and self.cb_start is None:
                         from rich.live import Live
@@ -1521,7 +1532,7 @@ class ToolRuntime:
                                 adapter=self.adapter,
                                 model=self.model
                     and model_argument(self.adapter, self.model, self.runtime_config),
-                                timeout_seconds=timeout_seconds,
+                                timeout_seconds=limit,
                                 effect_label=f"tool '{self.defn.name}'",
                             )
                     except Exception as expect_exc:

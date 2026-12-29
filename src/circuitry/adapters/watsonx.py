@@ -38,6 +38,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
+from ..reply_limit import reply_limit
 from ._retry import AdapterCallError, classify_curl_exit
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
 
@@ -47,6 +48,8 @@ from .base import GenerateOptions, GenerateResult, ignored_options_warning
 _TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 _TOKEN_LOCK = threading.Lock()
 _TOKEN_TTL_BUFFER_SECONDS = 300
+#: For the token, which is no call to a model, when nobody set a limit.
+_TOKEN_TIMEOUT_SECONDS = 120
 
 
 def _exchange_iam_token(api_key: str, *, timeout_seconds: int) -> tuple[str, float]:
@@ -122,7 +125,7 @@ class WatsonXAdapter:
         *,
         model: str,
         prompt: str,
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
         api_key = os.environ.get(self.api_key_env, "")
@@ -132,7 +135,12 @@ class WatsonXAdapter:
         if not project_id:
             raise RuntimeError("watsonx: WATSONX_PROJECT_ID not set.")
 
-        token = _get_token(api_key, timeout_seconds=timeout_seconds)
+        token = _get_token(
+            api_key,
+            timeout_seconds=(
+                _TOKEN_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+            ),
+        )
         target_model = model or self.default_model
         api_version = (
             os.environ.get("WATSONX_API_VERSION") or self.api_version
@@ -156,7 +164,7 @@ class WatsonXAdapter:
                     "Authorization": f"Bearer {token}",
                 },
                 data=json.dumps(payload),
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=reply_limit(self.name, timeout_seconds, streamed=False),
             )
         except FileNotFoundError as exc:
             raise RuntimeError("curl is not installed or not on PATH") from exc

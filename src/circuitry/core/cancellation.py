@@ -13,7 +13,8 @@ branch").
 `cof run`/`run-library` invocation, installed by
 ``cli.interrupts.sigterm_as_interrupt``. Its ``_SignalWatcher`` thread
 calls :meth:`request` first, directly off the raw SIGINT/SIGTERM/SIGHUP
-itself (#404) — the main-thread handler also calls it, idempotently, but
+itself (#404), or a branch that asks the token before that thread gets its
+turn does (#1152) — the main-thread handler also calls it, idempotently, but
 no longer relies on its return value to tell a first signal from a
 second (``cli.interrupts._SignalCount`` does that instead). Worker-thread
 code that would otherwise block
@@ -367,6 +368,8 @@ class CancellationToken:
         self._folders: set[str] = set()
         self._signum: int | None = None
         self._armed = False
+        #: See :meth:`take_signals_with`.
+        self._take_signals: Callable[[], object] | None = None
         #: There once a second signal is ending this process; what
         #: :meth:`_wait_for_the_end` waits for, which only :meth:`reset` sets.
         self._ending: threading.Event | None = None
@@ -550,8 +553,12 @@ class CancellationToken:
         On the main thread the signal's handler can't wait for this to be
         over, since it runs in the middle of it, so it only leaves word here.
         Another thread starts nothing any more once a second signal has come.
+
+        Raises as :meth:`check` does, right before the start: a first signal
+        may have come since the step began, while it waited for a lock, say.
         """
         if threading.current_thread() is threading.main_thread():
+            self.check()
             self._main_starting += 1
             try:
                 yield
@@ -568,6 +575,7 @@ class CancellationToken:
             ending.wait()
             self._others_starting.add(this_start)
         try:
+            self.check()
             yield
         finally:
             self._others_starting.discard(this_start)
@@ -577,7 +585,38 @@ class CancellationToken:
         """The signal that triggered cancellation, or ``None`` if none has."""
         return self._signum
 
+    def take_signals_with(self, take: Callable[[], object] | None) -> None:
+        """Have a thread that asks this token call *take* first, or nothing
+        any more (``None``).
+
+        *take* calls :meth:`request` for a signal that has reached the process
+        and that no thread has acted on yet
+        (``cli.interrupts._SignalWatcher.take``). Without one -- the SDK, the
+        MCP server, the REST host, Windows -- the token knows only what
+        somebody has requested.
+        """
+        self._take_signals = take
+
     def is_set(self) -> bool:
+        """Whether cancellation has been requested, or a signal is there that
+        requests it.
+
+        A signal counts from the moment it arrives, not from the moment the
+        thread that waits for it gets its turn: a branch that runs on until
+        then would start its next step (#1152). So the one that asks looks for
+        itself.
+
+        Never on the main thread. A signal's own handler runs there before
+        anything that comes after it, this call included, and has requested
+        the cancellation by then. It could also interrupt the look, which holds
+        a lock that a handler must never wait for.
+        """
+        if self._event.is_set():
+            return True
+        take = self._take_signals
+        if take is None or threading.current_thread() is threading.main_thread():
+            return False
+        take()
         return self._event.is_set()
 
     @property
@@ -607,7 +646,7 @@ class CancellationToken:
         """Raise :class:`RunCancelledBySignal` if cancellation has been
         requested — unless the current context is inside :meth:`cleanup`.
         """
-        if self._event.is_set() and not self.in_cleanup():
+        if not self.in_cleanup() and self.is_set():
             raise RunCancelledBySignal("run cancelled")
 
     def sleep_or_raise(self, seconds: float) -> None:
@@ -668,10 +707,10 @@ class CancellationToken:
             slice_seconds = min(remaining, _SIGNAL_POLL_SECONDS)
             if on_main_thread:
                 time.sleep(slice_seconds)
-                cancelled = self._event.is_set()
             else:
-                cancelled = self._event.wait(timeout=slice_seconds)
-            if cancelled:
+                self._event.wait(timeout=slice_seconds)
+            # Asked after the last slice too: what follows it is an attempt.
+            if self.is_set():
                 raise RunCancelledBySignal("run cancelled during backoff")
             remaining -= _SIGNAL_POLL_SECONDS
             if remaining <= 0:
@@ -744,7 +783,7 @@ class CancellationToken:
         interpreter's own process group would mean a group-kill took this
         process down with it too (#357).
 
-        :func:`run_tracked` already calls :meth:`check` before ``Popen``,
+        :meth:`starting` already calls :meth:`check` before ``Popen``,
         but cancellation can still be requested in the gap between that
         check and this registration -- :meth:`request` only kills the
         processes it can already see, so a process added right after it
@@ -1295,6 +1334,25 @@ class OutputNotHandedOver(subprocess.TimeoutExpired):
     """
 
 
+@dataclass(frozen=True)
+class SilenceLimit:
+    """How long the stdout of a :func:`run_tracked` child may stay silent, in
+    seconds: until its first byte, and after any later one."""
+
+    first_byte: float
+    between: float
+
+
+class OutputSilent(subprocess.TimeoutExpired):
+    """Raised by :func:`run_tracked` when nothing came on stdout for as long
+    as its :class:`SilenceLimit` allows. ``before_first_byte`` says which of
+    the two it was."""
+
+    def __init__(self, cmd: Any, timeout: float, *, before_first_byte: bool) -> None:
+        super().__init__(cmd, timeout)
+        self.before_first_byte = before_first_byte
+
+
 def _pending_bytes(fd: int) -> int | None:
     """How many bytes are waiting unread in the pipe behind *fd*, or ``None``
     where that can't be asked (no ``FIONREAD``, as on Windows)."""
@@ -1340,6 +1398,8 @@ class _CountingPipe(io.FileIO):
     def __init__(self, fd: int) -> None:
         super().__init__(fd, "rb", closefd=True)
         self.bytes_read = 0
+        #: When the last bytes came, for a :class:`SilenceLimit`.
+        self.last_read_at: float | None = None
         self.pending_at_exit: int | None = None
         self.exit_seen = False
         self.own_total: int | None = None
@@ -1358,6 +1418,7 @@ class _CountingPipe(io.FileIO):
             past_own = self.own_total is not None and self.bytes_read >= self.own_total
         count = super().readinto(buffer)
         if count:
+            self.last_read_at = time.monotonic()
             self.bytes_read += count
             if past_own:
                 self.drained = True
@@ -1414,14 +1475,34 @@ class _ReaderActivity:
     the process's exit in :func:`run_tracked`: ``in_callback``, whether it
     is inside ``on_line`` right now (written by the reader thread only),
     and ``pipe``, the :class:`_CountingPipe` it reads through, when there
-    is one.
+    is one. ``last_line_at`` is when ``on_line`` was last done with a line.
     """
 
-    __slots__ = ("in_callback", "pipe")
+    __slots__ = ("in_callback", "last_line_at", "pipe")
 
     def __init__(self) -> None:
         self.in_callback = False
+        self.last_line_at: float | None = None
         self.pipe: _CountingPipe | None = None
+
+    def last_output_at(self) -> float | None:
+        """When output last came, or ``None`` before the first byte. Without
+        a pipe that counts, only a whole line is seen."""
+        last_read_at = None if self.pipe is None else self.pipe.last_read_at
+        return max((at for at in (last_read_at, self.last_line_at) if at is not None), default=None)
+
+
+def _check_silence(
+    cmd: Any, limit: SilenceLimit, started_at: float, activity: _ReaderActivity
+) -> None:
+    """Raise :class:`OutputSilent` when *limit* has passed. While the reader
+    is inside ``on_line`` it reads nothing, which is no silence."""
+    if activity.in_callback:
+        return
+    last = activity.last_output_at()
+    allowed = limit.first_byte if last is None else limit.between
+    if time.monotonic() - (started_at if last is None else last) >= allowed:
+        raise OutputSilent(cmd, allowed, before_first_byte=last is None)
 
 
 def _wait_for_line_reader(
@@ -1555,6 +1636,9 @@ def _read_lines_promptly(
                 logger.exception("run_tracked on_line callback failed; no longer calling it")
             finally:
                 if activity is not None:
+                    # In this order: whoever sees that the call is over must
+                    # not take the time inside it for silence.
+                    activity.last_line_at = time.monotonic()
                     activity.in_callback = False
     except ValueError as exc:
         decode_error = exc
@@ -1825,6 +1909,7 @@ def _communicate_promptly(
     pgid_seen_gone: list[bool] | None = None,
     reader_done_events: Sequence[threading.Event] = (),
     over_limit: Callable[[], OutputLimitExceeded | None] | None = None,
+    check_silence: Callable[[], None] | None = None,
 ) -> tuple[Any, Any]:
     """``proc.communicate()``, but never in one single wait as long as
     *timeout* itself (#385 follow-up).
@@ -1906,6 +1991,10 @@ def _communicate_promptly(
 
     *over_limit*, when given, is asked before every slice and before this
     returns: an error it gives is raised (#1093).
+
+    *check_silence*, when given, is called after a slice in which the
+    process hasn't ended, and raises when its output has been silent for too
+    long (#1164).
     """
     # getattr, not proc.stdin: a Popen-like test double that never
     # models a `stdin` attribute at all (most of this catalog's own
@@ -2002,6 +2091,8 @@ def _communicate_promptly(
                 return proc.communicate(input=input if first else None, timeout=slice_timeout)
             except subprocess.TimeoutExpired:
                 first = False
+                if check_silence is not None:
+                    check_silence()
         if pgid is not None and not pgid_gone and token.is_set() and not token.in_cleanup():
             pgid_gone = _repeat_group_kill(pgid)
             if pgid_gone and pgid_seen_gone is not None:
@@ -2073,6 +2164,7 @@ def run_tracked(
     new_session: bool = False,
     on_line: Callable[[str], None] | None = None,
     on_live_chunk: Callable[[str, bytes], None] | None = None,
+    silence: SilenceLimit | None = None,
 ) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run``, but tracked by :func:`get_token` for the whole
     time the child can block (#356).
@@ -2089,8 +2181,8 @@ def run_tracked(
     config over an inherited pipe fd rather than argv or a temp file.
 
     Also refuses to even start a new child once cancellation has already
-    been requested — ``get_token().check()`` before the ``Popen`` —
-    unless called from inside :meth:`CancellationToken.cleanup` (a
+    been requested — :meth:`CancellationToken.starting` asks right before
+    the ``Popen`` — unless called from inside :meth:`CancellationToken.cleanup` (a
     ``finally:`` block must still be able to run its own subprocess
     steps after the run it's cleaning up from was cancelled).
 
@@ -2133,9 +2225,13 @@ def run_tracked(
     process and everything it started is killed, as on a timeout, and
     :class:`OutputLimitExceeded` carries what had come. An ``on_line`` caller
     (a coding agent's session) is not: its lines are read, not brought back.
+
+    *silence*, only together with ``on_line``, ends the process as a timeout
+    does once its stdout has been silent for that long, with
+    :class:`OutputSilent` (#1164).
     """
+    assert silence is None or on_line is not None
     token = get_token()
-    token.check()
     limit = None if on_line is not None else step_output_limit()
     # `None` when *timeout* is: the wait for an `on_line` reader in the
     # finally block below then has no deadline of its own.
@@ -2223,6 +2319,7 @@ def run_tracked(
         # block's own comment).
         on_line_thread: threading.Thread | None = None
         on_line_activity = _ReaderActivity()
+        started_at = time.monotonic()
         # Set when the call's own deadline passed with that reader still
         # handing the process's own output to `on_line`.
         reader_overran = False
@@ -2310,6 +2407,11 @@ def run_tracked(
                             None
                             if limit is None
                             else lambda: _output_over(cmd[0], raw_pipes, limit)
+                        ),
+                        check_silence=(
+                            None
+                            if silence is None
+                            else lambda: _check_silence(cmd, silence, started_at, on_line_activity)
                         ),
                     )
                     success = True
