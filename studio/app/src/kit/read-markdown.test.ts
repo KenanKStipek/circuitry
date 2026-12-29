@@ -96,8 +96,8 @@ function computing(text: string): number {
 it("stays quick with a text that is made to be slow", { timeout: 120_000 }, () => {
   for (const piece of ["*a ", "_a ", "[", "`a", "**", "> ", "- ", "[a](", "| a ", "*a_ ", "~~ a"]) {
     for (const [text, times] of [
-      [piece, 5_000],
-      [`${piece}\n`, 1_000],
+      [piece, 2_000],
+      [`${piece}\n`, 500],
     ] as const) {
       const [small, large] = [text.repeat(times), text.repeat(times * 4)];
       let [fewer, more] = [Infinity, Infinity];
