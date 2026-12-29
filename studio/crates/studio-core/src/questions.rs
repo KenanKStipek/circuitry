@@ -321,6 +321,14 @@ fn draft_file(places: &Places, question: &WaitingQuestion) -> PathBuf {
     drafts(places).join(format!("{run}-{number}.json"))
 }
 
+/// Another thread writes a draft beside its place first, under a name without `.json`. One that is
+/// older was left behind.
+fn is_being_written(entry: &std::fs::DirEntry) -> bool {
+    let changed = entry.metadata().and_then(|about| about.modified()).ok();
+    let age = changed.and_then(|changed| changed.elapsed().ok());
+    entry.path().extension().is_none() && age.is_none_or(|age| age < Duration::from_secs(60))
+}
+
 /// What is known of the folder with the questions.
 #[derive(Default)]
 pub(crate) struct Asking {
@@ -398,9 +406,9 @@ impl Asking {
         let open = self.found_questions();
         let open: Vec<PathBuf> = open.map(|(_, it)| draft_file(places, it)).collect();
         let kept = std::fs::read_dir(drafts(places)).into_iter().flatten();
-        for kept in kept.flatten().map(|entry| entry.path()) {
-            if !open.contains(&kept) {
-                let _ = std::fs::remove_file(&kept);
+        for kept in kept.flatten() {
+            if !open.contains(&kept.path()) && !is_being_written(&kept) {
+                let _ = std::fs::remove_file(kept.path());
             }
         }
     }

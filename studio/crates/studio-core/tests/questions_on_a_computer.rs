@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use electricity_ask::folder::{OpenQuestion, QuestionsOfRun, timestamp};
 use electricity_ask::{Problem, check_answer};
@@ -288,9 +288,15 @@ fn what_somebody_has_begun_is_there_again_until_the_question_is_gone() {
     page.wait_for_a_question();
     let question = page.runs.question(&line.id).unwrap();
     assert_eq!((question.draft, question.is_begun), (draft.to_vec(), true));
+    // Another draft is being written just now, and one was never finished.
+    let [now, left] = [".tmpNow", ".tmpLeft"].map(|name| kept[0].with_file_name(name));
+    std::fs::write(&now, "{").unwrap();
+    let left = std::fs::File::create(left).unwrap();
+    left.set_modified(SystemTime::now() - Duration::from_secs(120))
+        .unwrap();
     opened.take();
     page.wait_for_no_question();
-    assert_eq!(desk.drafts(), [] as [PathBuf; 0]);
+    assert_eq!(desk.drafts(), [now]);
 }
 
 #[test]
