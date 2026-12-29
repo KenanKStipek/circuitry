@@ -3,7 +3,7 @@
 //! run need `STUDIO_TEST_ELECTRICITY=<its path>` or `STUDIO_TEST_COF=<its path>`, and do nothing
 //! without it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
@@ -272,7 +272,7 @@ fn what_somebody_has_begun_is_there_again_until_the_question_is_gone() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&kept[0]), 0o600);
         assert_eq!(mode(kept[0].parent().unwrap()), 0o700);
     }
