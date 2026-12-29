@@ -1,0 +1,30 @@
+prime.plan_it.inner.propose_steps:
+- text: |
+    effects:
+      - {type: tool, name: look, provider: telescope}
+      - {type: tool, name: listen, provider: stethoscope}
+  tokens_sent: 11
+  tokens_received: 21
+- text: |
+    effects:
+      - {type: prompt, name: one, template: "1"}
+      - {type: prompt, name: two, template: "2"}
+      - {type: prompt, name: three, template: "3"}
+  tokens_sent: 12
+  tokens_received: 22
+- text: |
+    effects:
+      - {type: prompt, name: one, template: "1"}
+      - {type: use, name: child, path: missing.yml}
+  tokens_sent: 13
+  tokens_received: 23
+- text: |
+    done: false
+    effects:
+      - {type: prompt, name: write, template: "Write it."}
+  tokens_sent: 14
+  tokens_received: 24
+prime.plan_it.generated.iter_0.write:
+- text: Written.
+  tokens_sent: 15
+  tokens_received: 25

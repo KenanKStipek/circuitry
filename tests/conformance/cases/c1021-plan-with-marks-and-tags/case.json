@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1021",
+  "description": "What a model wrote is text in the question for a repair: a plan that has the line which would end it gets another one around it, and no Mustache tag in the plan or in a reason is filled in.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

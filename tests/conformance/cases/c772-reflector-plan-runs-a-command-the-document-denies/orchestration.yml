@@ -10,6 +10,7 @@ effects:
       args: ["seed"]
   - type: reflector
     name: planner
+    max_repairs: 0
     effects:
       - type: prompt
         name: propose_steps

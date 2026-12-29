@@ -11,6 +11,7 @@ effects:
     effects:
       - type: reflector
         name: plan_it
+        max_repairs: 0
         prime_template: "Plan it."
         max_effects: 2
         effects:

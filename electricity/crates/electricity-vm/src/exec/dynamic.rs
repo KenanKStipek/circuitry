@@ -540,7 +540,8 @@ pub(crate) fn execute_dynamic<'a>(
 
 /// `core/dynamic.py::DynamicRuntime.ask_again`: runs *question* in the place of the
 /// step of the same name in *op*, after that dynamic has ended. A reflector asks for
-/// its plan again, and nothing else runs.
+/// its plan again, and nothing else runs. The dynamic starts and ends around it, as
+/// around everything that it runs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask_again(
     op: &Op,
@@ -557,6 +558,14 @@ pub(crate) async fn ask_again(
         unreachable!("a reflector's planning is a dynamic")
     };
     let dyn_node = store.ensure_dict(parent, key(name)).map_err(store_err)?;
+    let meta_node = store
+        .ensure_dict(&dyn_node, key("meta"))
+        .map_err(store_err)?;
+    store.set_leaf(&dyn_node, key("value"), Value::None);
+    store.set_leaf(&meta_node, key("completed_at"), Value::None);
+    store.set_leaf(&meta_node, key("error"), Value::None);
+    let effect_path = frame.effect_path(&op.path);
+    let instance = observer.effect_start(&effect_path, None);
     let frame = frame
         .with_bare_effect_scope(name, region_effect_names(body, None), true)
         .with_scope_names(vec![name.to_string()]);
@@ -575,11 +584,17 @@ pub(crate) async fn ask_again(
         None,
         false,
     )
-    .await;
+    .await
+    .map(|_| ())
+    .map_err(|e| wrap_effect_error(&effect_label(name, question), e));
+    let error = result.as_ref().err().map(|e| error_text(e, token));
+    store.set_leaf(&dyn_node, key("value"), Value::Bool(result.is_ok()));
+    let meta_error = error.clone().map_or(Value::None, Value::Str);
+    store.set_leaf(&meta_node, key("error"), meta_error);
+    store.set_leaf(&meta_node, key("completed_at"), Value::Str(now_iso()));
+    observer.effect_complete(&effect_path, instance, error.as_deref(), true);
     observer.write();
     result
-        .map(|_| ())
-        .map_err(|e| wrap_effect_error(&effect_label(name, question), e))
 }
 
 /// *err*'s own `meta.error` text -- [`interrupted_text`] resolved

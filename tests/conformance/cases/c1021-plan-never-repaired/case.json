@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1021",
+  "description": "Without `max_repairs` a planner is asked three times more. When its fourth plan is refused, too, the reflector fails with the reason of that one, and says how many there were.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "failure"
+}
