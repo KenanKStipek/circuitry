@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Any
 
 import pytest
 import yaml
 
+from circuitry.ask.form import Form
 from circuitry.ask.lines import MAX_LINE_BYTES, Lines
 from circuitry.ask.sources import Answers
+from circuitry.ask.waiting import Question
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.cancellation import RunCancelledBySignal, get_token
-from circuitry.core.program_stdin import (
+from circuitry.core.programs_of_run import (
     empty_program_stdin,
+    program_env,
     program_stdin,
-    program_stdin_of_a_run,
+    programs_of_a_run,
+    tell_programs,
 )
 
 
@@ -62,6 +70,9 @@ def silent() -> Iterator[Lines]:
     get_token().reset()
 
 
+QUESTION = Question(Form({"title": "Go?", "single": True, "fields": []}))
+
+
 def test_a_stop_ends_the_wait(silent: Lines) -> None:
     stop = threading.Timer(0.2, get_token().request)
     stop.start()
@@ -71,13 +82,40 @@ def test_a_stop_ends_the_wait(silent: Lines) -> None:
         assert silent.next() is None
 
 
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs the timer of a Unix")
+def test_a_signal_whose_handler_takes_its_time_ends_the_wait() -> None:
+    """A wait with a time limit is one without if its handler takes longer than that."""
+    given: SimpleQueue[bytes] = SimpleQueue()
+    lines = Lines(given.get)
+
+    def stops(*_: object) -> None:
+        time.sleep(0.2)
+        get_token().request()
+
+    before = signal.signal(signal.SIGALRM, stops)
+    too_late = threading.Timer(10, given.put, [b""])
+    too_late.start()
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.23)
+        with get_token().cleanup():
+            started = time.monotonic()
+            assert lines.next() is None
+        assert time.monotonic() - started < 5
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+        too_late.cancel()
+        given.put(b"")
+        get_token().reset()
+
+
 def test_what_the_system_says_of_a_stream_that_cannot_be_read() -> None:
     def fails() -> bytes:
         raise OSError(5, "Input/output error")
 
     answers = Answers(no_ask=False, lines=Lines(fails))
     with pytest.raises(ValueError, match="the line on stdin can't be taken: it can't be read: Input"):
-        answers.take("prime.go")
+        answers.take("prime.go", QUESTION)
 
 
 @pytest.mark.parametrize(
@@ -125,10 +163,14 @@ def test_programs_get_an_empty_stdin_only_in_a_run_that_may_ask(
 
 
 def test_what_one_run_says_of_its_programs_holds_for_no_other() -> None:
-    with program_stdin_of_a_run():
+    with programs_of_a_run():
         empty_program_stdin()
-        with program_stdin_of_a_run():
-            assert program_stdin() is None
+        tell_programs("outer")
+        with programs_of_a_run():
+            assert (program_stdin(), program_env(None)) == (None, None)
         assert program_stdin() == subprocess.DEVNULL
+        assert program_env({"A": "b"}) == {"A": "b", "CIRCUITRY_RUN_ID": "outer"}
+        assert program_env(None) == {**os.environ, "CIRCUITRY_RUN_ID": "outer"}
     empty_program_stdin()
-    assert program_stdin() is None
+    tell_programs("nobody")
+    assert (program_stdin(), program_env(None)) == (None, None)

@@ -1,0 +1,10 @@
+{
+  "spec_case": "docs/plugins/ask.md",
+  "description": "Nobody answers: when the countdown is over, the defaults count, with the time that was waited.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success",
+  "stdin": ""
+}

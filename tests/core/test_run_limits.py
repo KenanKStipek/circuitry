@@ -120,6 +120,7 @@ class _Spent:
     tokens_sent: int = 0
     tokens_received: int = 0
     cost_usd: float | None = None
+    paused_seconds: float = 0.0
 
 
 @dataclass
@@ -232,6 +233,16 @@ def test_a_step_does_not_begin_before_the_thread_had_its_turn(
         clock.now += 1
         with pytest.raises(RunCancelledBySignal):
             get_token().check()
+
+
+def test_the_wait_for_a_person_does_not_count(clock: _Clock) -> None:
+    spent = _Spent()
+    watch = LimitWatch(_limits(time="30m"), started=100.0, spent=spent)
+    clock.now += 7200
+    spent.paused_seconds = 7200 - 1799
+    assert watch.error() is None
+    clock.now += 1
+    assert watch.error() is not None
 
 
 def test_the_thread_waits_no_longer_than_the_time_that_is_left() -> None:

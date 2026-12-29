@@ -1887,6 +1887,7 @@ impl log::Log for StderrWarnLogger {
             log::Level::Info => "INFO",
             log::Level::Debug | log::Level::Trace => "DEBUG",
         };
+        electricity::others_write();
         write_stderr(&format!("{levelname}: {}\n", record.args()));
     }
 
@@ -2661,6 +2662,17 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     }
+    // A `--last` with an option that counts beside it is another run to
+    // repeat, so it updates the stash.
+    let is_a_changed_replay = last_stash_update.is_some();
+    let arguments = last_stash_update.unwrap_or_else(|| {
+        last_run_stash_args(
+            &run_args,
+            resume_default_out_path.as_deref(),
+            !std::io::stdout().is_terminal(),
+            cwd_for_stash.as_deref(),
+        )
+    });
     let req = RunRequest {
         config_path: explicit_config_path,
         orchestration_path,
@@ -2685,6 +2697,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         steps: run_args.steps.clone(),
         answers,
         no_ask: run_args.no_ask,
+        arguments: Some(arguments.clone()),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2740,25 +2753,11 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // the stash exactly as it found it too. Best-effort:
     // `electricity_config::write_last_run` already swallows a write
     // failure silently, exactly as the reference does.
-    // A `--last` with an option that counts beside it is another run to
-    // repeat, so it updates the stash.
-    if let Some(args) = last_stash_update {
-        if let Some(path) =
-            std::env::home_dir().map(|home| electricity_config::last_run_path(&home))
-        {
-            electricity_config::write_last_run(&path, args);
-        }
-    } else if !run_args.last && !result.resume_refused {
-        let home = std::env::home_dir();
-        if let Some(path) = home.as_deref().map(electricity_config::last_run_path) {
+    if is_a_changed_replay || (!run_args.last && !result.resume_refused) {
+        if let Some(home) = std::env::home_dir() {
             electricity_config::write_last_run(
-                &path,
-                last_run_stash_args(
-                    &run_args,
-                    resume_default_out_path.as_deref(),
-                    !std::io::stdout().is_terminal(),
-                    cwd_for_stash.as_deref(),
-                ),
+                &electricity_config::last_run_path(&home),
+                arguments,
             );
         }
     }

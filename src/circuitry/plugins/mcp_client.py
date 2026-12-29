@@ -86,6 +86,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import http_conventions
 from ..core.output_limit import held_to_limit
+from ..core.programs_of_run import program_env
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 from .tool_params import Mode, Param, ToolParams
@@ -401,14 +402,12 @@ class McpPlugin:
             from mcp.client.stdio import get_default_environment, stdio_client
 
             env_cfg = cfg.get("env") or None
-            env: dict[str, str] | None = None
-            if env_cfg is not None:
-                overrides = {str(k): str(v) for k, v in dict(env_cfg).items()}
-                env = {**get_default_environment(), **overrides}
+            overrides = {str(k): str(v) for k, v in dict(env_cfg or {}).items()}
+            env = {**get_default_environment(), **overrides}
             kwargs: dict[str, Any] = {
                 "command": str(cfg["command"]),
                 "args": [str(a) for a in (cfg.get("args") or [])],
-                "env": env,
+                "env": program_env(env),
             }
             if cfg.get("cwd"):
                 kwargs["cwd"] = str(cfg["cwd"])

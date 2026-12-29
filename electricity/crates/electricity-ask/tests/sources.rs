@@ -1,6 +1,6 @@
 //! Which answer of `--answers` a step gets (`tests/ask/test_sources.py`).
 
-use electricity_ask::{Answer, Answers};
+use electricity_ask::{Answer, Answers, Question, ReadOptions, read_form};
 use electricity_value::{CancellationToken, Dict, Value};
 
 fn answers(given: &[(&str, Value)], no_ask: bool) -> Answers {
@@ -8,6 +8,28 @@ fn answers(given: &[(&str, Value)], no_ask: bool) -> Answers {
         .iter()
         .map(|(key, value)| (Value::from(*key), value.clone()));
     Answers::new(&Dict::from_iter(given), no_ask)
+}
+
+/// The answer for a step at *path* that asks for a text.
+async fn take(
+    answers: &Answers,
+    path: &str,
+    stop: Option<&CancellationToken>,
+) -> Result<Option<Answer>, String> {
+    let params = Dict::from_iter([(Value::from("question"), Value::from("Which?"))]);
+    let options = ReadOptions {
+        step: "go",
+        is_open: &|_| false,
+        more_to_come: false,
+        places: None,
+    };
+    let question = Question {
+        form: &read_form(&params, &options).form.unwrap(),
+        places: None,
+        by_model: false,
+        on_open: &|_, _| {},
+    };
+    answers.take(path, &question, stop).await
 }
 
 fn text(text: &str) -> Value {
@@ -34,14 +56,14 @@ async fn a_key_needs_no_pass_numbers_and_the_one_with_the_most_wins() {
         ("prime.all.iter_10.go", "any"),
         ("prime.a.iter_2.b.iter_7.go", "inner"),
     ] {
-        assert_eq!(answers.take(path, None).await, given(wanted), "{path}");
+        assert_eq!(take(&answers, path, None).await, given(wanted), "{path}");
     }
     for path in [
         "prime.a.iter_1.b.go",
         "prime.all.go.deeper",
         "prime.all.iter_x.go",
     ] {
-        assert_eq!(answers.take(path, None).await, Ok(None), "{path}");
+        assert_eq!(take(&answers, path, None).await, Ok(None), "{path}");
     }
 }
 
@@ -49,11 +71,17 @@ async fn a_key_needs_no_pass_numbers_and_the_one_with_the_most_wins() {
 async fn a_list_has_one_answer_for_each_time() {
     let list = Value::List(vec![text("a"), text("b")]);
     let answers = answers(&[("prime.all.go", list)], true);
-    assert_eq!(answers.take("prime.all.iter_0.go", None).await, given("a"));
-    assert_eq!(answers.take("prime.all.iter_1.go", None).await, given("b"));
+    assert_eq!(
+        take(&answers, "prime.all.iter_0.go", None).await,
+        given("a")
+    );
+    assert_eq!(
+        take(&answers, "prime.all.iter_1.go", None).await,
+        given("b")
+    );
     let said = "--answers has no answer left for prime.all.go: 2 in the list";
     assert_eq!(
-        answers.take("prime.all.iter_2.go", None).await,
+        take(&answers, "prime.all.iter_2.go", None).await,
         Err(said.to_string())
     );
 }
@@ -62,14 +90,14 @@ async fn a_list_has_one_answer_for_each_time() {
 async fn the_default_counts_with_no_ask_and_after_a_stop() {
     let asks = answers(&[], false);
     let stop = CancellationToken::new();
-    assert_eq!(asks.take("prime.go", Some(&stop)).await, Ok(None));
+    assert_eq!(take(&asks, "prime.go", Some(&stop)).await, Ok(None));
     stop.request(2);
     assert_eq!(
-        asks.take("prime.go", Some(&stop)).await,
+        take(&asks, "prime.go", Some(&stop)).await,
         Ok(Some(Answer::Default))
     );
     assert_eq!(
-        answers(&[], true).take("prime.go", None).await,
+        take(&answers(&[], true), "prime.go", None).await,
         Ok(Some(Answer::Default))
     );
 }

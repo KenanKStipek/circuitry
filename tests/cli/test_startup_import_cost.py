@@ -39,6 +39,11 @@ def test_importing_cli_app_does_not_build_the_adapter_registry() -> None:
     assert "circuitry.adapters" not in modules
 
 
+def test_importing_cli_app_loads_nothing_of_the_questions() -> None:
+    modules = _modules_after_import("import circuitry.cli.app")
+    assert [name for name in sorted(modules) if name.startswith("circuitry.ask")] == []
+
+
 def test_bare_circuitry_import_does_not_load_the_api_module() -> None:
     """`import circuitry` (which any `circuitry.cli.*` submodule import
     triggers as a parent-package init) must not cascade into `circuitry.api`

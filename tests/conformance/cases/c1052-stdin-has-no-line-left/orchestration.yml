@@ -7,4 +7,4 @@ effects:
   - type: tool
     name: again
     provider: ask
-    params: {question: "Publish these notes?", options: [publish, stop]}
+    params: {question: "Publish these notes?", options: [publish, stop], countdown: 1s}

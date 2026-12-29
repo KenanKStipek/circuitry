@@ -11,5 +11,6 @@ pub mod process;
 pub mod run_place;
 pub mod stdin;
 pub mod stop;
+pub mod terminal;
 #[doc(hidden)]
 pub mod test_support;

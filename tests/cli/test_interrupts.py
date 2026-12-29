@@ -612,3 +612,42 @@ def test_watcher_close_returns_promptly_while_a_forked_child_sleeps() -> None:
         "own copies of the watcher's pipe fds must be closed in the child, "
         "not just the parent"
     )
+
+
+@requires_sighup
+def test_a_run_outlives_the_hangup_that_comes_while_a_question_is_open() -> None:
+    with sigterm_as_interrupt():
+        hang_up = signal.getsignal(signal.SIGHUP)
+        with get_token().waiting_for_a_person():
+            hang_up(signal.SIGHUP, None)
+        # It has its answer now, and the terminal tells of the same hangup again.
+        hang_up(signal.SIGHUP, None)
+        assert not get_token().is_set()
+        # The first one that counts: a second one would end this process.
+        with pytest.raises(SigTermInterrupt):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        assert get_token().signum == signal.SIGTERM
+    with sigterm_as_interrupt():
+        assert not get_token().has_outlived_hangup
+
+
+@requires_sighup
+def test_a_hangup_that_comes_before_a_question_stops_the_run() -> None:
+    with sigterm_as_interrupt():
+        # As the thread that watches the signals finds it, before the handler runs.
+        assert get_token().request(signal.SIGHUP)
+        with get_token().waiting_for_a_person(), pytest.raises(SigHupInterrupt):
+            signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
+
+
+@requires_sighup
+def test_a_hangup_stays_ignored_after_a_run_that_has_outlived_one() -> None:
+    with sigterm_as_interrupt(), get_token().waiting_for_a_person():
+        signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
+    assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+
+
+@requires_sighup
+def test_a_signal_that_interrupts_the_handler_of_an_outlived_hangup_is_the_first() -> None:
+    with sigterm_as_interrupt(), get_token().waiting_for_a_person(), pytest.raises(SigTermInterrupt):
+        _call_inside_another_handler(signal.SIGHUP, signal.SIGTERM)

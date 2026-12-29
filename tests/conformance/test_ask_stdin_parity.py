@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from .test_ask_parity import (
     ITEMS,
     NOTES,
     OF_ANOTHER,
+    SOON_NOTHING,
     WITH_DEFAULT,
     Engines,
     Files,
@@ -72,17 +74,17 @@ RUNS: dict[str, tuple[Files, bytes, Sequence[str]]] = {
     "with what Windows adds": (
         {"doc.yml": document(ANY_TEXT, {**ANY_TEXT, "name": "again"})}, b"\xef\xbb\xbfK\xc3\xbcrzer\r\n\xe2\x82\xac\r\n", (),
     ),
-    "nothing but a byte order mark": ({"doc.yml": document(GO)}, b"\xef\xbb\xbf", ()),
+    "nothing but a byte order mark": ({"doc.yml": document(SOON_NOTHING)}, b"\xef\xbb\xbf", ()),
     "a byte order mark in the second line": (
         {"doc.yml": document(ANY_TEXT, {**ANY_TEXT, "name": "again"})}, b"a\n\xef\xbb\xbfb\n", (),
     ),
     "other line breaks in a line": ({"doc.yml": document(ANY_TEXT)}, b"a\rb\x0bc\x0cd\xe2\x80\xa8e\x00f\r\r\n", ()),
-    "nothing at all": ({"doc.yml": document(GO)}, b"", ()),
+    "nothing at all": ({"doc.yml": document(SOON_NOTHING)}, b"", ()),
     "an empty line": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"\nstop\n", ()),
     "an empty line where nothing may be chosen": (
         {"doc.yml": document(ask(question="Which?", required=False))}, b"\n", (),
     ),
-    "one line less than questions": ({"doc.yml": document(GO, goes_on(AGAIN))}, b"stop\n", ()),
+    "one line less than questions": ({"doc.yml": document(GO, goes_on({**SOON_NOTHING, "name": "again"}))}, b"stop\n", ()),
     "a line that is no answer": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"maybe\nstop\n", ()),
     "a line that isn't UTF-8": ({"doc.yml": document(goes_on(GO), AGAIN)}, b"\xff\xfe\nstop\n", ()),
     "a line of a mebibyte": ({"doc.yml": document(ANY_TEXT)}, b"x" * MIB + b"\nstop\n", ()),
@@ -163,7 +165,8 @@ RUNS: dict[str, tuple[Files, bytes, Sequence[str]]] = {
 }  # fmt: skip
 
 
-NOBODY = "nobody can answer this question: give the answer with --answers or as a line on stdin, "
+#: After the last line a person is asked, here with a countdown.
+NOBODY = "the countdown is over, and the defaults are no answer: needs an answer"
 REFUSED = "the line on stdin can't be taken: "
 
 #: The values of steps, or how their errors begin.
@@ -317,6 +320,52 @@ def test_a_question_waits_for_its_line_and_other_branches_go_on(
     assert (told["code"], node_at(told, "both.go")["value"]) == (0, "stop")
 
 
+def hears(process: subprocess.Popen[str], end: str) -> str:
+    """What it says on stderr, up to *end*."""
+    assert process.stderr is not None
+    heard, deadline = b"", time.monotonic() + 60
+    while not heard.decode().endswith(end):
+        if select.select([process.stderr], [], [], 0.1)[0]:
+            read = os.read(process.stderr.fileno(), 1000)
+            heard += read
+            assert read, f"it ended, and said: {heard.decode()}"
+        assert time.monotonic() < deadline, f"it never said {end!r}, only: {heard.decode()}"
+    return heard.decode()
+
+
+def test_a_question_that_gets_no_line_says_so_once(
+    tmp_path: Path, electricity_binary: Path  # noqa: F811
+) -> None:
+    form = ask("form", title="Two things", fields={"a": {"question": "A?"}})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(GO, form, AGAIN)})
+    told = []
+    for engine in ENGINES:
+        reads, writes = os.pipe()
+        process = engines.begun(engine, stdin=reads)
+        try:
+            assert hears(process, "--answers.\n") == (
+                "prime.go waits for an answer on stdin: Publish?\n"
+                "Give it there as one line, or start the run with --answers.\n"
+            ), engine
+            time.sleep(1.5)
+            os.write(writes, b"stop\n")
+            assert hears(process, "--answers.\n") == (
+                "prime.form waits for an answer on stdin: Two things\n"
+                "Give it there as one line of JSON, or start the run with --answers.\n"
+            ), engine
+            # The last question has its line at once.
+            os.write(writes, b'{"a": "x"}\nstop\n')
+            said, more = process.communicate(timeout=60)
+            assert more == "", engine
+            told.append(engines.saved(process.returncode, said))
+        finally:
+            process.kill()
+            os.close(reads)
+            os.close(writes)
+    assert_same(*told)
+    assert told[0]["code"] == 0
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_questions_get_their_lines_in_the_order_in_which_they_ask(
     tmp_path: Path, electricity_binary: Path, pipe: tuple[int, int], engine: str  # noqa: F811
@@ -399,7 +448,7 @@ def test_a_stop_while_a_finally_waits_takes_the_default(
 def test_nothing_is_read_from_a_terminal(
     tmp_path: Path, electricity_binary: Path, engine: str  # noqa: F811
 ) -> None:
-    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(GO)})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(SOON_NOTHING)})
     controls, terminal = os.openpty()
     try:
         os.write(controls, b"stop\n")
@@ -411,7 +460,7 @@ def test_nothing_is_read_from_a_terminal(
 
 
 def test_a_closed_stdin_has_no_answers(tmp_path: Path, electricity_binary: Path) -> None:  # noqa: F811
-    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(READS, GO)})
+    engines = Engines(tmp_path, electricity_binary, {"doc.yml": document(READS, SOON_NOTHING)})
     programs = {"cof": [sys.executable, "-m", "circuitry.cli.app"], "electricity": [str(electricity_binary)]}
     for engine, program in programs.items():
         ended = subprocess.run(

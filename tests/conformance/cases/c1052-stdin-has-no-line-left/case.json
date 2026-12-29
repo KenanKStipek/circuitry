@@ -1,6 +1,6 @@
 {
   "spec_case": "docs/plugins/ask.md",
-  "description": "After its last line stdin has no more answers: the second question fails, and says how to answer it.",
+  "description": "After its last line stdin has no more answers: the second question waits for a person, and fails when its countdown is over.",
   "engines": [
     "python",
     "electricity"

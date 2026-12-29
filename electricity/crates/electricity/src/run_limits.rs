@@ -1,9 +1,10 @@
 //! Whether a run has reached one of its limits (`core/run_limits.py::LimitWatch`,
 //! #1170). It stops through its token then, as after a signal.
 
+use electricity_ask::PausedTime;
 use electricity_config::run_limits::{Dollars, LimitKind, RunLimits, with_thousands};
 use electricity_value::RunLimit;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// What a run has used so far, from its totals.
@@ -19,16 +20,18 @@ pub(crate) struct LimitWatch {
     limits: RunLimits,
     /// Where `wall_time_s` begins.
     started: Instant,
+    paused: Arc<PausedTime>,
     spent: Mutex<Spent>,
     /// The first limit that was reached, and what the run says then.
     reached: OnceLock<(LimitKind, String)>,
 }
 
 impl LimitWatch {
-    pub(crate) fn new(limits: RunLimits, started: Instant) -> Self {
+    pub(crate) fn new(limits: RunLimits, started: Instant, paused: Arc<PausedTime>) -> Self {
         LimitWatch {
             limits,
             started,
+            paused,
             spent: Mutex::default(),
             reached: OnceLock::new(),
         }
@@ -36,7 +39,8 @@ impl LimitWatch {
 
     /// How long the run has worked. What doesn't count is taken off here.
     fn worked(&self) -> Duration {
-        self.started.elapsed()
+        let paused = self.paused.so_far();
+        self.started.elapsed().saturating_sub(paused)
     }
 
     pub(crate) fn reached(&self) -> Option<LimitKind> {
@@ -126,7 +130,7 @@ mod tests {
         let started = Instant::now()
             .checked_sub(worked)
             .expect("the computer has run this long");
-        LimitWatch::new(limits, started)
+        LimitWatch::new(limits, started, Arc::default())
     }
 
     #[test]

@@ -177,6 +177,12 @@ jobs:
           export ELECTRICITY_BINARY="$(cygpath -w "$PWD/$ELECTRICITY_BINARY")"
           pytest -q -p no:cacheprovider tests/conformance/test_electricity_runner.py
 
+      - name: Answer a question of cof from electricity's crate
+        working-directory: electricity
+        env:
+          ASK_TEST_PYTHON: python
+        run: cargo test -p electricity-ask --test folder
+
   msrv:
     name: MSRV check
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

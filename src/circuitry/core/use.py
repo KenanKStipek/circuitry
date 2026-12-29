@@ -43,7 +43,7 @@ from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
 from .outputs import normalize_outputs
-from .program_stdin import empty_program_stdin
+from .programs_of_run import empty_program_stdin
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
     declared_prompts,
@@ -237,8 +237,8 @@ def _namespaced_decision_cb(
 
 
 def _namespaced_query(
-    callback: Callable[[str], Any] | None, node_path: str
-) -> Callable[[str], Any] | None:
+    callback: Callable[..., Any] | None, node_path: str
+) -> Callable[..., Any] | None:
     """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_namespaced_progress_cb`
     wraps ``progress`` (#674) -- a query, not a notification, so this
     returns the parent's own answer for the nested path rather than
@@ -247,11 +247,11 @@ def _namespaced_query(
     if callback is None:
         return None
 
-    def _query(child_path: str) -> Any:
+    def _query(child_path: str, *rest: Any) -> Any:
         relative = _relative_child_path(child_path)
         if relative is None:
-            return callback(node_path)
-        return callback(f"{node_path}.{relative}")
+            return callback(node_path, *rest)
+        return callback(f"{node_path}.{relative}", *rest)
 
     return _query
 

@@ -847,8 +847,10 @@ def _continue(
     replies: dict[str, str | None],
     inputs: dict[str, Any] | None = None,
     saved: dict[str, Any] | None = None,
+    answers: dict[str, Any] | None = None,
 ) -> RunResult:
-    """Run *document*, or go on from *saved*. A reply of None is a provider that
+    """Run *document*, or go on from *saved*. A question without one of *answers*
+    takes its default. A reply of None is a provider that
     is down, and a prompt without any reply fails the run."""
     down = {"error": {"kind": "invalid_request", "status": 400, "message": "down"}}
     file = document.parent / "replies.json"
@@ -867,6 +869,7 @@ def _continue(
             adapter=ScriptedAdapter(replies_file=str(file)),
             config=CircuitryConfig(),
             resume=saved is not None,
+            answers=answers,
         )
     )
     # As `--out` writes it, and `--resume` reads it.
@@ -1288,6 +1291,7 @@ def test_the_last_chapter_shows_its_documents() -> None:
     for part in (
         [documents["repair.yml"]["effects"][-1]],
         {"effects": documents["publish.yml"]["effects"]},
+        [documents["agent.yml"]["effects"][-3]],
         [documents["agent.yml"]["effects"][-2]],
     ):
         assert part in shown
@@ -1326,7 +1330,21 @@ def test_the_finished_agent_opens_a_pull_request_if_it_may(
             "--title", "1h30m is refused", "--body",
         ]
         assert body.startswith("Refs #7\n\nTwo units are read now.\n")
-        assert "Nobody has read" in body
+        assert "Nobody has reviewed" in body
+
+
+def test_the_finished_agent_asks_before_it_opens_a_pull_request(repo: Path, fork: Path) -> None:
+    answers = {"prime.ready.go": "Not now"}
+    result = _continue(
+        fork / "agent.yml", FINISHED_REPLIES, _finished_inputs(repo, True), answers=answers
+    )
+    assert result.ok, result.error
+    assert _branches(repo) == ["agent/issue-7 Issue agent 1h30m is refused"]
+    assert _branches(fork / "fork.git") == []
+    assert not (fork / "gh.log").exists()
+    asked = result.state["prime"]["ready"]["go"]["meta"]["params_rendered"]
+    assert asked["title"] == "Issue 7: 1h30m is refused"
+    assert "+    if not re.fullmatch" in asked["details"]
 
 
 @pytest.mark.parametrize("broken", ["push", "pull_request"])
@@ -1404,7 +1422,7 @@ def test_a_stranger_can_add_no_command_to_the_finished_agent(
         steps[path.name] = _tool_steps(yaml.safe_load(text))
     found = {name: {step["provider"] for step in each} for name, each in steps.items()}
     assert found == {
-        "agent.yml": {"cel"},
+        "agent.yml": {"cel", "ask"},
         "bug.yml": {"ripgrep", "git", "cel", "regex"},
         "duplicates.yml": set(),
         "lookup.yml": {"ripgrep"},
@@ -1466,6 +1484,8 @@ def test_the_agent_gets_five_new_issues_a_night(repo: Path, fork: Path) -> None:
     started = (fork / "cof.log").read_text("utf-8").splitlines()
     assert [re.findall(r"runs/(\d+)\.in", line)[0] for line in started] == list("13456")
     assert all("--profile laptop" in line and "publish=true" in line for line in started)
+    # Nobody is there who could answer.
+    assert all(" --no-ask" in line for line in started)
     given = json.loads((fork / "runs" / "1.in.json").read_text("utf-8"))
     assert given["issue"] == "Issue 1\n\n`touch oops`"
     assert (given["number"], len(given["open"])) == (1, 7)

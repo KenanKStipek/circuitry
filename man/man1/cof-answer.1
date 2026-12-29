@@ -1,0 +1,78 @@
+.TH COF-ANSWER 1 "2026-11-13" "cof 0.4.1" "User Commands"
+.SH NAME
+cof-answer \- Show the questions that wait for a person, and answer one
+.SH SYNOPSIS
+.nf
+cof answer [OPTIONS] [run] [answer]
+.fi
+.SH DESCRIPTION
+Shows the questions of your runs that wait for an answer, whichever engine
+runs them, and answers one. RUN is the id of a run or the beginning of it, its
+label, or the name of its document.
+.PP
+Without ANSWER and --set, this lists the questions. In a terminal it then
+shows the form of one, line by line. With an answer it says whether the run
+has taken it: the first valid answer counts, wherever it comes from.
+.PP
+For a form with several fields, ANSWER is a JSON object with a value for each,
+or --set gives one after the other. A field that is missing takes its default.
+.PP
+An answer that begins with - would be an option: put it behind --.
+.SH OPTIONS
+.TP
+.B RUN
+The run: its id or the beginning of it, its label, or the name of its
+document.
+.TP
+.B ANSWER
+The answer to a question, or a JSON object with a value for each field of a
+form. One that begins with - goes behind --.
+.TP
+.B --set
+\fINAME=VALUE\fR The answer to one field of a form. Repeat it for others.
+.TP
+.B --step
+\fIPATH\fR The step that asks, if several do. Without pass numbers, it is any
+pass.
+.TP
+.B --json
+Output machine-readable JSON only.
+.SH EXAMPLES
+.TP
+.B cof answer
+Lists what waits, and shows the form of one of them.
+.TP
+.B cof answer release.yml publish
+Answers the question of the run of that document.
+.TP
+.B cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'
+Answers a form.
+.TP
+.B cof answer notes.yml -- -5
+Answers with a number below zero.
+.TP
+.B cof answer --json
+Lists what waits, with every form, for a program.
+.SH ENVIRONMENT
+.TP
+.B CIRCUITRY_QUESTIONS_DIR
+The folder in which the questions wait.
+.TP
+.B CIRCUITRY_RUN_ID
+Set for every program that a run starts. This command refuses to answer then.
+.SH FILES
+.TP
+.I ~/.local/state/circuitry/questions
+Where the questions wait, for you alone. In $XDG_STATE_HOME if that is set.
+.SH EXIT STATUS
+.TP
+.B 0
+The run has taken the answer, or there was none to send.
+.TP
+.B 1
+It hasn't, or no question fits.
+.TP
+.B 2
+A usage error -- an unrecognized option or missing argument.
+.SH SEE ALSO
+\fBcof(1)\fR, \fBcof-run(1)\fR

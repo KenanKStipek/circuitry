@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import signal
 import threading
@@ -26,9 +27,12 @@ from ..adapters.factory import (
 )
 from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
+from ..ask.folder import QuestionsOfRun
 from ..ask.lines import stdin_lines
 from ..ask.questions import questions_of, unknown_answer, without_answer
 from ..ask.sources import Answers
+from ..ask.terminal import own_terminal
+from ..ask.waiting import PausedTime, People
 from ..capability_gate import (
     APPROVED_FILES_KEY,
     CAPABILITY_ALLOW_KEY,
@@ -68,7 +72,7 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
-from ..core.program_stdin import empty_program_stdin, program_stdin_of_a_run
+from ..core.programs_of_run import empty_program_stdin, programs_of_a_run, tell_programs
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import misspelled_adapters, unknown_tool_findings
@@ -160,6 +164,7 @@ from .profiles import (
 )
 from .redaction import REDACTED, redact
 from .run_from import source_file_error
+from .version import resolve_version
 
 logger = logging.getLogger(__name__)
 
@@ -265,8 +270,12 @@ class RunRequest:
     answers: Mapping[str, Any] | None = None
     # `--no-ask`: the other questions take their defaults, and a run with one that
     # has none doesn't start. So it is for whoever can't ask a person. Without it,
-    # each takes a line of this process's stdin.
+    # each takes a line of this process's stdin, and after the last one waits for a
+    # person.
     no_ask: bool = True
+    # What repeats this run, as ``last-run.json`` has it, for the folder in which its
+    # questions wait (``ask.folder``).
+    arguments: Mapping[str, Any] | None = None
     # Caller-level overrides, ranked above the orchestration's own
     # ``adapter``/``model`` (the ``cli`` tier of resolve_effective_settings).
     # ``adapter_override`` is ignored when ``adapter`` supplies an instance —
@@ -555,6 +564,12 @@ class _TotalsAccumulator:
         self.tokens_cached_in: int | None = None
         self.tokens_cache_write: int | None = None
         self.cost_usd: float | None = None
+        #: Of a run that asks somebody.
+        self.paused = PausedTime()
+
+    @property
+    def paused_seconds(self) -> float:
+        return self.paused.seconds
 
     def observe(self, effect_path: str, effect_result: dict[str, Any]) -> None:
         meta = effect_result.get("meta")
@@ -591,6 +606,8 @@ class _TotalsAccumulator:
         if self.tokens_cache_write is not None:
             totals["tokens_cache_write"] = self.tokens_cache_write
         totals["cost_usd"] = self.cost_usd
+        if paused_s := round(self.paused_seconds, 3):
+            totals["paused_s"] = paused_s
         return totals
 
 
@@ -643,7 +660,7 @@ def _library_around(
     return library_root(req.orchestration_path, runtime=runtime)
 
 
-@program_stdin_of_a_run()
+@programs_of_a_run()
 def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
@@ -668,6 +685,7 @@ def run(req: RunRequest) -> RunResult:
     store_lock = threading.RLock()
     live_mirror: LiveStateMirror | None = None
     event_log: EventLog | None = None
+    people: People | None = None
     # The result this run actually produced — read back in `finally:` below
     # to emit `run_end` (ok/error/signal) only once the result itself is
     # known, and only when one was actually built (not left `None` by some
@@ -1057,6 +1075,7 @@ def run(req: RunRequest) -> RunResult:
 
         state.setdefault("runtime", {})
         run_id = str(uuid4())
+        tell_programs(run_id)
         # Assigned here, immediately, rather than right before execution:
         # `on_run_start` plugins and preflight both run before that point, and
         # a run that fails before then (preflight, adapter resolution) still
@@ -1095,6 +1114,7 @@ def run(req: RunRequest) -> RunResult:
             # (the file vanished between then and now) shouldn't block a run
             # over a hash that only matters for a *future* --resume.
             document_hash = None
+        started_at = _now_iso()
         earlier = state["runtime"].get("last_run")
         earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
@@ -1105,7 +1125,7 @@ def run(req: RunRequest) -> RunResult:
             "dry_run": req.dry_run,
             "validate_only": req.validate_only,
             "verbose": req.verbose,
-            "started_at": _now_iso(),
+            "started_at": started_at,
             "completed_at": None,
         }
         if run_label:
@@ -1481,7 +1501,30 @@ def run(req: RunRequest) -> RunResult:
             return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
 
         lines = None if req.no_ask or req.dry_run else stdin_lines()
-        answers = Answers(req.answers, no_ask=req.no_ask, lines=lines)
+        if not req.no_ask and not req.dry_run:
+            questions_folder = QuestionsOfRun(
+                run_id,
+                lambda: {
+                    "document": str(req.orchestration_path),
+                    "name": root_def.name,
+                    **({"label": run_label} if run_label else {}),
+                    "engine": "cof",
+                    "version": resolve_version(),
+                    "cwd": os.path.abspath(os.curdir),
+                    "started_at": started_at,
+                    "arguments": dict(req.arguments or {}),
+                },
+            )
+            people = People(
+                questions_folder,
+                document=req.orchestration_path.name,
+                paused=totals_accumulator.paused,
+                terminal=own_terminal(),
+                on_ask=lambda path, countdown_ms: (
+                    None if event_log is None else event_log.on_ask(path, countdown_ms)
+                ),
+            )
+        answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(
@@ -1589,6 +1632,9 @@ def run(req: RunRequest) -> RunResult:
         dispatch_observers: list[Callable[[str, int, int], None]] = []
         report_observers: list[Callable[[str, str, str, Any], None]] = []
         progress_observers: list[Callable[[str, dict[str, Any]], None]] = []
+        if people is not None:
+            start_observers.append(totals_accumulator.paused.on_start)
+            effect_observers.append(totals_accumulator.paused.on_complete)
         if until is not None:
             start_observers.append(until.observe_start)
             effect_observers.append(until.observe)
@@ -1938,6 +1984,8 @@ def run(req: RunRequest) -> RunResult:
         )
         return result
     finally:
+        if people is not None:
+            people.close()
         # The final flush, success or failure: everything recorded after the
         # last effect included, so the mirror ends equal to --out. `warnings`
         # is the same list every already-built RunResult above holds, so

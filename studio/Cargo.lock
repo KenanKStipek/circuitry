@@ -1058,6 +1058,7 @@ dependencies = [
  "chrono",
  "electricity-cel",
  "electricity-json",
+ "electricity-platform",
  "electricity-value",
  "tokio",
 ]
