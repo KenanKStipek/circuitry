@@ -153,13 +153,15 @@ the runs in which it did: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
   contents.
 - **Limits:** at most 50 runs per document (the file is compacted once it
   reaches 100 lines) and 500 steps per run; at most 500 documents and 64
-  MiB in total, oldest-written evicted first.
+  MiB in total, oldest-written evicted first. Files that osi hasn't written
+  don't count, and stay.
 - **Turning it off:** `--no-history` (on `osi <doc>` and `osi watch`) or
   `OSI_HISTORY=off` turns history off completely -- nothing is read or
   written, and no directory is created.
-- **Deleting it:** `rm -rf ~/.local/state/circuitry/osi/history` (or
-  wherever `OSI_HISTORY_DIR` points) removes every document's history.
-  There is no `osi history` command.
+- **Deleting it:** `rm -rf ~/.local/state/circuitry/osi/history` removes
+  every document's history. In a folder of your own (`OSI_HISTORY_DIR`),
+  delete the files whose names are 64 hex digits and `.jsonl`. There is no
+  `osi history` command.
 - `osi watch` keys history by the watched run's own absolute
   `runtime.last_run.orchestration_path`, else by `--plan`'s own document,
   else history is off for that watch (one line on stderr says so). It
