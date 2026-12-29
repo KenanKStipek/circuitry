@@ -21,6 +21,11 @@ export function MainButton() {
           ▶ Run
         </Button>
       </Show>
+      <Show when={studio.screen() === "try"}>
+        <Button class="btn btn-primary main-button" data-press="off" onClick={() => studio.trying.try()}>
+          ▶ {studio.trying.tries().length > 0 ? "Try Again" : "Try"}
+        </Button>
+      </Show>
       <Show when={isRunShown() && watching.canStop()}>
         <Button class="btn main-button stop" data-press="off" onClick={() => watching.stop()}>
           ■ {status() === "stopping" ? "End Now" : "Stop"}

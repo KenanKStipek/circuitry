@@ -635,20 +635,13 @@ async fn run_start_names_only_the_config_files_own_file_name() {
     assert_eq!(run_start["config"], serde_json::json!("config.json"));
 }
 
-/// A token already
-/// cancelled *before* `execute_root` ever starts -- possible today
-/// against the real interpreter, unlike when this
-/// test was first written against the stub. The interrupt text,
-/// `RunResult::signal`, and `--events`' own `run_end.signal` all come
-/// from the same place (keyed off `VmError::Cancelled`
-/// specifically).
+/// A signal before the first step: nothing of the document has run, and the
+/// events, which a document's first step begins, are never opened (#1153). As in
+/// cof, no effect is counted either.
 #[tokio::test]
-async fn a_token_cancelled_before_execute_root_starts_is_an_interrupted_run() {
+async fn a_token_cancelled_before_the_run_is_an_interrupted_run_without_events() {
     let dir = temp_dir("pre-cancelled");
     let config = write(&dir, "config.json", "{}");
-    // One real effect, which the check before each effect keeps from
-    // starting. (A run with nothing to dispatch is interrupted, too: the
-    // token is asked once more at its end.)
     let doc = write(
         &dir,
         "doc.yml",
@@ -688,21 +681,8 @@ async fn a_token_cancelled_before_execute_root_starts_is_an_interrupted_run() {
         Some(Signal::Sigint.interrupt_text())
     );
 
-    let events_text = fs::read_to_string(&events_path).unwrap();
-    let run_end = events_text.lines().last().unwrap();
-    assert!(run_end.contains("\"run_end\""));
-    assert!(run_end.contains("\"SIGINT\""));
+    assert!(!events_path.exists());
 
-    // A cancelled run's own totals are
-    // untested -- `effects_run` is 1 (not 0, even though the token was
-    // already cancelled before the document's one declared tool effect
-    // ever dispatched): `RunObserver::effect_complete` fires once for
-    // the implicit root chain container itself (`Totals::observe_
-    // complete`'s own doc comment: "every completed node, root and
-    // containers included"), even an interrupted one -- `core/dynamic.
-    // py`'s own interrupted-chain path fires its container's `on_
-    // complete` the same way (~:603-606), so the two engines' counts
-    // agree here, confirmed directly.
     use electricity_value::Value;
     let dict = result.state.unwrap();
     let dict = dict.as_dict().unwrap();
@@ -723,7 +703,7 @@ async fn a_token_cancelled_before_execute_root_starts_is_an_interrupted_run() {
         .unwrap();
     assert_eq!(
         totals.get(&Value::Str("effects_run".to_string())),
-        Some(&Value::from(1i64))
+        Some(&Value::from(0i64))
     );
 }
 

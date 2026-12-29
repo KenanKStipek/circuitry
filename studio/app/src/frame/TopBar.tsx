@@ -17,10 +17,18 @@ export function TopBar() {
   /** The file that is open, on the screen where it is. */
   const document = () => (studio.screen() === "write" ? writing.active() : null);
   const run = () => (studio.screen() === "flow" || studio.screen() === "store" ? watching.run()?.run : undefined);
+  /** `review, as in pebbly-larch, pass 2` */
+  const tried = () => {
+    const step = studio.trying.step();
+    if (!step) return null;
+    const pass = step.names.slice(0, -1).findLast((name) => name.startsWith("pass "));
+    return [step.names.at(-1), `as in ${step.run_name}`, pass].filter(Boolean).join(", ");
+  };
   const about = () => {
     if (run()) return run()!.name;
     if (studio.screen() === "runs" && watching.list()?.lines.length) return null;
     if (studio.screen() === "settings") return "Theme";
+    if (studio.screen() === "try") return tried();
     if (!document()) return studio.folder()?.path;
     const edited = writing.open().some(({ path, edited }) => edited && path === document());
     return [writing.folder()?.branch, edited ? "edited" : null].filter(Boolean).join(", ");
@@ -41,7 +49,16 @@ export function TopBar() {
   return (
     <header class={["top", { "with-window-buttons": studio.info.platform === "macos" }]} data-tauri-drag-region="deep">
       <span class="name">studio</span>
-      <h1>{document() ?? run()?.document ?? SCREEN_NAMES[studio.screen()]}</h1>
+      <h1>
+        {document() ??
+          run()?.document ??
+          (studio.screen() === "try" ? studio.trying.step()?.document : null) ??
+          SCREEN_NAMES[studio.screen()]}
+      </h1>
+      <Show when={studio.screen() === "try"}>
+        <span class="faint">·</span>
+        <b class="top-view">{SCREEN_NAMES.try}</b>
+      </Show>
       <Show when={about()}>
         {(about) => (
           <>

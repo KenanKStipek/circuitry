@@ -58,7 +58,7 @@ export function lanesOf(view: RunView, outline?: Outline): Lane[] {
 }
 
 /** `bug?`, of a question that a model is asked: there is no room for more in a bar. */
-function lastWords(outline: Outline | undefined) {
+export function lastWords(outline: Outline | undefined) {
   const known = new Map<string, string>();
   return (id: string | null | undefined): string => {
     if (!outline || !id) return "?";

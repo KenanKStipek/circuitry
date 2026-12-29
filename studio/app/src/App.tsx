@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, For, onSettled, Show } from "solid-js";
-import { canRun, COMMANDS, isAvailable, menuCommands, runCommand } from "./commands/commands";
+import { canRun, COMMANDS, hereFor, isAvailable, menuCommands, runCommand } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
 import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
@@ -21,6 +21,8 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { StoreScreen } from "./store/StoreScreen";
 import { TABS, useStudio, type Tab } from "./studio";
 import { ThemeDialog } from "./themes/ThemeDialog";
+import { TryDialogs } from "./trying/TryDialogs";
+import { TryScreen } from "./trying/TryScreen";
 import { applyTheme } from "./themes/theme-vars";
 import { Difference } from "./write/Difference";
 import { LeaveDialog } from "./write/LeaveDialog";
@@ -67,6 +69,13 @@ export function App(props: AppProps) {
     run(command.id, "keys", ignored);
   };
 
+  /** A tree goes to the row that begins with a letter, but a command that has this key now goes first. */
+  const onKeyInTree = (event: KeyboardEvent) => {
+    if (event.key.length > 1 || !(event.target as Element).closest?.("[role=tree]")) return;
+    onKeyDown(event);
+    if (event.defaultPrevented) event.stopPropagation();
+  };
+
   /** The document in the Write screen, while that is shown. */
   const shownDocument = () => (studio.screen() === "write" ? studio.writing.documentPath() : null);
   const press = createPressSwitch();
@@ -74,6 +83,7 @@ export function App(props: AppProps) {
   let isReady = false;
   onSettled(() => {
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyInTree, true);
     const width = matchMedia(NARROW);
     const onWidth = () => {
       studio.setNarrow(width.matches);
@@ -82,8 +92,8 @@ export function App(props: AppProps) {
     onWidth();
     width.addEventListener("change", onWidth);
     props.core
-      .setMenu(menuCommands(), (id) => run(id, "menu"))
-      .then(() => props.core.onLeave((runs) => studio.leaveWindow(runs)))
+      .setMenu(menuCommands(), (id) => run(hereFor(id, studio), "menu"))
+      .then(() => props.core.onLeave((runs, tries) => studio.leaveWindow(runs, tries)))
       .then(() => studio.watching.begin())
       .then(() => {
         isReady = true;
@@ -116,6 +126,7 @@ export function App(props: AppProps) {
       window.removeEventListener("focus", look);
       press.set(false);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyInTree, true);
       width.removeEventListener("change", onWidth);
     };
   });
@@ -156,6 +167,16 @@ export function App(props: AppProps) {
     (on) => press.set(on),
   );
 
+  /** What a try is, in the line below it. */
+  const TryLine = () => {
+    const question = () => studio.trying.step()?.as_it_ran.question;
+    return (
+      <span class="muted">
+        only this step runs{question() ? ", and the question after it" : ""}. The rest of the document waits.
+      </span>
+    );
+  };
+
   const screenOf = (tab: Tab): (() => JSX.Element) | null | undefined => {
     if (tab === "runs") return RunsScreen;
     if (tab === "flow") return FlowScreen;
@@ -166,7 +187,7 @@ export function App(props: AppProps) {
   return (
     <Tabs
       class="window"
-      value={studio.screen() === "settings" ? null : studio.screen()}
+      value={studio.screen() === "settings" || studio.screen() === "try" ? null : studio.screen()}
       onValueChange={(tab) => tab && studio.show(tab as Tab)}
     >
       <TopBar />
@@ -183,17 +204,22 @@ export function App(props: AppProps) {
         <Show when={studio.screen() === "settings"}>
           <SettingsScreen />
         </Show>
+        <Show when={studio.screen() === "try" && studio.trying.step()} keyed>
+          <TryScreen />
+        </Show>
       </main>
       <p class="totals">
         <Show
           when={studio.screen() === "settings"}
           fallback={
-            <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
-              {(path) => (
-                <span class="muted">
-                  {studio.folder()?.path}/{path()}
-                </span>
-              )}
+            <Show when={studio.screen() !== "try"} fallback={<TryLine />}>
+              <Show when={studio.screen() === "write" && studio.writing.active()} fallback={<RunTotals />}>
+                {(path) => (
+                  <span class="muted">
+                    {studio.folder()?.path}/{path()}
+                  </span>
+                )}
+              </Show>
             </Show>
           }
         >
@@ -220,9 +246,13 @@ export function App(props: AppProps) {
       <LeaveDialog />
       <LeaveRunsDialog />
       <RunDialog />
+      <TryDialogs />
       <ElectricityDialogs />
       <p class="sr-only" role="status" aria-label="What the Run Does">
         {studio.watching.told()}
+      </p>
+      <p class="sr-only" role="status" aria-label="What a Try Does">
+        {studio.trying.told()}
       </p>
       <ThemeDialog />
       <Toasts />
