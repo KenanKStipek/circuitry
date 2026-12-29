@@ -352,6 +352,31 @@ SWITCH: list[Step] = [
 ]
 
 
+#: A backend that is left and chosen again. What its boxes held is gone.
+AGAIN: list[Step] = [
+    ("choose", "profile-orchestration", "one"),
+    ("choose", "profile-picker", "slow"),
+    ("choose", "persistence-backend", NO_PERSISTENCE),
+    ("choose", "persistence-backend", "sqlite"),
+]
+
+
+def test_a_backend_that_is_chosen_again_while_its_boxes_are_built_has_empty_ones(
+    run_app: Any, tmp_path: Path
+) -> None:
+    async def scenario(pilot: Pilot[Any]) -> dict[int, Any]:
+        orders = Orders(pilot, tmp_path)
+        slow = await orders.end(AGAIN, None)
+        assert slow["shown"]["pers-path"] == ("", True)
+        ends = {}
+        for n in range(12):
+            turns = iter((TURNS, n, 0, 0))  # After each of the steps.
+            ends[n] = _apart(slow, await orders.end(AGAIN, turns.__next__))
+        return {n: found for n, found in ends.items() if found}
+
+    assert run_app(scenario) == {}
+
+
 def test_a_choice_counts_at_every_moment_of_the_building(run_app: Any, tmp_path: Path) -> None:
     """Also when the panels for the choice before are just being put on the screen."""
 

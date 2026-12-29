@@ -831,7 +831,9 @@ class ProfileScreen(ViewScreen):
                 values={k: v for k, v in keep.items() if k in declared},
             )
         self._backend_fields = _backend_fields(self.draft.persistence)
-        # The boxes stay as they are if it is the one before the last again.
+        # The boxes stay as they are if it is the one before the last again. They may be
+        # on their way to the screen just now, with what they held before.
+        self._times_shown += 1
         self._show_persistence()
         self._build_later("persistence")
         self._refresh_dirty()
@@ -1149,13 +1151,6 @@ def _backend_fields(current: PersistenceDraft | None) -> list[BackendField]:
             # e.g. sqlite's `db_path` alias, or a key a newer engine accepts.
             fields.append(BackendField(key, key, placeholder="passed through"))
     return fields
-
-
-def _index_of(widget_id: str) -> int:
-    try:
-        return int(widget_id.rsplit("-", 1)[-1])
-    except ValueError:  # pragma: no cover - ids are generated, not typed
-        return -1
 
 
 def _input_text(value: Any) -> str:

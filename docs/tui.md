@@ -660,8 +660,8 @@ a partial overlay would produce a chimera.
 
 Each choice and each letter counts at once: a save has everything that you did
 before it. Choosing another orchestration opens its own profile of the name that
-is in the name box, if it has one. Your edits go with the profile that you leave,
-so save them first. If it has none of that name, what you have stays open.
+is in the name box, if it has one. Edits that you haven't saved are lost then, so
+save them first. If it has none of that name, what you have stays open.
 
 A profile's `out:` key (the default `--out` path — see
 [Named Profiles → Precedence](profiles.md#precedence)) has no picker of its

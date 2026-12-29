@@ -326,13 +326,15 @@ class RunsScreen(ViewScreen):
 
     def _set_nodes(self, nodes: tuple[StateNode, ...]) -> None:
         tree = self._widget("#runs-tree", Tree)
+        on_root = False
         if tree is not None and tree.cursor_node is not None and self._state_nodes:
             # A move of the cursor may not have been heard yet.
             self._selected = str(tree.cursor_node.data or "")
+            on_root = tree.cursor_node is tree.root
         self._state_nodes = nodes
-        # Keep the cursor where it was across a live repaint; land it on the
-        # run's own namespace the first time there is one.
-        if nodes and find_node(nodes, self._selected) is None:
+        # Keep the cursor where it was across a live repaint, also on the root; land
+        # it on the run's own namespace the first time there is one.
+        if nodes and not on_root and find_node(nodes, self._selected) is None:
             self._selected = nodes[0].path
         elif not nodes:
             self._selected = ""

@@ -219,6 +219,30 @@ def test_a_row_chosen_with_the_keyboard_stays_across_live_repaints(
     assert run_app(scenario) == ["prime.a"] * 4
 
 
+def test_the_root_stays_chosen_across_live_repaints_too(run_app: Any) -> None:
+    store = StateStore()
+    store.begin(label="demo.yml")
+    state: dict[str, Any] = {"prime": {"a": {"value": "1"}}}
+    store.publish(state)
+
+    async def scenario(pilot: Pilot[Any]) -> list[Any]:
+        screen = await _open(pilot, _screen(store=store))
+        tree = screen.query_one("#runs-tree", Tree)
+        # The first state puts the cursor on the run's own namespace, not on the root.
+        seen = [tree.cursor_node and tree.cursor_node.data]
+        tree.focus()
+        await pilot.press("home")
+        for name in ("b", "c"):
+            state["prime"][name] = {"value": "new"}
+            store.publish(state)
+            screen._poll()
+            await pilot.pause()
+            seen.append(tree.cursor_node is tree.root and screen.selected_node is None)
+        return seen
+
+    assert run_app(scenario) == ["prime", True, True]
+
+
 def test_a_row_chosen_right_before_another_file_opens_is_gone_with_it(
     run_app: Any, tmp_path: Path
 ) -> None:
