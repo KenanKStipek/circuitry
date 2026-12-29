@@ -9,18 +9,23 @@ wiring between the inner planning prompt and the generated orchestration.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from rich.markup import escape
+
 from ..adapters import Adapter
 from ..cli.redaction import redact
+from ..output import console as _console
 from .cancellation import get_token
 from .effect_identity import call_path
 from .label import render_effect_label
-from .primes import REFLECTOR_PRIME_V1
+from .primes import REFLECTOR_PRIME_V1, REFLECTOR_REPAIR_V1
+from .prompt import PLAN_QUESTIONS_KEY, PromptDefinition
 from .resume import Cursor, Resume, effect_completed_ok
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -33,6 +38,14 @@ from .yaml_load import read_yaml
 #: context window so a run with a large plugin/runtime config never crowds
 #: out the actual planning instructions.
 _CONTEXT_MAX_CHARS = 2000
+
+#: How often a planner is asked again for a plan that was refused.
+DEFAULT_MAX_REPAIRS = 3
+
+#: What the question for a repair shows at most: of the refused plan, and of the
+#: reasons. The record has all of the plan.
+_SHOWN_PLAN_MAX_CHARS = 20_000
+_SHOWN_REASONS_MAX = 20
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +107,9 @@ class ReflectorDefinition:
     prime_template: str = REFLECTOR_PRIME_V1
     max_effects: int = 8
 
+    # How often the plan step is asked again when its plan is refused.
+    max_repairs: int = DEFAULT_MAX_REPAIRS
+
     # False = skip planning and generated execution entirely, writing a
     # disabled node ("turn agentic planning off for this run").
     enabled: bool = True
@@ -148,6 +164,8 @@ class ReflectorRuntime:
         self.verbose = verbose
         self.progress_display = progress_display
         self._cursor = resume if isinstance(resume, Cursor) and resume else None
+        #: How many plans were refused when the reflector gave up on one.
+        self._refused_in_a_row = 0
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         node = store.ensure_dict(self.defn.name)
@@ -214,9 +232,15 @@ class ReflectorRuntime:
                     # Lifecycle observers judge a completion failed by
                     # ``meta.error``; the iteration record alone is invisible
                     # to them.
-                    meta["error"] = rec["error"]
+                    error = rec["error"]
+                    if self._refused_in_a_row > 1:
+                        error = (
+                            f"{self._refused_in_a_row} plans were refused. "
+                            f"The last one: {error}"
+                        )
+                    meta["error"] = error
                     meta["completed_at"] = _now_iso()
-                    raise RuntimeError(rec["error"])
+                    raise RuntimeError(error)
 
                 if rec.get("stop", False):
                     node["value"] = True
@@ -252,9 +276,8 @@ class ReflectorRuntime:
                 # Its plan is made: it goes on in there.
                 rec = plans[-1]
                 rec["error"] = None
-                return self._run_plan(
-                    rec, store=store, reflector_store=reflector_store, resume=levels
-                )
+                self._run_plan(rec, store=store, reflector_store=reflector_store, resume=levels)
+                return rec
         rec = {
             "i": i,
             "plan_from_step": self.defn.plan_from_step,
@@ -280,19 +303,22 @@ class ReflectorRuntime:
             prime_text=prime_text,
         )
 
+        question_at = f"{call_path(store, self.defn.name)}.{inner.name}.{self.defn.plan_from_step}"
+        questions: dict[str, str | None] = {question_at: None}
+        planning = DynamicRuntime(
+            inner,
+            adapter=self.adapter,
+            model=self.model,
+            model_locked=self.model_locked,
+            runtime_config={**self.runtime_config, PLAN_QUESTIONS_KEY: questions},
+            dry_run=self.dry_run,
+            timeout_seconds=self.timeout_seconds,
+            verbose=self.verbose,
+            progress_display=self.progress_display,
+            resume=levels,
+        )
         try:
-            DynamicRuntime(
-                inner,
-                adapter=self.adapter,
-                model=self.model,
-                model_locked=self.model_locked,
-                runtime_config=self.runtime_config,
-                dry_run=self.dry_run,
-                timeout_seconds=self.timeout_seconds,
-                verbose=self.verbose,
-                progress_display=self.progress_display,
-                resume=levels,
-            ).execute(store=reflector_store)
+            planning.execute(store=reflector_store)
         except Exception as e:
             rec["error"] = f"inner_failed: {e}"
             plans.append(rec)
@@ -301,9 +327,55 @@ class ReflectorRuntime:
         # taken up there later.
         plans.append(rec)
         until = stop_after(self.runtime_config)
-        if until is not None and until.take():
-            raise RunStopped
+        repairs: list[dict[str, Any]] = []
+        while True:
+            if until is not None and until.take():
+                raise RunStopped
+            reasons = self._check_and_run(rec, store=store, reflector_store=reflector_store)
+            if reasons is None:
+                return rec
+            # None: no prompt of this run wrote the plan, so there is nobody to ask.
+            question = questions[question_at]
+            if question is None or len(repairs) >= self.defn.max_repairs:
+                self._refused_in_a_row = len(repairs) + 1
+                return rec
 
+            # ── The plan was refused: the step that wrote it is asked again ──
+            # An interrupt or a limit for the whole run ends it here.
+            get_token().check()
+            refused = {"plan_text": rec["plan_text"], "error": rec["error"]}
+            repairs.append(refused)
+            self._say_refused(len(repairs), reasons)
+            rec.update(done=False, stop=False, parsed=None, error=None, plan_text="")
+            rec.pop("raw_plan_text", None)
+            rec["repairs"] = repairs
+            # The next plan may end without a step: nothing of this one stays.
+            _store_root(reflector_store)[self.defn.generated_key].pop(f"iter_{i}", None)
+            index, step = _plan_prompt(inner, self.defn.plan_from_step)
+            asked = _repair_question(question, refused["plan_text"], reasons)
+            try:
+                planning.ask_again(
+                    index, replace(step, template=as_template(asked)), store=reflector_store
+                )
+            except Exception as e:
+                rec["error"] = f"inner_failed: {e}"
+                return rec
+            # The next repair begins with the first question, not with this one.
+            questions[question_at] = question
+
+    def _say_refused(self, repair: int, reasons: list[str]) -> None:
+        if self.verbose:
+            _console.print(
+                f"[yellow]↺[/yellow] {escape(self.defn.name)} [dim]plan refused, "
+                f"repair {repair}/{self.defn.max_repairs}: "
+                f"{escape('; '.join(map(_in_one_line, reasons)))}[/dim]"
+            )
+
+    def _check_and_run(
+        self, rec: dict[str, Any], *, store: Store, reflector_store: Store
+    ) -> list[str] | None:
+        """Reads the plan that the planning step wrote, and runs it. The reasons if it
+        was refused: no step of it ran. *rec* has what became of it."""
         # ── Phase 3: Extract plan text from inner step output ────────────
         plan_text = _get_plan_text(
             node=_store_root(reflector_store), plan_from_step=self.defn.plan_from_step
@@ -313,7 +385,7 @@ class ReflectorRuntime:
         if self.dry_run:
             rec["done"] = True
             rec["stop"] = True
-            return rec
+            return None
 
         if self.verbose:
             rec["raw_plan_text"] = plan_text
@@ -325,7 +397,7 @@ class ReflectorRuntime:
 
             if parsed_plan is None:
                 rec["stop"] = True
-                return rec
+                return None
 
             # A plan that stops the reflector here (done, with
             # stop_on_done) is never executed via use(inline), so the cap
@@ -341,7 +413,7 @@ class ReflectorRuntime:
             rec["parsed"] = parsed_plan
             if not effects:
                 rec["stop"] = True
-                return rec
+                return None
             # A plan over the cap is invalid, same as one that fails to
             # parse — never truncated silently (#251 part 2).
             if (
@@ -349,20 +421,20 @@ class ReflectorRuntime:
                 and isinstance(effects, list)
                 and len(effects) > self.defn.max_effects
             ):
-                rec["error"] = (
-                    f"invalid_plan: generated plan has {len(effects)} "
-                    f"top-level effects, exceeds max_effects "
-                    f"({self.defn.max_effects})"
+                too_long = (
+                    f"generated plan has {len(effects)} top-level effects, "
+                    f"exceeds max_effects ({self.defn.max_effects})"
                 )
-                return rec
+                rec["error"] = f"invalid_plan: {too_long}"
+                return [too_long]
 
             if stopping:
                 rec["stop"] = True
-                return rec
+                return None
 
         except Exception as e:
             rec["error"] = f"parse_failed: {e}"
-            return rec
+            return [str(e)]
 
         # ── Phase 5: Validate + compile + execute via use(inline) ────────
         return self._run_plan(rec, store=store, reflector_store=reflector_store)
@@ -374,7 +446,8 @@ class ReflectorRuntime:
         store: Store,
         reflector_store: Store,
         resume: Resume = False,
-    ) -> dict[str, Any]:
+    ) -> list[str] | None:
+        """Runs the plan of *rec*, and gives the reasons if it was refused before that."""
         get_token().check()
         parsed_plan = rec["parsed"]
         iteration_key = f"iter_{rec['i']}"
@@ -403,7 +476,7 @@ class ReflectorRuntime:
             gen_parent = reflector_store.child(self.defn.generated_key)
             gen_store = gen_parent
 
-            UseRuntime(
+            plan = UseRuntime(
                 use_defn,
                 adapter=self.adapter,
                 model=self.model,
@@ -414,13 +487,14 @@ class ReflectorRuntime:
                 verbose=self.verbose,
                 progress_display=self.progress_display,
                 resume=resume,
-            ).execute(store=gen_store, ctx=_store_root(store))
+            )
+            plan.execute(store=gen_store, ctx=_store_root(store))
 
         except Exception as e:
             rec["error"] = f"generated_exec_failed: {e}"
-            return rec
+            return plan.refused
 
-        return rec
+        return None
 
 
 def plan_ended(record: dict[str, Any], generated: dict[str, Any]) -> bool:
@@ -575,8 +649,6 @@ def _prepend_prime_to_plan_prompt(
 
     *prime_text* is rendered already. The tags that are left in it are for the
     planner to read, so they go through the prompt's own rendering as text."""
-    from .prompt import PromptDefinition
-
     prime = as_template(prime_text)
 
     new_effects: list[Any] = []
@@ -587,6 +659,45 @@ def _prepend_prime_to_plan_prompt(
             new_effects.append(s)
 
     return replace(inner, effects=new_effects)
+
+
+def _plan_prompt(
+    inner: DynamicDefinition, plan_from_step: str
+) -> tuple[int, PromptDefinition]:
+    """The prompt that writes the plan, and its place among the inner effects."""
+    return next(
+        (index, effect)
+        for index, effect in enumerate(inner.effects)
+        if isinstance(effect, PromptDefinition) and effect.name == plan_from_step
+    )
+
+
+def _in_one_line(reason: str) -> str:
+    # YAML's own errors point into a line of text with a "^", which needs its lines.
+    return " ".join(word for word in reason.split() if word != "^")
+
+
+def _repair_question(question: str, plan: str, reasons: list[str]) -> str:
+    """*question* again, with the *plan* that was its answer and why it was refused."""
+    if len(plan) > _SHOWN_PLAN_MAX_CHARS:
+        plan = plan[:_SHOWN_PLAN_MAX_CHARS] + "\n... (the rest is not shown)"
+    # One that the plan doesn't have, or the plan could end itself.
+    marks = (f"=== REFUSED PLAN {number} ===" for number in itertools.count(1))
+    mark = next(mark for mark in marks if mark not in plan)
+    shown = [f"- {_in_one_line(reason)}" for reason in reasons[:_SHOWN_REASONS_MAX]]
+    if len(reasons) > len(shown):
+        shown.append(f"- ... and {len(reasons) - len(shown)} more")
+    repair = render_template(
+        REFLECTOR_REPAIR_V1,
+        {
+            "mark": mark,
+            "plan": plan,
+            "reasons": "\n".join(shown),
+        },
+        label="reflector repair",
+        escape=False,
+    )
+    return f"{question.rstrip()}\n\n{repair}"
 
 
 def _get_plan_text(*, node: dict[str, Any], plan_from_step: str) -> str:

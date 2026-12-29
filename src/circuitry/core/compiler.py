@@ -56,7 +56,11 @@ from .prompt_files import (
     is_dispatch_file,
     resolve_text_or_file,
 )
-from .reflector import ReflectorDefinition, prime_template_str_format_error
+from .reflector import (
+    DEFAULT_MAX_REPAIRS,
+    ReflectorDefinition,
+    prime_template_str_format_error,
+)
 from .report import ReportDefinition, report_data_reference
 from .resume import RESUME_MODES, ResumeMode
 from .state_ns import (
@@ -1200,6 +1204,7 @@ def _compile_effect(
                 )
         # Support both 'max_effects' (spec) and 'max_steps' (legacy)
         max_effects = int(effect.get("max_effects") or effect.get("max_steps") or 8)
+        max_repairs = effect.get("max_repairs")
         allow_tools = _compile_allow_tools(effect, label="Reflector", effect_path=effect_path)
 
         return ReflectorDefinition(
@@ -1213,6 +1218,7 @@ def _compile_effect(
             if isinstance(prime_template, str)
             else REFLECTOR_PRIME_V1,
             max_effects=max_effects,
+            max_repairs=DEFAULT_MAX_REPAIRS if max_repairs is None else int(max_repairs),
             allow_tools=allow_tools,
             label=_compile_effect_label(effect, effect_path=effect_path),
         )

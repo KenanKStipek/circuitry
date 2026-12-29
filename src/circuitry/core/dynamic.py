@@ -1064,6 +1064,31 @@ class DynamicRuntime:
         finally:
             pop_bare_effect_scope(bare_scope_token)
 
+    def ask_again(self, index: int, question: PromptDefinition, *, store: Store) -> None:
+        """Runs *question* in the place of the effect at *index*, after this dynamic
+        has ended: a reflector asks for its plan again, and nothing else runs."""
+        self._child_ancestors = list(self._ancestors)
+        scope = push_bare_effect_scope(
+            own_name=self.defn.name,
+            own_effect_names=region_effect_names(self.defn.effects),
+            isolated=True,
+        )
+        try:
+            self._execute_effect(
+                question,
+                store=store.child(self.defn.name),
+                ctx=store.state,
+                region=RegionResume(False),
+                index=index,
+            )
+        except Exception as e:
+            where = self._effect_path(effect=question, index=index)
+            raise RuntimeError(f"{where}: {e}") from e
+        finally:
+            pop_bare_effect_scope(scope)
+            if store.on_write:
+                store.on_write(store.root_state)
+
     def _await_tree_branches(
         self,
         futures: dict[Any, int],
