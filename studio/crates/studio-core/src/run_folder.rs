@@ -39,6 +39,26 @@ pub struct Note {
     /// When the Studio saw that the engine was gone.
     #[serde(default)]
     pub ended_at: Option<String>,
+    /// It is a try of one step, not a run of its own.
+    #[serde(default)]
+    pub tried: Option<Tried>,
+}
+
+/// What a try is of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tried {
+    /// What the page calls the run.
+    pub run: String,
+    /// A file of the run: without it the run is gone, and the try with it.
+    pub state: PathBuf,
+    /// The row that was tried.
+    pub step: String,
+    /// The prompt, if the step has one, as it was tried.
+    pub prompt: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    /// The model runs on this computer.
+    pub is_here: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +77,9 @@ pub struct Launch<'a> {
     pub label: Option<&'a str>,
     pub engine: &'a Engine,
     pub from: Option<LaunchFrom<'a>>,
+    /// It is a try: only the step runs that it starts from, and the question after it. Its text
+    /// stands for the document's, and its folder is with the run's.
+    pub tried: Option<&'a Tried>,
 }
 
 /// The step of an earlier run that this one starts from.
@@ -74,6 +97,24 @@ pub struct LaunchFrom<'a> {
 /// Where the folders of all runs are.
 fn runs(places: &Places) -> PathBuf {
     places.studio_state.join("runs")
+}
+
+/// The folder, in a run's own or in the Studio's, with one for each try.
+const TRIES: &str = "tries";
+
+/// Where the tries of the run are that the page calls *run*.
+fn tries_of(places: &Places, run: &str) -> PathBuf {
+    let folder = match RunFolder::named(places, run) {
+        Some(own) => own.path,
+        None => places.studio_state.clone(),
+    };
+    folder.join(TRIES)
+}
+
+/// Whether *live_state* is the one of a try, which is in no list of runs.
+pub fn is_a_try(places: &Places, live_state: &Path) -> bool {
+    let tries = live_state.parent().and_then(Path::parent);
+    tries.is_some_and(|tries| tries.ends_with(TRIES) && tries.starts_with(&places.studio_state))
 }
 
 /// The files that the engine's output goes to.
@@ -94,7 +135,10 @@ impl RunFolder {
         let name = launch.engine.name.as_str();
         let failed = |error: std::io::Error| format!("Can't start {name}: {error}");
         let started_at = now_rfc3339();
-        let runs = runs(places);
+        let runs = match launch.tried {
+            Some(tried) => tries_of(places, &tried.run),
+            None => runs(places),
+        };
         system::create_private_dir(&runs).map_err(failed)?;
         // Sorted by its name, a folder has its place in time.
         let time: String = started_at
@@ -152,6 +196,7 @@ impl RunFolder {
                 stop_asked: false,
                 stop_failed: false,
                 ended_at: None,
+                tried: launch.tried.cloned(),
             },
         };
         // Without its note nobody could stop it after the next start.
@@ -166,7 +211,21 @@ impl RunFolder {
 
     /// Every run that the Studio started and that is still kept, the first one first.
     pub fn all(places: &Places) -> Vec<RunFolder> {
-        let folders = std::fs::read_dir(runs(places)).into_iter().flatten();
+        Self::all_in(&runs(places))
+    }
+
+    /// Every try that is still kept, the first one first.
+    pub fn tries(places: &Places) -> Vec<RunFolder> {
+        let mut tries = Self::all_in(&places.studio_state.join(TRIES));
+        let of_runs = RunFolder::all(places).into_iter();
+        tries.extend(of_runs.flat_map(|run| Self::all_in(&run.path.join(TRIES))));
+        tries.retain(|it| it.note.tried.is_some());
+        tries.sort_by(|a, b| a.note.started_at.cmp(&b.note.started_at));
+        tries
+    }
+
+    fn all_in(folder: &Path) -> Vec<RunFolder> {
+        let folders = std::fs::read_dir(folder).into_iter().flatten();
         let mut folders: Vec<RunFolder> = folders
             .flatten()
             // Not what a link leads to.
@@ -251,10 +310,24 @@ pub fn delete_old(places: &Places, keep: u32, open: Option<&str>) {
         if run.note.ended_at.is_none() || open == Some(&run.name()) {
             continue;
         }
+        let tries = RunFolder::all_in(&run.path.join(TRIES));
+        if tries.iter().any(|it| it.note.ended_at.is_none()) {
+            continue;
+        }
         if let Some(run_id) = run.run_id() {
             let _ = registry::remove_entry(&places.registry, &run_id);
         }
         let _ = std::fs::remove_dir_all(&run.path);
+    }
+}
+
+/// Deletes the tries of runs that somebody else started and that are gone.
+pub fn delete_tries_of_nothing(places: &Places) {
+    for it in RunFolder::tries(places) {
+        let run = it.note.tried.as_ref().map(|tried| &tried.state);
+        if it.note.ended_at.is_some() && run.is_some_and(|state| !state.exists()) {
+            let _ = std::fs::remove_dir_all(&it.path);
+        }
     }
 }
 
@@ -271,7 +344,18 @@ fn document_copy(folder: &Path, document: &Path) -> PathBuf {
 /// Both engines take the same ones.
 fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
     let files = RunFiles::in_folder(folder);
-    let mut arguments: Vec<OsString> = vec!["run".into(), launch.document.into()];
+    let mut arguments: Vec<OsString> = match launch.tried {
+        Some(_) => {
+            let copy = document_copy(folder, launch.document);
+            vec![
+                "run".into(),
+                copy.into(),
+                "--as".into(),
+                launch.document.into(),
+            ]
+        }
+        None => vec!["run".into(), launch.document.into()],
+    };
     let mut add = |name: &str, value: OsString| arguments.extend([name.into(), value]);
     add("--live-state", files.live_state.into());
     add("--events", files.events.into());
@@ -292,6 +376,9 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
                 arguments.extend(["--set".into(), set]);
             }
             None => arguments.extend(["--from".into(), from.step.into()]),
+        }
+        if launch.tried.is_some() {
+            arguments.extend(["--until".into(), from.step.into()]);
         }
         if from.is_changed {
             arguments.push("--force".into());

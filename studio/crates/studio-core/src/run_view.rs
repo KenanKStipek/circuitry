@@ -239,6 +239,36 @@ pub enum DecisionKind {
     Done,
 }
 
+impl QuestionAfter {
+    pub fn forget_the_answer(&mut self) {
+        self.answer = None;
+        self.is_yes = None;
+        self.leads = None;
+        self.probability = None;
+    }
+}
+
+/// The question that comes right after a step.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct QuestionAfter {
+    /// The question or the expression, as the document has it.
+    pub text: Option<String>,
+    /// Of the `if` or the loop that asks.
+    pub name: String,
+    pub row: String,
+    /// What a yes leads to: `again`, or the steps in `then`.
+    pub yes: String,
+    /// `go on`, or the steps in `else`.
+    pub no: String,
+    /// `yes`, `no`, `true`, `false`, once it was asked.
+    pub answer: Option<String>,
+    pub is_yes: Option<bool>,
+    /// The one of `yes` and `no` that the answer leads to.
+    pub leads: Option<String>,
+    /// `0.83`, from a decision model.
+    pub probability: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct Answer {
     /// The pass it was asked in or after.
@@ -1131,6 +1161,50 @@ impl<'a> Moment<'a> {
             followed,
             otherwise,
         }
+    }
+
+    /// The question right after the step at *path*, with what was answered the last time.
+    pub fn question_after(&self, path: &str) -> Option<QuestionAfter> {
+        let document = &self.reader.document;
+        let (row, field, passes) = document.question_after(path, self.state())?;
+        let step = document.deciding(&row, field);
+        let kind = match field {
+            "while" => DecisionKind::While,
+            _ => DecisionKind::If,
+        };
+        let mut events = self.reader.decisions.iter().rev();
+        let event = events.find(|event| {
+            let raw = &event.raw;
+            let asked_after = raw.get("iteration").and_then(Value::as_u64);
+            event.path == row
+                && raw.get("kind").and_then(Value::as_str) == Some(field)
+                && passes.is_none_or(|passes| asked_after == Some(u64::from(passes)))
+        });
+        let answer = event.map(|event| self.answer(event, kind));
+        let (yes, no) = match kind {
+            DecisionKind::While => ("again".to_string(), "go on".to_string()),
+            _ => {
+                let names = |word| step.map(|step| document.names_in(step, word).join(", "));
+                let names = |word| names(word).filter(|names| !names.is_empty());
+                let or = |names: Option<String>| names.unwrap_or_else(|| "go on".to_string());
+                (or(names("then")), or(names("else")))
+            }
+        };
+        let asked = step.and_then(|step| step.condition.as_ref()?.text.as_ref());
+        Some(QuestionAfter {
+            text: asked.map(|text| text.text.trim().to_string()),
+            name: self.decides(&row, kind),
+            row,
+            is_yes: answer.as_ref().map(|answer| answer.is_yes),
+            leads: answer.as_ref().map(|answer| match answer.is_yes {
+                true => yes.clone(),
+                false => no.clone(),
+            }),
+            probability: answer.as_ref().and_then(|it| it.probability.clone()),
+            answer: answer.map(|answer| answer.answer),
+            yes,
+            no,
+        })
     }
 
     /// What follows a yes, and what a no.

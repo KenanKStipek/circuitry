@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use electricity_compiler::Entry;
 use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
 use electricity_compiler::library_sources::Registry;
+use electricity_compiler::pipeline::prepare_text;
 use electricity_compiler::use_children::{reached_by, unfetched_refs};
+use electricity_compiler::{DocumentText, Entry};
 use electricity_compiler::{file_cache, load_document};
 use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
 use electricity_config::{
@@ -201,29 +202,56 @@ pub fn keep_inputs(
 impl Needed {
     /// Reads the document at *path* and the ones that a run in *started_in* finds, and runs nothing.
     pub fn of(path: &Path, started_in: &Path, computer: &Computer) -> Result<Self, String> {
+        Self::of_entry(Entry::File(path), None, started_in, computer)
+    }
+
+    /// The same for *text*, which runs in the place of the document at *path*. It is the person's
+    /// own, also where that document is from a library: a yes to the one isn't a yes to the other.
+    pub fn of_text(
+        text: &str,
+        path: &Path,
+        started_in: &Path,
+        computer: &Computer,
+    ) -> Result<Self, String> {
+        Self::of_entry(Entry::Text(path), Some(text), started_in, computer)
+    }
+
+    fn of_entry(
+        entry: Entry<'_>,
+        text: Option<&str>,
+        started_in: &Path,
+        computer: &Computer,
+    ) -> Result<Self, String> {
+        let path = entry.path();
         let place = run_place(computer, started_in);
         let (home, variables) = (place.home.clone(), place.variables.clone());
         let _place = place.enter();
         // What is asked about and what a yes is recorded for are the same bytes.
         let _files = file_cache::enter();
-        let document = load_document(path).map_err(|error| error.to_string())?;
+        let document = match text {
+            Some(text) => {
+                let text = DocumentText {
+                    bytes: text.as_bytes().to_vec(),
+                    read_from: path.to_path_buf(),
+                };
+                let loaded = prepare_text(path, text).map_err(|error| error.to_string())?;
+                loaded.document
+            }
+            None => load_document(path).map_err(|error| error.to_string())?,
+        };
         let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
         let config = config.map_err(|error| error.0)?.config;
         let runtime = config.runtime.as_ref();
         Registry::from_runtime(runtime)?;
         let mut needed = Needed::default();
         let unfetched = |runtime| {
-            let came_in = is_cached(path, runtime).then(|| library_root(path, runtime));
-            unfetched_refs(
-                &document,
-                Some(Entry::File(path)),
-                came_in.as_deref(),
-                runtime,
-            )
+            let came_in =
+                (text.is_none() && is_cached(path, runtime)).then(|| library_root(path, runtime));
+            unfetched_refs(&document, Some(entry), came_in.as_deref(), runtime)
         };
         needed.not_fetched.extend(unfetched(runtime)?);
         needed.must_fetch = !needed.not_fetched.is_empty();
-        if is_cached(path, runtime) {
+        if text.is_none() && is_cached(path, runtime) {
             let name = file_name(path);
             let at = (path, computer.places.home.as_path());
             let library = LibraryDocument::of(&name, at, &document, runtime, true)?;
@@ -251,7 +279,7 @@ impl Needed {
             let file = child.path.as_deref().map(file_name);
             needed.read(&child.document, &file.unwrap_or(child.label));
         }
-        for (file, entry) in entries_used(Entry::File(path), &document, runtime) {
+        for (file, entry) in entries_used(entry, &document, runtime) {
             let name = names.remove(&Some(file.clone()));
             let name = name.unwrap_or_else(|| file_name(&file));
             let at = (file.as_path(), computer.places.home.as_path());

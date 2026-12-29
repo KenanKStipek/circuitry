@@ -11,7 +11,7 @@ use electricity_compiler::{CheckOptions, DocumentText, file_cache};
 use electricity_config::{config_trust::config_digest, resolve_config_for_run};
 use electricity_value::{Dict, Value};
 use electricity_vm::exec::use_::child_loader;
-use electricity_vm::rewind::{self, Rewound};
+use electricity_vm::rewind::{self, Rewound, Start};
 use oscilloscope_core::format;
 use oscilloscope_core::model;
 use oscilloscope_core::observe::now_rfc3339;
@@ -86,6 +86,8 @@ pub struct Beginning<'a> {
     pub step: &'a str,
     /// The step counts as finished with this value.
     pub value: Option<&'a str>,
+    /// The run ends after the step, and the question after it: it is a try.
+    pub is_try: bool,
 }
 
 pub struct Earlier {
@@ -135,9 +137,8 @@ impl Earlier {
         })
     }
 
-    fn node(&self, path: &str) -> Option<&Json> {
-        let mut parts = path.split('.');
-        parts.try_fold(&self.state, |at, part| at.get(part))
+    pub fn node(&self, path: &str) -> Option<&Json> {
+        node_in(&self.state, path)
     }
 
     /// What a run of *text*, in the place of the document, reuses when it begins there.
@@ -181,14 +182,27 @@ impl Earlier {
             .collect();
         let from = set.is_empty().then_some(begins.step);
         let now = now_rfc3339();
-        rewind::rewind(&program.root, &saved, from, &set, load.as_ref(), &now)
-            .map_err(|sentence| self.cannot(begins.step, &sentence))
+        let rewound = rewind::rewind(&program.root, &saved, from, &set, load.as_ref(), &now)
+            .map_err(|sentence| self.cannot(begins.step, &sentence))?;
+        let start = Start::At {
+            from_path: begins.step,
+            prime: &rewound.prime,
+            cursor: &rewound.cursor,
+        };
+        let ends = begins
+            .is_try
+            .then(|| rewind::until_error(&program.root, begins.step, &start, load.as_ref()));
+        match ends.flatten() {
+            Some(sentence) => Err(self.cannot(begins.step, &sentence)),
+            None => Ok(rewound),
+        }
     }
 
     /// The engine's sentence, for somebody who typed no option.
     fn cannot(&self, step: &str, sentence: &str) -> CannotStart {
         let told = sentence
             .strip_prefix("--from ")
+            .or(sentence.strip_prefix("--until "))
             .or(sentence.strip_prefix("--set "));
         let told = told
             .and_then(|told| told.split_once(": "))
@@ -209,6 +223,12 @@ impl Earlier {
         CannotStart { text, start_at }
     }
 
+    /// The step's own place in the document that ran, `effects[1].then[0].body[1]`.
+    pub fn place_in_the_document(&self, step: &str) -> Option<String> {
+        let document = RunDocument::read(&self.text, &self.document);
+        Some(document.step(step, &self.state)?.document_path.clone())
+    }
+
     /// What of it is reused, by the engine's own sum and by the steps it names.
     pub fn reused(&self, rewound: &Rewound) -> Reused {
         let sums: Json = serde_json::from_str(&json_text(&rewound.reused)).unwrap_or_default();
@@ -225,8 +245,9 @@ impl Earlier {
         tools
     }
 
-    /// What a person has to know before a run starts there. *until*: it ends after that step.
-    pub fn notes(&self, rewound: &Rewound, begins: Beginning<'_>, until: bool) -> Vec<StartNote> {
+    /// What a person has to know before a run starts there.
+    pub fn notes(&self, rewound: &Rewound, begins: Beginning<'_>) -> Vec<StartNote> {
+        let until = begins.is_try;
         let mut notes: Vec<StartNote> = Vec::new();
         let step = begins.step;
         let mut groups = Vec::new();
@@ -244,14 +265,39 @@ impl Earlier {
         }
         let document = RunDocument::read(&self.text, &self.document);
         for (path, name) in document.cleaned_up_around(step, &self.state) {
-            let Some(node) = self.node(&path).filter(|node| has_run(node)) else {
-                continue;
+            let node = self.node(&path).filter(|node| has_run(node));
+            let did = node.and_then(does);
+            let did = did.map_or(String::new(), |does| format!(": {does}"));
+            // The engine runs it whenever a run ends, also after one step.
+            let (kind, text) = match (node.is_some(), until) {
+                (true, false) => (
+                    StartNoteKind::Cleaned,
+                    format!("{name} has run since, at the end of the earlier run{did}"),
+                ),
+                (true, true) => (
+                    StartNoteKind::Cleaned,
+                    format!(
+                        "{name} has run since, at the end of the earlier run, and it runs at the \
+                         end of a try too{did}"
+                    ),
+                ),
+                (false, true) => (
+                    StartNoteKind::Does,
+                    format!("{name} runs at the end of a try, as at the end of any run"),
+                ),
+                (false, false) => continue,
             };
-            let did = does(node).map_or(String::new(), |does| format!(": {does}"));
-            notes.push(StartNote::new(
-                StartNoteKind::Cleaned,
-                format!("{name} has run since, at the end of the earlier run{did}"),
-            ));
+            notes.push(StartNote::new(kind, text));
+        }
+        // A group that was asked for as a whole: the engine has nothing to say of it.
+        let is_group = |node: &&Json| children(node).next().is_some();
+        if until
+            && !groups.iter().any(|group| is_in(step, group))
+            && self.node(step).filter(is_group).is_some()
+            && let Some(cost) = self.spent_under(step, None)
+        {
+            let text = format!("{step} runs again as a whole. The last time that took {cost}");
+            notes.push(StartNote::new(StartNoteKind::Again, in_words(&text)));
         }
         let runs = |path: &str| {
             let in_a_group = groups.iter().any(|group| is_in(path, group));
@@ -261,6 +307,12 @@ impl Earlier {
         };
         let stamps = ["_timestamp", "_run_id"].map(|name| self.state[name].as_str());
         for (path, node) in self.tools_again(rewound, &runs) {
+            if until && let Some(does) = does(node) {
+                let text = format!("{path} does this again: {does}");
+                let (name, rest) = text.split_at(path.len());
+                let text = in_words(name) + rest;
+                notes.push(StartNote::new(StartNoteKind::Does, text));
+            }
             let mut names = BTreeSet::new();
             for stamp in stamps
                 .into_iter()
@@ -395,6 +447,19 @@ fn in_words(sentence: &str) -> String {
         steps.collect::<Vec<_>>().join(" › ") + &word[path.len()..]
     });
     words.collect::<Vec<_>>().join(" ")
+}
+
+fn node_in<'a>(state: &'a Json, path: &str) -> Option<&'a Json> {
+    path.split('.').try_fold(state, |at, part| at.get(part))
+}
+
+/// The value of the step at *path*, as a text that gives it to another run.
+pub fn value_in(state: &Json, path: &str) -> Option<String> {
+    match node_in(state, path)?.get("value")? {
+        Json::Null => None,
+        Json::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
+    }
 }
 
 fn is_in(path: &str, group: &str) -> bool {

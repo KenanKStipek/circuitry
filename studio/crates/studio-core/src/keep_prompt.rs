@@ -169,6 +169,16 @@ pub fn prompt_of(text: &str, path: &Path, step: &str) -> Result<Prompt, String> 
     }
 }
 
+/// The number of the first line of the text at *place*.
+pub fn line_of(text: &str, path: &Path, place: &str) -> Option<u32> {
+    let read = Read::of(text, path).ok()?;
+    let node = read.node(place).ok()?;
+    let start = read.document.span(&node.range).start.line;
+    // A block begins below its sign.
+    let is_block = matches!(style(&node), Some(Style::Literal | Style::Folded));
+    u32::try_from(start + 1 + usize::from(is_block)).ok()
+}
+
 /// The edit that makes the value at *place* the text *new*.
 pub fn put(text: &str, path: &Path, place: &str, new: &str) -> Result<Fix, String> {
     let read = Read::of(text, path)?;

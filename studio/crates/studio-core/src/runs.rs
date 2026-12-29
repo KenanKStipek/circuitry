@@ -25,13 +25,14 @@ pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
-use crate::run_folder::{self, Launch, LaunchFrom, RunFolder};
+use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_reader::Computer;
-use crate::run_view::{Bar, LastStep, LocalZone, RunChange, RunView};
+use crate::run_view::{Bar, LastStep, LocalZone, Moment, RunChange, RunStatus, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
 use crate::shell;
+use tries::Trying;
 
 /// How often the files of a run are read while somebody looks at it.
 const EACH: Duration = Duration::from_millis(100);
@@ -39,6 +40,10 @@ const EACH: Duration = Duration::from_millis(100);
 const EACH_UNSEEN: Duration = Duration::from_secs(1);
 /// How long a run may take to end once it was told to a second time.
 const LAST_WAIT: Duration = Duration::from_secs(3);
+
+mod tries;
+
+pub use tries::{TryInput, TryModel, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
 
 /// What the page is told, in this order: something whole, then its changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -50,6 +55,8 @@ pub enum News {
     /// The list that was asked for.
     Runs(RunList),
     RunsChange(RunListChange),
+    /// A try as it is now, whenever something about it is new.
+    Try(Box<TryView>),
 }
 
 /// What the page says of a run it wants.
@@ -80,15 +87,8 @@ pub enum GoOnWith {
     Nothing,
     /// The step counts as finished with this value, and what comes after it runs.
     Value(String),
-}
-
-impl GoOnWith {
-    fn value(&self) -> Option<&str> {
-        match self {
-            GoOnWith::Nothing => None,
-            GoOnWith::Value(value) => Some(value),
-        }
-    }
+    /// The same with the whole reply of a try of this step, by the try's id.
+    Try(String),
 }
 
 /// What there is to say and to ask before a run starts from a step of an earlier one.
@@ -176,6 +176,8 @@ struct State {
     own: Vec<Own>,
     /// Records for the history that another program was in the way of.
     records: Vec<HistoryRecord>,
+    /// The tries that go.
+    tries: Vec<Trying>,
     open: Option<Open>,
     listing: Option<Listing>,
     /// Files that somebody chose.
@@ -195,6 +197,8 @@ pub struct Runs {
     /// Held while electricity is looked for or replaced, and while a run starts: a run waits for the
     /// one that is being put in place, and none is replaced under a run that is just starting.
     electricity: Mutex<()>,
+    /// Held while a try starts.
+    trying: Mutex<()>,
 }
 
 impl Shared {
@@ -215,16 +219,22 @@ impl Runs {
         let computer = Arc::new(computer);
         let going = RunFolder::all(&computer.places).into_iter();
         let going = going.filter(|run| run.note.ended_at.is_none());
-        let own = going.map(|folder| Own {
+        let of_before = |folder: RunFolder| Own {
             process: Process::other(folder.note.pid, Some(folder.name())),
             folder,
             entry: None,
             told_twice: None,
             is_over: false,
-        });
+        };
+        let own = going.map(of_before);
+        run_folder::delete_tries_of_nothing(&computer.places);
+        let tries = RunFolder::tries(&computer.places).into_iter();
+        let tries = tries.filter(|it| it.note.ended_at.is_none());
+        let tries = tries.map(|folder| Trying::new(of_before(folder), &computer));
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 own: own.collect(),
+                tries: tries.collect(),
                 computer: Arc::clone(&computer),
                 settings,
                 zone: Box::new(zone),
@@ -264,6 +274,7 @@ impl Runs {
             shared,
             computer,
             electricity: Mutex::new(()),
+            trying: Mutex::new(()),
         }
     }
 
@@ -353,10 +364,14 @@ impl Runs {
         let (document, text) = read_whole(document)?;
         let started_in = starts_in(&document, folder);
         let needed = Needed::of(&document, &started_in, &self.computer)?;
+        Ok(self.told_before(&document, &text, &needed))
+    }
+
+    fn told_before(&self, document: &Path, text: &str, needed: &Needed) -> BeforeRun {
         let places = &self.computer.places;
-        let (folder, name) = folder_and_name(&document);
-        Ok(BeforeRun {
-            asks: needed.asks(places, &document),
+        let (folder, name) = folder_and_name(document);
+        BeforeRun {
+            asks: needed.asks(places, document),
             needs: needed.needs(),
             settings: needed.settings(),
             library: needed.library(false),
@@ -365,10 +380,10 @@ impl Runs {
             not_found: needed.not_found(),
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
-            unsupported: unsupported(&text, &document),
-            inputs: document::inspect(folder, &name, &text, None).inputs,
-            last: before_run::last_inputs(places, &document),
-        })
+            unsupported: unsupported(text, document),
+            inputs: document::inspect(folder, &name, text, None).inputs,
+            last: before_run::last_inputs(places, document),
+        }
     }
 
     /// Starts a run of *document*, which is in the open *folder* or somewhere else. Answers with the
@@ -380,7 +395,7 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
     ) -> Result<String, String> {
-        self.begin(document, folder, inputs, options, None)
+        self.begin(document, folder, inputs, options, None, None)
     }
 
     /// The run that *run* names, as a new one starts from it.
@@ -402,14 +417,45 @@ impl Runs {
         with: &GoOnWith,
     ) -> Result<BeforeStart, String> {
         let (earlier, started_in) = self.earlier(run)?;
-        let run = self.before_run(&earlier.document, Some(&started_in))?;
-        let (_, text) = read_whole(&earlier.document)?;
+        let value = self.value_of(with, run, step)?;
         let begins = Beginning {
             step,
-            value: with.value(),
+            value: value.as_deref(),
+            is_try: false,
         };
-        let started_in = starts_in(&earlier.document, Some(&started_in));
-        let start = self.what_starts(&earlier, &text, begins, &started_in);
+        self.before_start(&earlier, None, begins, &started_in)
+    }
+
+    fn value_of(&self, with: &GoOnWith, run: &str, step: &str) -> Result<Option<String>, String> {
+        match with {
+            GoOnWith::Nothing => Ok(None),
+            GoOnWith::Value(value) => Ok(Some(value.clone())),
+            GoOnWith::Try(id) => self.reply_of_try(id, run, step).map(Some),
+        }
+    }
+
+    /// *text* stands for the document's own, for a try.
+    fn before_start(
+        &self,
+        earlier: &Earlier,
+        text: Option<&str>,
+        begins: Beginning<'_>,
+        started_in: &Path,
+    ) -> Result<BeforeStart, String> {
+        let document = &earlier.document;
+        let started_in = starts_in(document, Some(started_in));
+        let (run, text) = match text {
+            Some(text) => {
+                let needed = Needed::of_text(text, document, &started_in, &self.computer)?;
+                let told = self.told_before(document, text, &needed);
+                (told, text.to_string())
+            }
+            None => {
+                let run = self.before_run(document, Some(&started_in))?;
+                (run, read_whole(document)?.1)
+            }
+        };
+        let start = self.what_starts(earlier, &text, begins, &started_in);
         let (reused, notes, cannot) = match start {
             Ok((reused, notes)) => (Some(reused), notes, None),
             Err(cannot) => (None, Vec::new(), Some(cannot)),
@@ -432,8 +478,9 @@ impl Runs {
         started_in: &Path,
     ) -> Result<(Reused, Vec<StartNote>), CannotStart> {
         let rewound = earlier.rewind(text, begins, started_in, &self.computer)?;
-        let mut notes = earlier.notes(&rewound, begins, false);
-        if text != earlier.text {
+        let mut notes = earlier.notes(&rewound, begins);
+        // A try says itself what is different in it.
+        if text != earlier.text && !begins.is_try {
             let name = folder_and_name(&earlier.document).1;
             let digest = digest_of(&earlier.document, text).unwrap_or_default();
             let said = format!(
@@ -457,9 +504,11 @@ impl Runs {
         options: &RunOptions,
     ) -> Result<String, String> {
         let (earlier, started_in) = self.earlier(run)?;
+        let value = self.value_of(with, run, step)?;
         let begins = Beginning {
             step,
-            value: with.value(),
+            value: value.as_deref(),
+            is_try: false,
         };
         let document = earlier.document.clone();
         self.begin(
@@ -468,6 +517,7 @@ impl Runs {
             &[],
             options,
             Some((&earlier, begins)),
+            None,
         )
     }
 
@@ -478,13 +528,18 @@ impl Runs {
         inputs: &[RunInput],
         options: &RunOptions,
         from: Option<(&Earlier, Beginning<'_>)>,
+        tried: Option<(&str, &Tried)>,
     ) -> Result<String, String> {
         let name = options.engine.unwrap_or(EngineName::Electricity);
         // From here until the run has started, the one that is found stays as it is.
         let held = (name == EngineName::Electricity).then(|| self.hold_electricity());
         // Before the document is read: it takes a moment, in which that could change.
         let engine = self.engine(name);
-        let (document, text) = read_whole(document)?;
+        let (document, text) = match tried {
+            // The document itself needn't be there any more.
+            Some((text, _)) => (document.to_path_buf(), text.to_string()),
+            None => read_whole(document)?,
+        };
         if name == EngineName::Electricity {
             let reasons = unsupported(&text, &document);
             if !reasons.is_empty() {
@@ -492,7 +547,10 @@ impl Runs {
             }
         }
         let started_in = starts_in(&document, folder);
-        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        let needed = match tried {
+            Some(_) => Needed::of_text(&text, &document, &started_in, &self.computer)?,
+            None => Needed::of(&document, &started_in, &self.computer)?,
+        };
         if needed.must_fetch() {
             return Err(needed.not_fetched().join("\n"));
         }
@@ -546,6 +604,7 @@ impl Runs {
                 value: begins.value,
                 is_changed: earlier.text != text,
             }),
+            tried: tried.map(|(_, tried)| tried),
         };
         let Computer {
             places,
@@ -556,13 +615,17 @@ impl Runs {
         let id = folder.name();
         let has_ended = Arc::new(AtomicBool::new(false));
         let mut state = self.shared.state();
-        state.own.push(Own {
+        let own = Own {
             folder,
             process: Process::Child(Arc::clone(&has_ended)),
             entry: None,
             told_twice: None,
             is_over: false,
-        });
+        };
+        match tried {
+            Some(_) => state.tries.push(Trying::new(own, &self.computer)),
+            None => state.own.push(own),
+        }
         state.look_now();
         drop(state);
         self.shared.wake.notify_all();
@@ -586,29 +649,7 @@ impl Runs {
         let mut own = state.own.iter_mut();
         let own = own.find(|own| own.folder.name() == id && !own.is_over);
         let own = own.ok_or("The Studio didn't start this run, or it has ended")?;
-        if !own.process.is_there() {
-            return Ok(());
-        }
-        let pid = own.folder.note.pid;
-        let mut told = system::ask_to_stop(pid);
-        let is_second = own.folder.note.stop_asked || own.folder.note.stop_failed;
-        if is_second {
-            own.told_twice.get_or_insert_with(Instant::now);
-            // `cof` can't be asked on Windows, and neither can an engine that has just started.
-            told = told.or_else(|_| system::end_now(pid));
-        }
-        let again = match is_second {
-            true => "",
-            false => ". Stop it once more to end it at once",
-        };
-        let told = told.map_err(|error| format!("Can't stop the run: {error}{again}"));
-        // It isn't stopping when it couldn't be asked, but the next time counts as the second.
-        match told {
-            Ok(()) => own.folder.note.stop_asked = true,
-            Err(_) => own.folder.note.stop_failed = true,
-        }
-        // Without the note only the reason of its end would be missing.
-        let _ = own.folder.save();
+        let told = own.ask_to_stop();
         state.look_now();
         drop(state);
         self.shared.wake.notify_all();
@@ -869,6 +910,8 @@ impl State {
             Some(_) if own.told_twice.is_none() => EACH_UNSEEN,
             _ => EACH,
         });
+        let tries = (!self.tries.is_empty()).then_some(EACH);
+        let own = own.chain(tries);
         let records = (!self.records.is_empty()).then_some(EACH_UNSEEN);
         let listing = self.listing.as_ref();
         let listing = listing.map(|listing| match listing.sent {
@@ -885,6 +928,7 @@ impl State {
     fn tick(&mut self) -> Vec<News> {
         self.look_after_own();
         let mut news = Vec::new();
+        news.extend(self.look_after_tries());
         news.extend(self.read_open());
         news.extend(self.read_list());
         news
@@ -932,14 +976,7 @@ impl State {
             let is_there = own.process.is_there();
             own.register(computer, is_there);
             if is_there {
-                // Two signals that come close together can be one for the engine. It ends its tools
-                // too when it hears it again, and leaves them behind when it is killed.
-                let pid = own.folder.note.pid;
-                let _ = match own.told_twice.map(|told| told.elapsed() >= LAST_WAIT) {
-                    None => Ok(()),
-                    Some(false) => system::ask_to_stop(pid),
-                    Some(true) => system::end_now(pid),
-                };
+                own.insist();
                 continue;
             }
             self.records.extend(own.end(computer));
@@ -981,6 +1018,45 @@ impl State {
 }
 
 impl Own {
+    /// Asks it to stop, and the second time ends it.
+    fn ask_to_stop(&mut self) -> Result<(), String> {
+        if !self.process.is_there() {
+            return Ok(());
+        }
+        let pid = self.folder.note.pid;
+        let mut told = system::ask_to_stop(pid);
+        let is_second = self.folder.note.stop_asked || self.folder.note.stop_failed;
+        if is_second {
+            self.told_twice.get_or_insert_with(Instant::now);
+            // `cof` can't be asked on Windows, and neither can an engine that has just started.
+            told = told.or_else(|_| system::end_now(pid));
+        }
+        let again = match is_second {
+            true => "",
+            false => ". Stop it once more to end it at once",
+        };
+        let told = told.map_err(|error| format!("Can't stop the run: {error}{again}"));
+        // It isn't stopping when it couldn't be asked, but the next time counts as the second.
+        match told {
+            Ok(()) => self.folder.note.stop_asked = true,
+            Err(_) => self.folder.note.stop_failed = true,
+        }
+        // Without the note only the reason of its end would be missing.
+        let _ = self.folder.save();
+        told
+    }
+    /// Tells it again, if it was told twice.
+    fn insist(&self) {
+        // Two signals that come close together can be one for the engine. It ends its tools too when
+        // it hears it again, and leaves them behind when it is killed.
+        let pid = self.folder.note.pid;
+        let _ = match self.told_twice.map(|told| told.elapsed() >= LAST_WAIT) {
+            None => Ok(()),
+            Some(false) => system::ask_to_stop(pid),
+            Some(true) => system::end_now(pid),
+        };
+    }
+
     /// Puts the run into osi's registry as soon as it says which one it is.
     fn register(&mut self, computer: &Computer, is_there: bool) {
         if self.entry.is_some() {
@@ -1128,6 +1204,7 @@ mod tests {
                     stop_asked: false,
                     stop_failed: false,
                     ended_at: None,
+                    tried: None,
                 },
             };
             let scan = ("OSI_PROCESS_SCAN".into(), "0".into());

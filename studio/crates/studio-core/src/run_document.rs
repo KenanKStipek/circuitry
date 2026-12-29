@@ -127,6 +127,39 @@ impl RunDocument {
         unnamed.next().filter(|_| unnamed.next().is_none())
     }
 
+    /// The question that the engine asks right after the step at *path*: the row that asks it, its
+    /// field (`if` or `while`), and for a `while` how many passes there are then.
+    pub fn question_after(
+        &self,
+        path: &str,
+        state: &Value,
+    ) -> Option<(String, &'static str, Option<u32>)> {
+        let step = self.step(path, state)?;
+        let (list, nth) = step.document_path.rsplit_once('[')?;
+        let nth: usize = nth.trim_end_matches(']').parse().ok()?;
+        let (around, _) = path.rsplit_once('.')?;
+        let asks =
+            |step: &Step, field: &str| step.condition.as_ref().is_some_and(|it| it.field == field);
+        if let Some(next) = self.steps.get(&format!("{list}[{}]", nth + 1)) {
+            let row = match &next.name {
+                Some(name) => format!("{around}.{}", name.text),
+                None => around.to_string(),
+            };
+            return asks(next, "if").then_some((row, "if", None));
+        }
+        let holder = self.steps.get(list.strip_suffix(".body")?)?;
+        if !asks(holder, "while") {
+            return None;
+        }
+        match around.rsplit_once('.') {
+            Some((row, pass)) if pass_index(pass).is_some() => {
+                Some((row.to_string(), "while", Some(pass_index(pass)? + 1)))
+            }
+            // Without a name its passes have no place of their own.
+            _ => Some((around.to_string(), "while", None)),
+        }
+    }
+
     /// The steps of each `finally:` around the one at *path*: where each one is in *state*, and its
     /// name.
     pub fn cleaned_up_around(&self, path: &str, state: &Value) -> Vec<(String, String)> {

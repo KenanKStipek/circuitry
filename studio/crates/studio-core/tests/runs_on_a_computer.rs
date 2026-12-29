@@ -6,6 +6,7 @@
 
 mod playback;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -17,7 +18,10 @@ use studio_core::places::Places;
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
-use studio_core::runs::{GoOnWith, News, RunInput, RunOptions, Runs, StartNoteKind};
+use studio_core::runs::{
+    GoOnWith, News, RunInput, RunOptions, Runs, StartNoteKind, TryModel, TryStatus, TryView,
+    TryWith,
+};
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
 
@@ -35,6 +39,7 @@ struct Page {
     news: Receiver<News>,
     list: RunList,
     view: Option<RunView>,
+    tries: BTreeMap<String, TryView>,
 }
 
 impl Desk {
@@ -78,6 +83,7 @@ impl Desk {
             news,
             list: RunList::default(),
             view: None,
+            tries: BTreeMap::new(),
         }
     }
 
@@ -177,6 +183,9 @@ impl Page {
             News::RunsChange(change) => self.list.apply(&change),
             News::Run(view) => self.view = Some(view),
             News::RunChange(change) => self.view.as_mut().unwrap().apply(&change),
+            News::Try(it) => {
+                self.tries.insert(it.id.clone(), *it);
+            }
         }
     }
 
@@ -1201,4 +1210,273 @@ fn a_run_goes_on_from_a_step_anew_also_when_the_document_has_changed() {
         !cannot.text.contains("--") && !cannot.text.contains("prime."),
         "{cannot:?}"
     );
+}
+
+/// The step's prompt changed, and for another model.
+fn with(prompt: Option<&str>, model: Option<&str>) -> TryWith {
+    TryWith {
+        prompt: prompt.map(str::to_string),
+        model: model.map(|model| TryModel {
+            provider: "scripted".to_string(),
+            model: model.to_string(),
+        }),
+    }
+}
+
+impl Page {
+    /// Tries it with a yes to everything that is asked.
+    fn try_step(&self, run: &str, step: &str, with: &TryWith) -> String {
+        let asked = self.runs.before_try(run, step, with).unwrap();
+        assert_eq!(asked.cannot, None);
+        let options = RunOptions {
+            allow: asked.asks,
+            ..RunOptions::default()
+        };
+        self.runs.try_step(run, step, with, &options).unwrap()
+    }
+
+    fn end_of_try(&mut self, id: &str) -> TryView {
+        let is_going = [TryStatus::Waits, TryStatus::Runs, TryStatus::Stopping];
+        self.wait("end of the try", |page| {
+            let it = page.tries.get(id);
+            it.is_some_and(|it| !is_going.contains(&it.status))
+        });
+        self.tries[id].clone()
+    }
+}
+
+#[test]
+fn a_step_is_tried_with_another_prompt_and_with_three_models() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.scripted("fix.yml", &with_replies(FIX), FIX_REPLIES);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let before = desk.saved(&first);
+
+    let step = page.runs.try_step_of(&first, REVIEW).unwrap();
+    assert_eq!(step.names, ["bug", "fix", "pass 2", "review"]);
+    let written = step.prompt.unwrap();
+    let as_written = "Ask for one change, or approve it.\n{{prime.patch.value}}\n";
+    assert_eq!(written.text, as_written);
+    let lines = with_replies(FIX);
+    let nth = lines.lines().position(|line| line.contains("Ask for one"));
+    assert_eq!(written.line as usize, nth.unwrap() + 1);
+    assert_eq!(step.inputs[0].reference, "prime.patch.value");
+    assert_eq!(step.inputs[0].value.as_ref().unwrap().text, "patch 2");
+    let ran = step.as_it_ran;
+    assert_eq!(ran.reply.unwrap().text, "One change: a name");
+    assert_eq!(ran.tokens.as_deref(), Some("220 t"));
+    let asked = ran.question.unwrap();
+    assert_eq!(
+        (asked.is_yes, asked.leads.as_deref()),
+        (Some(true), Some("again"))
+    );
+    assert_eq!((asked.yes.as_str(), asked.no.as_str()), ("again", "go on"));
+
+    // Another reply for the same step, and none of the text goes into the document.
+    let replies = document.with_file_name("replies.yaml");
+    let approved = FIX_REPLIES.replace("One change: a name", "Approved: # fine");
+    std::fs::write(replies, approved).unwrap();
+    let new = "Ask for one change only if a caller: would # notice it.\n{{prime.patch.value}}\n";
+    let refused = page.runs.try_step(
+        &first,
+        REVIEW,
+        &with(Some(new), None),
+        &RunOptions::default(),
+    );
+    assert!(refused.unwrap_err().starts_with("clean_up has run since"));
+    let models = [None, Some("small"), Some("large")];
+    let ids = models.map(|model| page.try_step(&first, REVIEW, &with(Some(new), model)));
+    for (id, model) in ids.iter().zip(models) {
+        let tried = page.end_of_try(id);
+        assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+        assert_eq!(tried.came.reply.unwrap().text, "Approved: # fine");
+        assert_eq!(tried.came.model.as_deref(), model.or(Some("script")));
+        assert_eq!(tried.came.tokens.as_deref(), Some("220 t"));
+        assert_eq!(tried.prompt.as_deref(), Some(new));
+        let asked = tried.came.question.unwrap();
+        assert_eq!(asked.answer.as_deref(), Some("false"));
+        assert_eq!(asked.leads.as_deref(), Some("go on"));
+        let folder = desk.places.studio_state.join("runs").join(&first);
+        let state = std::fs::read(folder.join("tries").join(id).join("state.json")).unwrap();
+        let state: Value = serde_json::from_slice(&state).unwrap();
+        assert_eq!(state["runtime"]["last_run"]["totals"]["tokens_sent"], 200);
+        let sent = &state["prime"]["bug"]["fix"]["iter_1"]["review"]["meta"];
+        assert!(sent.to_string().contains("notice it.\\npatch 2"), "{sent}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&document).unwrap(),
+        with_replies(FIX)
+    );
+    assert_eq!(desk.saved(&first), before);
+    // It isn't a run: not in the list, the registry or the history.
+    page.runs.show_list(true);
+    page.wait("list", |page| !page.list.lines.is_empty());
+    let all: Vec<_> = page.list.lines.iter().map(|line| &line.id).collect();
+    assert_eq!(all, [&first]);
+    let entries = registry::read_finished_entries(&desk.places.registry);
+    assert_eq!(entries.len(), 1);
+    let records = oscilloscope_core::history::read_all_records(&desk.places.history);
+    assert_eq!(records.len(), 1);
+
+    // The run goes on with the reply of the second one.
+    let second = page.go_on(&first, REVIEW, &GoOnWith::Try(ids[1].clone()));
+    page.run_to_its_end(&second);
+    let after = desk.saved(&second);
+    let fix = &after["prime"]["bug"]["fix"];
+    assert_eq!(fix["iter_1"]["review"]["value"], "Approved: # fine");
+    assert_eq!(fix["iter_2"], Value::Null);
+
+    // They stay until they are closed, also for the next Studio.
+    drop(page);
+    let page = desk.open();
+    let there: Vec<_> = page
+        .runs
+        .tries(&first)
+        .into_iter()
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(there, ids);
+    page.runs.close_try(&ids[0]).unwrap();
+    assert_eq!(page.runs.tries(&first).len(), 2);
+    assert!(page.runs.close_try("../../runs").is_err());
+}
+
+#[test]
+fn a_try_of_a_tool_says_what_it_does_and_one_can_be_stopped() {
+    if electricity().is_none() {
+        return;
+    }
+    let slow = "
+effects:
+  - type: tool
+    name: work
+    provider: shell
+    params: {command: sleep, args: ['{{input.seconds}}'], allowed_commands: [sleep]}
+interface: {inputs: {seconds: {type: string, default: '0'}}}
+";
+    let desk = Desk::new();
+    let document = desk.document("slow.yml", slow);
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    // As if the run had been one that takes its time.
+    let file = desk
+        .places
+        .studio_state
+        .join("runs")
+        .join(&first)
+        .join("state.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("\"seconds\": \"0\"", "\"seconds\": \"20\""),
+    )
+    .unwrap();
+    let nothing = TryWith::default();
+    let asked = page
+        .runs
+        .before_try(&first, "prime.work", &nothing)
+        .unwrap();
+    let notes: Vec<_> = asked.notes.iter().map(|it| (it.kind, &*it.text)).collect();
+    assert_eq!(
+        notes,
+        [(StartNoteKind::Does, "work does this again: sleep 0")]
+    );
+    let ids: Vec<_> = (0..4)
+        .map(|_| page.try_step(&first, "prime.work", &nothing))
+        .collect();
+    let options = RunOptions {
+        allow: asked.asks,
+        ..RunOptions::default()
+    };
+    let more = page.runs.try_step(&first, "prime.work", &nothing, &options);
+    assert!(more.unwrap_err().starts_with("Four tries go already"));
+    let goes = |page: &Page| ids.iter().all(|id| page.tries.contains_key(id));
+    page.wait("four tries", goes);
+    let started = Instant::now();
+    page.runs.stop_try(&ids[0]).unwrap();
+    assert_eq!(page.end_of_try(&ids[0]).status, TryStatus::Stopped);
+    for id in &ids[1..] {
+        page.runs.close_try(id).unwrap();
+    }
+    assert_eq!(page.runs.tries(&first).len(), 1);
+    let folder = desk
+        .places
+        .studio_state
+        .join("runs")
+        .join(&first)
+        .join("tries");
+    while std::fs::read_dir(&folder).unwrap().count() > 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "they are never gone"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_step_of_a_run_that_somebody_else_started_is_tried_only_with_the_text_that_ran() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let text = with_replies(
+        "effects:\n  - {type: prompt, name: a, template: {file: ask.md}}\n  - type: if\n    \
+         name: fine\n    if: {mode: cel, expr: \"state.prime.a.value == 'one'\"}\n    \
+         then: [{type: yield, name: b, template: b}]\n",
+    );
+    let document = desk.scripted("ask.yml", &text, "prime.a: [{text: one}]\n");
+    std::fs::write(document.with_file_name("ask.md"), "Say one.\n").unwrap();
+    let folder = desk.places.home.join("mine");
+    std::fs::create_dir(&folder).unwrap();
+    let mut command = std::process::Command::new(electricity().unwrap());
+    command.arg("run").arg(&document).arg("--quiet").env_clear();
+    command.arg("--out").arg(folder.join("state.json"));
+    command.arg("--events").arg(folder.join("events.jsonl"));
+    command.env("HOME", &desk.places.home);
+    command.env("USERPROFILE", &desk.places.home);
+    command.env("PATH", std::env::var_os("PATH").unwrap());
+    assert!(command.output().unwrap().status.success());
+    let mut page = desk.open();
+    let run = page.runs.choose_files(&folder).unwrap();
+    let step = page.runs.try_step_of(&run, "prime.a").unwrap();
+    let prompt = step.prompt.unwrap();
+    assert_eq!(
+        (&*prompt.text, prompt.file.as_deref()),
+        ("Say one.\n", Some("ask.md"))
+    );
+    let asked = step.as_it_ran.question.unwrap();
+    assert_eq!((asked.leads.as_deref(), &*asked.no), (Some("b"), "go on"));
+    let id = page.try_step(&run, "prime.a", &with(Some("Say two."), None));
+    let tried = page.end_of_try(&id);
+    assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
+    assert_eq!(tried.came.question.unwrap().leads.as_deref(), Some("b"));
+    let kept = desk.places.studio_state.join("tries").join(&id);
+    let copy = std::fs::read_to_string(kept.join("document.yml")).unwrap();
+    assert!(
+        copy.contains("Say two.") && !copy.contains("ask.md"),
+        "{copy}"
+    );
+    let file = std::fs::read_to_string(document.with_file_name("ask.md")).unwrap();
+    assert_eq!(file, "Say one.\n");
+
+    // Its text is only the document's as long as nobody changes that.
+    std::fs::write(&document, format!("{text}# later\n")).unwrap();
+    let step = page.runs.try_step_of(&run, "prime.a").unwrap();
+    assert!(
+        step.cannot
+            .unwrap()
+            .starts_with("ask.yml has changed since this run")
+    );
+    // And with the run its tries are gone.
+    std::fs::remove_dir_all(&folder).unwrap();
+    drop(page);
+    drop(desk.open());
+    assert!(!kept.exists());
 }

@@ -306,6 +306,7 @@ impl Listing {
         );
         let finished = registry::read_finished_entries(registry);
         discovery::leave_out_finished(&mut running, &finished);
+        running.retain(|run| !run_folder::is_a_try(places, &files_of(run).live_state));
         let source = |run: DiscoveredRun, end| {
             let files = files_of(&run);
             let name = own_name(places, &files.live_state);
