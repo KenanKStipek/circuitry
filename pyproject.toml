@@ -206,7 +206,7 @@ cof = "circuitry.cli.app:main"
 circuitry-mcp = "circuitry.mcp.server:main"
 
 [project.urls]
-Homepage = "https://kenankstipek.github.io/circuitry/"
+Homepage = "https://circuitry.studio/"
 Repository = "https://github.com/kenankstipek/circuitry"
 Issues = "https://github.com/kenankstipek/circuitry/issues"
 Changelog = "https://github.com/kenankstipek/circuitry/blob/main/CHANGELOG.md"

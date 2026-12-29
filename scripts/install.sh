@@ -1,7 +1,7 @@
 #!/bin/sh
 # Circuitry — Cybernetic orchestration framework (COF)
 # Installer — installs via pipx for isolated CLI usage.
-# Usage: curl -fsSL https://raw.githubusercontent.com/kenankstipek/circuitry/main/scripts/install.sh | sh
+# Usage: curl -fsSL https://circuitry.studio/install.sh | sh
 set -e
 
 REPO_URL="git+https://github.com/kenankstipek/circuitry.git"
