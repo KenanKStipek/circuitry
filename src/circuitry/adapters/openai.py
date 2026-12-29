@@ -19,7 +19,7 @@ from ..default_models import (
 )
 from ..line_split import skipped_stream_lines_warning
 from ..preflight import CheckResult
-from ..reply_limit import reply_limit
+from ..reply_limit import ReplyLimit, reply_limit
 from ._openai_compat import (
     StreamAssembly,
     chat_messages,
@@ -61,6 +61,10 @@ class OpenAIAdapter:
     api_key_env: str = "OPENAI_API_KEY"
     streams: bool = True
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=self.streams)
+
     def generate(
         self,
         *,
@@ -100,7 +104,7 @@ class OpenAIAdapter:
             "Authorization": f"Bearer {api_key}",
         }
         assembly = StreamAssembly(options.on_progress) if self.streams else None
-        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
+        limit = self.reply_limit(timeout_seconds)
         try:
             if self.streams:
                 assert assembly is not None

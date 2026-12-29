@@ -13,7 +13,7 @@ use crate::agent_cli::{
     parse_error_to_adapter, resolve_model, run_error_to_adapter,
 };
 use crate::config::{EnvPairs, cfg_value_or, env_pairs, require_str, stream_flag, string_list};
-use crate::reply_limit::agent_cli_reply_limit;
+use crate::reply_limit::{ReplyLimit, agent_cli_reply_limit};
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
     ClaudeCommandOpts, DEFAULT_UNSET_ENV, TempDirGuard, claude_command, claude_stream_delta,
@@ -21,8 +21,8 @@ use electricity_tools::agent_cli::{
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc, SetTimeout,
 };
 use electricity_vm::retry::RetryInfo;
 
@@ -44,6 +44,12 @@ pub struct ClaudeCodeAdapter {
     /// `env`, applied to the child last; its `Debug` shows names only.
     env: EnvPairs,
     streams: bool,
+}
+
+impl ClaudeCodeAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        agent_cli_reply_limit(&self.name, timeout, self.streams)
+    }
 }
 
 #[async_trait(?Send)]
@@ -102,7 +108,7 @@ impl Adapter for ClaudeCodeAdapter {
                 }
             }
         };
-        let limit = agent_cli_reply_limit(&self.name, call.timeout.as_ref(), self.streams);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
@@ -119,6 +125,10 @@ impl Adapter for ClaudeCodeAdapter {
         let result = parse_claude_output(&proc, json_schema.as_ref(), self.streams)
             .map_err(parse_error_to_adapter)?;
         Ok(build_generate_result(&self.name, result, options))
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

@@ -61,6 +61,7 @@ def test_a_slow_in_flight_publish_never_lands_after_the_clear() -> None:
         adapter_name="pi",
         model_name="m",
         prompt="hi",
+        timeout_seconds=None,
         options=GenerateOptions(),
     ) as live_options:
         live_options.on_progress(GenerateProgress(delta_chars=3, delta_count=1, delta_text="hmm"))

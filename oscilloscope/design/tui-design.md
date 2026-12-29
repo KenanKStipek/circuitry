@@ -1211,12 +1211,14 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | --- | --- |
 | `tape--toosmall--60x16` | the too-small screen |
 | `tape--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the record so far in `build`, eight prompts running |
+| `tape--silent--120x30`, `--80x24` | `build` 130 seconds later: one model has said nothing since it was asked. Drawn by osi itself (`OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope silent`), no `.png` |
 | `tape--verify--187x61` | the same run in `verify`: one agent running alone, its tool calls under its row |
 | `tape--ended--187x61` | the same run after it ended: ten phases, one handled failure |
 | `signal--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: input per minute over the run, the ledger by phase with `build` open, the biggest calls |
 | `signal--verify--187x61` | the same run in `verify`: one agent running alone, `build` opened in the rows to spare |
 | `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
+| `flow--silent--120x30`, `--80x24` | the same moment as `tape--silent`, the silent call selected; drawn by osi itself, no `.png` |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |

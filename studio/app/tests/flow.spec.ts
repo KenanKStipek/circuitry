@@ -99,6 +99,37 @@ test("while a run goes only what changes is drawn again", async ({ page }) => {
   }
 });
 
+test("a model that has said nothing for a while is news, and no more than that", async ({ page }) => {
+  await run(page, 36_000, "&silent=yes");
+  const step = pane(page, "Step");
+  await expect(step).toContainText("● Running · thinking · ");
+  await expect(step).not.toContainText("Nothing has come");
+  await page.clock.runFor(130_000);
+  const line = box(page, REVIEW).locator(".line");
+  await expect(line).toHaveText("nothing for 2m");
+  await expect(step).toContainText(/Nothing has come from the model for 2m 1\ds\./);
+  // What is said is of the program that the step runs with.
+  await expect(step).toContainText("claude_code / sonnet");
+  await expect(step).toContainText("Claude Code prints nothing");
+  await expect(step).toContainText("The call ends by itself 20 minutes after its start");
+  await expect(step.locator(".step-wait code")).toHaveText("timeout_ms");
+  await expect(step).not.toContainText("thinking · ");
+  await expect(page.getByRole("status", { name: "What the Run Does" })).toHaveText("review: nothing from its model for a while");
+  // It looks like any other text, not like a failure.
+  const color = (of: typeof line) => of.evaluate((element) => getComputedStyle(element).color);
+  const said = step.getByText("Nothing has come");
+  expect(await color(said)).toBe(await color(step));
+  // The seconds count where one looks, and not in the name that a screen reader reads.
+  const name = await box(page, REVIEW).getAttribute("aria-label");
+  const before = await said.textContent();
+  await page.clock.runFor(1_000);
+  await expect(said).not.toHaveText(before!);
+  await page.clock.runFor(60_000);
+  await expect(line).toHaveText("nothing for 3m");
+  await expect(box(page, REVIEW)).toHaveAttribute("aria-label", name!);
+  expect(name).not.toMatch(/\d+s/);
+});
+
 test("a run is stopped with the button", async ({ page }) => {
   await run(page, 20_000);
   await page.getByRole("button", { name: "■ Stop" }).click();

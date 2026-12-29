@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from typing import Any
 
 #: Before the first byte of a streamed reply: a model on this computer may
 #: have to be loaded first, and some think without a word.
@@ -56,6 +57,10 @@ def _duration(seconds: float) -> str:
     return f"{seconds:g} second{'' if seconds == 1 else 's'}"
 
 
+def _number(seconds: float) -> int | float:
+    return int(seconds) if seconds == int(seconds) else seconds
+
+
 @dataclass(frozen=True)
 class ReplyLimit:
     """The limits of one call: ``whole`` seconds in all, or, without that,
@@ -67,6 +72,15 @@ class ReplyLimit:
     silence: float = SILENCE_SECONDS
     is_set: bool = False
     setting: str | None = None
+
+    def as_live(self) -> dict[str, Any]:
+        """``meta.live.limit``: what a reader of the state is told."""
+        if self.whole is None:
+            return {"first_byte_s": _number(self.first_byte), "silence_s": _number(self.silence)}
+        told: dict[str, Any] = {"whole_s": _number(self.whole)}
+        if self.setting is not None:
+            told["set_by"] = self.setting
+        return told
 
     def whole_words(self) -> str:
         """What the error says when ``whole`` has passed."""

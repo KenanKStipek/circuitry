@@ -48,7 +48,8 @@ export function sentenceOf(box: Box, look: StepLook | undefined, passes: Overlay
   const parts = [words];
   if (box.written) parts.push("written by the model");
   if (passes) parts.push(passNote(passes));
-  if (look) parts.push(look.line ? `${STATUS_WORDS[look.status]}, ${look.line}` : STATUS_WORDS[look.status]);
+  const line = look?.aloud ?? look?.line;
+  if (look) parts.push(line ? `${STATUS_WORDS[look.status]}, ${line}` : STATUS_WORDS[look.status]);
   if (look?.answer) parts.push(`the answer is ${look.answer}`);
   const [first, ...rest] = parts;
   return [first!, ...rest.map(capital)].join(". ") + (/[.?!…]$/.test(parts.at(-1)!) ? "" : ".");

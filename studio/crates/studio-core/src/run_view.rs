@@ -9,6 +9,7 @@ use oscilloscope_core::history;
 use oscilloscope_core::model::{self, NodeMeta, ProcessState, SkipReason, StatusKind};
 use oscilloscope_core::names;
 use oscilloscope_core::render::{self, Header, Row, RowKind};
+use oscilloscope_core::silence::ModelWait;
 use oscilloscope_core::summary::json_value_summary;
 use serde::Serialize;
 use serde_json::Value;
@@ -195,6 +196,9 @@ pub struct StepRow {
     pub usual: Option<String>,
     /// While it runs what it does (`thinking`, `writing`, an agent's tool), then `5.3s · 4.0 kt`.
     pub line: Option<String>,
+    /// The last sign of the model that it waits for, whose reply comes piece by piece. The page
+    /// counts from there, and says so after a while.
+    pub silent_since: Option<u32>,
     pub error: Option<String>,
     /// It ran in the earlier run that this one goes on in. Its time is the one that it took there.
     pub is_reused: bool,
@@ -934,6 +938,10 @@ impl<'a> Moment<'a> {
             cost: self.cost(path),
             usual,
             line: doing.and_then(|node| doing_now(node).or_else(|| self.asking(row, node))),
+            silent_since: doing
+                .and_then(ModelWait::of)
+                .filter(|wait| wait.is_streamed)
+                .and_then(|wait| self.after_start(&wait.since.to_rfc3339())),
             error: failure.filter(|_| matches!(status, StepStatus::Failed | StepStatus::Handled)),
             is_reused,
             is_edited,

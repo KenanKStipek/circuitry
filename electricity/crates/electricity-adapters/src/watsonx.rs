@@ -8,12 +8,13 @@ use crate::config::{
     rstrip_base_url, value_is_truthy,
 };
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::transport::{TransportFailure, run_curl};
 use async_trait::async_trait;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, GenerateOptions, GenerateResult,
+    PyExc, SetTimeout,
 };
 use electricity_vm::retry::RetryInfo;
 use std::collections::HashMap;
@@ -217,6 +218,12 @@ impl WatsonXAdapter {
     }
 }
 
+impl WatsonXAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, false)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for WatsonXAdapter {
     fn name(&self) -> &str {
@@ -294,7 +301,7 @@ impl Adapter for WatsonXAdapter {
             ("Content-Type".to_string(), "application/json".to_string()),
             ("Authorization".to_string(), format!("Bearer {token}")),
         ];
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let outcome = run_curl(&url, &headers, Some(&body), &limit)
             .await
             .map_err(transport_failure_error)?;
@@ -364,6 +371,10 @@ impl Adapter for WatsonXAdapter {
             cost_usd: None,
             citations: None,
         })
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

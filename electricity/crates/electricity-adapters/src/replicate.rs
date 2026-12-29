@@ -6,12 +6,13 @@ use crate::config::{
     DefaultModel, cfg_value_or, default_model, resolve_required_api_key_env, rstrip_base_url,
 };
 use crate::curl_text::{classify_curl_outcome_with_error_code, curl_failure_message};
-use crate::reply_limit::reply_limit;
+use crate::reply_limit::{ReplyLimit, reply_limit};
 use crate::transport::{TransportFailure, run_curl};
 use async_trait::async_trait;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CallLimit, CheckResult, GenerateOptions, GenerateResult,
+    PyExc, SetTimeout,
 };
 use electricity_vm::retry::RetryInfo;
 
@@ -172,6 +173,12 @@ pub struct ReplicateAdapter {
     pub api_key_env: String,
 }
 
+impl ReplicateAdapter {
+    fn reply_limit(&self, timeout: Option<&SetTimeout>) -> ReplyLimit {
+        reply_limit(&self.name, timeout, false)
+    }
+}
+
 #[async_trait(?Send)]
 impl Adapter for ReplicateAdapter {
     fn name(&self) -> &str {
@@ -235,7 +242,7 @@ impl Adapter for ReplicateAdapter {
             ("Authorization".to_string(), format!("Bearer {api_token}")),
             ("Prefer".to_string(), format!("wait={wait}")),
         ];
-        let limit = reply_limit(&self.name, call.timeout.as_ref(), false);
+        let limit = self.reply_limit(call.timeout.as_ref());
         let outcome = run_curl(&url, &headers, Some(&body), &limit)
             .await
             .map_err(transport_failure_error)?;
@@ -250,6 +257,10 @@ impl Adapter for ReplicateAdapter {
         );
         self.default_model
             .explain(result, &self.name, model, &outcome.stdout)
+    }
+
+    fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
+        Some(self.reply_limit(timeout).told())
     }
 
     async fn check(&self) -> CheckResult {

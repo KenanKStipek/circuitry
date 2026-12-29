@@ -12,11 +12,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from circuitry.reply_limit import AGENT_CLI_SECONDS, FIRST_BYTE_SECONDS, SILENCE_SECONDS
 
 from . import harness
 
@@ -115,8 +118,10 @@ def _start(
     limits: str | None,
     effect: dict[str, Any],
     tools: dict[str, Any] | None = None,
+    others: dict[str, Any] | None = None,
+    arguments: tuple[str, ...] = (),
 ) -> subprocess.Popen[str]:
-    config = {"runtime": {"adapters": {adapter: settings}, "tools": tools or {}}}
+    config = {"runtime": {"adapters": {adapter: settings, **(others or {})}, "tools": tools or {}}}
     (folder / "config.json").write_text(json.dumps(config))
     document = {"model": "m", "adapter": adapter, "effects": [effect]}
     (folder / "document.yml").write_text(json.dumps(document))
@@ -124,7 +129,7 @@ def _start(
     if limits is not None:
         env["CIRCUITRY_TEST_REPLY_LIMITS"] = limits
     return subprocess.Popen(
-        [*engine, "document.yml", "--config", "config.json", "--out", "out.json"],
+        [*engine, "document.yml", "--config", "config.json", "--out", "out.json", *arguments],
         cwd=folder,
         env=env,
         stdout=subprocess.PIPE,
@@ -361,3 +366,97 @@ def test_a_signal_ends_the_wait_for_the_first_byte_at_once(
             process.kill()
             process.wait()
     assert process.returncode == code
+
+
+def _limits_while_running(engine: list[str], folder: Path, **kwargs: Any) -> list[Any]:
+    """`meta.live.limit` of each attempt, in the order they ran, `None` for
+    one that has none. Ends the run once *wanted* attempts have been seen."""
+    wanted: int = kwargs.pop("wanted")
+    process = _start(engine, folder, arguments=("--live-state", "live.json"), limits=None, **kwargs)
+    seen: dict[int, Any] = {}
+    deadline = time.monotonic() + 40
+    try:
+        while len(seen) < wanted:
+            assert time.monotonic() < deadline, f"only these attempts were ever seen: {seen}"
+            assert process.poll() is None, process.communicate()
+            time.sleep(0.05)
+            try:
+                state = json.loads((folder / "live.json").read_text())
+                live = state["prime"]["ask"]["meta"]["live"]
+            except (OSError, json.JSONDecodeError, KeyError):
+                continue
+            assert live["v"] == 1
+            assert "limit" not in live or list(live).index("limit") == list(live).index("streaming") + 1
+            seen[live["attempt"]] = live.get("limit")
+        process.send_signal(signal.SIGTERM)
+        process.communicate(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert '"limit"' not in (folder / "live.json").read_text()
+    assert '"limit"' not in (folder / "out.json").read_text()
+    return [seen[attempt] for attempt in sorted(seen)]
+
+
+NOBODY_SET_ONE = {"first_byte_s": FIRST_BYTE_SECONDS, "silence_s": SILENCE_SECONDS}
+
+
+@pytest.mark.parametrize(
+    ("settings", "step", "limit"),
+    [
+        ({}, {}, NOBODY_SET_ONE),
+        ({"stream": False}, {}, {"whole_s": 600}),
+        ({"timeout_seconds": 90}, {}, {"whole_s": 90, "set_by": SET}),
+        (
+            {"timeout_seconds": 90},
+            {"timeout_ms": 59_001},
+            {"whole_s": 60, "set_by": "the prompt's `timeout_ms`"},
+        ),
+    ],
+    ids=["streamed", "not-streamed", "set-for-the-adapter", "set-for-the-prompt"],
+)
+def test_a_running_attempt_says_what_ends_it(
+    settings: dict[str, Any],
+    step: dict[str, Any],
+    limit: dict[str, Any],
+    engine: list[str],
+    serve: Any,
+    tmp_path: Path,
+) -> None:
+    url = f"http://127.0.0.1:{serve([(60, '')]).server_port}/v1"
+    assert _limits_while_running(
+        engine,
+        tmp_path,
+        adapter="lmstudio",
+        settings={"base_url": url, **settings},
+        effect={"type": "prompt", "name": "ask", "template": "?", **step},
+        wanted=1,
+    ) == [limit]
+
+
+def test_a_running_coding_agent_says_what_ends_it_and_so_does_its_fallback(
+    engine: list[str], serve: Any, tmp_path: Path
+) -> None:
+    fake = tmp_path / "pi"
+    # Fails once it has been seen, and then the other adapter has its turn.
+    fake.write_text("#!/bin/sh\nsleep 1\nexit 3\n")
+    fake.chmod(0o755)
+    url = f"http://127.0.0.1:{serve([(60, '')]).server_port}/v1"
+    assert _limits_while_running(
+        engine,
+        tmp_path,
+        adapter="pi",
+        settings={"binary": str(fake)},
+        others={"lmstudio": {"base_url": url, "timeout_seconds": 90}},
+        effect={
+            "type": "prompt",
+            "name": "ask",
+            "template": "?",
+            "provider_fallbacks": ["lmstudio:m"],
+        },
+        wanted=2,
+    ) == [
+        {"first_byte_s": FIRST_BYTE_SECONDS, "silence_s": AGENT_CLI_SECONDS},
+        {"whole_s": 90, "set_by": SET},
+    ]

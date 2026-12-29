@@ -9,6 +9,7 @@ import { Markdown } from "../kit/Markdown";
 import { visible } from "../kit/quoted";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../kit/tabs";
 import { timeText } from "../runs/clock";
+import { aboutWait, silenceOf } from "../runs/silence";
 import { useStudio } from "../studio";
 import { stayAtEnd } from "./stay-at-end";
 
@@ -58,11 +59,14 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
   const isTool = () => detail().row.kind === "tool";
   // The row in the view is news sooner than the detail.
   const row = createMemo(() => watching.run()?.steps.find(({ id }) => id === detail().row.id) ?? detail().row);
+  const now = () => watching.since(watching.run()?.run.started ?? null);
   const time = () => {
     const { status, started } = row();
     if (status !== "running" && status !== "asks") return row().time;
-    return started === null ? null : timeText(watching.since(watching.run()?.run.started ?? null) - started);
+    return started === null ? null : timeText(now() - started);
   };
+  const silence = createMemo(() => silenceOf(row(), now()));
+  const wait = createMemo(() => aboutWait(row(), detail().wait, now()));
   const tokens = () => {
     const { sent, received, cached } = detail();
     if (row().tokens)
@@ -139,7 +143,7 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
           <span class={["step-status", row().status]}>
             {SIGNS[row().status]} {STATUS_NAMES[row().status]}
           </span>
-          <Show when={row().status === "running" && row().line}> · {row().line}</Show>
+          <Show when={row().status === "running" && silence() === null && row().line}> · {row().line}</Show>
           <Show when={time()}> · {time()}</Show>
           <Show when={detail().finish && !USUAL_FINISH.includes(detail().finish!)}>
             <span class="is-stopped"> · ended by {detail().finish}</span>
@@ -180,6 +184,14 @@ function Detail(props: { detail: StepDetail; onShowPlan?: (() => void) | undefin
           </dd>
         </Show>
       </dl>
+      <Show when={silence()}>{(silence) => <p class="step-wait">Nothing has come from the model for {silence()}.</p>}</Show>
+      <Show when={wait()}>
+        {(about) => (
+          <div class="step-wait">
+            <Markdown text={about()} />
+          </div>
+        )}
+      </Show>
       <Show when={row().error}>
         <pre class="step-error">{row().error}</pre>
       </Show>

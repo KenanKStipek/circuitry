@@ -16,6 +16,7 @@ use oscilloscope_core::phase::PhaseUsual;
 use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
 use oscilloscope_core::record::{AheadPhase, cut_to};
 use oscilloscope_core::render::RowKind;
+use oscilloscope_core::silence::is_row_text;
 use oscilloscope_core::track::{
     Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
 };
@@ -478,9 +479,15 @@ pub(crate) fn doing_spans(
                 EdgeStyle::Past => (styles.muted, styles.dim, styles.muted),
                 EdgeStyle::Ahead => (styles.muted, styles.muted, styles.muted),
             };
-            out.push((kind.to_string(), kind_style));
+            // How long a model has been silent only fits a narrow row alone.
+            let is_silent = parts.iter().any(|part| is_row_text(part));
+            if !is_silent {
+                out.push((kind.to_string(), kind_style));
+            }
             if !parts.is_empty() {
-                out.push((" · ".to_string(), dot));
+                if !is_silent {
+                    out.push((" · ".to_string(), dot));
+                }
                 out.push((parts.join(" · "), text));
             }
         }

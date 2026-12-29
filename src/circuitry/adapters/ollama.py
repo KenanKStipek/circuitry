@@ -432,6 +432,10 @@ class OllamaAdapter:
         ]
         return sorted(names)
 
+    def reply_limit(self, timeout_seconds: int | None) -> ReplyLimit:
+        """See :func:`~circuitry.adapters.base.adapter_reply_limit`."""
+        return reply_limit(self.name, timeout_seconds, streamed=self.streams)
+
     def generate(
         self,
         *,
@@ -446,7 +450,7 @@ class OllamaAdapter:
         )
         url = self.base_url.rstrip("/") + endpoint
         warning = ""
-        limit = reply_limit(self.name, timeout_seconds, streamed=self.streams)
+        limit = self.reply_limit(timeout_seconds)
         if self.streams:
             raw, text, warning = self._curl_json_streaming(
                 url=url,

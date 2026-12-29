@@ -22,6 +22,7 @@ import type { StepId } from "../drawing/overlay";
 import { wordsOf } from "../kit/words-of";
 import { createAsking } from "./asking";
 import { isTyping } from "../commands/keys";
+import { silenceOf } from "./silence";
 import { isGoing, loopOf, placeOfWork, questionAt, type Place } from "./on-document";
 
 /** How often a clock on the page moves while a run goes. */
@@ -109,6 +110,17 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   const [told, setTold] = createSignal("");
   const [clock, setClock] = createSignal(Date.now());
 
+  /** The silences of models that were told, each once: the row, and when it began. */
+  let toldSilences = new Set<string>();
+  const tellSilences = () => {
+    if (!view?.run.started) return;
+    const now = Date.now() - Date.parse(view.run.started);
+    const isNew = (row: StepRow) => silenceOf(row, now) !== null && !toldSilences.has(`${row.id} ${row.silent_since}`);
+    const silent = view.steps.filter(isNew);
+    for (const { id, silent_since } of silent) toldSilences.add(`${id} ${silent_since}`);
+    if (silent.length > 0) setTold(silent.map(({ name }) => `${name}: nothing from its model for a while`).join(". "));
+  };
+
   let ticking: ReturnType<typeof setInterval> | undefined;
   /** The clock only goes while something that it is for is on the page. */
   const keepTime = () => {
@@ -120,7 +132,9 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     } else if (ticking === undefined) {
       setClock(Date.now());
       ticking = setInterval(() => {
-        if (!globalThis.document.hidden) setClock(Date.now());
+        if (globalThis.document.hidden) return;
+        setClock(Date.now());
+        tellSilences();
       }, TICK_MS);
     }
   };
@@ -268,6 +282,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
         isFollowing = true;
         setFollowing(true);
         shownQuestions = new Set();
+        toldSilences = new Set();
       }
       goToQuestion(false);
       goToWanted();

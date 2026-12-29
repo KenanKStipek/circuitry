@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 use oscilloscope_core::data_store::{self, Body, GroupsByHand, Mark, StoreView, Tone};
 use oscilloscope_core::format;
 use oscilloscope_core::model;
+use oscilloscope_core::silence::ModelWait;
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
 
-use crate::run_view::{Moment, ReadValue, StepRow};
+use crate::run_view::{Moment, ReadValue, StepRow, StepStatus};
 
 /// All of one step.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -36,6 +37,7 @@ pub struct StepDetail {
     pub reply: Option<Shown>,
     /// The reply is still written, and this is what there is of its end.
     pub is_part: bool,
+    pub wait: Option<Wait>,
     pub reads: Vec<ReadValue>,
     pub attempts: Vec<Attempt>,
     /// What a tool was given, as JSON.
@@ -44,6 +46,17 @@ pub struct StepDetail {
     pub output: Option<Shown>,
     /// The step in the state, as JSON.
     pub record: Option<String>,
+}
+
+/// The wait for a model that runs. There is something to say of it once it has lasted a while.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct Wait {
+    /// The model's last sign, in milliseconds after the run's start.
+    pub since: u32,
+    /// The reply comes piece by piece, so that silence says something.
+    pub is_streamed: bool,
+    /// What the silence can mean, and when the call ends by itself: a sentence each.
+    pub about: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -173,6 +186,14 @@ impl Moment<'_> {
         let step = document.step(id, self.state());
         let reads = step.map(|step| document.reads(step, None, id, self.state()));
         let reads = reads.unwrap_or_default().into_iter();
+        let wait = node.filter(|_| row.status == StepStatus::Running);
+        let wait = wait.and_then(ModelWait::of).and_then(|wait| {
+            Some(Wait {
+                since: self.after_start(&wait.since.to_rfc3339())?,
+                is_streamed: wait.is_streamed,
+                about: wait.about,
+            })
+        });
         let attempts = meta.get("fallback_attempts").and_then(Value::as_array);
         Some(StepDetail {
             names: self.names_to(id),
@@ -191,6 +212,7 @@ impl Moment<'_> {
                 false => part.or_else(|| value.clone()),
             },
             is_part,
+            wait,
             reads: reads.map(|read| self.read_value(read)).collect(),
             attempts: attempts.into_iter().flatten().map(attempt).collect(),
             parameters: meta.get("params").map(pretty),
