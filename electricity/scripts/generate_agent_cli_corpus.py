@@ -44,6 +44,7 @@ from circuitry.agent_cli import (
     parse_claude_output,
     parse_pi_output,
     pi_command,
+    pi_model_has_thinking,
     pi_stream_delta,
     run_agent_cli,
 )
@@ -93,6 +94,11 @@ def _pi_command_cases() -> list[dict[str, Any]]:
         argv = pi_command(binary="pi", prompt_file="/prompts/prompt.md", **kwargs)
         cases.append({"kwargs": kwargs, "expected": argv})
     return cases
+
+
+def _pi_model_has_thinking_cases() -> list[dict[str, Any]]:
+    models = ["", "max", ":max", "a/b", "a/b:low", "a/b:off", "a/b:LOW", "a/b:8b", "a/b:max:x", "a:b:high"]
+    return [{"model": model, "expected": pi_model_has_thinking(model)} for model in models]
 
 
 def _claude_command_cases() -> list[dict[str, Any]]:
@@ -846,6 +852,7 @@ def _stream_delta_cases() -> list[dict[str, Any]]:
 def build_corpus() -> dict[str, Any]:
     return {
         "pi_command_cases": _pi_command_cases(),
+        "pi_model_has_thinking_cases": _pi_model_has_thinking_cases(),
         "claude_command_cases": _claude_command_cases(),
         "claude_json_schema_cases": _claude_json_schema_cases(),
         "child_env_cases": _child_env_cases(),

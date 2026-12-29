@@ -1,5 +1,9 @@
 import { Show } from "solid-js";
+import { COMMANDS } from "../commands/commands";
+import { showKeys } from "../commands/keys";
 import { Button } from "../kit/button";
+import { visible } from "../kit/quoted";
+import { modelInShort } from "../models/words";
 import { useStudio } from "../studio";
 import { isGoing } from "./on-document";
 
@@ -17,9 +21,7 @@ export function MainButton() {
         </Button>
       </Show>
       <Show when={studio.screen() === "write" && writing.documentPath() !== null}>
-        <Button class="btn btn-primary main-button" data-press="off" onClick={() => studio.runDocument()}>
-          ▶ Run
-        </Button>
+        <RunButton name="Run" />
       </Show>
       <Show when={studio.screen() === "try"}>
         <Button class="btn btn-primary main-button" data-press="off" onClick={() => studio.trying.try()}>
@@ -32,10 +34,39 @@ export function MainButton() {
         </Button>
       </Show>
       <Show when={isRunShown() && !isGoing(status()) && watching.document()?.file}>
-        <Button class="btn btn-primary main-button" data-press="off" onClick={() => studio.runDocument()}>
-          ▶ Run Again
-        </Button>
+        <RunButton name="Run Again" />
       </Show>
     </>
+  );
+}
+
+const keysOf = (id: string) => COMMANDS.find((command) => command.id === id)!.keys!;
+
+/** Runs the document at once, with the model of the last time, or, by the small button beside it, with another one. */
+function RunButton(props: { name: string }) {
+  const studio = useStudio();
+  const hint = () => {
+    const model = studio.nextModel();
+    return model ? `With ${visible(modelInShort(model))}` : undefined;
+  };
+  return (
+    <span
+      class="main-button main-pair"
+      onPointerEnter={() => studio.lookAtNextModel()}
+      onFocusIn={() => studio.lookAtNextModel()}
+    >
+      <Button class="btn btn-primary" data-press="off" title={hint()} onClick={() => studio.runDocument()}>
+        ▶ {props.name}
+      </Button>
+      <Button
+        class="btn btn-primary main-with"
+        aria-label="Run With…"
+        aria-haspopup="dialog"
+        title={`Run With… (${showKeys(keysOf("run.with"), studio.info.platform)})`}
+        onClick={() => studio.runDocument(true)}
+      >
+        ▾
+      </Button>
+    </span>
   );
 }

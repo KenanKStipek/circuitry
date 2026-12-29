@@ -27,7 +27,7 @@
 //! cof-named-option entry into `Action::Run` alongside the legacy
 //! two-positional form above: `run` must be the very first token, and
 //! everything after it parses with the same flag table (plus `--config`,
-//! `--allow-capabilities`, `--adapter`, `--quiet`, none of which the
+//! `--allow-capabilities`, `--adapter`, `--model`, `--quiet`, none of which the
 //! legacy form's own positional-config shape has room for). No
 //! `--dump-ir` under `run` -- it has no `cof run` equivalent, and stays
 //! reachable through the legacy form only. A missing orchestration
@@ -56,8 +56,9 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
        electricity <config.json> <orchestration.yml> --dump-ir [-e key=value]...
        electricity run [orchestration.yml] [-e key=value]... [--config config.json]
                     [--out state.json] [--live-state state.json] [--events events.jsonl]
-                    [--allow-capabilities cap,cap] [--adapter name] [--label TEXT] [--quiet]
-                    [--pretty] [--profile <path>] [--state state.json] [--resume MODE] [--force]
+                    [--allow-capabilities cap,cap] [--adapter name] [--model name]
+                    [--label TEXT] [--quiet] [--pretty] [--profile <path>]
+                    [--state state.json] [--resume MODE] [--force]
                     [--from PATH] [--set PATH.value=VALUE]... [--until PATH] [--last]
                     [--as PATH] [--answers FILE] [--no-ask]
        electricity man [run] [--roff]
@@ -74,7 +75,7 @@ refused permanently.
 `electricity run <doc>` accepts the same options `cof run` does, with the
 same config discovery (`--config` optional: CIRCUITRY_CONFIG, then a
 trusted project config in the working directory, then the global config)
-and the same meaning for --allow-capabilities/--adapter/--quiet. The
+and the same meaning for --allow-capabilities/--adapter/--model/--quiet. The
 legacy `electricity <config.json> <doc>` form (config always explicit,
 never discovered) keeps working as an alias; --profile/--pretty/--dump-ir
 are electricity-only additions, available under either form.
@@ -176,6 +177,8 @@ struct RunArgs {
     allow_capabilities: Option<String>,
     /// `--adapter <name>` (issue #728, `run` only).
     adapter: Option<String>,
+    /// `--model <name>` (issue #1178).
+    model: Option<String>,
     /// `--label TEXT` (#752, `run` only) -- literal text, never
     /// rendered, that wins over the document's own top-level `name:`.
     label: Option<String>,
@@ -368,6 +371,13 @@ const OPTION_TABLE: &[OptionRow] = &[
         scope: Scope::Both,
         help: "This run's default adapter, beating a loaded --profile, the orchestration \
                and the config.",
+    },
+    OptionRow {
+        flags: "--model",
+        metavar: Some("name"),
+        scope: Scope::Both,
+        help: "Model to use for this run. Beats CIRCUITRY_MODEL, --profile, and the \
+               orchestration.",
     },
     OptionRow {
         flags: "--label",
@@ -998,6 +1008,7 @@ const KNOWN_FLAGS: &[(&str, Arity)] = &[
     ("--config", Arity::Value),
     ("--allow-capabilities", Arity::Value),
     ("--adapter", Arity::Value),
+    ("--model", Arity::Value),
 ];
 
 /// `electricity run <doc> ...`'s own flag table (issue #728) --
@@ -1028,6 +1039,7 @@ const RUN_FLAGS: &[(&str, Arity)] = &[
     ("-c", Arity::Value),
     ("--allow-capabilities", Arity::Value),
     ("--adapter", Arity::Value),
+    ("--model", Arity::Value),
     ("--label", Arity::Value),
     ("--state", Arity::Value),
     ("-s", Arity::Value),
@@ -1236,7 +1248,10 @@ fn last_run_stash_args(
         Value::Str("adapter".to_string()),
         opt_text(run_args.adapter.as_ref()),
     );
-    args.insert(Value::Str("model".to_string()), Value::None);
+    args.insert(
+        Value::Str("model".to_string()),
+        opt_text(run_args.model.as_ref()),
+    );
     args.insert(
         Value::Str("explain_routing".to_string()),
         Value::Bool(false),
@@ -1289,6 +1304,7 @@ struct ParsedFlags {
     config: Option<String>,
     allow_capabilities: Option<String>,
     adapter: Option<String>,
+    model: Option<String>,
     label: Option<String>,
     state: Option<String>,
     resume: Option<String>,
@@ -1319,6 +1335,7 @@ fn parse_flags(
         config: None,
         allow_capabilities: None,
         adapter: None,
+        model: None,
         label: None,
         state: None,
         resume: None,
@@ -1394,6 +1411,7 @@ fn parse_flags(
                     "--config" | "-c" => parsed.config = Some(value),
                     "--allow-capabilities" => parsed.allow_capabilities = Some(value),
                     "--adapter" => parsed.adapter = Some(value),
+                    "--model" => parsed.model = Some(value),
                     "--label" => parsed.label = Some(value),
                     "--state" | "-s" => parsed.state = Some(value),
                     "--resume" => parsed.resume = Some(value),
@@ -1506,6 +1524,7 @@ fn classify(args: &[String]) -> Action {
             profile: parsed.profile,
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
+            model: parsed.model,
             label: None,
             quiet: parsed.quiet,
             state: None,
@@ -1563,6 +1582,7 @@ fn classify_run(args: &[String]) -> Action {
             profile: parsed.profile,
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
+            model: parsed.model,
             label: parsed.label,
             quiet: parsed.quiet,
             state: parsed.state,
@@ -1586,6 +1606,7 @@ fn classify_run(args: &[String]) -> Action {
             profile: parsed.profile,
             allow_capabilities: parsed.allow_capabilities,
             adapter: parsed.adapter,
+            model: parsed.model,
             label: parsed.label,
             quiet: parsed.quiet,
             state: parsed.state,
@@ -2010,6 +2031,7 @@ fn options_refused_beside_last(run_args: &RunArgs) -> Vec<&str> {
         (run_args.no_ask, "--no-ask"),
         (run_args.profile.is_some(), "--profile"),
         (run_args.adapter.is_some(), "--adapter"),
+        (run_args.model.is_some(), "--model"),
     ] {
         if given {
             refused.push(flag);
@@ -2152,7 +2174,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         }
         // A stash either engine wrote must read back the same -- except
         // for a setting `cof run` has a flag for and electricity's own
-        // CLI doesn't (`--dry-run`, `--skip-preflight`, `--model`,
+        // CLI doesn't (`--dry-run`, `--skip-preflight`,
         // `--profile-from-state`, `--scoring`/`--routing`/`--decompose`/
         // `--split`, `--decompose-out`, a service profile), or a run
         // `cof run`'s own library-name resolution produced (a bare
@@ -2271,6 +2293,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         // run, and what a library child does may have changed since the last.
         run_args.profile = stash.profile();
         run_args.adapter = stash.adapter();
+        run_args.model = stash.model();
         run_args.answers = stash.answers();
         run_args.no_ask = stash.no_ask();
     }
@@ -2544,6 +2567,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         allow_capabilities: parse_allow_capabilities(run_args.allow_capabilities.as_deref()),
         config_warnings,
         adapter_override: run_args.adapter.clone(),
+        model_override: run_args.model.clone(),
         label_override: run_args.label.clone(),
         armed: true,
         state_path: resume_state_path,
@@ -3293,6 +3317,8 @@ mod unit_tests {
             "shell,network".to_string(),
             "--adapter".to_string(),
             "claude_code".to_string(),
+            "--model".to_string(),
+            "opus".to_string(),
             "--quiet".to_string(),
             "-e".to_string(),
             "name=World".to_string(),
@@ -3308,6 +3334,7 @@ mod unit_tests {
                     Some("shell,network")
                 );
                 assert_eq!(run_args.adapter.as_deref(), Some("claude_code"));
+                assert_eq!(run_args.model.as_deref(), Some("opus"));
                 assert!(run_args.quiet);
                 assert_eq!(run_args.inputs, vec!["name=World".to_string()]);
             }

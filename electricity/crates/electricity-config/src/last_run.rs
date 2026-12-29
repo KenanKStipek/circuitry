@@ -304,9 +304,6 @@ impl LastRun {
         if self.str_field("from_run").is_some() {
             return Some("--resume <run-id>");
         }
-        if self.model().is_some() {
-            return Some("--model");
-        }
         if self.profile_from_state().is_some() {
             return Some("--profile-from-state");
         }

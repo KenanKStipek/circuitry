@@ -419,6 +419,7 @@ pub fn is_committed(name: &str, now: &Value) {
     let now = now
         .to_string()
         .replace(", on this computer", ", on this Mac")
+        .replace("\"On This Computer\"", "\"On This Mac\"")
         + "\n";
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/src/core/");
     let path = Path::new(folder).join(name);

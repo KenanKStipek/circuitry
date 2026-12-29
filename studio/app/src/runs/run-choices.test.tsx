@@ -1,56 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, screen } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../App";
-import type { BeforeRun, Core, ElectricityReport, Theme } from "../core/core";
-import recordedThemes from "../core/recorded-themes.json";
-import { firstSettings, standInCore } from "../core/stand-in-core";
-import { createStudio, StudioContext } from "../studio";
-
-beforeEach(() => {
-  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
-});
-afterEach(cleanup);
-
-async function open(address = "", core: Partial<Core> = {}) {
-  let leave = (_runs: string[], _tries: string[]) => {};
-  const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
-  const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
-  const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
-  const themes = { themes: recordedThemes as Theme[], problems: [], folder: "" };
-  const systemDark = () => true;
-  const studio = createStudio({
-    core: all,
-    themes,
-    settings: firstSettings,
-    info: { version: "1", platform: "linux" },
-    systemDark,
-  });
-  render(() => (
-    <StudioContext value={studio}>
-      <App core={all} />
-    </StudioContext>
-  ));
-  await settle();
-  const quit = async (runs: string[], tries: string[] = []) => {
-    leave(runs, tries);
-    await settle();
-  };
-  const press = async (name: string | RegExp) => {
-    fireEvent.click(screen.getByRole("button", { name }));
-    await settle();
-  };
-  const key = async (key: string, init: KeyboardEventInit = {}) => {
-    fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
-    await settle();
-  };
-  const openFolder = async () => {
-    await key("o", { ctrlKey: true });
-    // It takes more turns than one.
-    await vi.waitFor(() => expect(studio.writing.documentPath()).toBe("issue.yml"));
-  };
-  return { studio, startRun, quit, press, key, openFolder };
-}
+import { describe, expect, it, vi } from "vitest";
+import type { BeforeRun, Core, ElectricityReport } from "../core/core";
+import { open } from "../test/open-studio";
+import { QWEN } from "../test/run-model";
 
 const before = (more: Partial<BeforeRun>): BeforeRun => ({
   needs: [],
@@ -65,6 +18,7 @@ const before = (more: Partial<BeforeRun>): BeforeRun => ({
   unsupported: [],
   inputs: [],
   last: {},
+  model: QWEN,
   ...more,
 });
 

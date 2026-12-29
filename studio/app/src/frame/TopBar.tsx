@@ -27,7 +27,7 @@ export function TopBar() {
   const about = () => {
     if (run()) return run()!.name;
     if (studio.screen() === "runs" && watching.list()?.lines.length) return null;
-    if (studio.screen() === "settings") return "Theme";
+    if (studio.screen() === "settings") return studio.drawerTitle() ? null : "Model and Themes";
     if (studio.screen() === "try") return tried();
     if (!document()) return studio.folder()?.path;
     const edited = writing.open().some(({ path, edited }) => edited && path === document());

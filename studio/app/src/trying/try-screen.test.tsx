@@ -159,3 +159,62 @@ it("goes on with the reply whose button is pressed, whichever is chosen", async 
   await settle();
   expect(goOnFrom.mock.calls[0]![2]).toEqual({ try: first!.id });
 });
+
+it("tries the step with a model that is found by typing, with its level of thinking", async () => {
+  const tryStep = vi.fn<Core["tryStep"]>(async () => "try-1");
+  const { studio, key } = await tryIt({}, { tryStep });
+  studio.trying.openModels();
+  await vi.waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(3));
+  const dialog = screen.getByRole("dialog", { name: "Add a Model" });
+  // A try has no settings to go back to.
+  expect(dialog.textContent).not.toContain("As in the Settings");
+  fireEvent.input(within(dialog).getByRole("combobox"), { target: { value: "sonnet-5" } });
+  await settle();
+  fireEvent.click(within(dialog).getByRole("radio", { name: "low" }));
+  await settle();
+  within(dialog).getByRole("combobox").focus();
+  await key("Enter");
+  await vi.waitFor(() => expect(tryStep).toHaveBeenCalledTimes(1));
+  expect(tryStep.mock.calls[0]![2].model).toEqual({ provider: "pi", model: "anthropic/claude-sonnet-5-5:low" });
+  expect(studio.trying.modelsOpen()).toBe(false);
+});
+
+it("says once before a try that its prompt goes somewhere else", async () => {
+  const { before_try } = await recordedTries();
+  const model = { ...before_try.run.model, leaves: "Its prompts go to Anthropic, through pi" };
+  const beforeTry = vi.fn(async (): Promise<BeforeStart> => ({ ...before_try, run: { ...before_try.run, model } }));
+  const tryStep = vi.fn<Core["tryStep"]>(async () => "try-1");
+  const { studio } = await tryIt({}, { beforeTry, tryStep });
+  await studio.trying.try({ provider: "pi", model: "anthropic/claude-opus-5-6" });
+  await settle();
+  expect(screen.getByRole("dialog").textContent).toContain("▲ Its prompts go to Anthropic, through pi.");
+  expect(tryStep).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Try" }));
+  await settle();
+  expect(tryStep.mock.calls[0]![3].allow).toEqual([]);
+
+  await studio.trying.try();
+  await settle();
+  expect(tryStep).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // Somewhere else is another thing to say.
+  model.leaves = "Its prompts go to OpenAI, through pi";
+  await studio.trying.try();
+  await settle();
+  expect(screen.getByRole("dialog").textContent).toContain("▲ Its prompts go to OpenAI, through pi.");
+  expect(tryStep).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Try" }));
+  await settle();
+  // And the first place isn't said again when one comes back to it.
+  model.leaves = "Its prompts go to Anthropic, through pi";
+  await studio.trying.try();
+  await settle();
+  expect(tryStep).toHaveBeenCalledTimes(4);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("says which model a run has that goes on", async () => {
+  await goOn({});
+  const model = within(screen.getByRole("dialog")).getByRole("region", { name: "Model" });
+  expect(model.textContent).toContain("qwen4 Ollama, from your settings");
+});

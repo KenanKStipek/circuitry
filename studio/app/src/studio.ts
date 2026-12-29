@@ -1,11 +1,24 @@
 import { createContext, createSignal, flush, useContext, type Accessor } from "solid-js";
-import type { AppInfo, Core, GoOnWith, OpenedFolder, RecentDocument, RunInput, Settings, Theme, Themes } from "./core/core";
+import type {
+  AppInfo,
+  Core,
+  GoOnWith,
+  NamedModel,
+  OpenedFolder,
+  RecentDocument,
+  RunInput,
+  RunModel,
+  Settings,
+  Theme,
+  Themes,
+} from "./core/core";
 import type { DrawingControls } from "./drawing/Drawing";
 import type { StepId } from "./drawing/overlay";
 import { createElectricity } from "./electricity/electricity";
 import { nextNumbers, type Numbers } from "./flow/outline-rows";
 import { toast } from "./kit/toast";
 import { visible } from "./kit/quoted";
+import { createModels } from "./models/models";
 import { wordsOf } from "./kit/words-of";
 import type { StoreControls } from "./store/ValuesPane";
 import { isGoing } from "./runs/on-document";
@@ -75,6 +88,9 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     openTexts: () => writing.texts(),
     change: (files) => writing.replaceTexts(files),
   });
+  const models = createModels({ core });
+  /** The model that the button would run a document with, as far as somebody has pointed at it. */
+  const [nextModel, setNextModel] = createSignal<{ document: string; model: RunModel } | null>(null);
   const [leavingRuns, setLeavingRuns] = createSignal<LeavingRuns | null>(null);
   const [leaving, setLeaving] = createSignal<Leaving | null>(null);
   const [newDocumentOpen, setNewDocumentOpen] = createSignal(false);
@@ -207,7 +223,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     drawerTitle: () => {
       if (!narrow()) return null;
       return screen() === "settings"
-        ? "Themes"
+        ? "Model and Themes"
         : screen() === "write" && folder()
           ? "Files"
           : screen() === "flow" && watching.document()
@@ -232,19 +248,34 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     watching,
     engines: () => core.engines(),
     documentToRun,
-    /** Saves it first, for what runs is the file. */
-    async runDocument() {
+    /** Saves it first, for what runs is the file. With `always` it shows what will run, also if there is nothing to ask. */
+    async runDocument(always = false) {
       const path = documentToRun();
       if (path === null) return;
       // The question about a file that changed on the disk is in the text.
       if (!(await writing.savePath(path))) return showTab("write");
-      if (await watching.beginRun(path)) showTab("flow");
+      if (await watching.beginRun(path, always)) showTab("flow");
     },
     /** Runs what was asked about. Fails with the core's words. */
     async startAsked(inputs: RunInput[], engine: "cof" | null) {
       if (await watching.startAsked(inputs, engine)) showTab("flow");
     },
     openRun,
+    /** What the coding agents have, for every list of models. */
+    models,
+    modelsFor: (of: Parameters<Core["models"]>[0]) => core.models(of),
+    /** What the button for running says of the model, once somebody has pointed at it. */
+    nextModel: () => (nextModel()?.document === documentToRun() ? (nextModel()?.model ?? null) : null),
+    /** Somebody points at the button. It only says less if this fails. */
+    async lookAtNextModel() {
+      const document = documentToRun();
+      const model = document === null ? null : await core.runModel(document).catch(() => null);
+      setNextModel(document !== null && model ? { document, model } : null);
+    },
+    /** From now on a document's runs have this model, or, with null, what the settings say. Fails with the core's words. */
+    chooseModel: (document: string, model: NamedModel | null) => core.chooseModel(document, model),
+    /** The Studio's own default for its runs, or, with null, that of all of Circuitry. */
+    setOwnModel: (model: NamedModel | null) => change({ ...settings(), model }),
     trying,
     stepHere,
     /** Opens the view for trying the step that is selected here. */

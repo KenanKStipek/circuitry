@@ -44,7 +44,7 @@ test.describe("pictures", () => {
     ])
       test(`the drawing (${name}) looks as designed in ${theme}`, async ({ page }) => {
         await open(page, `${address}&theme=${theme}`);
-        await expect(page).toHaveScreenshot(`drawing-${name}-${theme}.png`);
+        await expect.soft(page).toHaveScreenshot(`drawing-${name}-${theme}.png`);
       });
 });
 

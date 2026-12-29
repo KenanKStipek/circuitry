@@ -140,7 +140,7 @@ impl Runs {
                 }
             }
         }
-        if let Some(TryModel { provider, model }) = &with.model {
+        if let Some(NamedModel { provider, model }) = &with.model {
             for (key, value) in [("provider", provider), ("model", model)] {
                 let edit = keep_prompt::set_key(&text, document, &place, key, value)?;
                 text = keep_prompt::applied(&text, &edit);

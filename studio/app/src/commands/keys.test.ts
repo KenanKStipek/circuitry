@@ -18,6 +18,16 @@ describe("keys", () => {
     expect(matchesKeys(press("?"), "?", "linux")).toBe(true);
   });
 
+  it("tells Enter from Shift and Enter", () => {
+    const shifted = press("Enter", { ctrlKey: true, shiftKey: true });
+    expect(matchesKeys(shifted, "mod+enter", "linux")).toBe(false);
+    expect(matchesKeys(shifted, "mod+shift+enter", "linux")).toBe(true);
+    expect(matchesKeys(press("Enter", { ctrlKey: true }), "mod+shift+enter", "linux")).toBe(false);
+    expect(showKeys("mod+shift+enter", "macos")).toBe("⇧⌘enter");
+    expect(showKeys("mod+shift+enter", "linux")).toBe("Ctrl+Shift+enter");
+    expect(accelerator("mod+shift+enter")).toBe("CmdOrCtrl+SHIFT+ENTER");
+  });
+
   it("leaves a plain key with a modifier to the system", () => {
     expect(matchesKeys(press("0", { metaKey: true }), "0", "macos")).toBe(false);
     expect(matchesKeys(press("0", { altKey: true }), "0", "macos")).toBe(false);

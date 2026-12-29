@@ -57,6 +57,7 @@
 @import "./write/editor.css";
 @import "./electricity/electricity.css";
 @import "./runs/runs.css";
+@import "./models/models.css";
 @import "./flow/flow.css";
 @import "./store/store.css";
 @import "./trying/trying.css";
