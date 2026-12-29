@@ -2,7 +2,7 @@
 //! crate makes the same of them.
 
 use electricity_ask::{
-    Places, PlainForm, Problem, ReadOptions, Reply, answered, check_answer, default_answer,
+    Places, PlainForm, Problem, ReadOptions, Reply, check_answer, default_answer, has_its_answer,
     introduction, read_form,
 };
 use electricity_json::{WriteMode, dumps, load_json};
@@ -163,7 +163,8 @@ fn type_into(path: &str) {
         assert_eq!(answer.as_ref(), at(entry, "answer"), "{params:?}");
         if let Some(answer) = answer {
             let value = check_answer(&form, &answer, places).expect("a value");
-            assert_eq!(answered(&form, &value), text(entry, "said"));
+            let said = has_its_answer("prime.go", &form, &value, None);
+            assert_eq!(said, text(entry, "said"));
         }
         assert_eq!(plain.asked(), text(entry, "again"));
     }

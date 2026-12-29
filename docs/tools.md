@@ -734,9 +734,9 @@ It needs `pi` or `claude` on your computer, and you have to be logged in there. 
 
 ### ask
 
-Asks a question, answered from a file, over stdin or with its default.
+Asks a person a question, and waits for the answer.
 
-A run can't wait for a person yet: give the answers with `--answers`, or take the defaults with `--no-ask`. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`. Both `cof` and electricity run it. [Its own page](plugins/ask.md) has more.
+You answer in the terminal that the run was started in, or with `cof answer` from another one. `--answers` takes the answers from a file, and `--no-ask` the defaults. A plan that a model makes during a run can only ask where the document says `allow_tools: [ask]`. Both `cof` and electricity run it. [Its own page](plugins/ask.md) has more.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -744,7 +744,7 @@ A run can't wait for a person yet: give the answers with `--answers`, or take th
 | `fields` | mapping | see below | A form with 1 to 100 fields. The value of the step has the answer to each one under its name. |
 | `title` | text | the `question`, or the name of the step | One line above the form. |
 | `details` | text | nothing | A text to read before answering, over several lines. |
-| `countdown` | text or true or false | `false` | How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. It does nothing yet, because a run can't wait for a person yet. |
+| `countdown` | text or true or false | `false` | How long to wait for a person before the defaults count: `90s`, `20m`, `2h`, `1h30m`, `1d`, or `true` for an hour. Without it, the run waits as long as it takes. |
 | `type` | text | the type of the `options`, else `string` | What kind of value the answer is. `array` is a list, for more than one answer. One of `string`, `integer`, `number`, `boolean` or `array`. Only with `question`. |
 | `options` | list | nothing | What to choose from, 1 to 1000: each a value, or a mapping that says more about it. All values have to be of one type. Put quotes around `yes`, `no`, `on` and `off`: YAML reads them as true and false. Only with `question`. |
 | `other` | true or false | `false` | Allows an answer of one's own, too. It can't be a text, so a template can't give it. Only with `options`. |

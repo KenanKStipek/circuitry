@@ -66,7 +66,7 @@ NAMED_BY_NUMBER = {
     "02-prompt.md": ["if", "tools", "errors", "state", "tools", "configuration"],
     "03-dynamic.md": ["loop", "prompt", "loop"],
     "04-state.md": ["prompt", "composition", "if", "if"],
-    "05-tools.md": ["trust", "state", "loop", "watching", "configuration", "complexity", "if", "trust"],
+    "05-tools.md": ["trust", "state", "loop", "if", "watching", "configuration", "complexity", "if", "trust"],
     "06-errors.md": ["resuming", "if", "state", "prompt", "configuration", "state", "testing"],
     "07-if.md": ["state", "errors", "tools", "state", "tools", "composition"],
     "08-loop.md": ["state", "dynamic", "if", "composition", "errors", "if", "if", "tools", "trust"],
@@ -81,7 +81,7 @@ NAMED_BY_NUMBER = {
     "17-resuming.md": ["decomposition", "watching", "composition", "errors", "running", "watching", "watching"],
     "18-testing.md": ["errors", "prompt", "decomposition", "configuration"],
     "19-embedding.md": ["resuming", "trust", "tools", "trust", "testing"],
-    "20-issue-to-pull-request.md": ["testing", "trust", "trust", "reflector", "trust", "trust", "tools"],
+    "20-issue-to-pull-request.md": ["testing", "trust", "trust", "reflector", "tools", "trust", "trust", "tools"],
 }
 MENTION = re.compile(r"\bchapters? (\d+(?:(?:, | and |, and )\d+)*)", re.IGNORECASE)
 

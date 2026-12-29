@@ -29,7 +29,7 @@ from ..ask.folder import (
     waiting_runs,
 )
 from ..ask.form import check_answer, joined
-from ..ask.plain import PlainForm, answered, duration, introduction
+from ..ask.plain import PlainForm, duration, has_its_answer, introduction
 from ..ask.sources import PlacesOfRun, is_path_of, object_in
 from ..ask.terminal import LATER_KEY, Asked, own_terminal
 from ..output import ResilientConsole
@@ -175,7 +175,7 @@ def _send(run: WaitingRun, question: WaitingQuestion, given: Any) -> tuple[Outco
 def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: Any, *, json_out: bool) -> None:
     path = question.data["path"]
     said = {
-        "taken": f"{path} has its answer: {answered(question.data['form'], value)}",
+        "taken": has_its_answer(path, question.data["form"], value),
         "refused": f"The run hasn't taken the answer: {joined(outcome.errors or ['it gave no reason'])}",
         "another": f"{path} has an answer from somebody else already.",
         "gone": "The run has ended, and hasn't taken the answer.",

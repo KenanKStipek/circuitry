@@ -16,6 +16,10 @@ use electricity_value::{Dict, Value};
 /// What takes the default away from a field that needs no answer.
 const NOTHING: &str = "-";
 const MAX_SHOWN: usize = 80;
+/// How much of each field is in the line that says what a form came to, and how
+/// long that line can be.
+const MAX_IN_A_LINE: usize = 30;
+const LINE: usize = 79;
 const NEXT_LINE: &str = "Next line: ";
 const FOR_ALL: &str = "Enter sends them, and a number changes that one: ";
 
@@ -84,7 +88,11 @@ impl<'a> PlainForm<'a> {
         }
         let mut lines = std::mem::take(&mut self.lines);
         lines.push(line.to_string());
-        let meant = self.meant(at, &lines.join("\n"));
+        let typed = lines.join("\n");
+        if let Some(why) = no_such_number(&self.fields[at], py_strip(&typed)) {
+            return Reply::Show(format!("{why}\n{}", self.prompt(at)));
+        }
+        let meant = self.meant(at, &typed);
         match given(&self.fields[at], &meant, self.places) {
             Ok(value) => {
                 let name = Value::from(self.fields[at].name.as_str());
@@ -260,35 +268,62 @@ impl<'a> PlainForm<'a> {
         if text == NOTHING && held.is_some() && !is_on(&field.required) {
             return Value::None;
         }
-        let as_typed = || Value::from(typed);
         if !is_numbered(field) {
-            return as_typed();
+            return Value::from(typed);
         }
         if kind_of(field) != Kind::Array {
-            return option_at(field, text).unwrap_or_else(as_typed);
+            return meant_by(field, text).unwrap_or_else(|| Value::from(typed));
         }
-        let is_between = |ch: char| ch == ',' || ch == ' ';
-        let all_numbers = text
-            .split(is_between)
-            .all(|part| part.is_empty() || number(part).is_some());
-        let parts: Vec<&str> = match all_numbers {
-            true => text.split(is_between).collect(),
-            false => text.split(',').map(py_strip).collect(),
-        };
-        let parts = parts.into_iter().filter(|part| !part.is_empty());
-        let chosen: Vec<(&str, Option<Value>)> =
-            parts.map(|part| (part, option_at(field, part))).collect();
-        if chosen.iter().all(|(_, option)| option.is_none()) {
+        let parts = numbers_in(text).unwrap_or_else(|| {
+            let parts = text.split(',').map(py_strip);
+            parts.filter(|part| !part.is_empty()).collect()
+        });
+        let each: Vec<Option<Value>> = parts.iter().map(|part| meant_by(field, part)).collect();
+        if each.iter().all(Option::is_none) {
             // An option can have a comma in its label.
-            return as_typed();
+            return Value::from(typed);
         }
-        let chosen = chosen.into_iter();
-        Value::List(
-            chosen
-                .map(|(part, option)| option.unwrap_or_else(|| part.into()))
-                .collect(),
-        )
+        let each = each.into_iter().zip(parts);
+        let each = each.map(|(meant, part)| meant.unwrap_or_else(|| part.into()));
+        Value::List(each.collect())
     }
+}
+
+/// If *text* is nothing but numbers, with commas or spaces between, those.
+fn numbers_in(text: &str) -> Option<Vec<&str>> {
+    let parts = text.split([',', ' ']).filter(|part| !part.is_empty());
+    let parts: Vec<&str> = parts.collect();
+    let are_numbers = parts.iter().all(|part| number(part).is_some());
+    are_numbers.then_some(parts)
+}
+
+/// What to say if *text* has a number that no option has: a slip, also where an
+/// answer of one's own is allowed.
+fn no_such_number(field: &Field, text: &str) -> Option<String> {
+    if !is_numbered(field) || (kind_of(field) != Kind::Array && number(text).is_none()) {
+        return None;
+    }
+    let numbers = numbers_in(text)?;
+    let wrong = numbers
+        .into_iter()
+        .find(|number| option_at(field, number).is_none())?;
+    let own = match is_on(&field.other) {
+        true => " An answer of your own that is a number goes in quotes.",
+        false => "",
+    };
+    let count = field.choices()?.len();
+    Some(format!(
+        "There is no {wrong}: the numbers go from 1 to {count}.{own}"
+    ))
+}
+
+/// The value of the option with the number *text*, or a number of one's own without
+/// its quotes. None if *text* is neither.
+fn meant_by(field: &Field, text: &str) -> Option<Value> {
+    option_at(field, text).or_else(|| {
+        let own = text.strip_prefix('"')?.strip_suffix('"')?;
+        number(own).map(|_| Value::from(own))
+    })
 }
 
 fn is_on(slot: &Slot<bool>) -> bool {
@@ -393,17 +428,21 @@ fn what_to_type(field: &Field) -> String {
 
 /// The *value* of *field* on one line, as its options name it.
 fn shown_value(field: &Field, value: &Value) -> String {
+    cut(whole_value(field, value), MAX_SHOWN)
+}
+
+fn whole_value(field: &Field, value: &Value) -> String {
     let shown = match value {
         Value::None => String::new(),
         Value::List(values) => {
             let each: Vec<String> = values.iter().map(|it| shown_one(field, it)).collect();
             each.join(", ")
         }
-        value => return cut(shown_one(field, value)),
+        value => return shown_one(field, value),
     };
     match shown.is_empty() {
         true => "nothing".to_string(),
-        false => cut(shown),
+        false => shown,
     }
 }
 
@@ -422,8 +461,8 @@ fn shown_one(field: &Field, value: &Value) -> String {
     }
 }
 
-fn cut(text: String) -> String {
-    match text.char_indices().nth(MAX_SHOWN) {
+fn cut(text: String, most: usize) -> String {
+    match text.char_indices().nth(most) {
         None => text,
         Some((at, _)) => format!("{}…", &text[..at]),
     }
@@ -488,23 +527,29 @@ fn duration(ms: i64) -> String {
     }
 }
 
-/// The *value* that a form came to, on one line.
-pub fn answered(form: &Value, value: &Value) -> String {
+/// The line that says what the question of the step at *path* came to: its *value*,
+/// and *source* if that isn't this terminal.
+pub fn has_its_answer(path: &str, form: &Value, value: &Value, source: Option<&str>) -> String {
     let (fields, is_single) = fields_of(form);
-    if is_single {
-        return fields
-            .first()
-            .map_or(String::new(), |field| shown_value(field, value));
+    let mut shown = match fields.first().filter(|_| is_single) {
+        Some(field) => whole_value(field, value),
+        None => {
+            let values = value.as_dict().cloned().unwrap_or_default();
+            let each = fields.iter().filter_map(|field| {
+                let value = get(&values, &field.name)?;
+                let is_empty = value.as_list().is_some_and(|list| list.is_empty());
+                let shown = cut(whole_value(field, value), MAX_IN_A_LINE);
+                (!is_empty).then(|| format!("{}: {shown}", field.name))
+            });
+            each.collect::<Vec<String>>().join("; ")
+        }
+    };
+    if shown.is_empty() {
+        shown = "nothing".to_string();
     }
-    let values = value.as_dict().cloned().unwrap_or_default();
-    let shown = fields.iter().filter_map(|field| {
-        let value = get(&values, &field.name)?;
-        let is_empty = value.as_list().is_some_and(|list| list.is_empty());
-        (!is_empty).then(|| format!("{}: {}", field.name, shown_value(field, value)))
-    });
-    let shown: Vec<String> = shown.collect();
-    match shown.is_empty() {
-        true => "nothing".to_string(),
-        false => shown.join("; "),
-    }
+    let from = source.map_or(String::new(), |source| format!(" from {source}"));
+    let before = format!("{path} has its answer{from}: ");
+    // Some of it, after a path that is too long for that line.
+    let left = LINE.saturating_sub(before.chars().count());
+    before + &cut(shown, left.max(MAX_IN_A_LINE))
 }

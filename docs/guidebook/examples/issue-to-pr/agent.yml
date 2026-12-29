@@ -177,12 +177,33 @@ effects:
               tests still fail.
 
   - type: if
-    name: pull_request
+    name: ready
     if:
       mode: cel
       expr: >-
         state.input.publish
         && state.prime.work.repair.value.passed == true
+    then:
+      - type: tool
+        name: go
+        provider: ask
+        params:
+          title: "Issue {{input.number}}: {{{prime.title.value}}}"
+          details: {from: prime.work.repair.value.change}
+          question: Open a pull request with this change?
+          options:
+            - value: open
+              label: Open it as a draft
+            - value: keep
+              label: Not now
+              description: The branch stays on this computer.
+          default: open
+
+  - type: if
+    name: pull_request
+    if:
+      mode: cel
+      expr: "state.prime.ready.go.value == 'open'"
     then:
       - type: use
         name: publish

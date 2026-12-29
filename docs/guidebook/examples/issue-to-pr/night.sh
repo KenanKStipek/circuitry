@@ -26,7 +26,7 @@ for number in $(jq '.[].number' runs/open.json); do
       }' runs/open.json > "runs/$number.in.json"
   cof run agent.yml "$@" --state "runs/$number.in.json" \
     -e repo=durations -e publish=true \
-    -e target="$target" -e account="$account" \
+    -e target="$target" -e account="$account" --no-ask \
     --out "runs/$number.json" --quiet > "runs/$number.log" 2>&1 ||
     echo "Issue $number failed: see runs/$number.log"
 done

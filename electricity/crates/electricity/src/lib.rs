@@ -2742,6 +2742,7 @@ pub async fn run_orchestration_with_config(
             document,
             Rc::clone(&totals.paused),
             Terminal::of_run(),
+            token.clone(),
         )
     });
     let answers = answers.or_of(people);
