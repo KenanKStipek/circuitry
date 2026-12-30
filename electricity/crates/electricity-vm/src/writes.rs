@@ -244,13 +244,15 @@ pub(crate) fn next_number(writes: &Dict, noted: &BTreeSet<String>, place: &str) 
 }
 
 /// `core/resume.py::note_writer`, without what goes on: the effect *name* at *place*
-/// begins, and finds *there*. *noted* are the names of the group.
+/// begins, and finds *there*. *noted* are the names of the group. *in_branch* of a tree, it
+/// keeps what other branches wrote, for [`sort_writers`].
 pub(crate) fn note(
     writes: &mut Dict,
     noted: &BTreeSet<String>,
     place: &str,
     name: &str,
     there: Option<Value>,
+    in_branch: bool,
     loop_n: &dyn Fn(&str) -> i64,
 ) {
     let now = next_number(writes, noted, place);
@@ -290,7 +292,7 @@ pub(crate) fn note(
         versions.retain(|version| {
             let version = version.as_dict().expect("a version is a dict");
             let seen = n(version)..number(version, "to");
-            begun.iter().any(|start| seen.contains(&(start - 1)))
+            begun.iter().any(|start| seen.contains(&(start - 1))) || in_branch && is_beside(version)
         });
         entry.insert(key("before"), Value::List(versions));
     }
@@ -313,6 +315,38 @@ pub(crate) fn part_of(place: &str) -> u64 {
     let first = place.split_once('.').map_or(place, |(first, _)| first);
     let number = first.strip_prefix("iter_").unwrap_or(first);
     number.parse().unwrap_or(u64::MAX)
+}
+
+/// `core/resume.py::_is_beside`: whether *version* is of a branch that ran at the same time.
+/// What was there before the branches began has a `node`, or was nobody's, or is of a
+/// `finally:`.
+fn is_beside(version: &Dict) -> bool {
+    get(version, "node").is_none() && by(version).is_some_and(|by| by != "finally")
+}
+
+/// `core/resume.py::sort_writers`: of the branches that wrote one name at the same time,
+/// the last one in the document is noted as its last writer. The merge keeps the node of
+/// that one.
+pub(crate) fn sort_writers(writes: &mut Dict) {
+    for entry in writes.values_mut().filter_map(Value::as_dict_mut) {
+        let earlier = before(entry).filter_map(Value::as_dict);
+        let mut places: Vec<String> = std::iter::once(&*entry)
+            .chain(earlier.take_while(|version| is_beside(version)))
+            .filter_map(by)
+            .map(str::to_string)
+            .collect();
+        places.sort_by_key(|place| std::cmp::Reverse(part_of(place)));
+        let mut places = places.into_iter().map(Value::Str);
+        if let (Some(by), Some(place)) = (entry.get_mut(&key("by")), places.next()) {
+            *by = place;
+        }
+        if let Some(Value::List(versions)) = entry.get_mut(&key("before")) {
+            let versions = versions.iter_mut().filter_map(Value::as_dict_mut);
+            for (version, place) in versions.zip(places) {
+                version.insert(key("by"), place);
+            }
+        }
+    }
 }
 
 /// Which steps of a list wrote a node: those before some place in it, or those from there

@@ -499,7 +499,8 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
     order in the group. ``before`` has what was there, the last first, from its ``n``
     ``to`` that of the step that wrote over it, and without a ``node`` if nothing was. It
     keeps what a step that a run can start from has seen: each at the last time that it
-    began. Without ``before``, nothing was ever there.
+    began. In a branch of a tree, it also keeps what other branches wrote, for
+    ``sort_writers``. Without ``before``, nothing was ever there.
 
     The steps in a ``flow: tree`` loop without a name have the loop's place, and each name
     is noted once, by the first pass that gets to it.
@@ -536,7 +537,12 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
                     begun.remove(started_at(node, last))
                 versions += last.get("before", [{"by": None, "n": 0, "to": last["n"]}])
             begun.append(started_at(node, entry))
-            entry["before"] = [v for v in versions if any(v["n"] < b <= v["to"] for b in begun)]
+            entry["before"] = [
+                v
+                for v in versions
+                if any(v["n"] < b <= v["to"] for b in begun)
+                or (store.branch_of and _is_beside(v))
+            ]
         writes[head + name] = entry
 
 
@@ -560,16 +566,21 @@ def sort_notes(node: Mapping[str, Any]) -> None:
         meta["writes"] = dict(sorted(writes.items(), key=lambda note: _part_of(note[1]["by"])))
 
 
+def _is_beside(version: Mapping[str, Any]) -> bool:
+    """Whether *version* is of a branch that ran at the same time. What was there before the
+    branches began has a ``node``, or was nobody's, or is of a ``finally:``."""
+    return "node" not in version and version["by"] not in (None, "finally")
+
+
 def sort_writers(node: Mapping[str, Any]) -> None:
     """Of the branches that wrote one name in *node* at the same time, the last one in the
     document is noted as its last writer: ``DynamicRuntime`` keeps the node of that one."""
     if not has_writes(node):
         return
     for entry in node["meta"]["writes"].values():
-        # What was there before the branches began has a `node`, or was nobody's.
         together = [entry]
         for version in entry.get("before", ()):
-            if "node" in version or version["by"] is None:
+            if not _is_beside(version):
                 break
             together.append(version)
         places = sorted((note["by"] for note in together), key=_part_of, reverse=True)

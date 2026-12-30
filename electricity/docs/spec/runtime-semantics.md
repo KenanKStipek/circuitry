@@ -2163,6 +2163,12 @@ loop that can write a node more than once has
   (`n`, `to`]. (For a step of an unnamed `flow: tree` loop, the `n` of the loop's record
   counts, since the loop starts again as a whole. When a `finally:` begins, the step that it writes over counts, too: a run can
   start from that one.) No `before` at all: nothing was there before the step.
+  A step in a branch of a `flow: tree` group also keeps the versions of other branches, which
+  are those without a `node` whose `by` is a place, but not `finally`.
+- When the branches of a `flow: tree` group come together (`sort_writers`, #1238), the `by`
+  of an entry and of the versions of other branches that directly follow it are put in order, the
+  last branch of the document first. `n`, `to` and `node` stay as they are. The merge keeps the
+  node of the last branch, whichever began its step last, so `by` has to name that one.
 - `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
   name has ended, and its version says how, if it is there; one at a later place hasn't
   begun. A resumed run only goes into a container if the node is its own.

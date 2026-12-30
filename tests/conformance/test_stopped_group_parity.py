@@ -227,6 +227,58 @@ def test_of_two_branches_with_a_step_of_one_name_the_one_that_was_cut_off_runs_a
     assert "slow" in again
 
 
+def _after(step: str, name: str) -> str:
+    """The step *name*, which ends when *step* of another branch has begun. It fails if that never comes."""
+    waits = f"; n=0; until grep -qx {step} log; do sleep 0.02; n=$((n + 1)); test $n -lt 1500 || exit 9; done"
+    return _writes(name, name, then=waits)
+
+
+@pytest.mark.parametrize("branches", ["two", "three"])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_finished_branch_is_not_done_again_if_an_earlier_one_came_later_to_a_step_of_its_name(
+    runs: _Runs, first: str, second: str, branches: str  # noqa: F811
+) -> None:
+    """The last branch is the first to get to `same`, and the first branch is the last."""
+    slow, quick = _writes("same", "slow", then=_SLOW), _writes("same", "quick")
+    effects = [_if(_after("quick", "prep"), slow), quick]
+    places = ["1", "0.then.1"]
+    if branches == "three":
+        middle = _if(_after("quick", "between"), _writes("same", "middle"))
+        effects = [_if(_after("middle", "prep"), slow), middle, quick]
+        places = ["2", "1.then.1", "0.then.1"]
+    left = _stopped(runs, first, _document(_group("all", *effects, flow="tree")), "slow")["all"]
+
+    assert _is_done(left["same"])
+    note = left["meta"]["writes"]["same"]
+    # The group's own beginning can be noted there as well, by nobody.
+    assert [note["by"], *(version["by"] for version in note["before"] if version["by"])] == places
+    begun = 3 if branches == "two" else 5
+    assert (note["n"], note["before"][0]["to"]) == (begun, begun)
+
+    again, ended = _goes_on(runs, second)
+    assert "slow" in again and "quick" not in again
+    assert _is_done(ended["all"])
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_a_finally_wrote_is_not_taken_for_a_branch(runs: _Runs, first: str, second: str) -> None:  # noqa: F811
+    """The `finally:` of the first run has a step of the name of a branch that never began."""
+    fails = "{type: tool, name: tidy, provider: shell, params: {command: 'false', allowed_commands: ['false']}}"
+    more = f"max_concurrency: 1, finally: [{fails}, {_if(_writes('same', 'finally'))}], "
+    branch = _if(_writes("same", "branch"), _writes("cut", "cut", then="; test -e faster || sleep 60"))
+    document = _document(_group("all", _slow("slow"), branch, flow="tree", more=more))
+    left = _stopped(runs, first, document, "slow")["all"]
+    assert left["meta"]["writes"]["same"]["by"] == "finally" and "same" not in left
+
+    given = ("doc.yml", "--state", "stopped.json", "--resume", "it", "--out", "stopped.json")
+    (runs.work / "fast").touch()
+    _is_stopped(runs, runs.start(second, *given), "cut")
+    (runs.work / "faster").touch()
+    code, said = runs.end(runs.start(first, *given))
+    assert code == 1, said  # `tidy` fails.
+    assert runs.log() == ["slow", "slow", "branch", "cut", "cut"]
+
+
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_a_pass_and_a_used_document_with_such_a_group(runs: _Runs, first: str, second: str) -> None:  # noqa: F811
     group = _group("both", _writes("quick", "quick{{input.of}}"), _writes("slow", "slow{{input.of}}", then=_SLOW), flow="tree")
