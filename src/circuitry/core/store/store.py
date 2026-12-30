@@ -584,16 +584,20 @@ class Store:
             self.effect_start(self.effect_path(name), effect_node)
         self.publish_or_finalize(name, effect_node)
 
-    def publish_or_finalize(self, name: str, effect_node: dict[str, Any]) -> None:
+    def publish_or_finalize(
+        self, name: str, effect_node: dict[str, Any], *, passing: bool = False
+    ) -> None:
         """Republish, but close *effect_node*'s start/complete pair first if
         the publish raises (a cancelled run stopping at exactly this write)
         rather than leaving it stuck mid-dispatch. Used by
         :meth:`fire_effect_start` for a pass's first publish, and directly
         by a caller that republishes an *already started* effect again
-        later (a tool's retry resetting its meta, for one).
+        later (a tool's retry resetting its meta, for one). *passing* is as in
+        :meth:`set`.
         """
         try:
-            self.publish()
+            with _passing() if passing else nullcontext():
+                self.publish()
         except Exception:
             meta = effect_node.get("meta")
             if isinstance(meta, dict) and meta.get("completed_at") is None:

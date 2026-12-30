@@ -1019,7 +1019,9 @@ class ToolRuntime:
             # and completed_at existed on this node -- each attempt's own
             # meta (set above) needs its own publish, or a tool's --live-state
             # node sits as {"value": null, "meta": {}} for its whole run (#634).
-            store.publish_or_finalize(self.defn.name, node)
+            # A run that goes on does this attempt again, and the state has the
+            # step's start, or the end of the attempt before.
+            store.publish_or_finalize(self.defn.name, node, passing=True)
 
             target = self.defn.provider  # fallback if build_plugin fails before we can compute it
             result: ToolResult | None = None
