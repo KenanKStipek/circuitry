@@ -1712,8 +1712,8 @@ set a literal.
   becomes its JSON text (`"1"`, `"true"`). A timestamp becomes an ISO 8601
   UTC string (`2026-01-02T03:04:05Z`, with a fraction of a second only when
   it has one) and a duration an ISO 8601 duration (`PT1H30M`, `PT1.5S`,
-  `-PT1M30S`). A result with no JSON form (bytes, a non-finite number, a type)
-  fails the effect.
+  `-PT1M30S`). A type is its name: `type(state.input.b)` gives `bool`. A result
+  with no JSON form (bytes, a non-finite number) fails the effect.
 - **An unset path.** Without `strict`, an unguarded `state.` read that is
   unset and decides the result makes the value `null` and logs a warning
   naming the path, as an `if` does; `has()`, `?:`, `&&`/`||` and `all`/`exists`
@@ -3283,10 +3283,12 @@ language is available — not a subset:
 | Membership | `'admin' in state.input.roles` |
 | List / map literals | `state.input.role in ['admin', 'owner']` |
 
-Two CEL rules that surprise people coming from Python:
+CEL rules that surprise people coming from Python:
 
 - **Equality is typed.** `1 == true` is `false`, and `'1' == 1` is `false`. Only
   `int`/`uint`/`double` compare across types (`1 == 1.0` is `true`).
+- **The text of true is `true`**, and not `True`: see
+  [What is a number, what is a text](#cel-conversions).
 - **`&&` / `||` / `!`, not `and` / `or` / `not`.** Python spellings do not parse.
 
 Expressions are capped at 4096 characters and parsed once, then cached — a
@@ -3304,6 +3306,39 @@ macro variable, inside its own macro's body (`all`, `exists`, `exists_one`,
 namespace or a loop binding spelled without `state.` is still wrong, not
 skipped — see [CEL scoping](#cel-scoping-what-statekey-may-name-at-each-nesting-level)
 for the exact messages.
+
+<a id="cel-conversions"></a>
+#### What is a number, what is a text
+
+`string()`, `int()`, `uint()` and `double()` turn one into the other, and
+`cof` and electricity write the same:
+
+| You write | You get |
+|-----------|---------|
+| `string(true)`, `string(1 == 2)` | `true`, `false` |
+| `string(2.0)`, `string(0.1)` | `2`, `0.1` |
+| `string(state.input.big)` for 1e21 | `1000000000000000000000`: never an exponent |
+| `string(null)`, `string([1, 2])`, `string({'a': 1})` | an error. For a value that can be null, write `x == null ? '' : string(x)`; for a list, `size(x)` or a template |
+| `int('12')`, `double('1.5')` | `12`, `1.5` |
+| `type(state.input.b)` as the result of a `cel` step | the name of the type, such as `bool` |
+
+A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
+one in an expression is an error of `cof check`.
+
+**Some expressions only work in `cof`, and will be an error in a later release.**
+CEL has no answer to them, and in electricity they are an error now:
+
+| You write | Write instead |
+|-----------|---------------|
+| `int(state.input.b)`, `state.input.b * 2` for a yes or no `b`, which counts as 1 and 0 | `(state.input.b ? 1 : 0) * 2` |
+| `state.input.s.exists(c, c == 'a')` for a text `s`, whose letters it goes through; also `all`, `exists_one`, `map` and `filter` | `state.input.s.contains('a')`, `state.input.s.matches('[a-z]')` |
+| `int(' 12')`, `double('1_000.5')` | a text without the spaces and the `_`, from the step that it comes from |
+
+They still give the same result, with a warning. A run says it once for each
+expression, however many passes a loop has, and names the step. `cof check` says
+it before, where the expression shows it: with a literal, a comparison, or an
+input that is declared as `boolean` or `string`. It also warns about
+`string(state.input.b) == 'True'`, which is never true.
 
 #### CEL scoping: what `state.<key>` may name, at each nesting level
 

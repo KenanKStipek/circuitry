@@ -1,0 +1,94 @@
+name: c1232-cel-texts-and-types
+interface:
+  inputs:
+    b: {type: boolean, default: true}
+    # Whole, small, large and negative.
+    numbers:
+      type: array
+      default:
+        - 0.0
+        - -0.0
+        - 2.0
+        - -7.5
+        - 0.1
+        - 0.30000000000000004
+        - 100.0
+        - 123456.789
+        - 1.0e-7
+        - 1.5e-10
+        - 5.0e-324
+        - 1.0e+15
+        - 1.0e+16
+        - 1.0e+21
+        - -1.0e+23
+        - 9007199254740993.0
+        - 1.7976931348623157e+308
+        - 5
+        - -9223372036854775808
+        - 9223372036854775807
+    mixed: {type: array, default: [1, null, "a"]}
+effects:
+  - type: tool
+    name: texts
+    provider: cel
+    params:
+      expr: "[string(true), string(1 == 2), string(!state.input.b), string(2u), string('x'), string(b'y')]"
+  - type: tool
+    name: numbers
+    provider: cel
+    params: {expr: "state.input.numbers.map(n, string(n))"}
+  # Both lie exactly between two texts of the same length.
+  - type: tool
+    name: halves
+    provider: cel
+    params: {expr: "['2.98023223876953125e-08', '-166828177309644.625'].map(t, string(double(t)))"}
+  - type: if
+    name: ready
+    if: {mode: cel, expr: "string(state.input.b) == 'true'"}
+    then:
+      - type: tool
+        name: way
+        provider: cel
+        params: {expr: "'then'"}
+    else:
+      - type: tool
+        name: way
+        provider: cel
+        params: {expr: "'else'"}
+  - type: tool
+    name: guarded
+    provider: cel
+    params: {expr: "state.input.mixed.map(x, x == null ? '' : string(x))"}
+  - type: tool
+    name: of_null
+    provider: cel
+    on_error: continue
+    params: {expr: "string(null)"}
+  - type: tool
+    name: of_list
+    provider: cel
+    on_error: continue
+    params: {expr: "string([1, 2])"}
+  - type: tool
+    name: of_map
+    provider: cel
+    on_error: continue
+    params: {expr: "string({'a': 1})"}
+  - type: tool
+    name: of_type
+    provider: cel
+    on_error: continue
+    params: {expr: "string(type(1))"}
+  - type: tool
+    name: types
+    provider: cel
+    params:
+      expr: "[true, 1, 1u, 1.5, 'a', b'a', null, [1], {'a': 1}, type(1), timestamp('2026-01-02T03:04:05Z'), duration('1s')].map(x, type(x))"
+  - type: tool
+    name: one_type
+    provider: cel
+    params: {expr: "type(state.input.b)"}
+  - type: tool
+    name: compared
+    provider: cel
+    params: {expr: "[type(1) == int, type(1) == double, type(state.input.b) == bool, type('a') == string, type(1u) == uint]"}

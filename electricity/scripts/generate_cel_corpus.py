@@ -385,6 +385,16 @@ def build_corpus() -> list[dict]:
         condition("int(state.input.sn) == 42", std_ctx),
         condition("state.input.s.startsWith('a')", std_ctx),
         condition("'bc' in state.input.l.map(x, string(x))", std_ctx),
+        # What has a text, and which (#1232).
+        condition("string(state.input.b) == 'true'", {"input": {"b": True}}),
+        condition("string(1 == 2) == 'false'", {}),
+        condition("string(state.input.f) == '2'", {"input": {"f": 2.0}}),
+        condition("string(state.input.f) == '-0'", {"input": {"f": -0.0}}),
+        condition("string(state.input.f) == '1000000000000000000000'", {"input": {"f": 1e21}}),
+        condition("string(state.input.f) == '0.0000001'", {"input": {"f": 1e-7}}),
+        condition("string(null) == 'None'", {}),
+        condition("string(state.input.l) == '[1, 2]'", {"input": {"l": [1, 2]}}),
+        condition("state.input.n == 9223372036854775808", {"input": {"n": 1}}),
         condition(
             "state.input.greeting.startsWith('hello')",
             {"input": {"greeting": "hello world"}},

@@ -84,9 +84,7 @@ def _expressions(effect: Mapping[str, Any], inputs: _Kinds) -> Iterator[tuple[st
     for key in ("if", "while", "expect"):
         given = effect.get(key)
         if isinstance(given, Mapping):
-            # Only an `expect` is an expression without saying so.
-            mode = given.get("mode") or ("cel" if key == "expect" else "")
-            if str(mode).strip().lower() == "cel":
+            if str(given.get("mode")).strip().lower() == "cel":
                 found.append((f"{key}.expr", given.get("expr"), inputs))
         elif key == "expect":
             found.append((key, given, inputs))

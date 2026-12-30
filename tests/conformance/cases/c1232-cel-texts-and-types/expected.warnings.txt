@@ -1,0 +1,4 @@
+ERROR: CEL evaluation failed for expr 'string(null)': string() has no text for null. Write (x == null ? '' : string(x)) for an x that can be null
+ERROR: CEL evaluation failed for expr 'string([1, 2])': string() has no text for a list. Use size() for how many it has, or a template for the text of the whole list
+ERROR: CEL evaluation failed for expr "string({'a': 1})": string() has no text for a map. Use size() for how many it has, or a template for the text of the whole map
+ERROR: CEL evaluation failed for expr 'string(type(1))': string() has no text for a type. Compare it with another one, such as type(x) == int

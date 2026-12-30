@@ -775,9 +775,6 @@ def _old_way(reason: str) -> _Refused | None:
     return None
 
 
-#: The macros of CEL that go through a list or a map.
-LIST_MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
-
 #: Why each of them will be an error, and what to write instead. ``cof check``
 #: (``core.cel_lint``) and a run say it in the same words.
 COUNTS_WITH_BOOL = (
@@ -802,7 +799,7 @@ def text_as_list(macro: str) -> str:
 
 def later_error(expr: str, reason: str) -> str:
     """The warning for *expr*, which still works."""
-    return f"the expression {expr!r} does what will be an error in a later release: {reason}."
+    return f"the expression {expr!r} relies on something that will be an error in a later release: {reason}."
 
 
 @dataclass
@@ -1273,9 +1270,9 @@ def free_identifiers(expr: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-#: The exactly-two-argument macros whose first argument names the variable
-#: bound in their second (and only other) argument.
-_BINDING_MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
+#: The macros that go through a list or a map: with exactly two arguments, whose
+#: first names the variable bound in the second.
+LIST_MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
 
 
 def _walk_free_identifiers(
@@ -1303,7 +1300,7 @@ def _walk_free_identifiers(
         exprlist = node.children[2] if len(node.children) > 2 else None
         _walk_free_identifiers(member_tree, bound, out)
         args = list(exprlist.children) if exprlist is not None else []
-        if method_name in _BINDING_MACROS and len(args) == 2:
+        if method_name in LIST_MACROS and len(args) == 2:
             var_idents = list(args[0].find_data("ident"))
             if var_idents:
                 bound = bound | {str(var_idents[0].children[0])}
