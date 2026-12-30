@@ -172,6 +172,46 @@ def test_a_run_that_dies_again_at_the_question_of_the_second_try_goes_on_in_that
     assert (meta["retries_used"], len(meta["attempts"])) == (1, 2)
 
 
+def _saved(runs: _Runs) -> str:
+    """The text of the state beside the questions, empty while a run takes it over."""
+    try:
+        return (runs.folder() / "state.json").read_text()
+    except (FileNotFoundError, ValueError):
+        return ""
+
+
+@pytest.mark.parametrize("in_the", ["pause before it", "first step"])
+@_ACROSS
+def test_a_run_that_dies_again_before_the_second_try_has_done_a_step_does_not_get_a_third(
+    runs: _Runs, first: str, second: str, in_the: str, tmp_path: Path
+) -> None:
+    # No step has finished since the first try failed, and nothing asks.
+    in_pause = in_the != "first step"
+    tries = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2 || exit 1; test -e fast || sleep 60")
+    use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: {60000 if in_pause else 1}}}}}"
+    _write(runs, f"effects:\n  - {_ASKS}\n  - {use}\n", f"effects:\n  - {tries}\n")
+    run = runs.start(first, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    again = runs.start(second, "--resume", runs.folder().name)
+    until = time.monotonic() + _DEADLINE_S
+    if in_pause:
+        while '"attempts": [' not in _saved(runs):
+            assert time.monotonic() < until, f"the first try was never saved as failed; {runs.log()} ran"
+            time.sleep(0.02)
+    while runs.log().count("tries") < (1 if in_pause else 2):
+        assert time.monotonic() < until, f"the second try never began; {runs.log()} ran"
+        time.sleep(0.02)
+    runs.dies(again)
+    (runs.work / "fast").touch()
+    out = tmp_path / "out.json"
+    _goes_on(runs, first, "--out", str(out))
+    assert runs.log() == ["tries"] * (2 if in_pause else 3)
+    meta = json.loads(out.read_text())["prime"]["part"]["meta"]
+    assert (meta.get("retries_used"), len(meta.get("attempts", []))) == (1, 2)
+
+
 @_ENGINES
 @pytest.mark.parametrize("why", ["restart", "inputs", "document"])
 def test_it_begins_again_if_it_says_so_or_is_another_one(runs: _Runs, engine: str, why: str) -> None:
@@ -426,7 +466,7 @@ def test_a_plan_that_asks_is_not_made_again(
     assert part["value"] is True
 
 
-@pytest.mark.parametrize("begins_with", ["a question", "another step"])
+@pytest.mark.parametrize("begins_with", ["a question", "another step", "another step, repaired"])
 @_ACROSS
 def test_a_run_that_dies_again_in_the_first_step_of_a_plan_keeps_that_plan(
     runs: _Runs, first: str, second: str, begins_with: str
@@ -441,7 +481,10 @@ def test_a_run_that_dies_again_in_the_first_step_of_a_plan_keeps_that_plan(
     runs.dies(run)
     runs.answer()
     has_question = begins_with == "a question"
-    _write_plans(runs, {"effects": [asks if has_question else slow, after]})
+    # `cel` isn't among the tools that a plan may use.
+    refused = {"effects": [{"type": "tool", "name": "no", "provider": "cel", "params": {"expr": "1"}}]}
+    plan = {"effects": [asks if has_question else slow, after]}
+    _write_plans(runs, *([refused] if "repaired" in begins_with else []), plan)
     again = runs.start(second, "--resume", runs.folder().name)
     if has_question:
         assert "iter_1" in (runs.asked() / "question.json").read_text()

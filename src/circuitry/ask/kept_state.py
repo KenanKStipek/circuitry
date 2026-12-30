@@ -26,18 +26,19 @@ _FILE = "state.json"
 
 
 class KeptState:
-    """Called as ``Store.on_write``, and as an observer of the steps that finish. *lock*
-    is the one of the store: who holds it can read the state."""
+    """Called as ``Store.on_write``, and as an observer of the steps that begin and finish.
+    *lock* is the one of the store: who holds it can read the state."""
 
     def __init__(self, *, lock: threading.RLock, on_failure: Callable[[str], None]) -> None:
         self._lock = lock
         self._on_failure = on_failure
         #: None if nobody could know that this run asks something.
         self._state: dict[str, Any] | None = None
-        #: The threads that have finished a step whose end isn't in ``_state`` yet: a
-        #: branch hands its own state over after it has said so.
-        self._finished: set[int] = set()
-        #: Counts the steps that have finished, to write only when there is a new one.
+        #: The threads that have finished a step, and whether they have begun the next one.
+        #: What they hand over is written until then: the end of the step, and what comes of
+        #: it without another step, like a try of a `use` that failed or a plan that was made.
+        self._finished: dict[int, bool] = {}
+        #: Counts what was handed over, to write only what is new.
         self._version = 0
         self._written: int | None = None
         self._folder: Path | None = None
@@ -45,15 +46,22 @@ class KeptState:
         self._until_the_end = False
         self._has_failed = False
 
+    def on_start(self, _path: str, _node: Mapping[str, Any]) -> None:
+        """Called before the state in which the step begins is handed over."""
+        if threading.get_ident() in self._finished:
+            self._finished[threading.get_ident()] = True
+
     def on_complete(self, _path: str, _node: Mapping[str, Any]) -> None:
-        self._finished.add(threading.get_ident())
+        self._finished[threading.get_ident()] = False
 
     def on_write(self, state: dict[str, Any]) -> None:
         with deferred_signal_region(), self._lock:
             self._state = state
-            if threading.get_ident() in self._finished:
-                self._finished.discard(threading.get_ident())
+            has_begun = self._finished.get(threading.get_ident())
+            if has_begun is not None:
                 self._version += 1
+            if has_begun:
+                del self._finished[threading.get_ident()]
             self._write_what_is_new()
 
     def keep_until_the_end(self, folder: Path) -> None:
@@ -67,8 +75,6 @@ class KeptState:
         with deferred_signal_region(), self._lock:
             self._folder = folder
             self._open_questions += 1
-            # Also what is new without a step that has finished: another try of a `use`.
-            self._written = None
             self._write_what_is_new()
             return self._written is not None
 

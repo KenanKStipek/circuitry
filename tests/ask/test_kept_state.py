@@ -24,6 +24,10 @@ class Kept:
         self.state: dict[str, Any] = {"prime": {}}
         self.kept.on_write(self.state)
 
+    def begins(self, name: str) -> None:
+        self.kept.on_start(f"prime.{name}", {})
+        self.kept.on_write(self.state)
+
     def finishes(self, name: str) -> None:
         self.state["prime"][name] = {"value": 1, "meta": {"completed_at": "now"}}
         self.kept.on_complete(f"prime.{name}", {})
@@ -51,14 +55,13 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     first = run.run.ask({"path": "prime.x"})
     assert seen == [["lock", "run.json"]]
     assert first.outlives_restart
-    # No step has finished since, but there can be more to go on from: a `use` that tries again.
-    run.state["prime"]["part"] = {"meta": {"attempts": [{}]}}
+    run.begins("b")
+    assert len(seen) == 2
     second = run.run.ask({"path": "prime.y"})
-    assert "part" in json.loads(file.read_text())["prime"]
-    # What only began isn't written.
+    # Nothing has finished since, and what only began isn't written.
+    run.begins("c")
     run.kept.on_write(run.state)
     assert len(seen) == 2
-    del run.state["prime"]["part"]
     run.finishes("b")
     assert len(seen) == 3
     assert list(json.loads(file.read_text())["prime"]) == ["a", "b"]
@@ -69,6 +72,31 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     run.finishes("c")
     assert not file.exists()
     run.run.close()
+
+
+def test_what_changes_between_two_steps_is_written_until_the_next_one_begins(file: Path) -> None:
+    run = Kept()
+    run.finishes("a")
+    run.run.ask({"path": "prime.x"})
+
+    def saved() -> Any:
+        return json.loads(file.read_text())["prime"].get("part")
+
+    # Another thread, which has finished nothing, begins a step.
+    other = threading.Thread(target=run.begins, args=("z",))
+    other.start()
+    other.join()
+    # A `use` waits before its next try.
+    run.state["prime"]["part"] = "waits"
+    run.kept.on_write(run.state)
+    assert saved() == "waits"
+    # What nobody has handed over is there when the next step begins, too.
+    run.state["prime"]["part"] = "tries again"
+    run.begins("b")
+    assert saved() == "tries again"
+    run.state["prime"]["part"] = "in the step"
+    run.kept.on_write(run.state)
+    assert saved() == "tries again"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs the modes of files")
