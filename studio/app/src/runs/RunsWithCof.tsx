@@ -3,6 +3,7 @@ import { For, Show } from "solid-js";
 import type { Engines, OnlyInCof } from "../core/core";
 import { Quoted } from "../kit/quoted";
 import { useStudio } from "../studio";
+import { worksOnlyInCof } from "./only-in-cof";
 
 /** So many tools are named in the sentence. */
 const NAMED = 3;
@@ -39,7 +40,7 @@ function Reasons(props: { all: OnlyInCof[] }) {
         {({ kind, name }) => (
           <>
             Its {LABELS[kind]}
-            <code>{name}</code> {name === "plugins" ? "work" : "works"} only in cof.{" "}
+            <code>{name}</code> {worksOnlyInCof(name)}.{" "}
           </>
         )}
       </For>
@@ -58,8 +59,14 @@ export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | und
     const { cof } = props;
     if (cof === undefined || canRun(cof, props.fromAStep)) return null;
     if (cof === null) return "cof isn’t installed here, and this one needs it.";
-    const its = cof.version === null ? "cof" : `cof ${cof.version}`;
-    return `${its} at ${cof.place} is too old ${cof.new_enough ? "to start from a step" : "for the Studio"}, and this one needs cof.`;
+    if (cof.version === null) return `cof at ${cof.place} doesn’t say its version, and this one needs cof.`;
+    return `cof ${cof.version} at ${cof.place} is too old ${cof.new_enough ? "to start from a step" : "for the Studio"}, and this one needs cof.`;
+  };
+  /** One that doesn't even say its version is broken, and a terminal shows how. */
+  const isSilent = () => props.cof?.version === null;
+  const command = () => {
+    if (isSilent()) return "cof --version";
+    return info.platform === "windows" ? INSTALL_ON_WINDOWS : INSTALL;
   };
   return (
     <section class="runs-with-cof" aria-label="Why it runs with cof">
@@ -73,12 +80,17 @@ export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | und
       >
         {(missing) => (
           <>
-            <DialogDescription class="cof-missing">
+            {/* It can come after the window was read out. */}
+            <DialogDescription class="cof-missing" role="alert">
               ▲ <Quoted text={missing()} most={200} />
             </DialogDescription>
-            <p>This installs the newest one. Run it in a terminal, and then open this window again:</p>
             <p>
-              <code class="cof-install">{info.platform === "windows" ? INSTALL_ON_WINDOWS : INSTALL}</code>
+              {isSilent()
+                ? "Run this in a terminal to see what is wrong with it:"
+                : "This installs the newest one. Run it in a terminal, and then open this window again:"}
+            </p>
+            <p>
+              <code class="cof-install">{command()}</code>
             </p>
             <p class="muted">
               <Reasons all={props.all} />

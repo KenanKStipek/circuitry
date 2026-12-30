@@ -75,6 +75,7 @@ function StartForm(props: { asked: StartAsked }) {
   const before = () => props.asked.before;
   const isUnsupported = () => before().run.unsupported.length > 0;
   const isCofMissing = () => isUnsupported() && engines() !== null && !canRun(engines()!.cof, true);
+  const canStart = () => before().cannot === null && !before().run.must_fetch && !isCofMissing();
   const [engines, setEngines] = createSignal<Engines | null>(null);
   const choice = () => (props.asked.what === "choose" ? props.asked : null);
   const [own, setOwn] = createSignal(false);
@@ -87,6 +88,7 @@ function StartForm(props: { asked: StartAsked }) {
   let form!: HTMLFormElement;
   const field = () => form.querySelector<HTMLTextAreaElement>(".start-value");
   const start = async () => {
+    if (!canStart()) return;
     const value: GoOnWith | undefined = choice() ? (own() ? { value: typed } : "nothing") : undefined;
     try {
       await studio.startAskedOver(value);
@@ -173,12 +175,7 @@ function StartForm(props: { asked: StartAsked }) {
         </p>
       </Show>
       <div class="pane-actions">
-        <Button
-          class="btn btn-primary"
-          type="submit"
-          data-press="off"
-          disabled={before().cannot !== null || before().run.must_fetch || isCofMissing()}
-        >
+        <Button class="btn btn-primary" type="submit" data-press="off" disabled={!canStart()}>
           {needsYes() ? `Allow and ${does()}` : does()}
         </Button>
         <Button class="btn btn-ghost" onClick={() => trying.dontStart()}>

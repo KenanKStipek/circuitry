@@ -135,7 +135,7 @@ It runs with the config and the keys that you use in a terminal. If you have no 
 
 There is nothing to change in the document. Press **Run with cof**. **Which steps use them** unfolds a list with the steps of each tool. If there are more than three tools, the sentence names the first three, and the list has all.
 
-Something else than a tool has a short sentence of its own, for example "Its `runtime.persistence` works only in cof". The Studio says the same before it tries a step or goes on from one, and in Write there is a sentence under the line with the tool.
+Any other reason has a short sentence of its own, for example "Its `runtime.persistence` works only in cof". The Studio says the same before it tries a step or goes on from one, and in Write there is a sentence under the line with the tool.
 
 If `cof` isn't installed, or is too old, the window says that first, with the command that installs the newest one. `cof` needs Python 3.10 or newer.
 
@@ -151,7 +151,13 @@ On Windows:
 py -m pip install -U https://github.com/KenanKStipek/circuitry/archive/refs/heads/main.zip
 ```
 
-Then open the window again. If the Studio still doesn't find `cof`, quit it and start it again: it looks in the folders that your `PATH` had at its start. To try a step or to go on from one, `cof` has to be 0.4.0 or newer.
+Then open the window again. If it still doesn't name the new `cof`:
+
+- **It says that `cof` isn't installed.** Quit the Studio and start it again: it looks in the folders that your `PATH` had at its start. On Windows, pip warns when it puts `cof` into a folder that isn't in `Path`. Add the folder that the warning names to your `Path` first.
+- **It goes on naming an old `cof`.** That one comes first in your `PATH`. The window says where it is: remove it.
+- **It says that `cof` doesn't say its version.** Something is wrong with that one. `cof --version` in a terminal shows what.
+
+To try a step or to go on from one, `cof` has to be 0.4.0 or newer.
 
 ### The model of a run
 

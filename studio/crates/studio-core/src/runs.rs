@@ -580,30 +580,31 @@ impl Runs {
             earlier.model_that_ran(begins.step, &text)
         });
         let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
-        if !asks.is_empty() {
-            needed.allow(places, &document)?;
-        }
         let word = name.as_str();
         let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
+        let place = short_path(&engine.path, &self.computer.places.home);
+        let Some(version) = engine.version.as_deref() else {
+            return Err(format!("{word} doesn't say its version: {place}"));
+        };
         if !engine.new_enough {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
-                "{word} {version} is too old for the Studio: {}",
-                short_path(&engine.path, &self.computer.places.home)
+                "{word} {version} is too old for the Studio: {place}"
             ));
         }
         if from.is_some() && !engine.starts_from_a_step() {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
                 "{word} {version} can't start from a step of an earlier run: that needs 0.4.0"
             ));
         }
         let environment = &self.computer.environment;
         if model.chosen.is_some() && !engine.takes_a_model(environment) {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
                 "{word} {version} can't be given a model for a run: a newer one can"
             ));
+        }
+        // Only now: a yes is for a run that starts.
+        if !asks.is_empty() {
+            needed.allow(places, &document)?;
         }
         let inputs = inputs.iter();
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));

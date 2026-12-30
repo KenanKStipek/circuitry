@@ -1,7 +1,7 @@
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { EditorView, type WidgetType } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import type { Inspection } from "../core/core";
+import type { Inspection, Step } from "../core/core";
 import { recorded } from "../test/recorded";
 import { editorFor } from "./editor";
 import { applyFix, fixHere, foundIn, nextProblem, setInspection } from "./found";
@@ -163,15 +163,18 @@ describe("a problem", () => {
 describe("what only cof has", () => {
   it("is one short sentence where it is written", () => {
     const { inspection } = recorded("issue");
-    const at = (nth: number) => ({ message: "not shown", document_path: "", span: inspection.outline.steps[nth]!.span });
+    const [first, second] = inspection.outline.steps;
+    const at = (step: Step) => ({ message: "not shown", document_path: "", span: step.span });
     const unsupported: Inspection["unsupported"] = [
-      { ...at(0), kind: "tool", name: "pdf_extract" },
-      { ...at(1), kind: "adapter", name: "litellm" },
+      { ...at(first!), kind: "tool", name: "pdf_extract" },
+      { ...at(second!), kind: "adapter", name: "litellm" },
+      { ...at(second!.steps[0]!), kind: "field", name: "plugins" },
     ];
     const state = after(written("issue"), found({ ...inspection, unsupported }));
     expect(sentences(state)).toEqual([
-      "▲electricity doesn’t have pdf_extract yet: this one runs with cof",
+      "▲electricity doesn’t have pdf_extract yet: the document runs with cof",
       "▲litellm works only in cof",
+      "▲plugins work only in cof",
     ]);
   });
 });

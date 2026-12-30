@@ -238,7 +238,8 @@ it("says in the same words that a step is tried with cof, unless that is too old
     expect(why.textContent.includes("This one runs with cof.")).toBe(starts_from_a_step);
     expect(why.textContent.includes("▲ cof 0.3.0 at ~/bin/cof is too old to start from a step")).toBe(!starts_from_a_step);
     expect(button.disabled).toBe(!starts_from_a_step);
-    fireEvent.click(button);
+    // The key for it does what the button does, and nothing more.
+    fireEvent.keyDown(button, { key: "Enter", ctrlKey: true });
     await settle();
     expect(tryStep.mock.calls.map(([, , , { engine }]) => engine)).toEqual(starts_from_a_step ? ["cof"] : []);
     cleanup();

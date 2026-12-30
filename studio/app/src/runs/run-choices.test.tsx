@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { BeforeRun, Core, ElectricityReport, Engines, OnlyInCof } from "../core/core";
@@ -215,11 +215,12 @@ it("has nothing to unfold where no step is the reason", async () => {
   expect(why.textContent.trim()).toBe("This one runs with cof. Its runtime.persistence works only in cof.");
 });
 
-it("says first that there is no cof, or only an old one, and what to do", async () => {
+it("says first that there is no cof, or none that can run it, and what to do", async () => {
   const old = { version: "0.2.0", new_enough: false, starts_from_a_step: false, place: "~/bin/cof" };
   const cases: [Engines["cof"], string, string, string][] = [
     [null, "", "▲ cof isn’t installed here, and this one needs it.", "curl -fsSL https://circuitry.studio/install.sh | sh"],
     [null, "&platform=windows", "▲ cof isn’t installed here, and this one needs it.", "py -m pip install -U https://"],
+    [{ ...old, version: null }, "", "▲ cof at ~/bin/cof doesn’t say its version, and this one needs cof.", "cof --version"],
     [old, "", "▲ cof 0.2.0 at ~/bin/cof is too old for the Studio, and this one needs cof.", "curl -fsSL"],
   ];
   for (const [cof, address, first, command] of cases) {
@@ -227,6 +228,8 @@ it("says first that there is no cof, or only an old one, and what to do", async 
     const about = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
     expect(why.firstElementChild).toBe(about);
     expect(about.textContent).toBe(first);
+    // It comes only once the engines are known, and the window can have been read out by then.
+    expect(within(dialog).getByRole("alert")).toBe(about);
     expect(why.querySelector(".cof-install")!.textContent).toContain(command);
     expect(why.textContent).toContain("electricity doesn’t have this tool yet: pdf_extract.");
     expect(why.textContent).not.toContain("This one runs with cof");
