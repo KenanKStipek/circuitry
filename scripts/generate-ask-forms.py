@@ -257,6 +257,12 @@ class Disk:
     def home(self) -> str:
         return HOME
 
+    def inside(self, folder: str) -> list[tuple[str, bool]]:
+        """In no order, as on a disk."""
+        within = [(path, path in FOLDERS) for path in [*reversed(FILES), *FOLDERS]]
+        folder = folder.rstrip("/")
+        return [(path.rpartition("/")[2], is_folder) for path, is_folder in within if path.rpartition("/")[0] == folder]
+
 
 def _problems(problems: list[Problem]) -> list[dict[str, Any]]:
     return [{k: v for k, v in vars(problem).items() if v is not None} for problem in problems]

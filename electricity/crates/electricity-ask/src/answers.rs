@@ -76,6 +76,8 @@ pub struct Looked {
     pub problems: Vec<Problem>,
     /// The step's value, if there are no problems.
     pub value: Option<Value>,
+    /// Of each field: `null` for one that is wrong or isn't asked.
+    pub values: Dict,
 }
 
 /// As [`check_answer`], for a form that is being filled in: what was written into a
@@ -96,11 +98,12 @@ pub fn look_at_answer(form: &Value, answer: &Value, places: Option<&dyn Places>)
                 answer: answer.clone(),
                 problems,
                 value: None,
+                values: Dict::new(),
             };
         }
     };
     let mut asked = Vec::new();
-    let values = judge(&fields, &given, places, &mut |field, is_asked| {
+    let (values, problems) = judge(&fields, &given, places, &mut |field, is_asked| {
         if is_asked {
             asked.push(field.name.clone());
         }
@@ -118,16 +121,16 @@ pub fn look_at_answer(form: &Value, answer: &Value, places: Option<&dyn Places>)
             Value::Dict(sent)
         }
     };
-    let (value, problems) = match values {
-        Ok(values) if single => (get(&values, "value").cloned(), Vec::new()),
-        Ok(values) => (Some(Value::Dict(values)), Vec::new()),
-        Err(problems) => (None, problems),
+    let value = match single {
+        true => get(&values, "value").cloned().unwrap_or(Value::None),
+        false => Value::Dict(values.clone()),
     };
     Looked {
         asked,
         answer,
+        value: problems.is_empty().then_some(value),
         problems,
-        value,
+        values,
     }
 }
 
@@ -161,7 +164,11 @@ fn values(
     places: Option<&dyn Places>,
 ) -> Result<Dict, Vec<Problem>> {
     // An answer to a field that isn't asked is a mistake.
-    judge(fields, answer, places, &mut |_, _| true)
+    let (values, problems) = judge(fields, answer, places, &mut |_, _| true);
+    match problems.is_empty() {
+        true => Ok(values),
+        false => Err(problems),
+    }
 }
 
 /// *takes* hears of each field whether it is asked, and says whether what the answer
@@ -171,7 +178,7 @@ fn judge(
     answer: &Dict,
     places: Option<&dyn Places>,
     takes: &mut dyn FnMut(&Field, bool) -> bool,
-) -> Result<Dict, Vec<Problem>> {
+) -> (Dict, Vec<Problem>) {
     let mut problems = Vec::new();
     for name in answer.keys() {
         let named = |field: &Field| matches!(name, Value::Str(name) if *name == field.name);
@@ -238,11 +245,7 @@ fn judge(
         });
         values.insert(key, value);
     }
-    if problems.is_empty() {
-        Ok(values)
-    } else {
-        Err(problems)
-    }
+    (values, problems)
 }
 
 /// The value of a *field* that is asked; *raw* if the answer names it.

@@ -54,6 +54,7 @@ pub trait RunLimit: Debug + Send + Sync {
 const UNSET: i32 = 0;
 
 const SIGHUP: i32 = 1;
+const SIGINT: i32 = 2;
 
 /// The shortest that a wait for a limit takes: while the run waits for a person, the
 /// time that is left doesn't change.
@@ -75,6 +76,8 @@ struct Inner {
     notify: Notify,
     /// How many questions wait for a person.
     questions: AtomicUsize,
+    /// How many answers are written in an editor on the run's terminal.
+    editors: AtomicUsize,
     /// See [`CancellationToken::outlives_hangup`].
     hangup: AtomicU8,
 }
@@ -87,6 +90,7 @@ impl Inner {
             limit,
             notify: Notify::new(),
             questions: AtomicUsize::new(0),
+            editors: AtomicUsize::new(0),
             hangup: AtomicU8::new(UNDECIDED),
         })
     }
@@ -137,11 +141,10 @@ impl CancellationToken {
     /// ancestor's flag separately (a run-wide SIGINT after a branch was
     /// already cancelled on its own) is a distinct, independent "first"
     /// for that ancestor's own token. Safe to call from any thread,
-    /// including one that doesn't hold a Tokio runtime at all. A hangup that the
-    /// run outlives ([`waiting_for_a_person`](Self::waiting_for_a_person))
-    /// requests nothing.
+    /// including one that doesn't hold a Tokio runtime at all. A signal that isn't
+    /// for the run ([`leaves_alone`](Self::leaves_alone)) requests nothing.
     pub fn request(&self, signum: i32) -> bool {
-        if signum == SIGHUP && self.outlives_hangup() {
+        if self.leaves_alone(signum) {
             return false;
         }
         self.mark(signum);
@@ -157,7 +160,7 @@ impl CancellationToken {
     /// of *signum*, unless there was one before. It wakes nobody, and the
     /// `request` that follows for the same signal does.
     pub fn mark(&self, signum: i32) {
-        if signum == SIGHUP && self.outlives_hangup() {
+        if self.leaves_alone(signum) {
             return;
         }
         let signal = &self.inner.signum;
@@ -169,13 +172,39 @@ impl CancellationToken {
     /// doesn't stop the run. Under Windows it does: the system ends every program of
     /// a console that closes, and all that is left is the time to save the run.
     pub fn waiting_for_a_person(&self) -> WaitingForAPerson {
+        let run = self.of_run();
+        run.questions.fetch_add(1, Ordering::SeqCst);
+        WaitingForAPerson { run }
+    }
+
+    /// While an editor has the run's terminal, until what this gives is dropped: a
+    /// Ctrl-C there is for the editor, and doesn't stop the run.
+    pub fn with_an_editor(&self) -> WithAnEditor {
+        let run = self.of_run();
+        run.editors.fetch_add(1, Ordering::SeqCst);
+        WithAnEditor { run }
+    }
+
+    fn of_run(&self) -> Arc<Inner> {
         let mut root = self;
         while let Some(parent) = &root.parent {
             root = parent;
         }
-        let run = Arc::clone(&root.inner);
-        run.questions.fetch_add(1, Ordering::SeqCst);
-        WaitingForAPerson { run }
+        Arc::clone(&root.inner)
+    }
+
+    /// Whether *signum* changes nothing for the run: a hangup that it outlives, or a
+    /// Ctrl-C while an editor has the terminal, which sends it to every program in
+    /// front. Once the run is being stopped, it is a second signal, as always.
+    pub fn leaves_alone(&self, signum: i32) -> bool {
+        match signum {
+            SIGHUP => self.outlives_hangup(),
+            SIGINT => {
+                let has_editor = self.inner.editors.load(Ordering::SeqCst) > 0;
+                has_editor && self.inner.signum.load(Ordering::SeqCst) == UNSET
+            }
+            _ => false,
+        }
     }
 
     /// Whether a hangup leaves the run alone, which the first one decides. A
@@ -334,6 +363,18 @@ impl Drop for WaitingForAPerson {
     }
 }
 
+/// An editor has the terminal: [`CancellationToken::with_an_editor`].
+#[derive(Debug)]
+pub struct WithAnEditor {
+    run: Arc<Inner>,
+}
+
+impl Drop for WithAnEditor {
+    fn drop(&mut self) {
+        self.run.editors.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +407,24 @@ mod tests {
         drop(after.waiting_for_a_person());
         assert!(after.request(SIGHUP));
         assert_eq!(after.signum(), Some(SIGHUP));
+    }
+
+    #[test]
+    fn an_interrupt_is_for_the_editor_while_there_is_one() {
+        const SIGTERM: i32 = 15;
+        let run = CancellationToken::new();
+        let editor = run.child().with_an_editor();
+        run.mark(SIGINT);
+        assert!(!run.request(SIGINT) && !run.is_set());
+        // Any other signal stops the run, and an interrupt is the second one then.
+        run.mark(SIGTERM);
+        assert!(!run.leaves_alone(SIGINT));
+        assert!(run.request(SIGTERM) && !run.request(SIGINT));
+        drop(editor);
+
+        let run = CancellationToken::new();
+        drop(run.with_an_editor());
+        assert!(run.request(SIGINT));
     }
 
     #[test]

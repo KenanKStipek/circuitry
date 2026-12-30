@@ -4,8 +4,8 @@
 use super::now_iso;
 use crate::Frame;
 use electricity_ask::{
-    Answer, PlaceKind, Places, Question, ReadOptions, joined, read_form, refused_step_keys,
-    value_of,
+    Answer, PlaceKind, Places, Question, ReadOptions, entries_of, joined, read_form,
+    refused_step_keys, value_of,
 };
 use electricity_bytecode::ToolOp;
 use electricity_tools::output_limit::MAX_OUTPUT_MB;
@@ -55,6 +55,10 @@ impl Places for RunPlaces {
     fn home(&self) -> Option<String> {
         let home = std::env::home_dir()?;
         Some(home.to_string_lossy().into_owned())
+    }
+
+    fn inside(&self, folder: &str) -> Vec<(String, PlaceKind)> {
+        entries_of(&Path::new(".").join(folder))
     }
 }
 

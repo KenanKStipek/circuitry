@@ -1,8 +1,7 @@
 //! The form of a question as the page shows it, and what somebody writes into it. The page never
 //! handles the values of an answer: it says what is chosen and typed, and the answer is made here.
 
-use electricity_ask::{Places, look_at_answer};
-use electricity_json::WriteMode;
+use electricity_ask::{Draft, Places, as_typed, first_drafts, look_at_drafts};
 use electricity_value::{Dict, Value};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -99,20 +98,6 @@ fn list<'a>(dict: &'a Dict, key: &str) -> Option<&'a [Value]> {
     get(dict, key).and_then(Value::as_list)
 }
 
-/// The value as one would type it.
-pub(crate) fn as_typed(value: &Value) -> String {
-    match value {
-        Value::Str(text) => text.clone(),
-        Value::None => String::new(),
-        other => electricity_json::dumps(other, WriteMode::COMPACT).unwrap_or_default(),
-    }
-}
-
-fn is_same(left: &Value, right: &Value) -> bool {
-    // `1` and `true` are two values, and as text they differ.
-    left == right && as_typed(left) == as_typed(right)
-}
-
 fn fields(form: &Value) -> impl Iterator<Item = &Dict> {
     let fields = form.as_dict().and_then(|form| list(form, "fields"));
     fields.unwrap_or_default().iter().filter_map(Value::as_dict)
@@ -170,92 +155,32 @@ impl FormField {
     }
 }
 
-fn values_of_options(field: &Dict) -> Option<Vec<&Value>> {
-    let options = list(field, "options")?.iter();
-    let options = options.filter_map(Value::as_dict);
-    Some(options.filter_map(|it| get(it, "value")).collect())
+impl From<Draft> for FieldDraft {
+    fn from(draft: Draft) -> Self {
+        FieldDraft {
+            text: draft.text,
+            chosen: draft.chosen.into_iter().map(|at| at as u32).collect(),
+            own: draft.own,
+            yes: draft.yes,
+        }
+    }
 }
 
-/// Whether the answer to *field* is a switch: true or false without options.
-fn is_switch(field: &Dict) -> bool {
-    get(field, "type").and_then(Value::as_str) == Some("boolean")
+impl From<&FieldDraft> for Draft {
+    fn from(draft: &FieldDraft) -> Self {
+        Draft {
+            text: draft.text.clone(),
+            chosen: draft.chosen.iter().map(|at| *at as usize).collect(),
+            own: draft.own.clone(),
+            yes: draft.yes,
+        }
+    }
 }
 
 /// What the fields have when the form opens: their defaults.
 pub fn first_draft(form: &Value) -> Vec<FieldDraft> {
-    let draft = |field: &Dict| {
-        let mut draft = FieldDraft::default();
-        let Some(default) = get(field, "default") else {
-            return draft;
-        };
-        let entries = match default {
-            Value::List(entries) => entries.as_slice(),
-            one => std::slice::from_ref(one),
-        };
-        if let Some(options) = values_of_options(field) {
-            for entry in entries {
-                let option = options.iter().position(|option| is_same(option, entry));
-                let place = option.unwrap_or_else(|| {
-                    draft.own.push(as_typed(entry));
-                    options.len() + draft.own.len() - 1
-                });
-                draft.chosen.push(place as u32);
-            }
-        } else if is_switch(field) {
-            draft.yes = default.as_bool();
-        } else {
-            let entries = entries.iter().map(as_typed);
-            draft.text = entries.collect::<Vec<_>>().join("\n");
-        }
-        draft
-    };
-    fields(form).map(draft).collect()
-}
-
-/// The answer to one field. A field that somebody has cleared is `null`: without a value it would
-/// get its default.
-fn answer_to(field: &Dict, draft: &FieldDraft) -> Value {
-    let is_list = get(field, "type").and_then(Value::as_str) == Some("array");
-    if let Some(options) = values_of_options(field) {
-        let value_at = |place: &u32| {
-            let place = *place as usize;
-            match options.get(place) {
-                Some(option) => Some((*option).clone()),
-                None => {
-                    let own = draft.own.get(place - options.len())?;
-                    // As an empty line in a list without options.
-                    if is_list && own.trim().is_empty() {
-                        return None;
-                    }
-                    Some(Value::from(own.as_str()))
-                }
-            }
-        };
-        let mut chosen = draft.chosen.iter().filter_map(value_at);
-        return match is_list {
-            true => Value::List(chosen.collect()),
-            false => chosen.next().unwrap_or(Value::None),
-        };
-    }
-    if is_switch(field) {
-        return draft.yes.map_or(Value::None, Value::Bool);
-    }
-    if !is_list {
-        return Value::from(draft.text.as_str());
-    }
-    let default = list(field, "default").unwrap_or_default();
-    let texts: Vec<String> = default.iter().map(as_typed).collect();
-    if !default.is_empty() && draft.text == texts.join("\n") {
-        return Value::List(default.to_vec());
-    }
-    let lines = draft.text.lines().map(str::trim);
-    let lines = lines.filter(|line| !line.is_empty());
-    let entry = |line: &str| match texts.iter().position(|text| text == line) {
-        // An entry that was there stays a number or true or false.
-        Some(at) => default[at].clone(),
-        None => Value::from(line),
-    };
-    Value::List(lines.map(entry).collect())
+    let drafts = first_drafts(form).into_iter();
+    drafts.map(FieldDraft::from).collect()
 }
 
 /// What is asked and what is wrong, and the answer that is to be sent.
@@ -265,22 +190,8 @@ pub fn look_at(
     places: Option<&dyn Places>,
 ) -> (LookedAt, Value) {
     let names: Vec<String> = names(form);
-    let empty = FieldDraft::default();
-    let drafts = draft.iter().chain(std::iter::repeat(&empty));
-    let mut answers = fields(form).zip(drafts);
-    let answer = match is_single(form) {
-        true => answers
-            .next()
-            .map_or(Value::None, |(field, draft)| answer_to(field, draft)),
-        false => {
-            let answers = names.iter().zip(answers);
-            let answers = answers.map(|(name, (field, draft))| {
-                (Value::from(name.as_str()), answer_to(field, draft))
-            });
-            Value::Dict(answers.collect())
-        }
-    };
-    let looked = look_at_answer(form, &answer, places);
+    let drafts: Vec<Draft> = draft.iter().map(Draft::from).collect();
+    let looked = look_at_drafts(form, &drafts, places);
     let problems = looked.problems.iter();
     let problems = problems.map(|problem| FieldProblem {
         field: names
@@ -327,6 +238,7 @@ pub fn refused(form: &Value, errors: Vec<String>) -> Vec<FieldProblem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_json::WriteMode;
 
     fn form(text: &str) -> Value {
         electricity_json::loads(text).unwrap()

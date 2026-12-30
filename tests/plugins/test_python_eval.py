@@ -267,6 +267,34 @@ class TestCancellation:
         assert errors, "cancellation should have ended the sandboxed child, not timed out"
 
 
+class TestAnInterruptIsLeftToTheRun:
+    @pytest.mark.parametrize("is_armed", [True, False])
+    def test_a_forked_child_ignores_it_while_the_run_listens_to_signals(self, monkeypatch, is_armed):
+        """The child is in front of the terminal with the run, so it gets the
+        Ctrl-C that is for an editor there, too (#1052). One that stops the run
+        makes the run kill the child."""
+        import signal
+
+        from circuitry.plugins import python_eval as pe
+
+        if pe._FORK_CONTEXT is None:
+            pytest.skip("no fork start method on this platform")
+
+        def _fake_inner(code, mode, inputs, cpu_seconds, result_conn):
+            del code, mode, inputs, cpu_seconds
+            does = signal.getsignal(signal.SIGINT)
+            pe._put_result(result_conn, "ok", (does is signal.SIG_IGN, does is signal.SIG_DFL))
+
+        monkeypatch.setattr(pe, "_run_sandboxed_inner", _fake_inner)
+        token = get_token()
+        if is_armed:
+            token.arm()
+        try:
+            assert _run("1").value == (is_armed, not is_armed)
+        finally:
+            token.disarm()
+
+
 class TestSignalResetSkipsAlreadyIgnored:
     def test_forked_child_leaves_an_inherited_sig_ign_ignored(self, monkeypatch):
         """Issue #357: under `nohup`, `cof`'s own SIGHUP is

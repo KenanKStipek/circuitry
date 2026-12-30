@@ -123,6 +123,18 @@ class PlacesOfRun:
         home = os.path.expanduser("~")
         return None if home == "~" else home
 
+    def inside(self, folder: str) -> list[tuple[str, bool]]:
+        try:
+            with os.scandir(os.path.join(self._folder, folder)) as entries:
+                # A name that isn't UTF-8 can't be in an answer.
+                return [(entry.name, entry.is_dir()) for entry in entries if _is_utf_8(entry.name)]
+        except (OSError, ValueError):
+            return []
+
+
+def _is_utf_8(name: str) -> bool:
+    return name.encode("utf-8", "replace").decode() == name
+
 
 def _waits_for_a_line(path: str, form: Mapping[str, Any]) -> str:
     line = "one line" if form["single"] else "one line of JSON"
