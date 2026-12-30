@@ -15141,9 +15141,10 @@ mod tape_frame_goldens {
         RunsScreen::new(blocks, lanes_earlier_runs(&[]))
     }
 
-    /// The line loses the time first, and then the end of the place.
+    /// The line loses the command first, as the key bar has the key, then the time, and then
+    /// the end of the place.
     #[test]
-    fn the_line_of_a_question_keeps_what_to_type_at_every_width() {
+    fn the_line_of_a_question_keeps_who_asks_at_every_width() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -15159,11 +15160,11 @@ mod tape_frame_goldens {
         };
         let whole = " ? Delivery windows · ship › open_pr asks · 3m12s ago · cof answer 363ec50a";
         assert_eq!(line(&rendered.header, 80), whole);
-        let short = " ? Delivery windows · ship › open_pr asks · cof answer 363ec50a";
+        let short = " ? Delivery windows · ship › open_pr asks · 3m12s ago";
         assert_eq!(line(&rendered.header, 70), short);
-        let cut = line(&rendered.header, 50);
-        assert!(Line::from(cut.as_str()).width() <= 50, "{cut}");
-        assert!(cut.contains("Delivery") && cut.ends_with(" asks · cof answer 363ec50a"));
+        let cut = line(&rendered.header, 36);
+        assert!(Line::from(cut.as_str()).width() <= 36, "{cut}");
+        assert!(cut.contains("Delivery") && cut.ends_with(" asks"), "{cut}");
         let open = &mut rendered.header.waits.open;
         open.push(open[0].clone());
         let two = line(&rendered.header, 90);
