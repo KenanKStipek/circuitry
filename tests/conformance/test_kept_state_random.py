@@ -22,6 +22,7 @@ import difflib
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -47,6 +48,8 @@ _DEADLINE_S = 240
 #: Whether a named loop with `flow: tree` that hasn't finished begins again as a whole, as
 #: one without a name does. #1221 ends that.
 _NAMED_TREE_LOOP_BEGINS_AGAIN = True
+#: The same for an `if` without a name that is a branch of a group with `flow: tree`.
+_UNNAMED_IF_AS_BRANCH_BEGINS_AGAIN = True
 
 Node = dict[str, Any]
 
@@ -171,6 +174,9 @@ class _Run:
     in_order: bool = True
     #: If it isn't done, the run that goes on begins it again as a whole.
     begins_again: bool = False
+    is_use: bool = False
+    #: A try of a `use` that fails, and that another one comes after.
+    is_try: bool = False
     parts: list[_Run] = field(default_factory=list)
     place: tuple[tuple[bool, int], ...] = ()
 
@@ -210,6 +216,9 @@ class _InOneGo:
         if flow == "chain":
             return self._in_order(nodes, of)
         ran = [self._run(node, of) for node in nodes]
+        for node, (part, _) in zip(nodes, ran, strict=True):
+            if node["is"] == "if" and not node["has_name"]:
+                part.begins_again = _UNNAMED_IF_AS_BRANCH_BEGINS_AGAIN
         return _Run(in_order=False, parts=[part for part, _ in ran]), any(failed for _, failed in ran)
 
     def _run(self, node: Node, of: str) -> tuple[_Run, bool]:
@@ -227,10 +236,12 @@ class _InOneGo:
             return self._of_flow(node["flow"], node["in"], of)
         if kind == "use":
             run, failed = self._of_flow(node["flow"], node["in"], of)
+            run.is_use = True
             if not (failed and node["fails_first"]):
                 return run, failed
+            run.is_use, run.is_try = False, True
             again, failed = self._of_flow(node["flow"], node["in"], of)
-            return _Run(parts=[run, again]), failed
+            return _Run(parts=[run, again], is_use=True), failed
         is_tree = node["flow"] == "tree"
         begins_again = not node["has_name"] or (is_tree and _NAMED_TREE_LOOP_BEGINS_AGAIN)
         loop, failed = _Run(in_order=not is_tree, begins_again=begins_again), False
@@ -284,9 +295,31 @@ class _Expected:
         self.fails_again: list[str] = []
         self._go_on(whole.all)
 
-    def _go_on(self, run: _Run) -> None:
+    def _failed(self, run: _Run) -> bool:
+        """Whether a step in *run* has failed, and no other try was made because of it."""
+        if run.is_try and self._is_over(run):
+            return False
+        return (run.fails and id(run) in self.done) or any(map(self._failed, run.parts))
+
+    def _is_over(self, run: _Run) -> bool:
+        return all(id(step) in self.known for step in run.steps())
+
+    def _go_on(self, run: _Run, *, in_try: bool = False) -> None:
+        """*in_try*: in a try that isn't over. A step that has failed there runs again, and
+        so does all of a `use` that has failed with it: its steps leave the state then."""
         steps = list(run.steps())
-        if all(id(step) in self.known for step in steps):
+        if in_try and self._failed(run):
+            if any(step.fails and id(step) in self.done - self.known for step in steps):
+                raise _Unsure
+            if run.step is not None or (
+                (run.is_use or run.begins_again) and all(id(step) in self.done for step in steps)
+            ):
+                if not self._is_over(run):
+                    raise _Unsure
+                self.must += steps
+                self.fails_again += [step.step or "" for step in steps if step.fails]
+                return
+        elif self._is_over(run):
             return
         if run.begins_again and any(id(step) in self.done for step in steps):
             again = [step.step or "" for step in steps if step.fails and id(step) in self.done]
@@ -306,21 +339,22 @@ class _Expected:
                 self.must.append(run)
         else:
             for part in run.parts:
-                self._go_on(part)
+                self._go_on(part, in_try=in_try or run.is_try)
 
 
 def _counted(log: list[str], what: str) -> Counter[str]:
     return Counter(line[2:] for line in log if line[0] in what)
 
 
-def _without_times(value: Any) -> Any:
+def _comparable(value: Any) -> Any:
     if isinstance(value, dict):
-        if "last" in value:  # A loop that goes on leaves it where it was.
-            value = {**{k: v for k, v in value.items() if k != "last"}, "last": value["last"]}
-        times = ("created_at", "completed_at", "elapsed_s", "eta_s", "question")
-        return {k: _without_times(v) for k, v in value.items() if k not in times}
+        # `writes` and `n` count each time that a step has begun, also in the run that was killed.
+        times = ("created_at", "completed_at", "elapsed_s", "eta_s", "question", "writes", "n")
+        return {k: _comparable(v) for k, v in value.items() if k not in times}
     if isinstance(value, list):
-        return [_without_times(v) for v in value]
+        return [_comparable(v) for v in value]
+    if isinstance(value, str) and "failed in parallel" in value:  # In the order in which they did.
+        return sorted(re.sub(r"\[\d+\] ", "", line).strip() for line in value.splitlines())
     return value
 
 
@@ -418,7 +452,7 @@ class _Player:
         assert code == 0, said
         ended = Counter((folder / "log").read_text().splitlines())
         assert ended == Counter(f"{what} {step.step}" for step in self.whole.steps for what in ("B", "F" if step.fails else "E"))
-        return _without_times(json.loads((folder / "out.json").read_text())["prime"])
+        return _comparable(json.loads((folder / "out.json").read_text())["prime"])
 
     def goes_on(self, copy: _Copy, engine: str, final: Any) -> None:
         """As if the run had been killed when *copy* was made."""
@@ -446,8 +480,8 @@ class _Player:
         lines = (work / "log").read_text().splitlines()[len(log) :]
         assert code == 0, f"{said}\n{lines}"
         self.check(expected, lines)
-        state = _without_times(json.loads((folder / "out.json").read_text())["prime"])
-        texts = [json.dumps(each, indent=1).splitlines() for each in (final, state)]
+        state = _comparable(json.loads((folder / "out.json").read_text())["prime"])
+        texts = [json.dumps(each, indent=1, sort_keys=True).splitlines() for each in (final, state)]
         diff = list(difflib.unified_diff(*texts, "in one go", "gone on with", lineterm="", n=3))
         assert not diff, "\n".join(diff[:40])
         self.seen["gone on with"] += 1
