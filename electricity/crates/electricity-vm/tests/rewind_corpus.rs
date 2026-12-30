@@ -97,8 +97,6 @@ fn differences(old: &Value, new: &Value, path: &str, found: &mut Dict) {
 struct Case<'a> {
     program: Program,
     prime: &'a Value,
-    /// The same with every `last` in place of its reference, as a run has it.
-    linked: Value,
     load: Rc<ChildLoader>,
     now: &'a str,
 }
@@ -147,7 +145,7 @@ impl Case<'_> {
     }
 }
 
-/// *node* with its passes' own nodes where a saved state only refers to them.
+/// *node* as a run has it, with its passes' own nodes where a saved state only refers to them.
 fn linked(node: &Value) -> Value {
     let Some(dict) = node.as_dict() else {
         return node.clone();
@@ -214,7 +212,6 @@ fn a_state_is_rewound_as_in_cof() {
         let case = Case {
             program,
             prime: get(saved, "prime"),
-            linked: get(&state, "prime").clone(),
             load,
             now: get(&corpus, "now").as_str().unwrap(),
         };
@@ -248,7 +245,7 @@ fn a_state_is_rewound_as_in_cof() {
             let expected = get(get(saved_case, "until"), start);
             let ours = match start {
                 "" => case.until(&paths, &Start::Anew),
-                "resume" => case.until(&paths, &Start::Saved(&case.linked)),
+                "resume" => case.until(&paths, &Start::Saved(&state)),
                 start => {
                     let (path, rewound) = match start.strip_prefix("set ") {
                         Some(path) => (path, case.rewound(None, &mine(path))),

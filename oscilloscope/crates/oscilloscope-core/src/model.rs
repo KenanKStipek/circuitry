@@ -3362,7 +3362,8 @@ impl RunModel {
     /// included, has started in this run -- its own earlier step, or
     /// one of a container it is inside. A tree container's branches
     /// have no earlier step: the run reuses each finished one on its
-    /// own. A tree loop's passes all run again once the loop starts.
+    /// own. A tree loop says which of its passes it keeps or goes on in.
+    /// Without that (an older engine, or no name) they all run again once it starts.
     /// A saved node whose step events say this run has started is
     /// left out too, plan or no plan: the state read here is older
     /// than that start. With no plan there is no order to go by, and
@@ -3417,6 +3418,12 @@ impl RunModel {
                 .map(|(path, _)| path.as_str()),
         );
         let first_started_pass = first_started_passes(&started);
+        let has_begun = |tree_loop: &str, index: u64| {
+            let digests = flat
+                .get(tree_loop)
+                .and_then(|node| node.meta.get("item_digests"));
+            digests.is_some_and(|digests| digests[index as usize].is_string())
+        };
         let runs_again = |path: &str| {
             let mut step = path;
             while let Some((parent, segment)) = step.rsplit_once('.') {
@@ -3425,10 +3432,13 @@ impl RunModel {
                         let is_tree = plan
                             .loop_flow_and_concurrency(parent)
                             .is_some_and(|(flow, _)| flow == Flow::Tree);
-                        (is_tree && started.contains(parent))
-                            || first_started_pass
+                        if is_tree {
+                            started.contains(parent) && !has_begun(parent, index)
+                        } else {
+                            first_started_pass
                                 .get(parent)
                                 .is_some_and(|first| *first < index)
+                        }
                     }
                     None => plan
                         .earlier_siblings(&crate::plan::normalize_pass_segments(step))

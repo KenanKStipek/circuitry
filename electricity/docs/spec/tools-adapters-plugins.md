@@ -1349,7 +1349,8 @@ previous invocation's own `--out` file via a separate "last run" stash
 (`core/resume.effect_completed_ok`, `src/circuitry/core/resume.py:44-51`) exactly when its node
 shows `meta.completed_at` set and `meta.error` falsy — "never started, still mid-flight... or
 finished with an error" all rerun. A named loop keeps its own `meta.completed_passes` list
-(not a generic node check) and resumes at the first missing contiguous index — this loop-specific
+(not a generic node check) and resumes at the first missing contiguous index; with `flow: tree`
+it keeps the passes in `meta.finished_passes` (runtime-semantics §8.5) — this loop-specific
 resume logic lives in `core/loop.py`, out of scope for this plugin/adapter spec but load-bearing
 for `--resume` correctness.
 

@@ -70,7 +70,7 @@ The first run had taken 18 seconds, the second one took 40. It began with the pl
 
 Why does everything after it run, even if some of it was done? Because the later steps may have read the result of the earlier one, and that is about to be a new one. In a group with `flow: tree` it is different. Its steps don't read each other, so each is looked at for itself, and only those that aren't done run again.
 
-**A loop goes on with its first unfinished pass,** as you have seen. For that it needs a name, and it must run one pass after the other. In a loop with `flow: tree`, the passes end in any order. If such a loop was stopped, it begins from the start. We tried it with four at a time: `labels.yml` was faster that way, but after a Ctrl-C all 150 prompts were sent again. For a list that takes an hour, the slower way can be the better one.
+**A loop goes on with its first unfinished pass,** as you have seen. For that it needs a name. In a loop with `flow: tree`, the passes end in any order, and several can be stopped at once. The loop notes which ones have finished, keeps those, and goes on in the others. A pass belongs to its item: if the list has another one at that place now, the pass runs again.
 
 **An `if` asks its question again.** If it comes to the same branch, that branch goes on from its first unfinished step.
 
@@ -255,7 +255,7 @@ The totals of a run that went on are those of the second part. Add the first one
 
 ## What goes wrong
 
-**Everything runs again.** In a called document, `record_children` may be missing. Or a loop that was stopped has no name, or `flow: tree`. And in a state from 0.3 or earlier, an `if` or a loop without a name counts as not done.
+**Everything runs again.** In a called document, `record_children` may be missing. Or a loop that was stopped has no name. And in a state from 0.3 or earlier, an `if` or a loop without a name counts as not done, and so does a loop with `flow: tree` that wasn't finished.
 
 **An error was skipped, and now the rest runs again.** A step with `on_error: skip` that failed isn't done. It is tried once more, and everything after it in the same chain runs too, even what was fine. In a group that has come to its end this doesn't matter: the group is done, and it is kept as a whole. That is one more reason to put a step that may fail into a group, as `related` in `context`.
 

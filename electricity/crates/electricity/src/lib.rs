@@ -923,6 +923,12 @@ impl RunObserver for Observer<'_> {
         }
     }
 
+    fn pass_finished(&self) {
+        if let Some(kept) = self.kept_state {
+            kept.step_finished();
+        }
+    }
+
     fn warning(&self, message: &str) {
         self.warnings.borrow_mut().push(message.to_string());
     }

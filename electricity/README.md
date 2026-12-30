@@ -79,7 +79,8 @@ subset of the language:
   state file (every top-level key, not just `input`) the same way
   `cof run --state` does; combined with `--resume`, a named effect whose
   saved node already finished without error is skipped and reused -- a
-  named loop resumes at its first unfinished pass, a named `if` continues
+  named loop resumes at its first unfinished pass (with `flow: tree`, it
+  keeps each finished pass whose item is the same), a named `if` continues
   inside the branch its saved node took when its condition selects that
   branch again, a `use` with `runtime.state.record_children` continues
   inside its child when the saved record's own digest and inputs still
