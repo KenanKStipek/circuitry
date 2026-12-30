@@ -734,7 +734,7 @@ fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
 
 /// The document a run's plan comes from (issue #933).
 struct WatchPlanSource {
-    /// `osi watch --plan`: always the document compiled.
+    /// `osi watch --plan`: the document that the user names.
     plan_arg: Option<PathBuf>,
     /// A discovered run's own orchestration path, used when the state
     /// names no absolute `runtime.last_run.orchestration_path`; the

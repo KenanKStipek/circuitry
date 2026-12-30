@@ -3319,13 +3319,15 @@ from the document's own path, as with `--as`. osi never writes over a file that 
   (`Header::change_notice`). A text that the run can't be said to have been one of, such as another
   document after `--plan`, `isn't the text that this run began with`.
 - *A `use` child* is compared with `meta.orchestration_sha256` of its step, in every pass it ran in. If one
-  is another, the child's steps are left out and the sentence names it. A step that hasn't begun has no hash,
+  is another, the child's steps are left out and the sentence names it. Steps of one name in `then` and `else`
+  have the same path, so a node counts only for the step whose document it names (`meta.orchestration`), and so
+  does each `use` around it. A step that hasn't begun has no hash,
   and nothing is said. When one begins with a text other than the plan's, `PlanTree::is_of` says so and the plan
   compiles again.
 - *While a run is on the screen* osi reads the documents again every two seconds (`PlanTree::look_again`).
   The tree stays, as it is of the text that ran, and the sentence has the status line for ten seconds
   (`App::say_news_of_the_document`; an open question goes first, and it waits) and the pane for as long as it is true. If a text that was missing
-  is back, the plan compiles.
+  is back, the document's own or a `use` child's, the plan compiles.
 - *Before the hash is known* nothing flickers. Both engines write `last_run` with the hash before the first
   live state, so a watched run has no plan until its hash is there. `osi <doc>` compiles from the file just
   before it starts the engine and draws that at once; the first state then says whether the engine read the same

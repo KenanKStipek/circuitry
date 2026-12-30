@@ -20,7 +20,7 @@ use electricity_compiler::{
     merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
 };
 
-use crate::text_of_run::{self, DocumentOfRun, NotTheText};
+use crate::text_of_run::{self, DocumentOfRun, NotTheText, UseStep};
 
 /// `-e key=value` parsing, re-exported so a caller of `compile`
 /// never needs its own direct dependency on the `electricity` crate
@@ -624,15 +624,25 @@ pub struct UncompiledUse {
     pub reason: String,
 }
 
-/// A document that a `use` step ran, with its steps in the plan.
+/// The document of a `use` step.
 struct UsedDocument {
-    /// The `use` step's own plan path.
-    path: String,
-    /// As the step writes it.
-    name: String,
+    /// The `use` steps that lead to it, the step itself last.
+    steps: Vec<UseStep>,
     child: UseChild,
-    /// The hash of the text in the plan.
+    /// The hash of the text that osi has read.
     digest: Option<String>,
+}
+
+impl UsedDocument {
+    /// As the step writes it.
+    fn name(&self) -> &str {
+        self.steps.last().map_or("", |step| &step.document)
+    }
+
+    /// Whether the run of *state* used another text of it.
+    fn ran_another(&self, state: &Value) -> bool {
+        text_of_run::used_another(state, &self.steps, self.digest.as_deref())
+    }
 }
 
 /// What [`PlanTree::look_again`] found.
@@ -722,10 +732,10 @@ pub struct PlanTree {
     /// Every `use` child left out of the plan because it
     /// doesn't compile, in document order.
     uncompiled_uses: Vec<UncompiledUse>,
+    /// Those with their steps in the plan.
     used_documents: Vec<UsedDocument>,
-    /// The documents left out of the plan because the run used another text
-    /// of theirs.
-    changed_uses: Vec<String>,
+    /// Those left out of the plan because the run used another text of theirs.
+    changed_uses: Vec<UsedDocument>,
     /// Those that are in the plan, and were written since.
     changed_since: Vec<String>,
     /// The hash of the text that this is the plan of; without that text, of the
@@ -1000,6 +1010,7 @@ impl PlanTree {
         let mut uncompiled_uses = Vec::new();
         let mut used_documents = Vec::new();
         let mut changed_uses = Vec::new();
+        let mut use_steps = Vec::new();
         let libraries = Libraries {
             registry: Registry::from_runtime(runtime).ok(),
             runtime,
@@ -1028,6 +1039,7 @@ impl PlanTree {
             uncompiled_uses: &mut uncompiled_uses,
             used_documents: &mut used_documents,
             changed_uses: &mut changed_uses,
+            use_steps: &mut use_steps,
             ran,
             loader,
         };
@@ -1066,12 +1078,8 @@ impl PlanTree {
     /// What osi says of the texts that aren't this run's any more: `release.yml
     /// has changed since this run began`. `None` when all are.
     pub fn change_notice(&self) -> Option<String> {
-        let used: Vec<String> = self
-            .changed_uses
-            .iter()
-            .chain(&self.changed_since)
-            .cloned()
-            .collect();
+        let left_out = self.changed_uses.iter().map(|used| used.name().to_string());
+        let used: Vec<String> = left_out.chain(self.changed_since.clone()).collect();
         text_of_run::sentence(self.not_the_text.as_ref(), &used)
     }
 
@@ -1087,10 +1095,10 @@ impl PlanTree {
     pub fn is_of(&self, state: &Value) -> bool {
         let ran = text_of_run::hash_in(state).zip(self.document_hash.as_deref());
         ran.is_none_or(|(ran, own)| ran == own)
-            && self
+            && !self
                 .used_documents
                 .iter()
-                .all(|used| !text_of_run::used_another(state, &used.path, used.digest.as_deref()))
+                .any(|used| used.ran_another(state))
     }
 
     /// Reads the documents of the run of *state* again. The plan stays as it is:
@@ -1103,16 +1111,24 @@ impl PlanTree {
         if self.not_the_text.is_some() && !self.has_plan && found.text.is_some() {
             return LookedAgain::TextIsBack;
         }
+        for used in &mut self.changed_uses {
+            if used.child.is_there() {
+                used.digest = used.child.digest(runtime);
+                if !used.ran_another(state) {
+                    return LookedAgain::TextIsBack;
+                }
+            }
+        }
         self.not_the_text = found.not_the_text;
         let changed = self.used_documents.iter().filter(|used| {
-            !text_of_run::recorded_hashes(state, &used.path).is_empty()
+            !text_of_run::recorded_hashes(state, &used.steps).is_empty()
                 && used.child.is_there()
                 && used.child.digest(runtime) != used.digest
         });
         let mut names: Vec<String> = Vec::new();
         for used in changed {
-            if !names.contains(&used.name) {
-                names.push(used.name.clone());
+            if !names.iter().any(|name| name == used.name()) {
+                names.push(used.name().to_string());
             }
         }
         self.changed_since = names;
@@ -1262,7 +1278,9 @@ struct WalkCtx<'a> {
     unnamed_loop_body_paths: &'a mut HashSet<String>,
     uncompiled_uses: &'a mut Vec<UncompiledUse>,
     used_documents: &'a mut Vec<UsedDocument>,
-    changed_uses: &'a mut Vec<String>,
+    changed_uses: &'a mut Vec<UsedDocument>,
+    /// The `use` steps that the walk is in, from the outside.
+    use_steps: &'a mut Vec<UseStep>,
     /// A state of the run that the plan is for.
     ran: Option<&'a Value>,
     loader: &'a ChildLoader<'a>,
@@ -2190,15 +2208,22 @@ fn try_graft_use(
         }
         _ => path.clone(),
     };
+    let mut steps = ctx.use_steps.clone();
+    steps.push(UseStep {
+        path: path.clone(),
+        document: name.clone(),
+    });
     let ran = ctx.ran.filter(|state| {
-        let has_one = !text_of_run::recorded_hashes(state, &path).is_empty();
+        let has_one = !text_of_run::recorded_hashes(state, &steps).is_empty();
         has_one && child.is_there()
     });
-    let digest = ran.and_then(|_| child.digest(ctx.libraries.runtime));
-    if ran.is_some_and(|state| text_of_run::used_another(state, &path, digest.as_deref())) {
-        if !ctx.changed_uses.contains(&name) {
-            ctx.changed_uses.push(name);
-        }
+    let mut used = UsedDocument {
+        steps,
+        digest: ran.and_then(|_| child.digest(ctx.libraries.runtime)),
+        child: child.clone(),
+    };
+    if ran.is_some_and(|state| used.ran_another(state)) {
+        ctx.changed_uses.push(used);
         return;
     }
     let child_program = match (ctx.loader)(&child) {
@@ -2213,12 +2238,8 @@ fn try_graft_use(
         }
     };
     let compiled = || child_program.document.as_ref()?.digest.clone();
-    ctx.used_documents.push(UsedDocument {
-        path,
-        name,
-        digest: digest.or_else(compiled),
-        child: child.clone(),
-    });
+    used.digest = used.digest.or_else(compiled);
+    ctx.used_documents.push(used);
 
     let node = node_at(trie, use_path);
     if let Some(given) = node.entries.last_mut().and_then(|e| e.use_inputs.as_mut()) {
@@ -2227,6 +2248,10 @@ fn try_graft_use(
     }
 
     ctx.cycle_guard.push(real);
+    ctx.use_steps.push(UseStep {
+        path,
+        document: name,
+    });
     let child_base_dir = child_program
         .document
         .as_ref()
@@ -2249,6 +2274,7 @@ fn try_graft_use(
             uncompiled_uses: ctx.uncompiled_uses,
             used_documents: ctx.used_documents,
             changed_uses: ctx.changed_uses,
+            use_steps: ctx.use_steps,
             ran: ctx.ran,
             loader: ctx.loader,
         };
@@ -2260,6 +2286,7 @@ fn try_graft_use(
             walk_region(region, Some(&child), trie, &mut child_ctx);
         }
     }
+    ctx.use_steps.pop();
     ctx.cycle_guard.pop();
 }
 

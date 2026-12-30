@@ -269,6 +269,53 @@ fn a_changed_used_document_is_left_out_by_itself(engine: &str) {
     assert_no_leftover_process(work.path());
 }
 
+/// `then` and `else` have a step of one name, with a document each.
+fn the_side_that_didnt_run_hasnt_changed(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    write_doc(work.path(), "quick.yml", &before());
+    write_doc(work.path(), "full.yml", &after());
+    let release = "effects:
+  - type: if
+    name: route
+    if: {mode: cel, expr: \"1 == 1\"}
+    then: [{name: build, type: use, path: quick.yml}]
+    else: [{name: build, type: use, path: full.yml}]
+";
+    let doc = write_doc(work.path(), "release.yml", release);
+    let held = "prime.route.build.hold";
+    let run = start_engine(engine, work.path(), &doc, run_dir.path(), &home, held);
+
+    let mut same = Screen::watch(&home, run_dir.path(), &doc);
+    let flow = same.show(b"2", "FLOW", &["● hold", "published"]);
+    has_none_of(&flow, &["changed since"]);
+    same.quit(0);
+
+    write_doc(work.path(), "quick.yml", &after());
+    let mut changed = Screen::watch(&home, run_dir.path(), &doc);
+    let sentence = "quick.yml has changed since this run began";
+    let flow = changed.show(b"2", "FLOW", &["● hold", sentence]);
+    has_none_of(&flow, &["published"]);
+    changed.quit(0);
+    end(run);
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn the_side_that_didnt_run_hasnt_changed_on_cof() {
+    if e2e_enabled() {
+        the_side_that_didnt_run_hasnt_changed("cof");
+    }
+}
+
+#[test]
+fn the_side_that_didnt_run_hasnt_changed_on_electricity() {
+    if e2e_electricity_enabled() {
+        the_side_that_didnt_run_hasnt_changed("electricity");
+    }
+}
+
 #[test]
 fn a_changed_documents_run_has_its_own_steps_on_cof() {
     if e2e_enabled() {

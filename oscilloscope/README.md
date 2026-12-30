@@ -331,9 +331,10 @@ and every two seconds while the run is on the screen.
 - **If the text of the run is at hand,** the steps to come stay. That is so if the document changes
   while `osi` shows the run, and also later if there is a copy in the run's folder. `osi` leaves one
   there for each run that it starts, as Circuitry Studio does. The status line then says once that
-  the document has changed.
+  the document has changed. The copy is of the document alone: if a file with one of its prompts has
+  changed, `osi` names the document, and a run opened after that has no steps to come.
 - **A document that a `use` step ran** is compared as soon as the step has begun. If only that one
-  has changed, only its steps are left out, and the sentence names it.
+  has changed, only its steps are left out, and the sentence names it. They are back when its text is.
 - **`osi watch --plan`** compares the document that you name, so an older version that you have saved
   works if it is the text that ran. If you name a document that the run was never one of, `osi` says
   `other.yml isn't the text that this run began with`.

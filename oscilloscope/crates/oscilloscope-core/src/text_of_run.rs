@@ -227,28 +227,49 @@ pub(crate) fn sentence(document: Option<&NotTheText>, used: &[String]) -> Option
     (!sentences.is_empty()).then(|| sentences.join("; "))
 }
 
-/// Whether *state* has the `use` step at *path*, a plan's own path (`iter_*`
-/// for every pass), with a document of another hash than *digest*.
-pub(crate) fn used_another(state: &Value, path: &str, digest: Option<&str>) -> bool {
-    recorded_hashes(state, path)
+/// A `use` step of a plan.
+#[derive(Debug, Clone)]
+pub(crate) struct UseStep {
+    /// The plan's own path (`iter_*` for every pass).
+    pub(crate) path: String,
+    /// The document, as the step writes it.
+    pub(crate) document: String,
+}
+
+/// Whether *state* has the last step of *steps* with a document of another hash
+/// than *digest*. *steps* is as in [`recorded_hashes`].
+pub(crate) fn used_another(state: &Value, steps: &[UseStep], digest: Option<&str>) -> bool {
+    recorded_hashes(state, steps)
         .iter()
         .any(|ran| Some(*ran) != digest)
 }
 
-/// The hashes of the documents that the `use` step at *path* ran, one for each
-/// pass that it ran in.
-pub(crate) fn recorded_hashes<'a>(state: &'a Value, path: &str) -> Vec<&'a str> {
+/// The hashes of the documents that a `use` step ran, one for each pass that it
+/// ran in. *steps* are the `use` steps that it is in, from the outside, and then
+/// the step itself. Steps of the same name in `then` and `else` have one path, so
+/// a node counts only if it, and each one around it, ran the document that its
+/// step names.
+pub(crate) fn recorded_hashes<'a>(state: &'a Value, steps: &[UseStep]) -> Vec<&'a str> {
     let mut nodes = vec![state];
-    for segment in path.split('.') {
-        nodes = match segment {
-            "iter_*" => {
-                let passes = nodes.iter().filter_map(|node| node.as_object());
-                let passes = passes.flatten();
-                let passes = passes.filter(|(key, _)| crate::render::pass_index(key).is_some());
-                passes.map(|(_, pass)| pass).collect()
-            }
-            name => nodes.iter().filter_map(|node| node.get(name)).collect(),
-        };
+    let mut around = "";
+    for step in steps {
+        let own = step.path.strip_prefix(around).unwrap_or(&step.path);
+        for segment in own.split('.').filter(|segment| !segment.is_empty()) {
+            nodes = match segment {
+                "iter_*" => {
+                    let passes = nodes.iter().filter_map(|node| node.as_object());
+                    let passes = passes.flatten();
+                    let passes = passes.filter(|(key, _)| crate::render::pass_index(key).is_some());
+                    passes.map(|(_, pass)| pass).collect()
+                }
+                name => nodes.iter().filter_map(|node| node.get(name)).collect(),
+            };
+        }
+        nodes.retain(|node| {
+            let ran = node.pointer("/meta/orchestration").and_then(Value::as_str);
+            ran == Some(&step.document)
+        });
+        around = &step.path;
     }
     let hashes = nodes.into_iter().filter_map(|node| {
         let hash = node.pointer("/meta/orchestration_sha256")?;
@@ -317,7 +338,7 @@ mod tests {
                 "prime": {},
             });
             if let Some(used) = used {
-                let meta = json!({"orchestration_sha256": digest(used)});
+                let meta = json!({"orchestration": used, "orchestration_sha256": digest(used)});
                 state["prime"]["part"] = json!({"value": null, "meta": meta});
             }
             state
@@ -555,6 +576,125 @@ mod tests {
         let both = plan(&folder.release(), &state);
         assert!(!has(&both, "rounds.iter_0.part.new") && both.lacks_a_text());
         assert!(both.is_of(&state));
+    }
+
+    /// `then` and `else` with a step `part` of a document each, in the `if`
+    /// written as *head*.
+    fn a_part_on_both_sides(head: &str) -> String {
+        let part = |file: &str| format!("[{{name: part, type: use, path: {file}}}]");
+        let (quick, full) = (part("quick.yml"), part("full.yml"));
+        format!(
+            "effects:\n  - {{type: if, {head}if: {{mode: cel, expr: 'state.input.quick == true'}}, \
+             then: {quick}, else: {full}}}\n"
+        )
+    }
+
+    #[test]
+    fn the_side_that_didnt_run_isnt_another_text_of_the_one_that_did() {
+        for (head, around) in [("", ""), ("name: route, ", "route.")] {
+            let folder = Folder::new();
+            folder.write("quick.yml", &steps(&["fast"]));
+            folder.write("full.yml", &steps(&["slow"]));
+            folder.write("release.yml", &a_part_on_both_sides(head));
+            let step = |name: &str| format!("{around}part.{name}");
+            let state = |ran: &str| {
+                let mut state = folder.ran(Some(ran));
+                if !around.is_empty() {
+                    let prime = state["prime"].take();
+                    state["prime"] = json!({"route": prime});
+                }
+                state
+            };
+            for ran in ["quick.yml", "full.yml"] {
+                let state = state(ran);
+                let mut same = plan(&folder.release(), &state);
+                assert_eq!(same.change_notice(), None, "{ran} ran");
+                assert!(same.is_of(&state) && !same.lacks_a_text());
+                assert!(has(&same, &step("fast")) && has(&same, &step("slow")));
+                let again = same.look_again(&folder.release(), &state);
+                assert_eq!(again, LookedAgain::Same);
+                let before = plan(&folder.release(), &folder.ran(None));
+                assert!(before.is_of(&state), "nothing to compile again");
+            }
+
+            // Only the one that ran can have changed since.
+            let state = state("quick.yml");
+            let mut open = plan(&folder.release(), &state);
+            folder.write("full.yml", &steps(&["slower"]));
+            let again = open.look_again(&folder.release(), &state);
+            assert_eq!(again, LookedAgain::Same);
+            assert_eq!(plan(&folder.release(), &state).change_notice(), None);
+            folder.write("quick.yml", &steps(&["faster"]));
+            let changed = plan(&folder.release(), &state);
+            let notice = "quick.yml has changed since this run began";
+            assert_eq!(changed.change_notice().as_deref(), Some(notice));
+            assert!(!has(&changed, &step("faster")) && has(&changed, &step("slower")));
+        }
+    }
+
+    /// An `inline:` child has a hash, too, and no document's name.
+    #[test]
+    fn a_child_without_a_file_isnt_another_text_of_the_other_sides() {
+        let folder = Folder::new();
+        folder.write("full.yml", &steps(&["slow"]));
+        let sides = a_part_on_both_sides("");
+        let sides = sides.replace("path: quick.yml", "inline: 'effects: []'");
+        folder.write("release.yml", &sides);
+        let mut state = folder.ran(None);
+        let meta = json!({"orchestration": null, "inline": true, "orchestration_sha256": "abc"});
+        state["prime"]["part"] = json!({"value": null, "meta": meta});
+        let same = plan(&folder.release(), &state);
+        assert_eq!(same.change_notice(), None);
+        assert!(same.is_of(&state) && has(&same, "part.slow"));
+    }
+
+    /// Each side's document uses a `part.yml` of its own folder.
+    #[test]
+    fn a_step_counts_only_in_the_document_that_ran() {
+        let folder = Folder::new();
+        for (side, step) in [("quick", "fast"), ("full", "slow")] {
+            std::fs::create_dir(folder.at(side)).unwrap();
+            folder.write(&format!("{side}/all.yml"), &steps(&["use:part.yml"]));
+            folder.write(&format!("{side}/part.yml"), &steps(&[step]));
+        }
+        let sides = a_part_on_both_sides("");
+        let sides = sides.replace("quick.yml", "quick/all.yml");
+        folder.write("release.yml", &sides.replace("full.yml", "full/all.yml"));
+        let mut state = folder.ran(Some("quick/all.yml"));
+        let mut inner = folder.ran(Some("quick/part.yml"))["prime"]["part"].take();
+        inner["meta"]["orchestration"] = json!("part.yml");
+        state["prime"]["part"]["part"] = inner;
+        let same = plan(&folder.release(), &state);
+        assert_eq!(same.change_notice(), None);
+        assert!(same.is_of(&state));
+        assert!(has(&same, "part.part.fast") && has(&same, "part.part.slow"));
+
+        folder.write("quick/part.yml", &steps(&["faster"]));
+        let changed = plan(&folder.release(), &state);
+        let notice = "part.yml has changed since this run began";
+        assert_eq!(changed.change_notice().as_deref(), Some(notice));
+        assert!(has(&changed, "part.part.slow") && !has(&changed, "part.part.faster"));
+    }
+
+    #[test]
+    fn a_used_document_whose_text_is_back_is_in_the_plan_again() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["old"]));
+        folder.write("release.yml", &steps(&["use:part.yml"]));
+        let state = folder.ran(Some("part.yml"));
+        folder.write("part.yml", &steps(&["new"]));
+        let document = folder.release();
+        let mut without = plan(&document, &state);
+        assert!(without.lacks_a_text());
+        assert_eq!(without.look_again(&document, &state), LookedAgain::Same);
+        std::fs::remove_file(folder.at("part.yml")).unwrap();
+        assert_eq!(without.look_again(&document, &state), LookedAgain::Same);
+
+        folder.write("part.yml", &steps(&["old"]));
+        let again = without.look_again(&document, &state);
+        assert_eq!(again, LookedAgain::TextIsBack);
+        let back = plan(&document, &state);
+        assert!(has(&back, "part.old") && back.change_notice().is_none());
     }
 
     #[test]
