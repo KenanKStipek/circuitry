@@ -49,6 +49,7 @@ pub mod step_name;
 pub mod summary;
 pub mod supervise;
 pub mod system;
+pub mod text_of_run;
 pub mod theme;
 pub mod timeline;
 pub mod track;

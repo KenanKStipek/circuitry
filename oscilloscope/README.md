@@ -90,7 +90,9 @@ own `run_start`/state, which such an engine never writes it into.
 - Run files (`state.live.json`, `state.json`, `events.jsonl`, `stdout.txt`,
   `stderr.txt`) go to a fresh temporary directory by default, printed when
   the run ends; `--out-dir DIR` keeps them in a chosen directory instead —
-  the same layout `osi watch` reads.
+  the same layout `osi watch` reads. A copy of the document goes there, too
+  (`document.yml`, [what it is for](#when-the-document-has-changed)), unless
+  a file of that name is there already.
 - `cof run --events` is detected from `cof run --help`, and
   electricity's own `--events`/`--live-state` the same way from
   `electricity --help`; without them `osi` falls back to `--live-state`/
@@ -314,6 +316,32 @@ a dotted line.
 
 osi finds the questions in the folder of [`cof answer`](../docs/plugins/ask.md#who-can-answer),
 and puts yours there. If others can open that folder, Runs says which `chmod` helps.
+
+## When the document has changed
+
+A document can be edited while a run of it goes on, or before you look at an earlier run. The run
+is still one of the text that it began with. Its state has a hash of that text, together with the
+files that hold its prompts, and `osi` compares it with what is there now: when it opens a run,
+and every two seconds while the run is on the screen.
+
+- **If it is another text,** `osi` doesn't draw its steps. The Flow, the Tape and the Store have
+  what the run has done and is doing; what it would do next isn't known any more. The status line
+  says `release.yml has changed since this run began`, and so does the run's own pane (`g` on the
+  Tape) under `Note`.
+- **If the text of the run is at hand,** the steps to come stay. That is so if the document changes
+  while `osi` shows the run, and also later if there is a copy in the run's folder. `osi` leaves one
+  there for each run that it starts, as Circuitry Studio does. The status line then says once that
+  the document has changed. The copy is of the document alone: if a file with one of its prompts has
+  changed, `osi` names the document, and a run opened after that has no steps to come.
+- **A document that a `use` step ran** is compared as soon as the step has begun. If only that one
+  has changed, only its steps are left out, and the sentence names it. They are back when its text is.
+  If it was used inside another `use` step that has ended, the state may not have its hash any more:
+  `osi` still knows if it was showing the run before that, and otherwise says nothing.
+- **`osi watch --plan`** compares the document that you name, so an older version that you have saved
+  works if it is the text that ran. If you name a document that the run was never one of, `osi` says
+  `other.yml isn't the text that this run began with`.
+
+A run whose state has no hash, from an engine of long ago, is drawn with the document as it is.
 
 ## The terminal UI
 

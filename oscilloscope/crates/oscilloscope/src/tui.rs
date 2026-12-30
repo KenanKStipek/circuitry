@@ -3083,6 +3083,18 @@ mod detail_renderer_tests {
         );
     }
 
+    /// Issue #1225.
+    #[test]
+    fn the_run_started_pane_says_that_the_document_has_changed() {
+        let mut header = test_run_header(None, None);
+        header.change_notice = Some("run.yml has changed since this run began".to_string());
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[1].contains("File  run.yml"), "{rows:#?}");
+        let note = "Note  run.yml has changed since this run began";
+        assert!(rows[2].contains(note), "{rows:#?}");
+        assert!(rows[3].contains("Started"), "{rows:#?}");
+    }
+
     /// Issue #908: a run with no name and a document with no
     /// description of its own leave both rows out.
     #[test]
@@ -3222,6 +3234,7 @@ mod detail_renderer_tests {
         oscilloscope_core::render::Header {
             document: "demo.yml".to_string(),
             description: None,
+            change_notice: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,
@@ -4417,8 +4430,8 @@ fn tape_failed_detail_lines(
 
 /// The run's own pane (issue #908): the Tape's `Run Started · Selected`
 /// and the Flow's `Start · Selected` -- the run's name (when it has
-/// one), its file, its description (when it has one, wrapped), and
-/// the start clock and engine (`ts`/`engine`: the Tape has the engine's
+/// one), its file, its description (when it has one, wrapped), that its
+/// document has changed since (issue #1225), and the start clock and engine (`ts`/`engine`: the Tape has the engine's
 /// version, the Flow the bare engine name).
 fn run_started_pane_lines(
     header: &oscilloscope_core::render::Header,
@@ -4438,6 +4451,10 @@ fn run_started_pane_lines(
             "Description",
             vec![Span::styled(description.clone(), default)],
         ));
+    }
+    if let Some(notice) = &header.change_notice {
+        let warning = Style::default().fg(ctx.theme.warning);
+        fields.push(("Note", vec![Span::styled(notice.clone(), warning)]));
     }
     let started = ts
         .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
@@ -12516,6 +12533,7 @@ mod highlight_tests {
             header: Header {
                 document: "do-thing.yml".to_string(),
                 description: None,
+                change_notice: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -13649,6 +13667,7 @@ mod tape_frame_goldens {
             header: Header {
                 document: "demo.yml".to_string(),
                 description: None,
+                change_notice: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,

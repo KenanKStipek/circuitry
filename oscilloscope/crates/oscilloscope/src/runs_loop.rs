@@ -72,6 +72,8 @@ fn plan_of(run: &DiscoveredRun) -> WatchPlan {
             discovered_document: run.orchestration.as_ref().map(PathBuf::from),
             config: run.config.as_ref().map(PathBuf::from),
             set: Vec::new(),
+            run_dir: run_dir_of(run),
+            working_dir: None,
         }),
         &live_state_of(run),
         &run_dir_of(run),
@@ -150,7 +152,9 @@ impl RunSlot {
         );
         self.changed |= !lines.is_empty() || state.is_some();
         if let Some(state) = state {
-            self.plan.settle(Some(&state));
+            if self.plan.settle(Some(&state)) {
+                self.model.note_new_state();
+            }
             self.last_state = Some(state);
         }
     }
@@ -986,6 +990,22 @@ mod tests {
         update(&mut slots, &[run]);
         assert!(slots[0].plan.tree.has_plan());
         assert_eq!(slots[0].document_label, "demo.yml");
+    }
+
+    /// Issue #1225: another text of the document is no plan of this run.
+    #[test]
+    fn a_run_whose_document_has_changed_is_read_without_its_new_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("demo.yml");
+        std::fs::write(&document, "effects: []\n").unwrap();
+        let live_state = dir.path().join("state.live.json");
+        let state = serde_json::json!({"runtime": {"last_run": {"document_hash": "of another"}}});
+        std::fs::write(&live_state, state.to_string()).unwrap();
+        let mut run = running(Some("a"), &live_state.to_string_lossy());
+        run.orchestration = Some(document.to_string_lossy().into_owned());
+        let mut slots = Vec::new();
+        update(&mut slots, &[run]);
+        assert!(!slots[0].plan.tree.has_plan());
     }
 
     fn write_ended_run(dir: &Path, run_id: &str) -> DiscoveredRun {
