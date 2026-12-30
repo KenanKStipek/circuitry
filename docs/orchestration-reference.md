@@ -4127,6 +4127,9 @@ interrupted. A running parallel step is never merged into its parent —
 exactly as if it had never run — so neither a killed branch nor one that
 never started leaves any trace behind for `--resume` to see, consistent
 with every other way a tree-flow branch disappears on cancellation. A
+**named** `loop` with `flow: tree` is the exception: it keeps what its passes
+did, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume),
+unless the loop itself is in a branch of a `flow: tree` group. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
 process at once, with the same exit code and no traceback, rather than
 waiting for cleanup to finish or escaping as an uncaught exception from
@@ -4242,8 +4245,7 @@ step, it went to its end, and a warning says so.
 
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
-rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
-`flow: tree`, and a `use` without
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name, and a `use` without
 [`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
 all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
 step, give it its own value with `--set`: that is refused only in a group that [starts again as
