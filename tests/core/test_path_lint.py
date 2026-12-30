@@ -408,10 +408,8 @@ def test_a_whole_step_says_what_to_write_instead() -> None:
         """
     )
     assert lint_orchestration(orch) == [
-        "effects[2]: `{{draft}}` is the whole step, with its times and cost. "
-        "Its text is `{{draft.value}}`.",
-        "effects[2]: `{{{prime.count}}}` is the whole step, with its times and cost. "
-        "Its value is `{{{prime.count.value}}}`.",
+        "effects[2]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
+        "effects[2]: `{{{prime.count}}}` is the whole step, with its times and cost. Its value is `{{{prime.count.value}}}`.",
     ]
 
 
