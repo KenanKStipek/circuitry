@@ -15,6 +15,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use electricity_ask::folder::{self, FolderError, Outcome, WaitingQuestion, WaitingRun};
 use electricity_ask::{Clock, Did, DrawnForm, EditedText, Key, Line, PlacesOfRun, Style, joined};
 use oscilloscope_core::asking_runs::{AskingRun, text, why_not_here};
+use oscilloscope_core::cannot_go_on::CannotGoOn;
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::questions::{self, StepQuestion};
 use oscilloscope_core::supervise::SignalWatcher;
@@ -26,6 +27,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::Value;
 
 use crate::events::EventReader;
+use crate::keys::Said;
 use crate::terminal::{self, FullScreenTerminal};
 use crate::theme::Theme;
 use crate::tui::asks_style;
@@ -72,8 +74,8 @@ pub struct Answering {
     /// The screen says that it is started: osi stands still until it has begun.
     says_so: bool,
     /// Why a paused run can't go on.
-    why_not: fn(&WaitingRun) -> Option<String>,
-    said: Option<String>,
+    why_not: fn(&WaitingRun) -> Option<CannotGoOn>,
+    said: Option<Said>,
 }
 
 struct Open {
@@ -109,7 +111,7 @@ struct Gone {
 pub struct Looked {
     pub needs_draw: bool,
     /// For the line that says what has happened.
-    pub said: Option<String>,
+    pub said: Option<Said>,
 }
 
 impl Answering {
@@ -156,7 +158,7 @@ impl Answering {
     fn starts(&mut self, run: &WaitingRun) {
         self.goes_on = Some(AskingRun::of(run));
         self.says_so = false;
-        self.said = Some(STARTING.to_string());
+        self.said = Some(STARTING.into());
     }
 
     /// Shows a question of the run, the oldest that wasn't put off. [`Self::look`] says why
@@ -164,7 +166,7 @@ impl Answering {
     pub fn open(&mut self, run_id: Option<&str>, ctrl_c: CtrlC) {
         let is_open = self.open_next(run_id, ctrl_c, 0);
         if !is_open && self.said.is_none() && self.goes_on.is_none() {
-            self.said = Some("nothing waits for your answer here".to_string());
+            self.said = Some("nothing waits for your answer here".into());
         }
     }
 
@@ -175,7 +177,7 @@ impl Answering {
         if run.is_paused {
             // Before anybody types.
             if let Some(why) = (self.why_not)(&run) {
-                self.said = Some(format!("this run can't go on: {why}"));
+                self.said = Some(Said::CannotGoOn(why));
                 return false;
             }
             run.questions.retain(|question| !question.is_answered());
@@ -197,7 +199,7 @@ impl Answering {
         let question = run.questions[at].clone();
         if question.is_of_a_newer_version() {
             let newer = "this question is of a newer version of Circuitry, which can answer it";
-            self.said = Some(newer.to_string());
+            self.said = Some(newer.into());
             return false;
         }
         let id = ids[at].clone();
@@ -240,7 +242,7 @@ impl Answering {
                 .into_iter()
                 .find(|run| text(&run.data, "run_id").as_deref() == Some(run_id)),
             Err(err) => {
-                self.said = Some(err.to_string());
+                self.said = Some(err.to_string().into());
                 None
             }
         }
@@ -349,7 +351,7 @@ impl Answering {
                 if open.run.is_paused {
                     if !open.is_asked() || open.run.is_there() {
                         self.close();
-                        self.said = Some(folder::goes_on_already().to_string());
+                        self.said = Some(folder::goes_on_already().to_string().into());
                     }
                 } else if !open.is_asked() || !open.run.is_there() {
                     self.has_gone();
@@ -364,7 +366,7 @@ impl Answering {
         if let Some(gone) = self.gone.take_if(|_| self.open.is_none()) {
             let state = state_of(&gone.run_id);
             match gone.says(state) {
-                Some(said) => self.said = Some(said),
+                Some(said) => self.said = Some(said.into()),
                 None => self.gone = Some(gone),
             }
         }
@@ -424,7 +426,7 @@ impl Answering {
             }
             Ok(Outcome::Another | Outcome::Gone) if open.run.is_paused => {
                 self.close();
-                self.said = Some("somebody else has answered this question already".to_string());
+                self.said = Some("somebody else has answered this question already".into());
                 return true;
             }
             // The run may yet refuse the one that is there.
@@ -447,7 +449,7 @@ impl Answering {
         let Some(open) = self.close() else {
             return true;
         };
-        self.said = Some(format!("{}: {said}", step_of(&open.question)));
+        self.said = Some(format!("{}: {said}", step_of(&open.question)).into());
         // What is typed before the next question is there must not answer it.
         events.discard();
         if waits {
@@ -836,6 +838,10 @@ mod tests {
         answering.look(&mut EventReader::without_a_terminal(), |_| None)
     }
 
+    fn says(answering: &mut Answering) -> Option<String> {
+        look(answering).said.map(|said| said.line(80))
+    }
+
     /// Types *text* and sends the form. What is said once that has come to something.
     fn send(answering: &mut Answering, text: &str) -> Option<String> {
         if !text.is_empty() {
@@ -846,7 +852,7 @@ mod tests {
         assert!(is_sent(answering));
         let deadline = Instant::now() + TAKES * 10;
         loop {
-            let said = look(answering).said;
+            let said = says(answering);
             if !is_sent(answering) {
                 return said;
             }
@@ -912,9 +918,9 @@ mod tests {
         assert!(other(&asks));
         answering.open(Some(RUN), CtrlC::LeavesOsi);
         assert_eq!(send(&mut answering, ""), None);
-        assert_eq!(look(&mut answering).said, None);
+        assert_eq!(says(&mut answering), None);
         asks.question.take();
-        let said = look(&mut answering).said;
+        let said = says(&mut answering);
         assert_eq!(said.as_deref(), Some("go was answered in the terminal"));
         assert!(!answering.is_open() && answering.forms.is_empty());
     }
@@ -950,10 +956,10 @@ mod tests {
         let Asks { question, run, dir } = Asks::new();
         let mut answering = Answering::within(Some(dir.path().join("questions")));
         answering.open(Some(RUN), CtrlC::LeavesOsi);
-        assert_eq!(look(&mut answering).said, None);
+        assert_eq!(says(&mut answering), None);
         assert!(answering.is_open());
         drop((question, run));
-        let said = look(&mut answering).said;
+        let said = says(&mut answering);
         let gone = "go doesn't wait for an answer any more";
         assert_eq!(said.as_deref(), Some(gone));
         assert!(!answering.is_open() && answering.forms.is_empty());
@@ -968,7 +974,7 @@ mod tests {
         // Another file is there, which nobody holds.
         std::fs::remove_file(run.join("lock")).unwrap();
         std::fs::write(run.join("lock"), "").unwrap();
-        let said = look(&mut answering).said;
+        let said = says(&mut answering);
         let gone = "go doesn't wait for an answer any more";
         assert_eq!(said.as_deref(), Some(gone));
         assert!(asks.question.folder.join("question.json").exists());
@@ -1014,7 +1020,7 @@ mod tests {
         let mut answering = opened_with_an_engine(&asks);
         assert!(answering.is_open() && answering.goes_on().is_none());
         // It is open as long as nobody else goes on with the run.
-        assert_eq!(look(&mut answering).said, None);
+        assert_eq!(says(&mut answering), None);
         assert!(answering.is_open());
         assert_eq!(send(&mut answering, "plan").as_deref(), Some(STARTING));
         assert!(!answering.is_open() && !asks.question.is_held());
@@ -1030,10 +1036,10 @@ mod tests {
         assert!(!answering.is_open());
         draw(&mut answering);
         assert!(answering.goes_on().is_none(), "nothing has said it yet");
-        assert_eq!(look(&mut answering).said.as_deref(), Some(STARTING));
+        assert_eq!(says(&mut answering).as_deref(), Some(STARTING));
         draw(&mut answering);
         assert_eq!(answering.goes_on().unwrap().run_id, RUN);
-        assert_eq!(look(&mut answering).said, None);
+        assert_eq!(says(&mut answering), None);
     }
 
     #[test]
@@ -1041,11 +1047,9 @@ mod tests {
         let asks = paused(false);
         let mut answering = asks.opened();
         assert!(!answering.is_open() && answering.goes_on().is_none());
-        let said = look(&mut answering).said.unwrap();
-        assert!(
-            said.starts_with("this run can't go on: Its document has gone"),
-            "{said}"
-        );
+        let said = says(&mut answering).unwrap();
+        let gone = "this run can't go on: ship.yml has gone from ";
+        assert!(said.starts_with(gone), "{said}");
     }
 
     #[test]
@@ -1054,7 +1058,7 @@ mod tests {
         let mut answering = opened_with_an_engine(&asks);
         let folder = asks.dir.path().join("questions");
         std::fs::rename(folder.join(RUN), folder.join("another-run")).unwrap();
-        let said = look(&mut answering).said;
+        let said = says(&mut answering);
         assert_eq!(
             said.as_deref(),
             Some("Somebody else goes on with this run already.")
@@ -1072,7 +1076,7 @@ mod tests {
         std::fs::write(&file, newer).unwrap();
         let mut answering = asks.opened();
         assert!(!answering.is_open());
-        let said = look(&mut answering).said.unwrap();
+        let said = says(&mut answering).unwrap();
         assert!(said.contains("newer version of Circuitry"), "{said}");
     }
 
@@ -1080,7 +1084,7 @@ mod tests {
     fn a_run_without_a_question_says_so() {
         let mut answering = Answering::within(Some(PathBuf::from("no-such-folder")));
         answering.open(Some(RUN), CtrlC::LeavesOsi);
-        let said = look(&mut answering).said;
+        let said = says(&mut answering);
         assert_eq!(said.as_deref(), Some("nothing waits for your answer here"));
         assert_eq!(look(&mut answering), Looked::default());
     }

@@ -1119,7 +1119,11 @@ still reads from glyphs and modifiers, never colour alone.
   can say that, only the folder (`asking_runs::QuestionsFolder::is_paused`, which is asked once the
   process has gone). `RunStatus::Paused` counts as going, so that the steps to come stay to come, and what
   was cut off is `Pending`, as it begins again. Why a run can't go on is found by loading its document, so
-  it is kept for ten seconds; `answering::Answering` asks again before it opens the form. The answer is
+  it is kept for ten seconds; `answering::Answering` asks again before it opens the form. The reason is a
+  value, not a sentence (`cannot_go_on::CannotGoOn`), and `cof answer`'s words are its `Display`. Whoever
+  draws a line asks for one of its width (`CannotGoOn::line`): the reason with the name of the file comes first,
+  then the command, whole or not at all, and the run's name gives way to both. The run's own pane begins
+  with it (`Note`), since at 80 columns that pane has two rows. The answer is
   left (`folder::leave_answer`), the status line says that the run is started, and once that is drawn
   `going_on::start` starts `<engine> run --resume <id>` in a new run folder. It waits until the engine has
   taken the paused run over (`asking_runs::takes_over`). That it writes events or state doesn't say so: it

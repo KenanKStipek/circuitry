@@ -5,6 +5,8 @@
 //! directly, with no real terminal involved.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use oscilloscope_core::cannot_go_on::CannotGoOn;
+use oscilloscope_core::names::truncate_display_width;
 use oscilloscope_core::render::{FullValueField, Row, StateRow, Waits};
 use oscilloscope_core::screens::Screen;
 use std::collections::HashMap;
@@ -47,11 +49,41 @@ pub enum Dialog {
     FilterInput(String),
 }
 
+/// What a status line says once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    Text(String),
+    /// Why the run can't go on whose question `a` was to open.
+    CannotGoOn(CannotGoOn),
+}
+
+impl Said {
+    /// In at most *width* cells.
+    pub fn line(&self, width: usize) -> String {
+        match self {
+            Said::Text(text) => truncate_display_width(text, width),
+            Said::CannotGoOn(why) => why.line("this run", width),
+        }
+    }
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Said::Text(text)
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        Said::Text(text.to_string())
+    }
+}
+
 /// What the status line says in place of its own text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice<'a> {
     /// What has become of a question.
-    Said(&'a str),
+    Said(&'a Said),
     Warning(&'a str),
 }
 
@@ -214,7 +246,7 @@ pub struct App {
     /// When the front of `warnings` was first shown.
     warning_since: Option<std::time::Instant>,
     /// What has become of a question, and since when the status line says so.
-    said: Option<(String, std::time::Instant)>,
+    said: Option<(Said, std::time::Instant)>,
     /// That a document has changed since this run began, and since when the
     /// status line says so. A run whose plan lacks steps for it has it in
     /// `plan_notice`.
@@ -636,8 +668,8 @@ impl App {
     }
 
     /// Has the status line say what has become of a question.
-    pub fn say(&mut self, text: String) {
-        self.said = Some((text, std::time::Instant::now()));
+    pub fn say(&mut self, said: impl Into<Said>) {
+        self.said = Some((said.into(), std::time::Instant::now()));
     }
 
     /// Has the status line say, for [`WARNING_SHOWN`], that a document has
@@ -662,7 +694,7 @@ impl App {
         let news = self.document_news.as_ref().map(|(text, _)| text);
         let plan = self.plan_notice.as_ref().or(news).filter(|_| !asks);
         let warning = self.warnings.front().or(plan);
-        let said = self.said.as_ref().map(|(text, _)| Notice::Said(text));
+        let said = self.said.as_ref().map(|(said, _)| Notice::Said(said));
         said.or(warning.map(|text| Notice::Warning(text)))
     }
 
@@ -1898,7 +1930,7 @@ pub struct RunsState {
     pub key: Option<String>,
     pub help_open: bool,
     /// Why the last key did nothing, on the status line until the next.
-    pub note: Option<String>,
+    pub note: Option<Said>,
     /// The paused run that `x` is asked about.
     pub forgets: Option<String>,
 }

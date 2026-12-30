@@ -320,6 +320,7 @@ impl View<'_> {
         let waited = oldest.map(|oldest| format::format_duration(oldest.waited_s));
         let waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
         let words = match run.state {
+            RunState::Paused if run.header.waits.cannot_go_on.is_some() => "can't go on",
             RunState::Paused => {
                 let words = "paused, not running";
                 let used = row.used + display_width(words) + display_width(&waited);
@@ -910,7 +911,8 @@ pub fn draw_runs(
     let status = row(area.height - 2);
     let says = |text: &str| Line::styled(format!(" {text}"), Style::default().fg(ctx.theme.text));
     if let Some(note) = &state.note {
-        frame.render_widget(Paragraph::new(says(note)), status);
+        let note = note.line((area.width as usize).saturating_sub(1));
+        frame.render_widget(Paragraph::new(says(&note)), status);
     } else if let Some(run) = asking_run(screen, state.cursor) {
         let spans = crate::tui::question_spans(&run.header, Some(&run.name), area.width, ctx);
         let line = Line::from(spans.unwrap_or_default());

@@ -236,6 +236,17 @@ pub fn truncate_display_width_left(text: &str, max_cells: usize) -> String {
     format!("⋯ {}", keep_display_width_tail(text, max_cells - 2))
 }
 
+/// `text`, cut to at most `max_cells` display cells in its middle: of the
+/// name of a file, the end says what it is.
+pub fn truncate_display_width_middle(text: &str, max_cells: usize) -> String {
+    if display_width(text) <= max_cells {
+        return text.to_string();
+    }
+    let end = keep_display_width_tail(text, max_cells.saturating_sub(1) / 2);
+    let start = truncate_display_width(text, max_cells.saturating_sub(display_width(&end)));
+    format!("{start}{end}")
+}
+
 /// `text`'s own last `budget` display cells, whitespace the cut
 /// itself exposes at the new start trimmed -- the shared tail-
 /// keeping walk behind [`truncate_display_width_left`] and

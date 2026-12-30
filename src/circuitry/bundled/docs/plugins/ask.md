@@ -405,7 +405,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
   the command that goes on as `goes_on_with`.
 - **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
-  the run again, which is then `osi`'s own. `x` forgets it.
+  the run again, which is then `osi`'s own. `x` forgets it. One that can't go on is listed as
+  `can't go on`, and the status line says why.
 - **Circuitry Studio** lists such a run under Waiting for You, and as `Paused` among the runs. Your
   answer starts it again, as a run of the Studio.
 - **`cof run --resume <run>`** does the same without `cof answer`, with the id of the run or

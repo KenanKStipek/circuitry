@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::asking_runs::{AskingRun, OpenQuestion};
+use crate::cannot_go_on::CannotGoOn;
 use crate::diff::LogLine;
 use crate::model::{
     NodeMeta, ProcessState, RowStatus, RunModel, RunStatus, StatusKind, estimated_prompt_tokens,
@@ -372,7 +373,7 @@ pub struct Waits {
     /// How long it is paused now, if it is.
     pub paused_now_s: Option<f64>,
     /// Why a run that isn't there can't go on, whoever answers.
-    pub cannot_go_on: Option<String>,
+    pub cannot_go_on: Option<CannotGoOn>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

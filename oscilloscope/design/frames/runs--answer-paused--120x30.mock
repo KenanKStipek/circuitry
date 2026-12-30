@@ -12,7 +12,7 @@
 {fg.faint}│     ✓✓✓✓✓✓✓?·{/}{accent.secondary}│                                                                                        │              {/}{fg.faint}│{/}
 {fg.faint}│     ╚═ 1 Open{/}{accent.secondary}│ {/}{fg.default bold}Open a pull request with this change?                                                  {/}{accent.secondary}│              {/}{fg.faint}│{/}
 {fg.faint}│              {/}{accent.secondary}│                                                                                        │              {/}{fg.faint}│{/}
-{fg.faint}│   ? Release n{/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}Let customers choose the hour of a delivery (orders, storefront)                     {/}{accent.secondary}│{/}{fg.faint}.1s           │{/}
+{fg.faint}│   ? Release n{/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}Let customers choose the hour of a delivery (orders, storefront)                     {/}{accent.secondary}│              {/}{fg.faint}│{/}
 {fg.faint}│     ? approve{/}{accent.secondary}│ {/}{fg.faint}│                                                                                      {/}{accent.secondary}│              {/}{fg.faint}│{/}
 {fg.faint}│        a mode{/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}12 files, +348 -61 · 214 tests pass · coverage 86%                                   {/}{accent.secondary}│              {/}{fg.faint}│{/}
 {fg.faint}│     ╚═ 1 Publ{/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}An order for 14:00-16:00 arrives with that window.                                   {/}{accent.secondary}│              {/}{fg.faint}│{/}

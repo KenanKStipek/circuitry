@@ -842,7 +842,7 @@ fn run_runs_leg(
             match going_on::start(&run) {
                 Ok(run) => break RunsAction::GoOn(Box::new(run)),
                 Err(why) => {
-                    state.note = Some(format!("the run didn't start: {why}"));
+                    state.note = Some(format!("the run didn't start: {why}").into());
                     runs.refresh(&now_rfc3339());
                     // Somebody else was faster: that is the run to look at.
                     if let Some(other) = runs.asking.who_went_on_with(&run.run_id) {
@@ -923,7 +923,7 @@ fn run_runs_leg(
                     keys::RunsKeyOutcome::Quit(code) => break RunsAction::Quit(code),
                     keys::RunsKeyOutcome::Open => match runs.at(state.cursor) {
                         Ok(run) => break 'runs RunsAction::Open(run),
-                        Err(note) => state.note = note,
+                        Err(note) => state.note = note.map(keys::Said::Text),
                     },
                     keys::RunsKeyOutcome::Answer => {
                         let run = runs.screen.running.get(state.cursor);
@@ -931,7 +931,7 @@ fn run_runs_leg(
                         answering.open(run_id, CtrlC::LeavesOsi);
                     }
                     keys::RunsKeyOutcome::Forget(run) => {
-                        state.note = runs.forget(&run, &now_rfc3339());
+                        state.note = runs.forget(&run, &now_rfc3339()).map(keys::Said::Text);
                     }
                     keys::RunsKeyOutcome::Dismiss => {
                         let run = runs.screen.running.get(state.cursor);
@@ -992,7 +992,7 @@ fn has_clock(screen: &RunsScreen) -> bool {
 fn switch_clock(state: &mut keys::RunsState, screen: &RunsScreen) {
     state.clock = !state.clock && has_clock(screen);
     if !has_clock(screen) {
-        state.note = Some("no run to show on the clock".to_string());
+        state.note = Some("no run to show on the clock".into());
     }
 }
 
@@ -1466,7 +1466,7 @@ mod tests {
         let mut state = keys::RunsState::default();
         switch_clock(&mut state, &screen);
         assert!(!state.clock);
-        assert_eq!(state.note.as_deref(), Some("no run to show on the clock"));
+        assert_eq!(state.note, Some("no run to show on the clock".into()));
 
         state.note = None;
         screen.finished[0].clock = known;
