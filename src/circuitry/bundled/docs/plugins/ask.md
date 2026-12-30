@@ -4,8 +4,8 @@ An `ask` step puts a question into a run, and its value is the answer. A later
 step can go one way or another by it, as with any other value.
 
 The run shows the question and waits for you. You answer in the terminal in which
-it runs, from another one with `cof answer`, or in Circuitry Studio. If you know the
-answers before, give them when you start the run.
+it runs, from another one with `cof answer`, in `osi` or in Circuitry Studio. If you
+know the answers before, give them when you start the run.
 
 ```yaml
 - type: tool
@@ -394,7 +394,8 @@ from a program that you have started and that wants to do harm.
  "answered_at": "2026-12-30T09:12:44.120000+00:00", "from": "terminal", "waited_ms": 42000}
 ```
 
-- **`from`** is `terminal`, `cof answer`, `studio`, `countdown`, `answers`, `stdin` or `default`.
+- **`from`** is `terminal`, `cof answer`, `osi`, `studio`, `countdown`, `answers`, `stdin` or
+  `default`.
 - **`waited_ms`** is how long the run waited for a person. It is 0 if it didn't have to,
   and then there are no `id` and no `asked_at`.
 - **While it waits,** `--live-state` has only `id` and `asked_at` there.
