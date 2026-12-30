@@ -67,8 +67,8 @@ struct Walk<'a> {
     /// What the reused questions of the `if`s around the step took.
     decisions: &'a mut Vec<Dict>,
     /// The paths of the step that the run starts from and of those after it. What still
-    /// stands there is from an earlier try, pass or run, or from another step of that name.
-    /// The run writes over it, so it doesn't count as reused.
+    /// stands there is from an earlier try, pass or run, so it doesn't count as reused. (It
+    /// does if a step before them, which has the same name, has left it.)
     runs_again: &'a mut BTreeSet<String>,
 }
 
@@ -510,7 +510,10 @@ fn in_group(
                 });
                 put_back(node, &name, taken);
             }
-            walk.runs_again.insert(format!("{path}.{name}"));
+            if writes_in(node).is_none_or(|writes| writes::last_write(writes, "", &name).is_none())
+            {
+                walk.runs_again.insert(format!("{path}.{name}"));
+            }
         }
     }
     let list = List {
@@ -663,8 +666,6 @@ fn drop_later(
         (kept.is_some() && branch_of(by) != branch) || begun.is_some_and(|begun| n >= begun)
     };
     let mut others: BTreeSet<&String> = list.names.later.iter().chain(own).collect();
-    let run_again = others.iter().map(|other| format!("{path}.{other}"));
-    walk.runs_again.extend(run_again);
     others.extend(&noted);
     let others: Vec<String> = others.into_iter().cloned().collect();
     for other in &others {
@@ -672,6 +673,7 @@ fn drop_later(
             let left = std::mem::take(&mut list.names.left);
             as_left(list.nodes_mut(), other, &left);
             list.names.left = left;
+            walk.runs_again.insert(format!("{path}.{other}"));
             continue;
         };
         let is_kept = |kept: &Vec<usize>| by.is_some_and(|by| kept.contains(&(by as usize)));
@@ -688,6 +690,16 @@ fn drop_later(
             )));
         }
         put_back(list.nodes_mut(), other, taken);
+        // Whether a step before this one has left what is there now.
+        let is_of_before = writes_in(list.holder)
+            .and_then(|writes| writes::by(writes::last_write(writes, place, other)?))
+            .is_some_and(|by| {
+                (kept.is_some() && branch_of(by) != branch)
+                    || writes::place_order(by) < writes::place_order(place)
+            });
+        if (list.names.later.contains(other) || own.contains(other)) && !is_of_before {
+            walk.runs_again.insert(format!("{path}.{other}"));
+        }
     }
     Ok(())
 }

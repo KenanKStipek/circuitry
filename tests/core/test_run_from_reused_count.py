@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from run_from_cases import FAILED_BEFORE, UNNAMED_LOOP, saved, start
+from run_from_cases import FAILED_BEFORE, TWO_WITH_ONE_NAME, UNNAMED_LOOP, saved, start
 
 from circuitry.adapters.scripted import ScriptedAdapter
 
@@ -107,3 +107,11 @@ def test_a_value_that_is_set_counts_with_what_the_step_has_spent(tmp_path: Path)
     assert replies.asked == ["check mine 2", "z <check mine 2>"]
     # What the pass before has left of `check` doesn't count, as that runs again.
     assert _reused(again) == (["prime.read"], 1, 10, 1)
+
+
+def test_what_an_earlier_step_of_the_same_name_has_left_is_reused(tmp_path: Path) -> None:
+    first, _ = start(tmp_path, TWO_WITH_ONE_NAME)
+    for step, steps in {"y": ["prime.s", "prime.x"], "s": ["prime.s", "prime.x", "prime.y"]}.items():
+        again, replies = start(tmp_path, TWO_WITH_ONE_NAME, saved(first), from_path=f"prime.{step}")
+        assert "inner" not in replies.asked
+        assert _reused(again) == (steps, len(steps), 10 * len(steps), len(steps))

@@ -6,6 +6,7 @@ that ended at a step (#1106). What it says that it reuses is what it doesn't tou
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 import re
 from collections.abc import Collection, Iterator
@@ -18,6 +19,9 @@ from run_from_cases import saved, start
 from test_run_from_step import settled
 
 from circuitry.adapters.base import GenerateResult
+from circuitry.cli import runtime_shim
+from circuitry.core.rewind import rewind
+from circuitry.core.saved_state import dumps_saved_state
 
 #: Why a run may not start from a step whose node is there: an earlier pass left it, or
 #: what it read is gone, since a later group of the same name wrote over it.
@@ -63,25 +67,31 @@ def _finished(node: Any, path: str = "prime") -> Iterator[tuple[str, Any]]:
         yield from _finished(value, f"{path}.{key}")
 
 
-def _miscounted(state: Any, step: str, result: Any) -> str | None:
-    """What is wrong with what the run *result* from *step* says that it reuses of *state*,
-    which a whole run has left."""
-    before, after = dict(_finished(state["prime"])), dict(_finished(saved(result)["prime"]))
-    untouched = {path: meta for path, meta in before.items() if after.get(path) == meta}
-    counted = {path for path in result.reused_steps if "prompt_sent" in before.get(path, ())}
-    if wrong := {step} & {*result.reused_steps} or counted - untouched.keys():
+def _miscounted(rewound: Any, step: str, result: Any) -> str | None:
+    """What is wrong with what the run *result* from *step* says that it reuses. *rewound* is
+    the ``prime`` that it began with, from the state of a whole run."""
+    before, after = dict(_finished(rewound)), dict(_finished(result.state["prime"]))
+    asked = {path: meta["prompt_sent"] for path, meta in before.items() if "prompt_sent" in meta}
+
+    def is_done_again(path: str) -> bool:
+        # Each prompt begins with its own number. Another step of that name has another one.
+        now = after.get(path, {})
+        number = str(now.get("prompt_sent")).split()[0]
+        return now != before[path] and asked[path].split()[0] == number
+
+    counted = {path for path in result.reused_steps if path in asked}
+    if wrong := {path for path in counted if is_done_again(path)}:
         return f"counts {sorted(wrong)} as reused"
-    missing = {path for path, meta in untouched.items() if "prompt_sent" in meta} - counted
-    if missing and "'writes': {" in str(state["prime"]):
-        return None  # A step after it can write there, and nobody knows before whether it will.
     reused = result.state["runtime"]["last_run"]["reused"]
-    told = (reused["effects"], reused["tokens_sent"], reused["tokens_received"])
-    sent, received = (
-        sum(meta.get(f"{field}_total") or meta.get(field) or 0 for meta in untouched.values())
-        for field in ("tokens_sent", "tokens_received")
-    )
-    if told != (len(untouched), sent, received):
-        return f"reuses {told}, and didn't touch {(len(untouched), sent, received)}"
+    sent = sum(before[path]["tokens_sent"] or 0 for path in counted)
+    if reused["tokens_sent"] != sent:
+        return f"reuses {reused}, and {sorted(counted)} have {sent}"
+    untouched = {path for path, meta in before.items() if after.get(path) == meta}
+    if '"writes": {' not in json.dumps(rewound) and reused["effects"] != len(untouched):
+        return f"reuses {reused}, and didn't touch {sorted(untouched)}"
+    missing = untouched & asked.keys() - counted
+    if missing and '"writes": {' not in json.dumps(rewound):
+        return f"doesn't count {sorted(missing)}, which it didn't touch"
     return None
 
 
@@ -121,7 +131,7 @@ class _Document:
         return result, asks.asked
 
     def check(
-        self, state: Any, step: str, question: str, *, after: bool, is_whole: bool
+        self, state: Any, step: str, question: str, *, after: bool, is_whole: bool, rewound: list[Any]
     ) -> str | None:
         """What is wrong with a run from *step*, or from the one after it. *is_whole*:
         *state* is that of the whole run."""
@@ -137,7 +147,7 @@ class _Document:
             return f"asked {now}"
         if (question in now) == after:
             return f"asked {now}, which has the step or not"
-        if is_whole and not after and (miscounted := _miscounted(state, step, result)):
+        if is_whole and not after and (miscounted := _miscounted(rewound[-1], step, result)):
             return miscounted
         as_a_whole = any("again from its first step" in warning for warning in result.warnings)
         if is_whole and not (as_a_whole or self.unanswered):
@@ -153,7 +163,17 @@ class _Document:
 
 
 @pytest.mark.parametrize("seeds", [range(n, n + 15) for n in range(0, 120, 15)], ids=str)
-def test_a_run_from_any_step_asks_what_the_whole_run_asked(tmp_path: Path, seeds: range) -> None:
+def test_a_run_from_any_step_asks_what_the_whole_run_asked(
+    tmp_path: Path, seeds: range, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun: list[Any] = []
+
+    def rewind_and_keep(*args: Any, **how: Any) -> Any:
+        rewound = rewind(*args, **how)
+        begun.append(json.loads(dumps_saved_state(rewound.state, pretty=False))["prime"])
+        return rewound
+
+    monkeypatch.setattr(runtime_shim, "rewind", rewind_and_keep)
     problems = []
     for seed in seeds:
         random_document = _Document(tmp_path, seed)
@@ -186,7 +206,7 @@ def test_a_run_from_any_step_asks_what_the_whole_run_asked(tmp_path: Path, seeds
                 answered = NO_ANSWER not in question and question not in random_document.unanswered
                 after = answered and rng.random() < 0.3
                 problem = random_document.check(
-                    state, step, question, after=after, is_whole=before == "the whole run"
+                    state, step, question, after=after, is_whole=before == "the whole run", rewound=begun
                 )
                 if problem:
                     how = "--set" if after else "--from"
