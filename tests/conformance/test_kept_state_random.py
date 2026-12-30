@@ -380,7 +380,8 @@ class _Player:
         runs = self.runs
         self._asked_and_killed(runs)
         (runs.work / "copies").mkdir()
-        run = runs.start(engine, "--resume", runs.folder().name)
+        # On stdout, a long state would fill the pipe, and nobody reads there before the end.
+        run = runs.start(engine, "--resume", runs.folder().name, "--out", "played.json")
         until, since = time.monotonic() + _DEADLINE_S, time.monotonic()
         seen: Any = None
         held: set[str] = set()
