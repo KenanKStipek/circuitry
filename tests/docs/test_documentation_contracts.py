@@ -79,5 +79,5 @@ def test_the_reference_says_everywhere_that_a_resume_keeps_the_passes_of_a_tree_
     [stopping] = [p for p in paragraphs if p.startswith("**Stopping a parallel step promptly.**")]
     assert "A **named** `loop` with `flow: tree` is the exception: it keeps what its passes did" in stopping
     [after_until] = [p for p in paragraphs if p.startswith("**To go on after `--until`**")]
-    assert "a loop without a name, and a `use` without" in after_until
+    assert "a loop without a name begins again" in after_until
     assert "flow: tree" not in after_until

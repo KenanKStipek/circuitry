@@ -733,10 +733,6 @@ fn execute_chain<'a>(
                 ops,
             )
             .await;
-            // `core/dynamic.py`'s own chain loop calls `store.on_write`
-            // from a `finally:` around every single effect -- success or
-            // failure alike, never skipped by an absorbed `on_error`.
-            observer.write();
             let outcome = result.map_err(|e| {
                 if e == VmError::Stopped {
                     stop.ended_inside();
@@ -844,20 +840,35 @@ fn execute_tree<'a>(
         if resume.is_saved() {
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
-                    let place = records.place(idx);
-                    if super::unnamed::saved_record(store, &place, branch_op)
-                        .is_some_and(|r| super::unnamed::record_completed_ok(store, &r))
-                    {
-                        for name in op_effect_names(branch_op) {
+                    let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
+                    let is_completed = saved
+                        .as_ref()
+                        .is_some_and(|record| super::unnamed::record_completed_ok(store, record));
+                    let names = op_effect_names(branch_op);
+                    let is_if = matches!(branch_op.kind, NodeKind::Control(Region::If { .. }));
+                    // As with a name, below.
+                    let goes_on = saved.is_some()
+                        && is_if
+                        && names
+                            .iter()
+                            .all(|name| is_only_branch_with(branch_ops, name));
+                    if is_completed || goes_on {
+                        for name in names {
                             let saved = dyn_node.borrow().get(&key(&name)).cloned();
+                            let saved = match saved {
+                                Some(crate::Slot::Node(n)) if !is_completed => {
+                                    Some(crate::store::hydrate_slot(store.saved(&n)))
+                                }
+                                saved => saved,
+                            };
                             if let Some(saved) = saved {
                                 branches[idx].borrow_mut().insert(key(&name), saved);
                             }
                         }
                     } else {
                         // It starts without the nodes of its steps, so what
-                        // it recorded about unnamed ones in it goes, too.
-                        super::unnamed::forget_records(store, dyn_node, Some(&idx.to_string()));
+                        // it recorded goes, too.
+                        super::unnamed::forget_record(store, dyn_node, &idx.to_string());
                     }
                     continue;
                 };
@@ -931,13 +942,6 @@ fn execute_tree<'a>(
                         &[],
                     )
                     .await;
-                    // `core/dynamic.py::DynamicRuntime._execute_branch`'s
-                    // own `finally: store.on_write(...)` -- once this
-                    // branch settles, success or failure, never for a
-                    // branch that never started (the `token.is_set()`
-                    // early return above skips it, same as Python's own
-                    // `get_token().check()` before that `finally`'s try).
-                    observer.write();
                     // The other branches finish; the group stops after them.
                     let until_here = stop.is_some_and(|stop| stop.take().is_some())
                         || matches!(result, Err(VmError::Stopped));

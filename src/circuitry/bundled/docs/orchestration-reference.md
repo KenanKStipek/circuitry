@@ -2408,10 +2408,10 @@ runtime:
 ```
 
 The record is for reading after the run, not for wiring: downstream effects still read a
-`use`'s declared outputs. It is also what lets `cof run --resume` continue inside an
-unfinished `use` child instead of running it again from the start (see
-[Resuming a Run](#resuming-a-run-cof-run---resume)); a child interrupted by Ctrl-C, SIGTERM or
-SIGHUP keeps its record too.
+`use`'s declared outputs. It is also what lets `cof run --resume` continue inside a child
+that failed, or was interrupted by Ctrl-C, SIGTERM or SIGHUP, instead of running it again
+from the start. A child that was still running when the run was killed, or put aside at a
+question, needs no setting for that (see [Resuming a Run](#resuming-a-run-cof-run---resume)).
 
 Every `use` node also records, whether or not the setting is on:
 
@@ -3900,9 +3900,10 @@ carryover) or was produced after an absorbed failure the chain is now
 redoing differently — neither is safe to reuse. Until such a node reruns, it keeps
 its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
-have no "later in the chain" to protect. A named branch that didn't finish goes on
-inside, by the same rules as anywhere else, unless another branch has a step with its
-name.
+have no "later in the chain" to protect. A branch that didn't finish goes on
+inside, by the same rules as anywhere else, if it has a name or is an `if`. It begins again
+if another branch has a step with its name, or with a name of a step in that `if`, because
+both write the same node.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished
@@ -3965,9 +3966,11 @@ saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
 branch, that branch runs from its start. This is the same for an **unnamed** `if`, whose record is in the group around
 it (below). A `reflector` whose node already finished without error is skipped whole
-too, keeping its saved value and the record of its generated plan; one
-that didn't finish reruns from its start, planning call and generated
-plan included.
+too, keeping its saved value and the record of its generated plan. One
+that was in a generated plan when its run was killed, waited for an answer or
+ended there by `--until` goes on in that plan, by the same positional rule, and
+the plan isn't made again. One that failed or was interrupted, or was still
+planning, begins again with its first planning.
 
 <a id="unnamed-records"></a>
 **An `if` or a loop without a name** has no node of its own. The group around
@@ -4056,27 +4059,30 @@ value, not only one a changed `use` input came from — prints one
 (Python `repr`), in the interface's declared order and then any
 undeclared ones sorted, and says that every other finished effect keeps
 its saved results; a resume whose run inputs are unchanged prints
-nothing new. A `use` that didn't finish reruns its child from the start,
-in a fresh state, unless the saved state holds the child's record
-([`runtime.state.record_children: true`](#complete-record-opt-in)). With
-the record, `--resume` continues *inside* the child by the same rules as
+nothing new. In a `use` that didn't finish, `--resume` continues *inside*
+the child whenever the saved state holds the child's effects. It does if the
+`use` was still running when the state was saved: the run was killed, waited
+for an answer, or ended there by `--until`. After a failure or an interrupt, the state holds
+them only with
+[`runtime.state.record_children: true`](#complete-record-opt-in); without it, the child
+reruns from the start, in a fresh state. Inside the child, the rules are the same as
 at the top level: the child's finished effects are reused, its first
 unfinished effect and everything after it in the same chain rerun, its
 loops resume at their first unfinished pass, and a nested `use` inside it
 continues inside its own child the same way, at any depth. It does so only
 when the child would run the same document with the same inputs as the run
-that left the record: the child's content hash (`meta.orchestration_sha256`,
+that left them: the child's content hash (`meta.orchestration_sha256`,
 which covers the prompt files it references) and its resolved inputs
 (`meta.inputs`) must both match what it gets now. If either changed, the
-record is stale and the child runs from its start, as it does without the
-record. So does a child whose output the `use`'s own `expect:` judged false
+child runs from its start. So does a child whose output the `use`'s own `expect:` judged false
 (`meta.expect.result`): reused whole, it would hand the same output to the
 same check and fail again on every resume. An `expect` whose own model call
 failed recorded no result, so the finished child is reused and only the
 check runs again. A `use` with `retries` continues inside its child on its
-first attempt only; a retry runs the whole child again, as always. Its
-`meta.attempts` then lists the resumed run's attempts only, as
-`meta.retries_used` counts them. A `use` inside a resumed loop pass or `if`
+first attempt only; a retry runs the whole child again, as always. If the `use` was
+still running, the attempt goes on as the one that it was: those before it stay in
+`meta.attempts`, and count for `max_attempts` and `meta.retries_used`. After a failure or an
+interrupt, both are about the resumed run's attempts only. A `use` inside a resumed loop pass or `if`
 branch continues inside its child by the same rules, at any depth, and so does one that is a
 branch of a `flow: tree` dynamic (including a `flow: tree` root). A `use` inside a pass or
 branch that runs from its start reruns from its start.
@@ -4091,8 +4097,7 @@ without error, it is skipped whole, as without the key. Otherwise (it never
 finished, it failed, or it was interrupted, in its own `finally:` too) it
 runs from its first effect in a fresh state: none of its saved children is
 reused, and its `finally:` runs as usual at its end. A `use`
-runs its child from its start, even when the saved record
-(`record_children`) matches. This holds at any depth: such a scope inside a
+runs its child from its start, even when what the state has of it matches. This holds at any depth: such a scope inside a
 resumed loop pass, an `if` branch or a `use` child restarts there. The
 effects after it in the same chain rerun, as after any effect that did not
 resume whole. `resume: continue` is the default and the behaviour described
@@ -4334,11 +4339,10 @@ step, it went to its end, and a warning says so.
 
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
-rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name, and a `use` without
-[`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
-all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
-step, give it its own value with `--set`: that is refused only in a group that [starts again as
-a whole](#starts-again-as-a-whole).
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name begins again, and
+so does a step that failed, with all that comes after it. So a step that has sent a mail can
+send it a second time. To go on right after the step, give it its own value with `--set`: that
+is refused only in a group that [starts again as a whole](#starts-again-as-a-whole).
 
 **Another model for one prompt**, without a change of the document, is a
 [profile](profiles.md):
@@ -4378,8 +4382,8 @@ cases in which a second `--from` needs what the first one didn't keep.
 
 A step in a `use` can only be named if the
 state has the steps of its document
-([`runtime.state.record_children: true`](#complete-record-opt-in)), and if
-that document hasn't changed. In a `flow: tree` group or loop, the other branches
+(with [`runtime.state.record_children: true`](#complete-record-opt-in), or because the `use`
+hasn't ended), and if that document hasn't changed. In a `flow: tree` group or loop, the other branches
 that finished are kept, also with a failure that `on_error` passed over: a step that reads
 one of them by its full path finds its value now, where it found nothing in the whole run.
 The ones that didn't finish run again from their start, and then what comes after the group.
@@ -4401,8 +4405,9 @@ reused step has written: nobody checks whether they are still there. A path with
 `{{_timestamp}}` in it is the same one as in the earlier run, because the run
 [keeps its time](#time-and-id-of-the-run).
 
-**A reflector** goes on in the plan that is recorded. After `--until` a step of a plan,
-use `--from` to go on in that plan; `--resume` lets it plan anew. Each planning writes over
+**A reflector** goes on in the plan that is recorded, with `--from` and with `--resume`: also
+if the run was killed in it, or waited for an answer there. `--resume` lets a reflector that failed
+or was interrupted plan anew, and one that was still planning. Each planning writes over
 what the one before left under `inner`, which the planner may read, so a run can't start in a
 planning that has one before it in `meta.iterations`, or in a plan after which the reflector
 planned again: the error says to start at the reflector. It says so, too, for a plan that

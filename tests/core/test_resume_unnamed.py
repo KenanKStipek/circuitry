@@ -8,14 +8,20 @@ a pass of a named loop has no ``meta``, so its records are in the loop's.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.dynamic import DynamicRuntime
+from circuitry.core.resume import effect_completed_ok
 from circuitry.core.saved_state import dumps_saved_state
+from circuitry.core.store import Store
 
 YES = {"mode": "cel", "expr": "true"}
 NO = {"mode": "cel", "expr": "false"}
@@ -85,9 +91,11 @@ def _saved(result: RunResult) -> dict[str, Any]:
     return loaded
 
 
-def _fail_then_resume(tmp_path: Path, effects: list[Any], failing: str) -> list[str]:
+def _fail_then_resume(
+    tmp_path: Path, effects: list[Any], failing: str, adapter: _Adapter | None = None
+) -> list[str]:
     path = _document(tmp_path, effects)
-    adapter = _Adapter()
+    adapter = adapter or _Adapter()
     adapter.fail = {failing}
     first, _ = _run(path, adapter)
     assert first.ok is False
@@ -140,6 +148,71 @@ def test_a_finished_unnamed_if_in_a_tree_is_kept(tmp_path: Path) -> None:
         "effects": [_if(YES, [_prompt("b")]), _prompt("c")],
     }
     assert _fail_then_resume(tmp_path, [group], "c") == ["c"]
+
+
+def _in_a_tree(*branches: Any) -> dict[str, Any]:
+    return {"type": "dynamic", "name": "group", "flow": "tree", "effects": list(branches)}
+
+
+def test_an_unfinished_unnamed_if_in_a_tree_continues_where_it_stopped(tmp_path: Path) -> None:
+    inner = _if(YES, [_prompt("b"), _prompt("c")])
+    group = _in_a_tree(_if(YES, [_prompt("a"), inner, _prompt("d")]), _prompt("e"))
+    assert _fail_then_resume(tmp_path, [group], "c") == ["c", "d"]
+
+
+def test_it_begins_again_if_another_branch_has_a_step_with_one_of_its_names(tmp_path: Path) -> None:
+    group = _in_a_tree(_if(YES, [_prompt("a"), _prompt("b")]), _if(YES, [_prompt("a", "other")]))
+    assert _fail_then_resume(tmp_path, [group], "b") == ["a", "b"]
+
+
+class _Slow(_Adapter):
+    """The prompt *slow* takes long enough for all other branches to begin."""
+
+    def __init__(self, slow: str) -> None:
+        super().__init__()
+        self._slow = slow
+
+    def generate(self, *, model: str, prompt: str, timeout_seconds: int = 120) -> GenerateResult:
+        if prompt == self._slow:
+            time.sleep(0.3)
+        return super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
+
+
+@pytest.mark.parametrize("slow", ["a", "none"])
+def test_what_another_branch_has_done_stays_done(tmp_path: Path, slow: str) -> None:
+    group = _in_a_tree(_if(YES, [_prompt("a"), _prompt("b")]), _prompt("b", "other"))
+    assert _fail_then_resume(tmp_path, [group], "a", _Slow(slow)) == ["a", "b"]
+
+
+def test_a_step_counts_as_done_only_by_its_own_end(tmp_path: Path) -> None:
+    """The branch after it has written the same node, and has ended before it."""
+    group = _in_a_tree(_prompt("b", "fails"), _if(YES, [_prompt("b", "other")]))
+    assert _fail_then_resume(tmp_path, [group], "fails", _Slow("fails")) == ["fails"]
+
+
+@pytest.mark.parametrize("kind", ["if", "chain loop", "tree loop"])
+def test_the_last_step_is_handed_over_before_the_record_says_that_it_is_done(kind: str) -> None:
+    """In a tree the record is in a dict of all branches, and each of them can hand it over
+    at any time. A state that has it as done has to have its steps as done, too."""
+    body = [_prompt("b")]
+    effect = _if(YES, body) if kind == "if" else _each(body, flow=kind.split()[0])
+    seen: list[tuple[bool, bool]] = []
+
+    def on_write(state: dict[str, Any]) -> None:
+        group = state["prime"].get("group", {})
+        record = group.get("meta", {}).get("unnamed", {}).get("0", {})
+        # The loop's second pass; an `if` has only the first.
+        step = group.get("b", {})
+        is_last = kind == "if" or step.get("value") == "ok:b-1"
+        seen.append((is_last and effect_completed_ok(step), bool(record.get("completed_at"))))
+
+    if kind != "if":
+        body[0]["template"] = "b-{{item}}"
+    root = compile_orchestration(orch={"effects": [_in_a_tree(effect)]}, root_name="prime")
+    store = Store(state={"input": {"items": ["0", "1"]}}, on_write=on_write)
+    DynamicRuntime(root, adapter=_Adapter(), model="m").execute(store=store)
+    assert (True, False) in seen
+    assert seen[-1] == (True, True)
 
 
 def test_the_record_says_what_was_decided(tmp_path: Path) -> None:

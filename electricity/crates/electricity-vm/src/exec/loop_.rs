@@ -2054,7 +2054,7 @@ async fn run_each_tree<'a>(
                 )
                 .await;
                 if let (Ok(_), Some(passes)) = (&result, passes) {
-                    passes.has_finished(idx, observer);
+                    passes.has_finished(idx);
                 }
                 observer.write();
                 (idx, result)

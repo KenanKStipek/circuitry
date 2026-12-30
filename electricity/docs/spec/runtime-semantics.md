@@ -1312,7 +1312,8 @@ loop, a `--state`) once its inputs are rendered, right before the child
 runs. `meta.attempts` is reset at the
 start of every pass, same as `expect`/`retries_used`. A `--resume`d,
 unfinished retried `use` lists only the resumed run's attempts, as
-`retries_used` counts them. Ported in `electricity-vm::exec::use_` the same
+`retries_used` counts them, unless it was still running and goes on inside its child
+(#1230): then the attempts before that one stay, and count. Ported in `electricity-vm::exec::use_` the same
 way.
 
 **`meta.attempts` on `tool` and `prompt`** (issue #668): the same contract
@@ -2073,8 +2074,12 @@ runs the branch by the same positional rule; the other branch runs from its
 start. An unnamed `if` does the same from its record (below). A `reflector` follows the same
 `effect_completed_ok()` rule as any other effect (issue #585): one that
 finished without error is skipped whole, keeping its saved value and its own
-`meta.iterations` record; one that didn't finish reruns whole, planning call
-and generated plan included. electricity run
+`meta.iterations` record. One whose last plan hasn't ended goes on in it (#1230,
+`core/reflector.py` `_can_go_on`): `parsed` is there without an `error` or a `stop`, and the
+plan's node has no `completed_at`. That node may have no `inputs` yet, and then the plan
+runs from its first step. If the document no longer allows the plan, another one is made.
+Any other unfinished one, after a failure or an interrupt or in its planning, reruns whole.
+electricity run
 accepts --state/--resume/--force too (issue #727), with the same rules.
 
 **An unnamed `if` or loop** has no node, so the enclosing group's node keeps
@@ -2100,7 +2105,9 @@ run in an `if`, its record has `next`, too (see below).
 - It is written when the effect starts, with `completed_at` null, and has the
   meaning of a node's `meta`: `effect_completed_ok()` is asked of it. `branch`
   is written after the `decision` event, whose values are the state that the
-  condition read. A failed condition is in `error`.
+  condition read. A failed condition is in `error`, and `branch` is null. Until the
+  condition is answered, the record in a resumed run keeps the `branch` and the `next`
+  of the saved one: the state can be saved meanwhile, and another run goes on with it.
 - `--resume` uses it only if `type` and `steps` fit the effect that stands
   there now.
 - An unfinished unnamed `if` goes on inside the branch it had taken, if its
@@ -2108,8 +2115,9 @@ run in an `if`, its record has `next`, too (see below).
   unnamed loop starts from its first pass.
 - In a `flow: tree` group, a branch writes its record to the group's node
   directly, not to its isolated state. A finished unnamed branch gives the
-  nodes of its steps to the merge; an unfinished one starts without them, and
-  the records under its key are dropped.
+  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them, if
+  no other branch has a step with one of their names (`_goes_on_without_a_name`). Any other
+  unfinished one starts without them, and its record and those under its key are dropped.
 - Nothing is recorded in a `finally:`, or in the passes of an unnamed
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
   pass that starts anew the keys under its own `iter_<N>.`.
@@ -2150,21 +2158,25 @@ loop that can write a node more than once has
   no `writes` in that group.
 
 An unfinished **`use`** (`core/use.py` `UseRuntime.execute`,
-`_SavedChildRun`) reruns its child from the start in a fresh state, unless
-`runtime.state.record_children` is on and the saved node holds the child's
-record: then the resumed `use` continues **inside** its recorded child —
-the record seeds the child's `prime` and the child's root `dynamic` runs
-with resume on, so every rule above applies inside it, recursively for a
-nested `use`. A child interrupted by Ctrl-C/SIGTERM/SIGHUP keeps its record
-for exactly this. It does so only when the saved `meta.orchestration_sha256`
+`_SavedChildRun`) continues **inside** its child when the saved node holds
+the child's steps: they seed the child's `prime` and the child's root
+`dynamic` runs with resume on, so every rule above applies inside it,
+recursively for a nested `use`. A `use` without `completed_at` was still
+running when the state was saved, and has them in any case (#1230). One that
+has ended, with a failure or by Ctrl-C/SIGTERM/SIGHUP, is asked for them only if
+`runtime.state.record_children` is on. A `use` goes on there only when the saved `meta.orchestration_sha256`
 and `meta.inputs` (compared in their saved JSON form) equal the child's
 current digest and resolved inputs, and the saved `meta.expect.result` is
 not false (a check that judged the output false would just fail again);
-otherwise the record is dropped and the child runs from its start. Only the
-first attempt resumes — a `retries` retry reruns the child whole. A `use`
-that is the first unfinished effect of a resumed loop pass or `if` branch
-resumes inside its child the same way; one in a tree-flow branch, or in a
-pass or branch that runs from its start, reruns whole.
+otherwise the steps are dropped and the child runs from its start. Only the
+resumed run's first attempt continues; a retry after it reruns the child whole. In a `use`
+that was still running, it is the attempt in which the run ended: the saved
+`meta.attempts` stay before it, and count for `max_attempts`, `retries_used` and
+the backoff. If the run ended between two attempts (`meta.error` without
+`completed_at`), the next one begins with nothing. A `use`
+that is the first unfinished effect of a resumed loop pass or `if` branch, or
+an unfinished tree-flow branch, resumes inside its child the same way; one in a
+pass or branch that runs from its start reruns whole.
 
 A **finished** `use`'s inputs are checked too (issue #584): resolved now
 against the resumed run's own inputs and state the same way they were
@@ -2174,8 +2186,8 @@ values. Changed, it reruns — and so does everything after it in the same
 chain, by the same positional rule as an unfinished effect; unchanged, it
 stays skipped. A tree-flow branch is unaffected (it has its own,
 independent skip check, not the chain's positional one), and so is a `use`
-whose own saved node didn't finish (the `record_children` continuation
-above follows its own rules regardless of its inputs). A resume whose own
+whose own saved node didn't finish (going on inside its child, above,
+follows its own rules). A resume whose own
 run inputs differ from the saved run's prints one `WARNING:` line naming
 each changed input as `name: <old> -> <new>` (Python `repr`), in the
 interface's declared order and then any undeclared ones sorted, and says

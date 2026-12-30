@@ -37,18 +37,18 @@ def test_a_slow_in_flight_publish_never_lands_after_the_clear() -> None:
     original_set = store.set
     calls = 0
 
-    def _slow_set(path: str, value: object) -> None:
+    def _slow_set(path: str, value: object, **how: bool) -> None:
         # The first call is `_live_attempt`'s own synchronous write when
         # the attempt starts -- only a later one, from the publisher's
         # own writer thread, is the one this test puts in flight.
         nonlocal calls
         calls += 1
         if calls == 1:
-            original_set(path, value)
+            original_set(path, value, **how)
             return
         started.set()
         release.wait(timeout=10.0)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     store.set = _slow_set  # type: ignore[method-assign]
     threading.Timer(6.0, release.set).start()

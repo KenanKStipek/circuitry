@@ -117,6 +117,7 @@ impl RecordPlace {
         };
         let region = RecordRegion {
             prefix: list.map(str::to_string),
+            before: self.before.clone(),
             ..RecordRegion::of_group(&self.node, self.noted.clone())
         };
         Some((region, index.parse().ok()?))
@@ -257,7 +258,7 @@ pub(crate) fn forget_effects(
     let kept = names_of_ops(&ops[..first]);
     let place = records.key_of(first);
     for name in names_of_ops(&ops[first..]) {
-        let noted = noted::take_back_from(store, &records.node, nodes, &place, &name);
+        let noted = noted::take_back_from(store, &records.node, nodes, &place, &name, false);
         if !noted && !kept.contains(&name) {
             nodes.borrow_mut().shift_remove(&key(&name));
         }
@@ -282,11 +283,14 @@ pub(crate) fn forget_ends(
     let holder = &records.node;
     let before = names_of_ops(&ops[..first]);
     let place = records.key_of(first);
+    let in_branch = !records.before.is_empty();
     for name in names_of_ops(&ops[first..]) {
-        let counts = match noted::written_from(store, holder, &place, &name) {
+        let counts = match noted::written_from(store, holder, &place, &name, in_branch) {
             WrittenFrom::Unknown => before.contains(&name),
             WrittenFrom::Before => true,
-            WrittenFrom::Both => noted::take_back_from(store, holder, nodes, &place, &name),
+            WrittenFrom::Both => {
+                noted::take_back_from(store, holder, nodes, &place, &name, in_branch)
+            }
             WrittenFrom::Here => {
                 noted::forget_writer(store, holder, &place, &name);
                 false

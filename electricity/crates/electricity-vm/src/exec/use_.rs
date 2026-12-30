@@ -204,6 +204,8 @@ struct SavedChildRun {
     inputs: Value,
     orchestration_sha256: Value,
     expect_failed: bool,
+    /// Those that had failed before the one in which the run ended.
+    attempts: Vec<Value>,
 }
 
 /// `core/use.py::_saved_form` -- *value* as it would read back from a
@@ -228,6 +230,37 @@ fn saved_form(value: &Value) -> Value {
 }
 
 impl SavedChildRun {
+    /// `core/use.py::_SavedChildRun.of`. `None` if nothing in *node* can be gone on with.
+    /// A `use` that has ended keeps its child's steps only with *record_children* (or as
+    /// its output). While it runs, the state has them in any case (#1230).
+    fn of(store: &Store, node: &NodeRef, meta: &NodeRef, record_children: bool) -> Option<Self> {
+        let has_ended = is_truthy(Some(&read_key(store, meta, "completed_at")));
+        if has_ended && !record_children {
+            return None;
+        }
+        let waited_for_next_attempt =
+            !has_ended && is_truthy(Some(&read_key(store, meta, "error")));
+        if waited_for_next_attempt {
+            clear_child_record(node); // That one begins with nothing.
+        }
+        let expect = read_key(store, meta, "expect");
+        let expect_failed =
+            matches!(&expect, Value::Dict(it) if !is_truthy(it.get(&Value::from("result"))));
+        let attempts = match read_key(store, meta, "attempts") {
+            Value::List(ref attempts) if !has_ended => attempts.clone(),
+            _ => Vec::new(),
+        };
+        Some(SavedChildRun {
+            inputs: read_key(store, meta, "inputs"),
+            orchestration_sha256: read_key(store, meta, "orchestration_sha256"),
+            expect_failed: expect_failed && !waited_for_next_attempt,
+            attempts: attempts
+                .into_iter()
+                .filter(|each| matches!(each, Value::Dict(_)))
+                .collect(),
+        })
+    }
+
     fn matches(&self, digest: &str, inputs: &Dict) -> bool {
         if self.expect_failed {
             return false;
@@ -1645,9 +1678,12 @@ async fn attempt_once<R: ParamsCtx>(
     label: &mut String,
     record_children: bool,
     attempt_children: &mut Option<Value>,
-    // `cof run --resume` (#567): what the saved record said about the
+    // The attempts before this one. Those of a run that this one goes on with are put
+    // there as soon as that is known.
+    attempts: &mut Vec<Value>,
+    // `cof run --resume` (#567, #1230): what the saved state said about the
     // run that left it -- `None` unless this is the first attempt of a
-    // resumed `use` whose `runtime.state.record_children` left one.
+    // resumed `use` of which it has the child's steps.
     // Not yet taken off *effect_node* (`core/use.py::execute`'s own
     // `_take_child_record(node)` call happens only after the child's
     // inputs render and its interface check passes, below -- an error
@@ -2055,9 +2091,18 @@ async fn attempt_once<R: ParamsCtx>(
         }
         ChildResume::Saved(saved) => {
             let taken = take_child_record(effect_node);
-            (use_op.resume_mode == ResumeMode::Continue
-                && saved.matches(&loaded.digest, &rendered_inputs))
-            .then_some((taken, Resume::Saved))
+            let goes_on = use_op.resume_mode == ResumeMode::Continue
+                && saved.matches(&loaded.digest, &rendered_inputs);
+            if let Some(first) = saved.attempts.first().filter(|_| goes_on) {
+                let created_at = first
+                    .as_dict()
+                    .and_then(|it| it.get(&Value::from("created_at")));
+                let created_at = created_at.cloned().unwrap_or(Value::None);
+                set_leaf(store, meta_node, "created_at", created_at);
+                attempts.clone_from(&saved.attempts);
+                write_attempts(store, meta_node, attempts);
+            }
+            goes_on.then_some((taken, Resume::Saved))
         }
         // `--from` a step in here: the place decides, also when the inputs are
         // others now.
@@ -2362,7 +2407,13 @@ async fn attempt_once<R: ParamsCtx>(
                 // through *ctx*'s own enclosing-container fallback chain.
                 let effect_path = frame.effect_path(&op.path);
                 let summary = expect_model_summary(&template.source);
-                match crate::exec::condition_model::evaluate_model_expect(
+                // What the child has done stays in the state while the model is asked: if the
+                // run dies here, only the check is made again.
+                let is_shown = effective_outputs.is_some() && !record_children;
+                if is_shown {
+                    observer.register_child_graft(&effect_path, &child_store.root);
+                }
+                let outcome = crate::exec::condition_model::evaluate_model_expect(
                     template,
                     &value_for_expect,
                     &meta_snapshot,
@@ -2372,8 +2423,11 @@ async fn attempt_once<R: ParamsCtx>(
                     run_ctx,
                     token,
                 )
-                .await
-                {
+                .await;
+                if is_shown {
+                    observer.clear_graft(&effect_path, &child_store.root);
+                }
+                match outcome {
                     Ok(outcome) => {
                         set_leaf(store, meta_node, "expect", outcome.meta);
                         if !outcome.passed {
@@ -2489,8 +2543,8 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     observer: &dyn RunObserver,
     token: &CancellationToken,
     // `cof run --resume` (issue #727, #567): whether this `use` may
-    // continue inside its child when `runtime.state.record_children`
-    // left a matching saved record -- `core/use.py::UseRuntime.resume`.
+    // continue inside its child when the saved state has matching steps of
+    // it -- `core/use.py::UseRuntime.resume`.
     // Read, below, before this run's own reset ever touches
     // `meta.inputs`/`meta.orchestration_sha256`/`meta.expect` -- the
     // exact saved values `_SavedChildRun` reads off the *prior* run's
@@ -2539,21 +2593,11 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
         .map_err(store_err)?;
 
     // `core/use.py::UseRuntime.execute`'s own `saved_child_run` --
-    // read before any reset below touches `meta`. `record_children`
-    // itself doesn't depend on anything this run resets, so it's
-    // resolved here too, once, rather than a second time at its old
-    // call site further down.
+    // read before any reset below touches `meta`.
     let record_children = record_children_enabled(run_ctx.runtime_config);
-    let saved_child_run: Option<SavedChildRun> = if resume.is_saved() && record_children {
-        let saved_expect = read_key(store, &meta_node, "expect");
-        let expect_failed = matches!(&saved_expect, Value::Dict(d) if !is_truthy(d.get(&Value::Str("result".to_string()))));
-        Some(SavedChildRun {
-            inputs: read_key(store, &meta_node, "inputs"),
-            orchestration_sha256: read_key(store, &meta_node, "orchestration_sha256"),
-            expect_failed,
-        })
-    } else {
-        None
+    let saved_child_run = match resume.is_saved() {
+        true => SavedChildRun::of(store, &effect_node, &meta_node, record_children),
+        false => None,
     };
 
     let legacy_ref = match &use_op.source {
@@ -2705,11 +2749,15 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
             &mut label,
             record_children,
             &mut attempt_children,
+            &mut attempts,
             child_resume,
             attempt_index > 0,
             refusal,
         )
         .await;
+
+        // The attempts before this one, those of a run that this one goes on with included.
+        let retries = u32::try_from(attempts.len()).unwrap_or(u32::MAX);
 
         // As a tool's failure: once the signal is there, it is the interrupt's.
         // Not the child's own one: its steps know which of the two came first.
@@ -2763,12 +2811,12 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
                 if let Some(stop) = frame.stop_after().filter(|_| ended) {
                     stop.hand_on();
                 }
-                if attempt_index > 0 {
+                if retries > 0 {
                     set_leaf(
                         store,
                         &meta_node,
                         "retries_used",
-                        Value::from(i64::from(attempt_index)),
+                        Value::from(i64::from(retries)),
                     );
                     write_attempts(store, &meta_node, &attempts);
                 }
@@ -2811,12 +2859,12 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
                 set_leaf(store, &meta_node, "error", Value::Str(text.clone()));
                 let completed_at = now_iso();
                 set_leaf(store, &meta_node, "completed_at", completed_at.clone());
-                if attempt_index > 0 {
+                if retries > 0 {
                     set_leaf(
                         store,
                         &meta_node,
                         "retries_used",
-                        Value::from(i64::from(attempt_index)),
+                        Value::from(i64::from(retries)),
                     );
                     if let Some(Value::Dict(last)) = attempts.last_mut() {
                         last.insert(Value::from("completed_at"), completed_at);
@@ -2842,7 +2890,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
         };
 
         set_leaf(store, &meta_node, "error", Value::Str(message.clone()));
-        let is_last_attempt = attempt_index + 1 >= max_attempts;
+        let is_last_attempt = retries.saturating_add(1) >= max_attempts;
         // [`PyExc::is_value_error_class`] covers every `ValueError`
         // subclass Python's own `isinstance` check would (issue
         // #513; PR #514), not just the bare
@@ -2857,7 +2905,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
             observer.write();
             next_delay_ms = crate::retry::next_backoff_delay_ms(
                 &crate::retry::RetryInfo::retryable(),
-                attempt_index,
+                retries,
                 base_backoff_ms,
             );
             continue;
@@ -2873,12 +2921,12 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
 
         let completed_at = now_iso();
         set_leaf(store, &meta_node, "completed_at", completed_at.clone());
-        if attempt_index > 0 {
+        if retries > 0 {
             set_leaf(
                 store,
                 &meta_node,
                 "retries_used",
-                Value::from(i64::from(attempt_index)),
+                Value::from(i64::from(retries)),
             );
             if let Some(Value::Dict(last)) = attempts.last_mut() {
                 last.insert(Value::from("completed_at"), completed_at);
@@ -3028,12 +3076,12 @@ impl RunObserver for ChildObserver<'_> {
         self.parent.write();
     }
 
-    fn step_begins(&self) {
-        self.parent.step_begins();
+    fn write_passing(&self) {
+        self.parent.write_passing();
     }
 
-    fn pass_finished(&self) {
-        self.parent.pass_finished();
+    fn step_begins(&self) {
+        self.parent.step_begins();
     }
 
     fn warning(&self, message: &str) {
@@ -3333,6 +3381,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             true, // record_children
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,
@@ -3475,6 +3524,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,
@@ -3803,6 +3853,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,
@@ -4110,6 +4161,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,
@@ -4340,6 +4392,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,
@@ -4445,6 +4498,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             &mut label,
             false,
             &mut None,
+            &mut Vec::new(),
             ChildResume::No,
             false,
             &mut None,

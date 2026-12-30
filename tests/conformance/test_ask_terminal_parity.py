@@ -76,6 +76,11 @@ class Typing:
         return events_of(self._engines, kind)
 
     @property
+    def folder(self) -> Path:
+        """The one in which it works."""
+        return self._engines.folder
+
+    @property
     def screen(self) -> str:
         return re.sub(r"cof answer [0-9a-f]{8}", "cof answer RUN", self.terminal.screen)
 
@@ -137,10 +142,11 @@ def test_what_a_when_holds_does_nothing_to_the_terminal(start: Start) -> None:
     screens = []
     for run in start({"doc.yml": document(ask(fields=fields))}):
         run.answer("A?\nText: ", "y")
-        run.answer("its 'when' gives neither true nor false here: a == 'x' || a + ']0;title2J'\n", "1")
+        run.see("its 'when' gives neither true nor false here: a == 'x' || a + ']0;title2J'\n")
+        run.answer("a number changes that one: ", "1")
         run.answer("Text (Enter: y): ", "x")
         run.answer("B?\nText: ", "z")
-        run.answer("a number changes that one: ", "")
+        run.answer("a number changes that one: ", "", count=2)
         assert run.ends()["code"] == 0
         screens.append(run.screen)
     assert screens[0] == screens[1]
@@ -343,14 +349,18 @@ def test_a_question_outlives_its_terminal(start: Start, all_of_it: bool) -> None
 
 @pytest.mark.parametrize("is_answered", [False, True])
 def test_a_terminal_that_closes_before_or_after_the_question_stops_the_run(start: Start, is_answered: bool) -> None:
-    works = shell("works", "sleep", "30")
+    params = {"command": "sh", "args": ["-c", "touch works; exec sleep 30"], "allowed_commands": ["sh"]}
+    works = {"type": "tool", "name": "works", "provider": "shell", "params": params}
     told = []
     for run in start({"doc.yml": document(GO, works) if is_answered else document(works, GO)}):
         if is_answered:
             run.answer(PROMPT, "stop")
-        wait_until(lambda: "prime.works" in run.events("start"), run.terminal.process, "it works")  # noqa: B023
+        # Not with its event: what the step has in the state then is a matter of the moment (#1249).
+        file = run.folder / "works"
+        wait_until(file.exists, run.terminal.process, "it works")
         run.terminal.hang_up()
         told.append(run.ends())
+        file.unlink()
     assert_same(*told)
     assert told[0]["code"] == 129
 

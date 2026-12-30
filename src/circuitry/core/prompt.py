@@ -1156,7 +1156,7 @@ class PromptRuntime:
             limiter = self.runtime_config.get(_CONCURRENCY_LIMITER_KEY)
 
             def _on_wait(label: str) -> None:
-                store.set(f"{self.defn.name}.meta.waiting_for", label)
+                store.set(f"{self.defn.name}.meta.waiting_for", label, passing=True)
                 if self.verbose:
                     _console.print(
                         f"{indent}[info]…[/info] [cyan]◆[/cyan] {self.display_name}"
@@ -1164,7 +1164,7 @@ class PromptRuntime:
                     )
 
             def _on_acquired() -> None:
-                store.set(f"{self.defn.name}.meta.waiting_for", None)
+                store.set(f"{self.defn.name}.meta.waiting_for", None, passing=True)
 
             options = self._generation_options(
                 ctx=effective_ctx, messages=messages, meta=meta
@@ -2032,7 +2032,7 @@ class PromptRuntime:
             with live_cleared_lock:
                 if live_cleared:
                     return
-                store.set(f"{name}.meta.live", snapshot)
+                store.set(f"{name}.meta.live", snapshot, passing=True)
 
         publisher = LivePublisher(_publish_live) if streaming else None
 
@@ -2071,7 +2071,7 @@ class PromptRuntime:
                 },
             )
 
-        store.set(f"{name}.meta.live", _snapshot())
+        store.set(f"{name}.meta.live", _snapshot(), passing=True)
         live_options = replace(options, on_progress=_on_progress) if streaming else options
         try:
             yield live_options

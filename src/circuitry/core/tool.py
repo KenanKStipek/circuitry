@@ -898,6 +898,10 @@ class ToolRuntime:
             # render comes back empty.
             meta.pop("label", None)
 
+        if "completed_at" in meta:
+            # Or the state says of this step, when it begins, that the one before it in
+            # this node has finished.
+            meta["completed_at"] = None
         # Below the dry-run return, which writes its node without firing
         # complete — start mirrors that exactly so the pair stays balanced.
         store.fire_effect_start(self.defn.name, node)
@@ -1015,7 +1019,9 @@ class ToolRuntime:
             # and completed_at existed on this node -- each attempt's own
             # meta (set above) needs its own publish, or a tool's --live-state
             # node sits as {"value": null, "meta": {}} for its whole run (#634).
-            store.publish_or_finalize(self.defn.name, node)
+            # A run that goes on does this attempt again, and the state has the
+            # step's start, or the end of the attempt before.
+            store.publish_or_finalize(self.defn.name, node, passing=True)
 
             target = self.defn.provider  # fallback if build_plugin fails before we can compute it
             result: ToolResult | None = None
@@ -1248,7 +1254,7 @@ class ToolRuntime:
                     self.cb_running(target, 0)
 
                 def _on_wait(label: str) -> None:
-                    store.set(f"{self.defn.name}.meta.waiting_for", label)
+                    store.set(f"{self.defn.name}.meta.waiting_for", label, passing=True)
                     if self.verbose:
                         _console.print(
                             f"{indent}[info]…[/info] [white]⚙[/white] {self.display_name}"
@@ -1256,7 +1262,7 @@ class ToolRuntime:
                         )
 
                 def _on_acquired() -> None:
-                    store.set(f"{self.defn.name}.meta.waiting_for", None)
+                    store.set(f"{self.defn.name}.meta.waiting_for", None, passing=True)
 
                 limiter = self.runtime_config.get(_CONCURRENCY_LIMITER_KEY)
                 concurrency_cm: AbstractContextManager[None] = (
@@ -1330,7 +1336,7 @@ class ToolRuntime:
                                         snapshot["stderr_tail"]
                                     ),
                                 }
-                        store.set(f"{self.defn.name}.meta.live", snapshot)
+                        store.set(f"{self.defn.name}.meta.live", snapshot, passing=True)
 
                     users_server = self.defn.provider.strip().lower() in _USERS_SERVERS or (
                         isinstance(plugin, WebSearchPlugin)

@@ -93,13 +93,16 @@ pub trait RunObserver {
     /// not this trait), never a promise of one write per call.
     fn write(&self) {}
 
+    /// The same for what the state doesn't have to keep: a figure of a step that runs
+    /// (`meta.live`), or that it waits for a place (`Store.set`, *passing*, in cof).
+    fn write_passing(&self) {
+        self.write();
+    }
+
     /// The next step is about to begin, and nothing is writing to the store. What the
     /// steps before it did has to be saved by now, if a later run is to go on from there
     /// and not do it again.
     fn step_begins(&self) {}
-
-    /// A pass of a `flow: tree` loop has finished, and the loop's `meta` says so.
-    fn pass_finished(&self) {}
 
     /// A warning about the run as a whole, for the ones that its caller gets
     /// with the result (`RunResult.warnings`).

@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -634,6 +634,33 @@ class _SavedChildRun:
     inputs: Any
     orchestration_sha256: Any
     expect_failed: bool = False
+    #: Those that had failed before the one in which the run ended.
+    attempts: Sequence[dict[str, Any]] = ()
+
+    @classmethod
+    def of(cls, node: dict[str, Any], *, record_children: bool) -> _SavedChildRun | None:
+        """None if nothing in *node* can be gone on with. A ``use`` that has ended keeps
+        its child's steps only with *record_children* (or as its output). While it runs,
+        the state has them in any case (#1230)."""
+        meta = node["meta"]
+        has_ended = bool(meta.get("completed_at"))
+        if has_ended and not record_children:
+            return None
+        waited_for_next_attempt = not has_ended and bool(meta.get("error"))
+        if waited_for_next_attempt:
+            _take_child_record(node)  # That one begins with nothing.
+        attempts = meta.get("attempts")
+        if has_ended or not isinstance(attempts, list):
+            attempts = []
+        expect = meta.get("expect")
+        return cls(
+            inputs=meta.get("inputs"),
+            orchestration_sha256=meta.get("orchestration_sha256"),
+            expect_failed=isinstance(expect, dict)
+            and not expect.get("result")
+            and not waited_for_next_attempt,
+            attempts=[each for each in attempts if isinstance(each, dict)],
+        )
 
     def matches(self, *, digest: str, inputs: dict[str, Any]) -> bool:
         if self.expect_failed:
@@ -889,8 +916,8 @@ class UseDefinition:
     description: str | None = None
 
     # `cof run --resume` (#590): 'restart' runs an unfinished saved use's
-    # child from its start in a fresh state, even when a saved child record
-    # (runtime.state.record_children) matches.
+    # child from its start in a fresh state, even when what the saved state has
+    # of the child matches.
     resume: ResumeMode = "continue"
 
     # Reliability (#273) — same key names, default and backoff as prompts
@@ -1003,9 +1030,9 @@ class UseRuntime:
         # Pin recorded when `ref:` resolved through a library source, mirrored
         # onto the effect's meta for per-effect introspection.
         self._pin: dict[str, Any] | None = None
-        # ``cof run --resume`` (#567): with ``runtime.state.record_children``,
-        # an unfinished node's saved child record lets the child continue at
-        # its first unfinished effect instead of starting over.
+        # ``cof run --resume`` (#567, #1230): the child's steps that the saved
+        # node has let the child continue at its first unfinished one instead
+        # of starting over.
         self.resume = resume
         #: Nothing runs, so there is nothing to warn about yet.
         self.only_looks = only_looks
@@ -1845,14 +1872,8 @@ class UseRuntime:
         # received and ran, which decides whether its record is resumable.
         saved_child_run: _SavedChildRun | None = None
         placed = self.resume if isinstance(self.resume, Cursor) else None
-        if self.resume is True and record_children:
-            saved_expect = meta.get("expect")
-            saved_child_run = _SavedChildRun(
-                inputs=meta.get("inputs"),
-                orchestration_sha256=meta.get("orchestration_sha256"),
-                expect_failed=isinstance(saved_expect, dict)
-                and not saved_expect.get("result"),
-            )
+        if self.resume is True:
+            saved_child_run = _SavedChildRun.of(node, record_children=record_children)
         meta["created_at"] = _now_iso()
         meta["completed_at"] = None
         meta["orchestration"] = legacy_ref
@@ -1864,10 +1885,15 @@ class UseRuntime:
         #: What the child received, and a digest of the YAML it ran: together
         #: with the child's record they are what a later reader needs to check
         #: or reproduce this step.
-        meta["inputs"] = None
-        meta["orchestration_sha256"] = None
-        for key in ("expect", "retries_used", "attempts", "dry_run"):
-            meta.pop(key, None)
+        def forget_last_run() -> None:
+            meta["inputs"] = None
+            meta["orchestration_sha256"] = None
+            for key in ("expect", "retries_used", "attempts"):
+                meta.pop(key, None)
+
+        meta.pop("dry_run", None)
+        if saved_child_run is None:
+            forget_last_run()
 
         #: This effect's canonical dotted path — what child effects namespace
         #: under and where their live state is mirrored for observers.
@@ -1881,8 +1907,8 @@ class UseRuntime:
         child_store: Store | None = None
         # Bound before the retry loop so the outer `except` below can read it
         # even for a failure raised ahead of the loop (capability consent,
-        # loading the child) -- `attempt_index > 0` is then correctly false.
-        attempt_index = 0
+        # loading the child) -- `retries > 0` is then correctly false.
+        retries = 0
         attempts: list[dict[str, Any]] = []
         #: Whether a step of the child could run.
         began = False
@@ -1908,6 +1934,10 @@ class UseRuntime:
         # matching complete fires from the `finally` — every exit path,
         # including a child that blew up, closes the pair.
         store.fire_effect_start(self.defn.name, node)
+        if saved_child_run is not None:
+            # Only now: that has published the node, and nothing else does before the
+            # child begins. If the run dies in between, it can still go on in the child.
+            forget_last_run()
 
         if self.verbose:
             if self.cb_start is not None:
@@ -1985,6 +2015,9 @@ class UseRuntime:
             next_delay_ms = backoff_ms
 
             for attempt_index in range(max_attempts):
+                #: The attempts before this one, those of a run that this one goes on
+                #: with included.
+                retries = len(attempts)
                 if attempt_index > 0:
                     # Cancellation-aware, not a bare time.sleep: a real
                     # signal never interrupts a worker thread directly, so
@@ -1994,7 +2027,7 @@ class UseRuntime:
                     if self.verbose:
                         retry_line = (
                             f"{indent}[yellow]↺[/yellow] [green]⊕[/green]"
-                            f" {self.display_name} [dim]retry {attempt_index}/{max_attempts - 1}[/dim]"
+                            f" {self.display_name} [dim]retry {retries}/{max_attempts - 1}[/dim]"
                         )
                         if self.cb_done is not None:
                             self.cb_done(retry_line)
@@ -2243,6 +2276,11 @@ class UseRuntime:
                         ):
                             child_state[_CHILD_ROOT] = left_here
                             resume_child = True
+                            attempts = list(saved_child_run.attempts)
+                            retries = len(attempts)
+                            if attempts:
+                                meta["created_at"] = attempts[0].get("created_at")
+                                _write_attempts(meta, attempts)
 
                     # Isolated state, shared observation: the child keeps its own
                     # state dict (and its explicit inputs/outputs mapping) but
@@ -2393,12 +2431,12 @@ class UseRuntime:
                 )
 
                 if attempt_failure is None:
-                    if attempt_index > 0:
-                        meta["retries_used"] = attempt_index
+                    if retries > 0:
+                        meta["retries_used"] = retries
                         _write_attempts(meta, attempts)
                     return
 
-                is_last_attempt = attempt_index >= max_attempts - 1
+                is_last_attempt = retries >= max_attempts - 1
                 # A cycle, a missing/unresolvable reference, a structural
                 # validation failure, or a bad interface input is a
                 # configuration problem, not a transient one — the same
@@ -2429,7 +2467,7 @@ class UseRuntime:
                     else:
                         _console.print(line)
                 next_delay_ms = next_backoff_delay_ms(
-                    RetryInfo(retryable=True), attempt_index=attempt_index, base_ms=backoff_ms
+                    RetryInfo(retryable=True), attempt_index=retries, base_ms=backoff_ms
                 )
 
         except Exception as e:
@@ -2473,8 +2511,8 @@ class UseRuntime:
             meta["completed_at"] = _now_iso()
             # Set on failure too (#421), same as success above -- absent,
             # not 0, when the first attempt is also the last.
-            if attempt_index > 0:
-                meta["retries_used"] = attempt_index
+            if retries > 0:
+                meta["retries_used"] = retries
                 attempts[-1]["completed_at"] = meta["completed_at"]
                 _write_attempts(meta, attempts)
 

@@ -1143,7 +1143,8 @@ auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
 - an effect is resumable iff `meta.completed_at` is truthy **and** `meta.error` is falsy; a
   successful `reflector` now writes `meta.completed_at` like any other effect (issue #585), so a
   finished reflector is resumable and skipped whole, keeping its saved value and its own
-  `meta.iterations` record; one that didn't finish still reruns from its start, planning call
+  `meta.iterations` record; one whose last plan was still running when the state was saved goes on in
+  that plan (#1230, `can_go_on`), and any other reruns from its start, planning call
   and generated plan included, appending its own new `meta.iterations` entries to whatever a
   prior run already left (the same accumulation a reused, unnamed-loop/`if` node already gets) —
   `meta.created_at` is still never written by the reflector itself, only by the actual run of a
@@ -1153,8 +1154,8 @@ auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
   same chain, by the same positional rule as an unfinished effect (issue #584). Resolved the same
   way the child's own `meta.inputs` was recorded (rendered, then its declared `interface.inputs`
   defaults/coercion applied) and compared as JSON values. Unaffected: a `use` that is a tree-flow
-  branch, and one whose own saved node didn't finish (the `record_children` continuation above
-  follows its own rules regardless of its inputs). A resume whose own run inputs differ from the
+  branch, and one whose own saved node didn't finish (it continues inside its child, by its
+  own rules: `exec::use_::SavedChildRun`). A resume whose own run inputs differ from the
   saved run's prints one `WARNING:` line naming each changed input as `name: <old> -> <new>`
   (Python `repr`), in the interface's declared order and then any undeclared ones sorted, and
   says every other finished effect keeps its saved results — identical text on both engines,

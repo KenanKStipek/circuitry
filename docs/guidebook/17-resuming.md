@@ -80,7 +80,7 @@ Why does everything after it run, even if some of it was done? Because the later
 
 ## The documents that a document calls
 
-Most of the agent's work is in `agent/bug.yml` and `agent/repair.yml`. Usually the state has only their results, and as long as a `use` isn't done, there are none. So it would start again from its first step. With the setting from chapter 10, the state keeps the steps of the called documents too, and then `--resume` finds its way into them:
+Most of the agent's work is in `agent/bug.yml` and `agent/repair.yml`. Usually the state has only their results, and as long as a `use` isn't done, there are none. So it would start again from its first step. With the setting from chapter 10, the state keeps the steps of the called documents too, and then `--resume` finds its way into them after an error and after Ctrl-C. (If the run was killed, or waited for your answer when the computer was restarted, the state has them anyway.)
 
 ```yaml
 runtime:
@@ -240,7 +240,7 @@ Like every state, these contain everything: the issues, the code, the answers. D
 
 The document is [`examples/17-resuming.yml`](examples/17-resuming.yml). It differs in three places:
 
-- `record_children: true`, so that `--resume` can go on inside `agent/bug.yml`.
+- `record_children: true`, so that `--resume` can go on inside `agent/bug.yml` after an error or Ctrl-C.
 - The `if` that looks for duplicates has a name now, `known`. It shows up by that name in the state. The name is a part of the path, too: the summary reads `prime.known.duplicates.value.same`.
 - `resume: restart` is on `repair`, and on `bench` in [`agent/bug.yml`](examples/agent/bug.yml).
 

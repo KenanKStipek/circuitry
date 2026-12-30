@@ -4,7 +4,6 @@
 //! and goes on in one that has begun, if the loop still has the same item there.
 
 use super::key;
-use crate::observer::RunObserver;
 use crate::rewind::pass_number;
 use crate::store::hydrate_slot;
 use crate::{NodeRef, Slot, Store};
@@ -192,7 +191,7 @@ impl<'a> TreePasses<'a> {
         });
     }
 
-    pub(super) fn has_finished(&self, index: u32, observer: &dyn RunObserver) {
+    pub(super) fn has_finished(&self, index: u32) {
         let number = Value::from(i64::from(index));
         self.change(FINISHED, |finished| {
             let is_before = |other: &Value| other.as_int() < number.as_int();
@@ -201,7 +200,6 @@ impl<'a> TreePasses<'a> {
                 finished.insert(at, number.clone());
             }
         });
-        observer.pass_finished();
     }
 
     fn change(&self, field: &str, change: impl FnOnce(&mut Vec<Value>)) {

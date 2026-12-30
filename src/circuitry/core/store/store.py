@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -206,6 +208,24 @@ def _prefixed_pass_started_cb(
     return _forward
 
 
+_is_passing: ContextVar[bool] = ContextVar("_is_passing", default=False)
+
+
+@contextmanager
+def _passing() -> Iterator[None]:
+    token = _is_passing.set(True)
+    try:
+        yield
+    finally:
+        _is_passing.reset(token)
+
+
+def is_passing() -> bool:
+    """For an ``on_write``: whether the state is handed over only for what a running step
+    says about itself (``Store.set``)."""
+    return _is_passing.get()
+
+
 @dataclass
 class Store:
     """
@@ -364,7 +384,10 @@ class Store:
                 raise TypeError(f"Expected dict at path '{path}', got {type(cur)}")
             return cur
 
-    def set(self, path: str, value: Any) -> None:
+    def set(self, path: str, value: Any, *, passing: bool = False) -> None:
+        """Write *value* at *path*, and hand the state over. *passing* names what a step
+        says about itself only while it runs (``meta.live``, ``meta.waiting_for``): no
+        run goes on from that, so the state isn't saved for it (:func:`is_passing`)."""
         with self._lock:
             parts = [p for p in path.split(".") if p]
             if not parts:
@@ -374,10 +397,12 @@ class Store:
             parent = self.ensure_dict(parent_path) if parent_path else self.state
             parent[key] = value
             if self.on_write:
-                self.on_write(self.root_state)
+                with _passing() if passing else nullcontext():
+                    self.on_write(self.root_state)
 
     def unset(self, path: str) -> None:
-        """Remove the key at *path*, if present — a no-op otherwise.
+        """Remove the key at *path*, if present — a no-op otherwise. It was ``passing``
+        (:meth:`set`), and so is this.
 
         For a key a writer only carries while something is in progress
         (a prompt effect's ``meta.live``, #674): :meth:`set` can write it
@@ -395,7 +420,8 @@ class Store:
             if key in parent:
                 del parent[key]
                 if self.on_write:
-                    self.on_write(self.root_state)
+                    with _passing():
+                        self.on_write(self.root_state)
 
     def child(self, path: str) -> Store:
         """Return a child Store rooted at *path*, sharing the same lock,
@@ -559,16 +585,20 @@ class Store:
             self.effect_start(self.effect_path(name), effect_node)
         self.publish_or_finalize(name, effect_node)
 
-    def publish_or_finalize(self, name: str, effect_node: dict[str, Any]) -> None:
+    def publish_or_finalize(
+        self, name: str, effect_node: dict[str, Any], *, passing: bool = False
+    ) -> None:
         """Republish, but close *effect_node*'s start/complete pair first if
         the publish raises (a cancelled run stopping at exactly this write)
         rather than leaving it stuck mid-dispatch. Used by
         :meth:`fire_effect_start` for a pass's first publish, and directly
         by a caller that republishes an *already started* effect again
-        later (a tool's retry resetting its meta, for one).
+        later (a tool's retry resetting its meta, for one). *passing* is as in
+        :meth:`set`.
         """
         try:
-            self.publish()
+            with _passing() if passing else nullcontext():
+                self.publish()
         except Exception:
             meta = effect_node.get("meta")
             if isinstance(meta, dict) and meta.get("completed_at") is None:
