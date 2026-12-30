@@ -2261,9 +2261,12 @@ def _iso_timestamp(value: datetime.datetime) -> str:
         if value.tzinfo is not None
         else value
     )
-    # A plain one: from Python 3.12 on, cel-python's own class puts UTC back
-    # when it loses its zone.
-    text = datetime.datetime(*moment.timetuple()[:6]).isoformat()
+    # Written out: what isoformat() makes of cel-python's own class isn't the same
+    # in every Python, and strftime() doesn't fill up a year before 1000 everywhere.
+    text = (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d}"
+        f"T{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}"
+    )
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"
