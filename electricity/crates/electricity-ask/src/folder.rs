@@ -379,16 +379,16 @@ fn dict<const N: usize>(entries: [(&str, Value); N]) -> Dict {
 
 /// The run's own hold on its folder, as long as this process lives.
 fn lock(path: &Path) -> Result<File, FolderError> {
+    let held = try_to_lock(path).map_err(unusable_at(path))?;
+    held.ok_or_else(|| unusable(format!("another program holds {}.", path.display())))
+}
+
+/// None if another program holds it.
+fn try_to_lock(path: &Path) -> std::io::Result<Option<File>> {
     let mut options = OpenOptions::new();
     let options = options.read(true).write(true).create(true).truncate(false);
-    let file = private(options).open(path).map_err(unusable_at(path))?;
-    match try_lock(&file).map_err(unusable_at(path))? {
-        true => Ok(file),
-        false => Err(unusable(format!(
-            "another program holds {}.",
-            path.display()
-        ))),
-    }
+    let file = private(options).open(path)?;
+    Ok(try_lock(&file)?.then_some(file))
 }
 
 fn is_held(path: &Path) -> bool {
@@ -447,11 +447,20 @@ impl QuestionsOfRun {
     ///
     /// # Errors
     ///
-    /// If somebody was faster.
+    /// If somebody was faster, or why the folder can't be used.
     pub fn take_over(&mut self, paused: &WaitingRun) -> Result<(), FolderError> {
         let folder = &paused.folder;
         let own = folder.with_file_name(&self.run_id);
-        let mut held = lock(&folder.join("lock")).map_err(|_| goes_on_already())?;
+        // A full disk, for example, is nobody who was faster.
+        let failed = |err: std::io::Error| match has_gone(folder, &err) {
+            true => goes_on_already(),
+            false => unusable_at(folder)(err),
+        };
+        let its_lock = |folder: &Path| {
+            let held = try_to_lock(&folder.join("lock")).map_err(failed)?;
+            held.ok_or_else(goes_on_already)
+        };
+        let mut held = its_lock(folder)?;
         let about = read(&folder.join("run.json")).file();
         if !about.is_some_and(|about| can_go_on(folder, &about)) {
             return Err(goes_on_already());
@@ -459,14 +468,14 @@ impl QuestionsOfRun {
         let mut about = self.run_json();
         // Before the folder has its new name: this says whose it is until then.
         about.insert(Value::from("continues"), Value::from(name_of(folder)));
-        put(folder, "run.json", about).map_err(|_| goes_on_already())?;
+        put(folder, "run.json", about).map_err(failed)?;
         if cfg!(windows) {
             // No folder in which a file is open is renamed there.
             drop(held);
-            replace(folder, &own).map_err(|_| goes_on_already())?;
-            held = lock(&own.join("lock")).map_err(|_| goes_on_already())?;
+            replace(folder, &own).map_err(failed)?;
+            held = its_lock(&own)?;
         } else {
-            std::fs::rename(folder, &own).map_err(|_| goes_on_already())?;
+            std::fs::rename(folder, &own).map_err(failed)?;
         }
         // Also those that are closed, and only there for whoever has sent an answer.
         let numbers = children(&own);

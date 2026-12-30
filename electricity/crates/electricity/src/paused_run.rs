@@ -9,7 +9,7 @@ use electricity_ask::folder::all_runs;
 use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
 use electricity_tools::programs_of_run::RUN_ID;
-use electricity_value::Value;
+use electricity_value::{Dict, Value};
 use std::path::{Path, PathBuf};
 
 fn text_of<'a>(run: &'a WaitingRun, key: &str) -> &'a str {
@@ -117,6 +117,82 @@ pub fn work_in_its_folder(run: &WaitingRun) -> Result<(), String> {
             strerror(&err)
         )
     })
+}
+
+/// `cli/paused_run.py::state_of`: takes from *state*, the one that *run* has saved, what
+/// ended before that run began. It only began with that (`--state`).
+pub(crate) fn forget_what_ended_before(run: &WaitingRun, state: &mut Value) {
+    let since = text_of(run, "done_since");
+    let name = Some(text_of(run, "name")).filter(|name| !name.is_empty());
+    let Value::Dict(state) = state else { return };
+    let root = state.get_mut(&Value::from(name.unwrap_or("prime")));
+    if let (false, Some(root)) = (since.is_empty(), root) {
+        forget_in(root, since);
+    }
+}
+
+/// Of a step that an earlier run has done, *node* keeps only what it produced: the run
+/// still has to do the step. Whether a step in *node* has begun since.
+fn forget_in(node: &mut Value, since: &str) -> bool {
+    let Value::Dict(node) = node else {
+        return false;
+    };
+    let empty = Dict::new();
+    let meta = node.get(&Value::from("meta")).and_then(Value::as_dict);
+    let meta = meta.unwrap_or(&empty);
+    let time = |key: &str| {
+        let time = meta.get(&Value::from(key)).and_then(Value::as_str);
+        time.filter(|time| !time.is_empty())
+    };
+    // Both engines write these in UTC, so that their order is the one of the texts.
+    let is_older = time("completed_at")
+        .or(time("created_at"))
+        .is_some_and(|time| time < since);
+    let is_of_this_run = !meta.is_empty() && !is_older;
+    let passes = meta.get(&Value::from("completed_passes"));
+    let passes: Vec<String> = match passes {
+        Some(Value::List(numbers)) => numbers
+            .iter()
+            .filter_map(Value::as_int)
+            .map(|number| format!("iter_{number}"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if is_older {
+        node.shift_remove(&Value::from("meta"));
+    }
+    let mut has_begun = is_of_this_run;
+    let mut not_begun = Vec::new();
+    for (key, below) in node.iter_mut() {
+        let name = key.as_str().unwrap_or_default();
+        if matches!(name, "value" | "meta") {
+            continue;
+        }
+        if forget_in(below, since) {
+            has_begun = true;
+        } else if below.as_dict().is_some_and(|below| !below.is_empty())
+            && is_pass(name)
+            && !passes.iter().any(|pass| pass == name)
+        {
+            not_begun.push(Value::from(name));
+        }
+    }
+    if is_of_this_run {
+        // The loop hasn't got to these passes, and asks its `while` before each.
+        for name in not_begun {
+            node.shift_remove(&name);
+            let last = node.get(&Value::from("last")).and_then(Value::as_dict);
+            if last.and_then(|last| last.get(&Value::from("$ref"))) == Some(&name) {
+                node.shift_remove(&Value::from("last"));
+            }
+        }
+    }
+    has_begun
+}
+
+fn is_pass(name: &str) -> bool {
+    let number = name.strip_prefix("iter_").unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The file that it goes on from.

@@ -748,6 +748,27 @@ fn a_run_that_died_while_it_took_the_folder_over_has_lost_nothing() {
 }
 
 #[test]
+fn a_folder_that_cannot_be_taken_over_says_why() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    // Nothing can be put in the place of a folder.
+    std::fs::rename(
+        before.folder.join("lock"),
+        before.folder.join("not-the-lock"),
+    )
+    .unwrap();
+    std::fs::create_dir(before.folder.join("lock")).unwrap();
+    let error = place.run().take_over(&before).unwrap_err().to_string();
+    assert!(
+        error.starts_with("The folder for questions can't be used: "),
+        "{error}"
+    );
+    std::fs::remove_dir_all(questions.join("dead")).unwrap();
+    let error = place.run().take_over(&before).unwrap_err().to_string();
+    assert_eq!(error, "Somebody else goes on with this run already.");
+}
+
+#[test]
 fn a_run_of_a_step_ends_with_the_one_around_it() {
     let (place, questions) = made();
     let run = paused(&place);

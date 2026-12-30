@@ -223,12 +223,30 @@ def _command(run: WaitingRun) -> tuple[list[str], str]:
     command = ["run", "--resume", str(run.data["run_id"])]
     is_electricity = run.data.get("engine") == "electricity"
     electricity = shutil.which("electricity") if is_electricity else None
-    if electricity is not None:
+    # Windows finds one in this folder first, and it can be anybody's.
+    if electricity is not None and os.path.isabs(electricity):
         return [electricity, *command], "goes on in this terminal"
     said = "goes on in this terminal"
     if is_electricity:
         said += ", with cof, because electricity isn't installed here"
-    return [sys.executable, "-m", "circuitry.cli.app", *command], said
+    return [*_own_program(), *command], said
+
+
+#: `python -m` would look into the folder that somebody answers from before anything else,
+#: and import a `yaml.py` that is there. `-P` against that isn't in Python 3.10.
+_WITHOUT_THIS_FOLDER = (
+    "import sys; sys.path[:] = [folder for folder in sys.path if folder]; sys.argv[0] = 'cof'; "
+    "from circuitry.cli.app import main; main()"
+)
+
+
+def _own_program() -> list[str]:
+    """What starts the `cof` that this is."""
+    # Not by its name alone: that can be another one. Windows gives it without its ending.
+    installed = shutil.which(os.path.abspath(sys.argv[0]))
+    if installed is not None and Path(installed).stem == "cof":
+        return [installed]
+    return [sys.executable, "-c", _WITHOUT_THIS_FOLDER]
 
 
 def _go_on(run: WaitingRun) -> None:
@@ -323,6 +341,8 @@ def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: A
         "another": f"{path} has an answer from somebody else already.",
         "gone": "Somebody else goes on with this run already, and the question isn't open there."
         if run.is_paused
+        else f"The run isn't there any more, but it has the answer. It goes on with: cof answer {_id(run)}"
+        if question.is_answered and _is_paused_now(run)
         else "The run has ended, and hasn't taken the answer.",
         "waits": "The run hasn't looked at the answer yet. It will once it goes on.",
     }[outcome.kind]
@@ -333,6 +353,12 @@ def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: A
         (console if is_taken else err_console).print(escape(said), highlight=False, soft_wrap=True)
     if not is_taken:
         raise typer.Exit(1)
+
+
+def _is_paused_now(run: WaitingRun) -> bool:
+    from ..ask.folder import all_runs
+
+    return any(other.is_paused and other.folder == run.folder for other in all_runs())
 
 
 def _as_json(run: WaitingRun, question: WaitingQuestion | None) -> dict[str, Any]:

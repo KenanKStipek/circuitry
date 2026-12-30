@@ -1396,7 +1396,7 @@ pub async fn run_orchestration_with_config(
                     };
                 }
             };
-            let loaded_state = match electricity_json::loads(&text) {
+            let mut loaded_state = match electricity_json::loads(&text) {
                 Ok(value @ Value::Dict(_)) => value,
                 Ok(_) => {
                     return RunResult {
@@ -1425,6 +1425,9 @@ pub async fn run_orchestration_with_config(
                     };
                 }
             };
+            if let Some(paused) = &req.goes_on_with {
+                paused_run::forget_what_ended_before(paused, &mut loaded_state);
+            }
             Store::with_resumed_state(loaded_state)
         }
         None => Store::new(),

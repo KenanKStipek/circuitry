@@ -1532,6 +1532,12 @@ def run(req: RunRequest) -> RunResult:
         if not req.no_ask and not req.dry_run:
             # A run that a step of another one has started ends with that one.
             within = os.environ.get(RUN_ID)
+            # What had ended before this doesn't count as done for a run that goes on
+            # with this one: it is from the state that this one only began with.
+            if req.goes_on_with is not None:
+                done_since = req.goes_on_with.data.get("done_since")
+            else:
+                done_since = None if goes_on else started_at
             if not within:
                 kept_state = KeptState(lock=store_lock, on_failure=warnings.append)
             questions_folder = QuestionsOfRun(
@@ -1545,6 +1551,7 @@ def run(req: RunRequest) -> RunResult:
                     "version": resolve_version(),
                     "cwd": os.path.abspath(os.curdir),
                     "started_at": started_at,
+                    **({"done_since": done_since} if done_since else {}),
                     **({"within": within} if within else {}),
                     "arguments": dict(req.arguments or {}),
                 },

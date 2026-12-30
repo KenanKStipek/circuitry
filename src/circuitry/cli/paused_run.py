@@ -25,15 +25,13 @@ class CannotGoOn(Exception):
 def find_paused(run_id: str) -> WaitingRun | None:
     """The paused run with this id, or the beginning of it. None if there is none: it
     can be one of ``runtime.persistence``. Raises :class:`CannotGoOn` if the run is
-    there, or if several begin like this."""
+    there, or if several begin like this, and ``FolderError`` if the folder for questions
+    can't be used."""
     if not run_id:
         return None
-    from ..ask.folder import FolderError, all_runs
+    from ..ask.folder import all_runs
 
-    try:
-        runs = all_runs()
-    except FolderError as exc:
-        raise CannotGoOn(str(exc)) from exc
+    runs = all_runs()
     # A step's own run may have no question open, and isn't in the folder then.
     own = os.environ.get(RUN_ID, "")
     if own.startswith(run_id):
@@ -75,7 +73,44 @@ def state_of(run: WaitingRun) -> dict[str, Any]:
         raise CannotGoOn(f"The state of this run can't be read: {exc}") from exc
     if not isinstance(state, dict):
         raise CannotGoOn("The state of this run can't be read: it isn't a JSON object.")
+    since = run.data.get("done_since")
+    if isinstance(since, str):
+        _forget_what_ended_before(since, state.get(run.data.get("name") or "prime"))
     return state
+
+
+def _forget_what_ended_before(since: str, node: Any) -> bool:
+    """Of a step that an earlier run has done, *node* keeps only what it produced: the
+    run began with that (``--state``), and still has to do the step. Whether a step in *node*
+    has begun since."""
+    from ..core.loop import PASS_KEY
+    from ..core.saved_state import LAST_REF_KEY
+
+    if not isinstance(node, dict):
+        return False
+    meta = node.get("meta")
+    meta = meta if isinstance(meta, dict) else {}
+    # Both engines write these in UTC, so that their order is the one of the texts.
+    is_older = "" < str(meta.get("completed_at") or meta.get("created_at") or "") < since
+    if is_older:
+        del node["meta"]
+    has_begun = bool(meta) and not is_older
+    passes = {f"iter_{number}" for number in meta.get("completed_passes") or []}
+    not_begun = []
+    for name, below in node.items():
+        if name in ("value", "meta"):
+            continue
+        if _forget_what_ended_before(since, below):
+            has_begun = True
+        elif below and PASS_KEY.match(name) and name not in passes:
+            not_begun.append(name)
+    if meta and not is_older:
+        # The loop hasn't got to these passes, and asks its `while` before each.
+        for name in not_begun:
+            del node[name]
+            if node.get("last") == {LAST_REF_KEY: name}:
+                del node["last"]
+    return has_begun
 
 
 def work_in_its_folder(run: WaitingRun) -> None:

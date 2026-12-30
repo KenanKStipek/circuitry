@@ -90,6 +90,15 @@ pub(crate) fn about_the_run(
         ("cwd", Value::Str(cwd.to_string_lossy().into_owned())),
         ("started_at", Value::from(started_at)),
     ]);
+    // What had ended before this doesn't count as done for a run that goes on with this
+    // one: it is from the state that this one only began with.
+    let done_since = Value::from("done_since");
+    let done_since = match &req.goes_on_with {
+        Some(paused) => paused.data.get(&done_since).cloned(),
+        None if req.resume || req.steps.starts_at_a_step() => None,
+        None => Some(Value::from(started_at)),
+    };
+    about.extend(done_since.map(|since| ("done_since", since)));
     about.extend(within().map(|run| ("within", Value::from(run))));
     about.extend([(
         "arguments",

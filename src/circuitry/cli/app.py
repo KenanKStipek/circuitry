@@ -708,11 +708,22 @@ def _error_ends_the_command() -> Iterator[None]:
         raise typer.Exit(code=1) from None
 
 
-def _paused_run(resume: str | None, *, state: Path | None, starts_from_step: bool) -> WaitingRun | None:
+def _paused_run(
+    resume: str | None, orchestration: str | None, *, state: Path | None, starts_from_step: bool
+) -> WaitingRun | None:
     if not resume or resume == "last" or state is not None or starts_from_step:
         return None
+    from ..ask.folder import FolderError
+
     with _error_ends_the_command():
-        return find_paused(resume)
+        try:
+            return find_paused(resume)
+        except FolderError as exc:
+            if orchestration is None:
+                raise CannotGoOn(str(exc)) from exc
+            # The run can be one that runtime.persistence has saved.
+            err_console.print(f"[yellow]Warning:[/yellow] {escape(str(exc))}", highlight=False, soft_wrap=True)
+            return None
 
 
 def _check_document_of(paused: WaitingRun, orchestration: str | None) -> None:
@@ -1613,7 +1624,9 @@ def run_cmd(
         console.print("[red]Error:[/red] --resume and --last are mutually exclusive.")
         raise typer.Exit(code=1)
     silent_success = quiet and not json_out
-    goes_on_with = _paused_run(resume, state=state, starts_from_step=bool(from_path or set_pairs))
+    goes_on_with = _paused_run(
+        resume, orchestration, state=state, starts_from_step=bool(from_path or set_pairs)
+    )
 
     # --last: replay stashed args
     stashed_trust: bool | None = None

@@ -440,8 +440,12 @@ def next_number(store: Store, place: str) -> int:
 
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
     """*effect* at *place* begins, and isn't reused. Notes it, and says what it is told:
-    *resume*, or False if the node that is there is from another step."""
+    *resume*, or False if the node that is there is from another step, or has only what
+    an earlier run left (``cli.paused_run.state_of``)."""
     name = getattr(effect, "name", None)
+    if name and resume is True:
+        saved = store.state.get(name)
+        resume = not isinstance(saved, dict) or "meta" in saved
     place = place or store.noted_at
     if place is not None and name in store.noted:
         last = last_write(store.record_node, place, name)

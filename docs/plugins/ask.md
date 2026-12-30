@@ -417,7 +417,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   in the pass of a loop and in the branch in which it was. A step that was cut off
   begins again, and so does a `flow: tree` loop that wasn't finished, with what its
   finished passes did. If the run dies once more, it can go on once more, also if no
-  question is open then.
+  question is open then. What was only in the state that the run began with (`--state`)
+  doesn't count as done.
 - **If a question isn't the same any more,** because a step before it ran again, you are asked
   again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.
@@ -438,8 +439,10 @@ While a question waits, it is a file in a folder that only you can open:
 `~/.local/state/circuitry/questions`, or `circuitry/questions` in `XDG_STATE_HOME`, or
 the folder that `CIRCUITRY_QUESTIONS_DIR` names. `cof answer` puts the answer beside
 it. As long as a question is open, the state of the run is there as well, so that the
-run can [go on after a restart](#after-a-restart). Nothing of it goes over a network, and
-the folder is empty again when the run ends.
+run can [go on after a restart](#after-a-restart). It has the inputs as you gave them, a
+key or a password too, and stays until the run has gone on, or until `cof answer <run>
+--forget`. Nothing of it goes over a network, and the folder is empty again when the run
+ends.
 
 Other users of the computer can't read or answer your questions. If the folder is open
 to them, the step fails and says which `chmod` helps. A program that runs as you can

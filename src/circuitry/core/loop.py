@@ -453,10 +453,8 @@ class LoopRuntime:
             # carryover or a `cof run --resume`, and a stale meta.error left
             # over from an earlier failed attempt would make a later resume
             # treat this loop as still unfinished even after it just
-            # completed cleanly (#270 F4). `meta.completed_passes`, read
-            # below to compute resume_from, is deliberately left untouched:
-            # it's the previous call's own authoritative record, not a
-            # stale leftover.
+            # completed cleanly (#270 F4). `meta.completed_passes` stays only
+            # for a loop that goes on: resume_from is computed from it below.
             meta["completed_at"] = None
             meta["error"] = None
             if self.defn.max_iterations is not None:
@@ -531,6 +529,10 @@ class LoopRuntime:
             # previous run's own list for the moment between the two.
             if not self.resume:
                 forget_unnamed_records(node)
+                # Or a run that is killed in this loop's first pass goes on after
+                # the passes of an earlier run (#1052).
+                meta.pop("completed_passes", None)
+                meta.pop("failed_passes", None)
             self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
             iterations_effects.extend(self._kept_record(node, i) for i in completed_indices)
             pass_labels = meta.get("pass_labels")

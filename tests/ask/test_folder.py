@@ -634,8 +634,10 @@ def test_a_run_that_dies_while_it_takes_the_folder_over_loses_nothing(
 
     with monkeypatch.context() as patched:
         patched.setattr(Path, "rename", dies)
-        with pytest.raises(GoesOnAlready):
+        # Nobody else goes on with it.
+        with pytest.raises(FolderError, match="The folder for questions can't be used: ") as raised:
             run.take_over(paused)
+    assert not isinstance(raised.value, GoesOnAlready)
     about = json.loads((questions / "dead" / "run.json").read_text())
     assert (about["run_id"], about["continues"]) == ("run-1", "dead")
     [still] = all_runs()

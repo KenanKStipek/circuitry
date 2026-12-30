@@ -375,10 +375,7 @@ class QuestionsOfRun:
         """Go on with *paused*: its folder is that of this run from now on, with the
         questions in it. Raises :class:`GoesOnAlready` if somebody was faster."""
         folder = paused.folder
-        try:
-            lock = _Lock(folder / "lock")
-        except (OSError, FolderError) as exc:
-            raise GoesOnAlready from exc
+        lock = _lock_of(paused)
         own = folder.with_name(self.run_id)
         try:
             if not _can_go_on(folder, _read(folder / "run.json")):
@@ -394,7 +391,7 @@ class QuestionsOfRun:
                 lock = _Lock(own / "lock")
         except (OSError, FolderError) as exc:
             lock.release()
-            raise GoesOnAlready from exc
+            raise _why_not_taken(folder, exc) from exc
         self._folder, self._lock = own, lock
         # Also those that are closed, and only there for whoever has sent an answer.
         numbers = (child.name.removeprefix(".") for child in _children(own))
@@ -739,13 +736,24 @@ def all_runs() -> list[WaitingRun]:
     return sorted(runs, key=lambda run: (str(run.data.get("started_at")), run.folder.name))
 
 
+def _lock_of(paused: WaitingRun) -> _Lock:
+    try:
+        return _Lock(paused.folder / "lock")
+    except (OSError, FolderError) as exc:
+        raise _why_not_taken(paused.folder, exc) from exc
+
+
+def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
+    """A full disk, for example, is nobody who was faster."""
+    if isinstance(exc, OSError) and not _has_gone(folder, exc):
+        return unusable(exc, folder)
+    return GoesOnAlready()
+
+
 def forget(run: WaitingRun) -> None:
     """Remove a paused *run*, with its questions. Raises :class:`GoesOnAlready` if it is
     there again."""
-    try:
-        lock = _Lock(run.folder / "lock")
-    except (OSError, FolderError) as exc:
-        raise GoesOnAlready from exc
+    lock = _lock_of(run)
     _unlink(run.folder / "state.json")
     for child in _children(run.folder):
         if _NUMBERED.fullmatch(child.name.removeprefix(".")):

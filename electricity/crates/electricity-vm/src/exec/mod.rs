@@ -779,6 +779,13 @@ fn dispatch_op<'a>(
                 }
             }
         }
+        if let Some(name) = op.name.as_ref().filter(|_| resume.is_saved()) {
+            // `core/resume.py::begin_step`: it has only what an earlier run left.
+            let node = store.child(parent, &key(name)).ok().flatten();
+            if node.is_some_and(|node| !node.borrow().contains_key(&key("meta"))) {
+                resume = Resume::No;
+            }
+        }
         if let Some(place) = &place {
             resume = noted::begin_step(store, parent, op, place, resume);
         }

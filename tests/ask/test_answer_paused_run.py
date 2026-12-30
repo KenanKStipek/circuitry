@@ -6,7 +6,9 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,8 +16,15 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner, Result
 
-from circuitry.ask.folder import VERSION, QuestionsOfRun, all_runs
+from circuitry.ask.folder import (
+    VERSION,
+    QuestionsOfRun,
+    WaitingQuestion,
+    WaitingRun,
+    all_runs,
+)
 from circuitry.ask.form import read_form
+from circuitry.cli.answer import _command
 from circuitry.cli.app import app
 from circuitry.core.prompt_compose import document_content_digest
 
@@ -89,7 +98,34 @@ def said(result: Result) -> str:
 
 
 def goes_on(run_id: str) -> list[str]:
-    return [sys.executable, "-m", "circuitry.cli.app", "run", "--resume", run_id]
+    # These tests aren't started by an installed `cof`.
+    program, *how, run, resume, named = _command_of(run_id)
+    assert (program, how[0], run, resume, named) == (sys.executable, "-c", "run", "--resume", run_id)
+    return [program, *how, run, resume, named]
+
+
+def _command_of(run_id: str) -> list[str]:
+    return _command(WaitingRun(Path(), {"run_id": run_id, "engine": "cof"}, is_paused=True))[0]
+
+
+@pytest.mark.parametrize("starts", ["the installed cof", "anything else"])
+def test_no_python_file_of_the_folder_is_run(
+    starts: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cof = Path(sysconfig.get_path("scripts"), "cof.exe" if os.name == "nt" else "cof")
+    monkeypatch.setattr(sys, "argv", [str(cof.with_suffix("")) if starts == "the installed cof" else "app.py"])
+    command = _command_of("aaaa-1")
+    assert (command[0] == str(cof)) == (starts == "the installed cof")
+    here = tmp_path / "somebody's"
+    here.mkdir()
+    for name in ("yaml", "typer", "secrets", "circuitry"):
+        (here / f"{name}.py").write_text(f"open({str(tmp_path / 'was-run')!r}, 'w').close()\n")
+    env = {**os.environ, "HOME": str(tmp_path / "home")}
+    ran = subprocess.run(command, cwd=here, env=env, capture_output=True, text=True, timeout=60, check=False)
+    assert not (tmp_path / "was-run").exists()
+    # There is no such run.
+    assert ran.returncode == 1, ran.stderr
+    assert "aaaa-1" in ran.stdout + ran.stderr or "orchestration" in ran.stdout + ran.stderr
 
 
 def test_the_list_says_that_a_run_is_paused(leaves: Leaves) -> None:
@@ -229,3 +265,23 @@ def test_somebody_else_goes_on_with_the_run_meanwhile(
     assert (result.exit_code, started) == (1, [])
     assert "Somebody else goes on with this run already" in said(result)
     other.close()
+
+
+def test_a_run_that_dies_before_it_looks_at_the_answer_is_paused(leaves: Leaves, monkeypatch: pytest.MonkeyPatch) -> None:
+    leaves("aaaa-1", "prime.go")
+    [paused] = all_runs()
+    there = WaitingRun(paused.folder, paused.data, [WaitingQuestion(paused.questions[0].folder, paused.questions[0].data)])
+    # It was there when `cof answer` looked, and has died since.
+    with monkeypatch.context() as patched:
+        patched.setattr("circuitry.cli.answer._found", lambda _name, _step: [(there, there.questions[0])])
+        result = answer("aaaa", "stop")
+    assert result.exit_code == 1
+    assert "The run isn't there any more, but it has the answer. It goes on with: cof answer aaaa-1" in said(result)
+    assert "doc.yml waits for no answer any more, and can go on" in said(answer())
+
+
+def test_an_electricity_of_this_folder_is_not_run(leaves: Leaves, monkeypatch: pytest.MonkeyPatch) -> None:
+    # What Windows finds first.
+    monkeypatch.setattr(shutil, "which", lambda name: None if os.path.isabs(name) else f"./{name}.EXE")
+    run = WaitingRun(Path(), {"run_id": "aaaa-1", "engine": "electricity"}, is_paused=True)
+    assert _command(run)[0] == goes_on("aaaa-1")

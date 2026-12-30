@@ -283,6 +283,10 @@ pub(crate) async fn execute_loop(
         );
         if resume == Resume::No {
             super::unnamed::forget_records(store, &node, None);
+            // Or a run that is killed in this loop's first pass goes on after the
+            // passes of an earlier run (#1052).
+            super::pop_leaf(&meta, "completed_passes");
+            super::pop_leaf(&meta, "failed_passes");
         }
         let goes_on = resume != Resume::No;
         noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);

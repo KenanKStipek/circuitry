@@ -211,15 +211,147 @@ def test_a_loop_goes_on_in_its_pass_however_often_it_is_killed(runs: _Runs, firs
     for page in "ab":
         runs.wait_for(f"draft-{page}")
         runs.answer()
-    for page, engine in (("c", second), ("d", first)):
+    for page, engine, ended_by in (("c", second, signal.SIGKILL), ("d", first, signal.SIGTERM)):
         runs.wait_for(f"draft-{page}")
         runs.asked()
-        runs.dies(run)
+        runs.dies(run, ended_by)
         runs.answer()
         run = runs.start(engine, "--resume", runs.folder().name)
     code, said = runs.end(run)
     assert code == 0, said
     assert runs.log() == [f"{step}-{page}" for page in "abcd" for step in ("draft", "publish")]
+
+
+def _older_state(runs: _Runs, engine: str, document: str, *args: str, **answers: str) -> str:
+    """The state that a finished run of *document* has left, for `--state`."""
+    (runs.work / "doc.yml").write_text(document)
+    (runs.work / "answers.json").write_text(json.dumps({f"prime.{path}": it for path, it in answers.items()}))
+    code, said = runs.end(runs.start(engine, "doc.yml", *args, "--answers", "answers.json", "--out", "older.json"))
+    assert code == 0, said
+    (runs.work / "log").unlink(missing_ok=True)
+    return "older.json"
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_the_passes_of_an_older_run_do_not_count(runs: _Runs, first: str, second: str, tmp_path: Path) -> None:
+    older = _older_state(runs, first, _PASSES, **{"pages.go": "stop"})
+    run = runs.start(first, "doc.yml", "--state", older)
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    run = runs.start(second, "--resume", runs.folder().name, "--out", str(out))
+    for page in "bcd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == [f"{step}-{page}" for page in "abcd" for step in ("draft", "publish")]
+    pages = json.loads(out.read_text())["prime"]["pages"]
+    assert [pages[f"iter_{number}"]["go"]["value"] for number in range(4)] == ["go"] * 4
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_the_steps_of_an_older_run_do_not_count_after_a_second_death(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    again = _ASKS.replace("name: go", "name: again")
+    draft, publish = _writes("draft", "draft"), _writes("publish", "publish")
+    older = _older_state(
+        runs, first, f"effects:\n  - {_ASKS}\n  - {draft}\n  - {again}\n  - {publish}\n", go="stop", again="stop"
+    )
+    run = runs.start(first, "doc.yml", "--state", older)
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(second, "--resume", runs.folder().name)
+    runs.wait_for("draft")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(first, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["draft", "publish"]
+    assert json.loads(out.read_text())["prime"]["again"]["value"] == "go"
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_branch_that_had_not_begun_runs_and_still_reads_the_older_values(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    note = "{type: yield, name: note, template: '{{prime.note.value}}x'}"
+    older = _older_state(
+        runs,
+        first,
+        f"""
+effects:
+  - type: dynamic
+    name: both
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {_ASKS}
+      - type: dynamic
+        name: b
+        effects:
+          - {_writes("one", "one")}
+          - {_writes("two", "two")}
+      - type: loop
+        name: more
+        while: {{mode: cel, expr: state.iter.count < int(state.input.passes)}}
+        max_iterations: 5
+        body:
+          - {_writes("three", "three")}
+  - {note}
+""",
+        "-e",
+        "passes=2",
+        **{"both.go": "stop"},
+    )
+    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=0")
+    runs.asked()
+    runs.dies(run)
+    assert runs.log() == []
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["one", "two"]
+    assert json.loads(out.read_text())["prime"]["note"]["value"] == "xx"
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_while_is_asked_before_a_pass_that_only_an_older_run_had(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    document = f"""
+effects:
+  - type: loop
+    name: pages
+    while: {{mode: cel, expr: state.iter.count < int(state.input.passes)}}
+    max_iterations: 5
+    body:
+      - {_ASKS}
+"""
+    older = _older_state(runs, first, document, "-e", "passes=3", **{"pages.go": "stop"})
+    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=1")
+    runs.asked()
+    runs.dies(run)
+    # As if it had died right after the first pass.
+    state = runs.folder() / "state.json"
+    saved = json.loads(state.read_text())
+    pages = saved["prime"]["pages"]
+    assert "completed_passes" not in pages["meta"]
+    pages["meta"]["completed_passes"] = [0]
+    pages["iter_0"]["go"]["meta"]["completed_at"] = "2099-01-01T00:00:00+00:00"
+    state.write_text(json.dumps(saved))
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    pages = json.loads(out.read_text())["prime"]["pages"]
+    assert pages["value"]["iterations"] == 1
+    assert [name for name in pages if name.startswith("iter_")] == ["iter_0"]
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
