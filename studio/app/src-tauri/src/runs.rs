@@ -19,8 +19,8 @@ use studio_core::run_model::RunModel;
 use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
 use studio_core::runs::{
-    BeforeRun, BeforeStart, EarlierLine, Engines, GoOnWith, Keep, LastRun, News, OpenText,
-    RunInput, RunOptions, Runs, TryStep, TryView, TryWith,
+    BeforeRun, BeforeStart, ChosenModel, EarlierLine, Engines, GoOnWith, Keep, LastRun, News,
+    OpenText, RunInput, RunOptions, Runs, TryStep, TryView, TryWith,
 };
 use studio_core::settings::SettingsFile;
 use studio_core::shell;
@@ -408,6 +408,7 @@ pub fn run_model(
 }
 
 /// From now on the runs of a document have this model, and without one what the settings say.
+/// Answers with what the next run has.
 #[tauri::command(async)]
 pub fn choose_model(
     app: AppHandle,
@@ -415,7 +416,7 @@ pub fn choose_model(
     runs: State<'_, StudioRuns>,
     document: String,
     model: Option<NamedModel>,
-) -> Result<RunModel, String> {
+) -> Result<ChosenModel, String> {
     let (document, folder) = self::document(&studio, &document)?;
     runs.get(&app).choose_model(&document, Some(&folder), model)
 }

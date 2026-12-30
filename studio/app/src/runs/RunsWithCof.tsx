@@ -18,6 +18,12 @@ const isTool = ({ kind }: OnlyInCof) => kind === "tool";
 export const canRun = (cof: Engines["cof"], fromAStep = false) =>
   cof !== null && cof.new_enough && (!fromAStep || cof.starts_from_a_step);
 
+/** Whose it is: also a run has what its document doesn’t. */
+const whose = ({ kind, only_in_run }: OnlyInCof) => {
+  if (!only_in_run) return "Its";
+  return kind === "adapter" ? "The run’s" : "The config’s";
+};
+
 /** Each of them once, in a sentence for the tools and one for anything else. */
 function Reasons(props: { all: OnlyInCof[] }) {
   const tools = () => props.all.filter(isTool);
@@ -37,14 +43,28 @@ function Reasons(props: { all: OnlyInCof[] }) {
         <Show when={more() > 0}> and {more()} more</Show>.{" "}
       </Show>
       <For each={props.all.filter((it) => !isTool(it))}>
-        {({ kind, name }) => (
+        {(it) => (
           <>
-            Its {LABELS[kind]}
-            <code>{name}</code> {worksOnlyInCof(name)}.{" "}
+            {whose(it)} {LABELS[it.kind]}
+            <code>{it.name}</code> {worksOnlyInCof(it.name)}.{" "}
           </>
         )}
       </For>
     </>
+  );
+}
+
+/** The names of steps, in a sentence. */
+function Steps(props: { all: string[] }) {
+  return (
+    <For each={props.all}>
+      {(step, index) => (
+        <>
+          <Show when={index() > 0}>, </Show>
+          <Quoted text={step} />
+        </>
+      )}
+    </For>
   );
 }
 
@@ -54,7 +74,7 @@ function Reasons(props: { all: OnlyInCof[] }) {
  */
 export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | undefined; fromAStep?: boolean }) {
   const { info } = useStudio();
-  const inSteps = () => props.all.filter(({ steps }) => steps.length > 0);
+  const inSteps = () => props.all.filter(({ steps, used }) => steps.length + used.length > 0);
   const missing = () => {
     const { cof } = props;
     if (cof === undefined || canRun(cof, props.fromAStep)) return null;
@@ -103,18 +123,25 @@ export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | und
           <summary>Which steps use {inSteps().length === 1 ? "it" : "them"}</summary>
           <dl>
             <For each={inSteps()}>
-              {({ name, steps }) => (
+              {({ name, steps, used }) => (
                 <div>
                   <dt>
                     <code>{name}</code>
                   </dt>
                   <dd>
-                    <For each={steps}>
-                      {(step, index) => (
-                        <>
-                          <Show when={index() > 0}>, </Show>
-                          <Quoted text={step} />
-                        </>
+                    <Show when={steps.length > 0}>
+                      <p>
+                        <Steps all={steps} />
+                      </p>
+                    </Show>
+                    <For each={used}>
+                      {({ document, steps }) => (
+                        <p>
+                          <code>
+                            <Quoted text={document} most={120} />
+                          </code>
+                          : <Steps all={steps} />
+                        </p>
                       )}
                     </For>
                   </dd>

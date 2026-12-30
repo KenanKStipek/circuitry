@@ -23,8 +23,8 @@ use studio_core::run_model::ModelFrom;
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{
-    GoOnWith, KeptFile, News, OnlyInCof, OpenText, RunInput, RunOptions, Runs, StartNoteKind,
-    TryStatus, TryView, TryWith,
+    GoOnWith, InUsed, KeptFile, News, OnlyInCof, OpenText, RunInput, RunOptions, Runs,
+    StartNoteKind, TryStatus, TryView, TryWith,
 };
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
@@ -404,16 +404,21 @@ effects:
   - {type: tool, name: day, provider: clock, params: {mode: now}}
 ";
 
+fn only_in_cof(kind: UnsupportedKind, name: &str, steps: &[&str]) -> OnlyInCof {
+    OnlyInCof {
+        kind,
+        name: name.to_string(),
+        steps: steps.iter().map(|step| step.to_string()).collect(),
+        used: Vec::new(),
+        only_in_run: false,
+    }
+}
+
 #[test]
 fn what_only_cof_has_is_told_once_with_the_steps_that_have_it() {
     let desk = Desk::new();
     let document = desk.document("pages.yml", PAGES);
     let page = desk.open();
-    let only_in_cof = |kind, name: &str, steps: &[&str]| OnlyInCof {
-        kind,
-        name: name.to_string(),
-        steps: steps.iter().map(|step| step.to_string()).collect(),
-    };
     let extract = ["extracted", "tool", "c", "d", "g"];
     let told = page.runs.before_run(&document, None).unwrap().unsupported;
     let expected = [
@@ -444,6 +449,326 @@ fn a_document_that_needs_cof_since_it_was_asked_about_is_refused_in_one_sentence
     let names = "runtime.persistence, pdf_extract, python_eval, litellm";
     let refused = format!("electricity can't run it: only cof has {names}");
     assert_eq!(error.unwrap_err(), refused);
+}
+
+/// A step with a tool that only `cof` has.
+const EXTRACT: &str = "{type: tool, name: extracted, provider: pdf_extract, params: {path: a.pdf}}";
+/// The marker of a run that electricity refuses before its first step, or at a step that uses something.
+const REFUSED: &str = "is a preview and can't run this orchestration";
+
+/// What the window says is what electricity refuses before the first step, and nothing else.
+#[test]
+fn a_used_document_that_needs_cof_is_told_with_its_name() {
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let write = |name: &str, steps: &str| {
+        let file = project.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("effects: [{steps}]\n")).unwrap();
+        file
+    };
+    write("parts/read.yml", EXTRACT);
+    write("parts/more.yml", "{type: use, name: a, path: read.yml}");
+    write("shelf/pdf.yml", EXTRACT);
+    write("shelf/around.yml", "{type: use, name: a, path: pdf.yml}");
+    write(
+        "parts/broken.yml",
+        &format!("{EXTRACT}, {{type: nothing, name: b}}"),
+    );
+    let asks = "{type: prompt, name: say, provider: 'litellm:gpt', template: Hello}";
+    write("parts/asks.yml", asks);
+    let plan = "{type: reflector, name: plan, allow_tools: [pdf_extract]";
+    let lets = format!("{plan}, effects: [{{type: yield, name: a, template: a}}]}}");
+    write("parts/lets.yml", &lets);
+    let lets = "{type: use, name: b, path: sets.yml, allow_tools: [pdf_extract]}";
+    write("parts/lets_use.yml", lets);
+    let settings = "runtime: {persistence: {enabled: true, provider: sqlite}}\nplugins: [a.b]\n";
+    let sets = write("parts/sets.yml", "{type: yield, name: a, template: a}");
+    let text = std::fs::read_to_string(&sets).unwrap();
+    std::fs::write(&sets, settings.to_string() + &text).unwrap();
+    let page = desk.open();
+    let uses = |what: &str| format!("{{type: use, name: part, {what}}}");
+    let never = |step: &str| {
+        let no = "{mode: cel, expr: 'false'}";
+        format!("{{type: if, name: is_long, if: {no}, then: [{step}]}}")
+    };
+    let no_items = |step: &str| {
+        let each = "{in: input.none, as: it}";
+        format!("{{type: loop, name: each, each: {each}, body: [{step}]}}")
+    };
+    let inline = format!("inline: 'effects: [{EXTRACT}]'");
+    let read = Some("parts/read.yml");
+    for (steps, expected) in [
+        (uses("path: parts/read.yml"), read),
+        (uses("orchestration: parts/read.yml"), read),
+        (uses("path: parts/read.yml, on_error: skip"), read),
+        (uses("path: parts/more.yml"), read),
+        // No run comes to these, and electricity refuses it all the same.
+        (never(&uses("path: parts/read.yml")), read),
+        (no_items(&uses("path: parts/read.yml")), read),
+        (never(&uses("ref: 'shelf:pdf'")), Some("shelf:pdf")),
+        (never(&uses("ref: 'shelf:around'")), Some("shelf/pdf.yml")),
+        // These it knows only once it comes to them.
+        (never(&uses(&inline)), None),
+        (never(&uses("path: 'parts/{{input.which}}.yml'")), None),
+        (never(&uses("path: parts/broken.yml")), None),
+        (never(&uses("path: parts/asks.yml")), None),
+        // Only in the document itself it looks at what a model may use.
+        (uses("path: parts/lets_use.yml"), None),
+        (never(&uses("path: parts/lets.yml")), None),
+        // Nobody reads the settings of a used document.
+        (uses("path: parts/sets.yml"), None),
+    ] {
+        let document = write("a.yml", &steps);
+        let text = std::fs::read_to_string(&document).unwrap();
+        let inputs = "interface: {inputs: {none: {default: []}, which: {default: read}}}\n";
+        std::fs::write(&document, inputs.to_string() + &text).unwrap();
+        let told = page.runs.before_run(&document, None).unwrap();
+        let expected = expected.map(|name| OnlyInCof {
+            used: vec![InUsed {
+                document: name.to_string(),
+                steps: vec!["extracted".to_string()],
+            }],
+            ..only_in_cof(UnsupportedKind::Tool, "pdf_extract", &[])
+        });
+        assert_eq!(told.unsupported, Vec::from_iter(expected), "{steps}");
+        let is_refused = !told.unsupported.is_empty();
+        if is_refused {
+            let options = RunOptions {
+                allow: told.asks,
+                ..RunOptions::default()
+            };
+            let error = page.runs.start(&document, None, &[], &options);
+            let refused = "electricity can't run it: only cof has pdf_extract";
+            assert_eq!(error.unwrap_err(), refused, "{steps}");
+        }
+        if electricity().is_some() {
+            let error = desk.error_with(&document, &["--allow-capabilities", "fs-read"]);
+            assert_eq!(error.contains(REFUSED), is_refused, "{steps}: {error}");
+            assert!(is_refused || error.is_empty(), "{steps}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_tool_that_a_model_may_use_is_a_reason_for_cof_with_the_step_that_allows_it() {
+    let desk = Desk::new();
+    let page = desk.open();
+    let said = "{type: yield, name: said, template: a}";
+    let lets = |name: &str, tools: &str| {
+        format!("{{type: reflector, name: {name}, effects: [{said}], allow_tools: [{tools}]}}")
+    };
+    let never = |steps: &str| {
+        let no = "{mode: cel, expr: 'false'}";
+        format!("{{type: if, name: is_long, if: {no}, then: [{steps}]}}")
+    };
+    let part = "{type: use, name: part, path: part.yml, allow_tools: [web_fetch]}";
+    let ignored =
+        format!("{{type: dynamic, name: all, effects: [{said}], allow_tools: [pdf_extract]}}");
+    desk.document("part.yml", &format!("effects: [{said}]\n"));
+    let extract = |steps: &[&str]| only_in_cof(UnsupportedKind::Tool, "pdf_extract", steps);
+    let fetch = only_in_cof(UnsupportedKind::Tool, "web_fetch", &["part"]);
+    for (steps, expected) in [
+        (
+            never(&lets("plan", "shell, ' PDF_Extract '")),
+            vec![extract(&["plan"])],
+        ),
+        (part.to_string(), vec![fetch.clone()]),
+        // The same tool twice is one reason.
+        (
+            never(&format!(
+                "{}, {part}, {EXTRACT}",
+                lets("plan", "pdf_extract")
+            )),
+            vec![extract(&["extracted", "plan"]), fetch],
+        ),
+        (never(&lets("plan", "shell")), vec![]),
+        // Another kind of step ignores it.
+        (ignored, vec![]),
+    ] {
+        let document = desk.document("a.yml", &format!("effects: [{steps}]\n"));
+        let told = page.runs.before_run(&document, None).unwrap().unsupported;
+        assert_eq!(told, expected, "{steps}");
+        if electricity().is_some() {
+            let error = desk.error_of(&document);
+            let is_refused =
+                error.contains(REFUSED) || error.contains("'allow_tools' names unknown");
+            assert_eq!(is_refused, !told.is_empty(), "{steps}: {error}");
+        }
+    }
+    // cof hasn't that one either.
+    let text = format!("effects: [{}]\n", lets("plan", "pdf_extrakt"));
+    let document = desk.document("a.yml", &text);
+    let told = page.runs.before_run(&document, None).unwrap().unsupported;
+    assert_eq!(told, []);
+}
+
+#[test]
+fn a_tool_of_the_document_and_of_what_it_uses_is_told_once() {
+    let desk = Desk::new();
+    let project = desk.has_libraries();
+    let also = EXTRACT.replace("extracted", "also");
+    let evaluates = "{type: tool, name: pages, provider: python_eval, params: {code: '1'}}";
+    std::fs::create_dir(project.join("flows")).unwrap();
+    let part = |name: &str, steps: &str| {
+        std::fs::write(project.join(name), format!("effects: [{steps}]\n")).unwrap();
+    };
+    part("read.yml", &format!("{EXTRACT}, {evaluates}, {also}"));
+    let used = "{type: use, name: a, path: ../read.yml}, {type: use, name: b, ref: comic_strip}";
+    part("flows/a.yml", &format!("{EXTRACT}, {used}"));
+    let page = desk.open();
+    let document = project.join("flows/a.yml");
+    let told = |folder: Option<&Path>| page.runs.before_run(&document, folder).unwrap().unsupported;
+    let told_from = told(Some(&project));
+    let names: Vec<&str> = told_from.iter().map(|it| &*it.name).collect();
+    assert_eq!(names, ["pdf_extract", "python_eval", "comfyui"]);
+    let in_used = |document: &str, steps: &[&str]| InUsed {
+        document: document.to_string(),
+        steps: steps.iter().map(|step| step.to_string()).collect(),
+    };
+    assert_eq!(told_from[0].steps, ["extracted"]);
+    assert_eq!(
+        told_from[0].used,
+        [in_used("read.yml", &["extracted", "also"])]
+    );
+    assert!(told_from[1].steps.is_empty());
+    assert_eq!(told_from[1].used, [in_used("read.yml", &["pages"])]);
+    assert_eq!(told_from[2].used[0].document, "comic_strip");
+    // From somewhere else a person needs all of its path.
+    let place = Path::new("~").join("project").join("read.yml");
+    let place = place.to_string_lossy();
+    assert_eq!(told(None)[1].used, [in_used(&place, &["pages"])]);
+}
+
+#[test]
+fn what_only_the_config_of_a_run_has_is_told_before_it() {
+    let desk = Desk::new();
+    let document = desk.document("a.yml", "");
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let page = desk.open();
+    let told = |settings: &Value, text: &str| {
+        std::fs::write(&config, settings.to_string()).unwrap();
+        std::fs::write(&document, text).unwrap();
+        let told = page.runs.before_run(&document, None).unwrap().unsupported;
+        if !told.is_empty() {
+            let error = page
+                .runs
+                .start(&document, None, &[], &RunOptions::default());
+            let error = error.unwrap_err();
+            assert!(error.starts_with("electricity can't run it: only cof has"));
+        }
+        if electricity().is_some() {
+            let error = desk.error_of(&document);
+            assert_eq!(error.contains(REFUSED), !told.is_empty(), "{text}: {error}");
+        }
+        told
+    };
+    let of_config = |name: &str| OnlyInCof {
+        only_in_run: true,
+        ..only_in_cof(UnsupportedKind::Field, name, &[])
+    };
+    let dsn = "postgres://127.0.0.1:1/a";
+    let persists = json!({"runtime": {"persistence": {"enabled": true, "dsn": dsn}}});
+    assert_eq!(told(&persists, QUICK), [of_config("runtime.persistence")]);
+    let off = format!("runtime: {{persistence: {{enabled: false}}}}\n{QUICK}");
+    assert_eq!(told(&persists, &off), []);
+    let own = format!("runtime: {{persistence: {{enabled: true, dsn: '{dsn}'}}}}\n{QUICK}");
+    let persistence = only_in_cof(UnsupportedKind::Field, "runtime.persistence", &[]);
+    assert_eq!(told(&persists, &own), [persistence]);
+    assert_eq!(
+        told(&json!({"plugins": ["a.b"]}), QUICK),
+        [of_config("plugins")]
+    );
+    // Those are only allowed.
+    assert_eq!(told(&json!({"enabled_plugins": ["a.b"]}), QUICK), []);
+
+    let litellm = json!({"default_adapter": " LiteLLM", "default_model": "gpt"});
+    let adapter = |steps: &[&str]| [only_in_cof(UnsupportedKind::Adapter, "litellm", steps)];
+    let of_run = || {
+        let [adapter] = adapter(&[]);
+        [OnlyInCof {
+            only_in_run: true,
+            ..adapter
+        }]
+    };
+    assert_eq!(told(&litellm, ONE_STEP), of_run());
+    let own = format!("adapter: litellm\n{ONE_STEP}");
+    assert_eq!(told(&litellm, &own), adapter(&[]));
+    assert_eq!(told(&litellm, QUICK), []);
+    let alias = json!({"default_adapter": "mine", "default_model": "gpt",
+        "runtime": {"adapters": {"mine": {"adapter": "litellm"}}}});
+    assert_eq!(told(&alias, ONE_STEP), of_run());
+    let named = ONE_STEP.replace("name: say", "name: say, provider: 'mine:gpt'");
+    assert_eq!(told(&alias, &named), adapter(&["say"]));
+}
+
+/// The settings of a document that was fetched count only where the person says so.
+#[test]
+fn what_a_fetched_document_may_not_set_is_no_reason_for_cof() {
+    let desk = Desk::new();
+    desk.has_libraries();
+    let library = desk.places.home.join(".cache/circuitry/library/hub/abc");
+    let document = library.join("fetched.yml");
+    let sets = "runtime: {persistence: {enabled: true, dsn: 'postgres://127.0.0.1:1/a'}}\n";
+    std::fs::write(&document, format!("{sets}plugins: [a.b]\n{PLAIN}")).unwrap();
+    let page = desk.open();
+    let told = || page.runs.before_run(&document, None).unwrap().unsupported;
+    assert_eq!(told(), []);
+    if electricity().is_some() {
+        assert_eq!(desk.error_of(&document), "");
+    }
+    let config = desk.places.home.join(".config/circuitry/config.json");
+    let mut all: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    all["trust_orchestration_runtime"] = json!(true);
+    std::fs::write(&config, all.to_string()).unwrap();
+    let names = told().into_iter().map(|it| it.name);
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["runtime.persistence", "plugins"]
+    );
+    if electricity().is_some() {
+        assert!(desk.error_of(&document).contains(REFUSED));
+    }
+    // What it uses counts as for any other document.
+    std::fs::write(
+        &document,
+        "effects: [{type: use, name: a, path: part.yml}]\n",
+    )
+    .unwrap();
+    std::fs::write(library.join("part.yml"), format!("effects: [{EXTRACT}]\n")).unwrap();
+    assert_eq!(told()[0].used[0].document, "part.yml");
+    if electricity().is_some() {
+        let error = desk.error_with(&document, &["--allow-capabilities", "fs-read"]);
+        assert!(error.contains(REFUSED), "{error}");
+    }
+}
+
+#[test]
+fn another_model_can_be_one_that_electricity_runs() {
+    let desk = Desk::new();
+    let document = desk.document("a.yml", ONE_STEP);
+    let page = desk.open();
+    let choose = |provider: &str| {
+        let model = NamedModel {
+            provider: provider.to_string(),
+            model: "gpt".to_string(),
+        };
+        let chosen = page.runs.choose_model(&document, None, Some(model));
+        let unsupported = chosen.unwrap().unsupported;
+        let before = page.runs.before_run(&document, None).unwrap();
+        assert_eq!(unsupported, before.unsupported);
+        unsupported
+    };
+    let adapter = only_in_cof(UnsupportedKind::Adapter, "litellm", &[]);
+    let of_run = OnlyInCof {
+        only_in_run: true,
+        ..adapter.clone()
+    };
+    assert_eq!(choose("litellm"), [of_run]);
+    assert_eq!(choose("ollama"), []);
+    // The one that the document names stays the reason.
+    std::fs::write(&document, format!("adapter: litellm\n{ONE_STEP}")).unwrap();
+    assert_eq!(choose("ollama"), [adapter]);
 }
 
 /// A page that finds only this `cof`, which says *says* to everything. The computer that the test
@@ -606,8 +931,13 @@ impl Desk {
 
     /// What `electricity run` says of the document in a terminal.
     fn error_of(&self, document: &Path) -> String {
+        self.error_with(document, &[])
+    }
+
+    fn error_with(&self, document: &Path, options: &[&str]) -> String {
         let mut command = std::process::Command::new(electricity().unwrap());
         command.arg("run").arg(document).arg("--quiet").env_clear();
+        command.args(options);
         command.env("HOME", &self.places.home);
         command.env("USERPROFILE", &self.places.home);
         command.env("PATH", std::env::var_os("PATH").unwrap());
@@ -3240,7 +3570,11 @@ fn a_choice_is_there_at_the_next_start_also_for_going_on_and_for_a_try_until_it_
         provider: " two ".to_string(),
         model: "chosen\n".to_string(),
     });
-    let now = page.runs.choose_model(&document, None, model).unwrap();
+    let now = page
+        .runs
+        .choose_model(&document, None, model)
+        .unwrap()
+        .model;
     assert_eq!((now.from, now.own_steps), (ModelFrom::Choice, 1));
     let nothing = NamedModel {
         provider: "two".to_string(),
@@ -3282,7 +3616,7 @@ fn a_choice_is_there_at_the_next_start_also_for_going_on_and_for_a_try_until_it_
     assert_eq!(of_try(&mut page, "prime.say"), ["two", "chosen"]);
     assert_eq!(of_try(&mut page, "prime.own"), ["one", "steps"]);
 
-    let back = page.runs.choose_model(&document, None, None).unwrap();
+    let back = page.runs.choose_model(&document, None, None).unwrap().model;
     assert_eq!(back.from, ModelFrom::Settings);
     let last = page.start(&document);
     page.run_to_its_end(&last);

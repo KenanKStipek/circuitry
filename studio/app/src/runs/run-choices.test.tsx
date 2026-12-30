@@ -161,13 +161,20 @@ it("names the command for a library that wasn't fetched, and runs nothing before
   expect(startRun).not.toHaveBeenCalled();
 });
 
-const tool = (name: string, ...steps: string[]): OnlyInCof => ({ kind: "tool", name, steps });
+const only = (kind: OnlyInCof["kind"], name: string, steps: string[] = []): OnlyInCof => ({
+  kind,
+  name,
+  steps,
+  used: [],
+  only_in_run: false,
+});
+const tool = (name: string, ...steps: string[]) => only("tool", name, steps);
 const COF = { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "~/.local/bin/cof" };
 
 /** The window before a run of what only cof can run, on a computer with this cof. */
-async function askedWith(unsupported: OnlyInCof[], cof: Engines["cof"] = COF, address = "") {
+async function askedWith(unsupported: OnlyInCof[], cof: Engines["cof"] = COF, address = "", more: Partial<Core> = {}) {
   const engines = async (): Promise<Engines> => ({ electricity: null, cof });
-  const opened = await open(address, { beforeRun: async () => before({ unsupported }), engines });
+  const opened = await open(address, { beforeRun: async () => before({ unsupported }), engines, ...more });
   await opened.openFolder();
   await opened.press("▶ Run");
   const dialog = await screen.findByRole("dialog");
@@ -197,9 +204,9 @@ it("says once that nine steps with two tools run with cof, and which they are on
 it("names three tools and counts the others, and has a short sentence for each other reason", async () => {
   const tools = ["pdf_extract", "python_eval", "web_search", "notion", "slack"].map((name) => tool(name, `a_${name}`));
   const others: OnlyInCof[] = [
-    { kind: "field", name: "plugins", steps: [] },
-    { kind: "field", name: "runtime.persistence", steps: [] },
-    { kind: "adapter", name: "litellm", steps: ["say"] },
+    only("field", "plugins"),
+    only("field", "runtime.persistence"),
+    only("adapter", "litellm", ["say"]),
   ];
   const { why } = await askedWith([...others, ...tools]);
   expect(why.querySelector("p")!.textContent.trim()).toBe(
@@ -210,8 +217,43 @@ it("names three tools and counts the others, and has a short sentence for each o
   expect(all).toEqual(["litellm", ...tools.map(({ name }) => name)]);
 });
 
+it("names a used document only in what unfolds, with its steps that have the tool", async () => {
+  const used = [
+    { document: "parts/read.yml", steps: ["extracted", "also"] },
+    { document: "shelf:pdf", steps: ["pages"] },
+  ];
+  const { why } = await askedWith([
+    { ...tool("pdf_extract", "own"), used },
+    { ...tool("python_eval"), used: used.slice(1) },
+  ]);
+  const sentence = "This one runs with cof. electricity doesn’t have these tools yet: pdf_extract, python_eval.";
+  expect(why.querySelector("p")!.textContent.trim()).toBe(sentence);
+  const lines = [...why.querySelectorAll("dd")].map((its) => [...its.children].map((line) => line.textContent));
+  expect(lines).toEqual([["own", "parts/read.yml: extracted, also", "shelf:pdf: pages"], ["shelf:pdf: pages"]]);
+});
+
+it("says of what the document doesn't have that it is the config's, or the run's", async () => {
+  const of = (kind: OnlyInCof["kind"], name: string): OnlyInCof => ({ ...only(kind, name), only_in_run: true });
+  const { why } = await askedWith([of("field", "runtime.persistence"), of("field", "plugins"), of("adapter", "litellm")]);
+  expect(why.textContent.trim()).toBe(
+    "This one runs with cof. The config’s runtime.persistence works only in cof. The config’s plugins work only in cof. " +
+      "The run’s adapter litellm works only in cof.",
+  );
+});
+
+it("runs with electricity once a model was chosen whose adapter that has", async () => {
+  const chooseModel = vi.fn<Core["chooseModel"]>(async () => ({ model: QWEN, unsupported: [] }));
+  const { startRun, press } = await askedWith([{ ...only("adapter", "litellm"), only_in_run: true }], COF, "", { chooseModel });
+  await press("Change…");
+  fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Enter" });
+  await screen.findByRole("button", { name: "Run" });
+  expect(screen.queryByRole("region", { name: "Why it runs with cof" })).toBeNull();
+  await press("Run");
+  expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: null, allow: [] });
+});
+
 it("has nothing to unfold where no step is the reason", async () => {
-  const { why } = await askedWith([{ kind: "field", name: "runtime.persistence", steps: [] }]);
+  const { why } = await askedWith([only("field", "runtime.persistence")]);
   expect(why.textContent.trim()).toBe("This one runs with cof. Its runtime.persistence works only in cof.");
 });
 

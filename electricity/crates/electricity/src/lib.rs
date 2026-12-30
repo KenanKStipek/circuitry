@@ -195,8 +195,8 @@ pub fn dump_ir(
 // ---------------------------------------------------------------------
 
 use electricity_bytecode::{
-    EffectPath, first_unsupported, format_config_refusal, format_permanent_adapter_refusal,
-    format_refusal, runtime_plugins_reason,
+    EffectPath, default_adapter_called_directly, first_unsupported, format_config_refusal,
+    format_permanent_adapter_refusal, format_refusal, runtime_plugins_reason,
 };
 use electricity_config::CircuitryConfig;
 use electricity_config::run_limits::LimitKind;
@@ -326,77 +326,6 @@ fn has_prompt_effects(op: &electricity_bytecode::Op) -> bool {
             LeafKind::Yield(_) | LeafKind::Report(_) => false,
         },
         NodeKind::Control(region) => region_has_prompt_effects(region),
-    }
-}
-
-/// Issue #498, #448: whether the
-/// *root* document itself (never a `use` child's own content, which
-/// isn't expanded inline here -- a `use` leaf never recurses) has an
-/// effect that would call *this run's own default adapter* directly --
-/// a `prompt` (regardless of its own `provider:`, conservatively: a
-/// provider override still falls back to the default on
-/// `provider_fallbacks` exhaustion), a model-mode `if`/`while`
-/// (`core/conditional.py`'s own mode-model branch always calls
-/// `generate()` on the document's default adapter, never a per-
-/// condition override), or a model-mode `expect:` on a `tool`/`use`
-/// effect. A `use` effect's own body never counts on its own (the
-/// placeholder below exists precisely for a default reached *only*
-/// through one) -- only its own `expect:`, when present and model-mode,
-/// does. Issue #498 flips `Supported::prompt` to `true`, so a
-/// `prompt` effect itself no longer refuses outright under this
-/// build's own `Supported` -- this predicate still matters for it,
-/// now for a different reason: catching an *unbuildable* default
-/// adapter before a `prompt` ever dispatches to it (this module's own
-/// up-front refusal, below). Issue #513 flips `Supported::
-/// model_condition`/`model_expect` to `true`, so a model-mode
-/// `if`/`while`/`expect:` no longer refuses outright either -- this
-/// predicate already matched `Condition::Model`/`ExpectCondition::
-/// Model` from the start (issue #495), so it needed no change of
-/// its own once #513 landed. This predicate's own unit tests exercise
-/// it directly, against a hand-built `Op`, rather than through a real
-/// run.
-fn default_adapter_called_directly(op: &electricity_bytecode::Op) -> bool {
-    use electricity_bytecode::{Condition, ExpectCondition, LeafKind, LoopSpec, NodeKind, Region};
-
-    fn region_calls_default_adapter(region: &Region) -> bool {
-        match region {
-            Region::Block { ops, .. } => ops.iter().any(default_adapter_called_directly),
-            Region::Parallel { branches, .. } => {
-                branches.iter().any(default_adapter_called_directly)
-            }
-            Region::TryFinally { body, finally } => {
-                region_calls_default_adapter(body) || region_calls_default_adapter(finally)
-            }
-            Region::If {
-                cond, then_, else_, ..
-            } => {
-                matches!(cond, Condition::Model { .. })
-                    || region_calls_default_adapter(then_)
-                    || else_.as_deref().is_some_and(region_calls_default_adapter)
-            }
-            Region::Loop { spec, body, .. } => {
-                matches!(spec, LoopSpec::While(Condition::Model { .. }))
-                    || region_calls_default_adapter(body)
-            }
-        }
-    }
-
-    if !op.enabled {
-        return false;
-    }
-    match &op.kind {
-        NodeKind::Leaf(leaf) => match leaf.as_ref() {
-            LeafKind::Prompt(_) => true,
-            LeafKind::Use(use_op) => {
-                matches!(&use_op.expect, Some(ExpectCondition::Model { .. }))
-            }
-            LeafKind::Tool(tool) => {
-                matches!(&tool.expect, Some(ExpectCondition::Model { .. }))
-            }
-            LeafKind::Reflector(reflector) => region_calls_default_adapter(&reflector.inner),
-            LeafKind::Yield(_) | LeafKind::Report(_) => false,
-        },
-        NodeKind::Control(region) => region_calls_default_adapter(region),
     }
 }
 
