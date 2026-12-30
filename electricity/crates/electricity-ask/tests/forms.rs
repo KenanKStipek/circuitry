@@ -231,8 +231,10 @@ fn type_into(path: &str) {
         );
         let form = reading.form.expect("a form").data;
         let question = at(entry, "question").and_then(Value::as_dict);
-        let mut plain = PlainForm::new(&form, places);
-        let above = introduction(question.expect("a question"), "Ctrl-D puts it off.", places);
+        let question = question.expect("a question");
+        let filled_in = question.get(&Value::from("filled_in"));
+        let mut plain = PlainForm::new(&form, places).filled_in(filled_in);
+        let above = introduction(question, "Ctrl-D puts it off.", places);
         assert_eq!(above + &plain.asked(), text(entry, "shown"));
         let mut answer = None;
         for typed in at(entry, "lines").and_then(Value::as_list).expect("lines") {

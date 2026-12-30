@@ -285,6 +285,26 @@ pub(crate) fn nothing(kind: Kind) -> Value {
     }
 }
 
+/// What the *fields* still take of *filled_in*, an answer to their form as it was before
+/// it changed (`ask/form.py::still_fitting`).
+pub(crate) fn still_fitting(
+    fields: &[Field],
+    is_single: bool,
+    filled_in: Option<&Value>,
+    places: Option<&dyn Places>,
+) -> Dict {
+    let filled_in = filled_in.filter(|it| !it.is_none());
+    let looked = fields.iter().filter_map(|field| {
+        let name = Value::from(field.name.as_str());
+        let raw = match is_single {
+            true => filled_in?,
+            false => filled_in?.as_dict()?.get(&name)?,
+        };
+        Some((name, given(field, raw, places).ok()?))
+    });
+    looked.collect()
+}
+
 /// The value of *field* for *raw*, or why it isn't an answer to it.
 pub(crate) fn given(
     field: &Field,

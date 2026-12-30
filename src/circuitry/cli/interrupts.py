@@ -75,6 +75,10 @@ duration of one run:
   - A SIGHUP while a question waits for a person doesn't stop the run
     (#1052): it can be answered from another terminal. Nor does any SIGHUP
     after that one (``CancellationToken.outlives_hangup``).
+  - A SIGTERM while a question waits ends the process at once, without any
+    ``finally:``, if the state of the run is saved beside the question: the run
+    isn't over then, and goes on when it is answered
+    (``CancellationToken.puts_aside``). A computer that shuts down sends one.
   - Nor does a SIGINT while somebody writes an answer in an editor: that Ctrl-C
     is for the editor (``CancellationToken.leaves_alone``).
 
@@ -194,6 +198,8 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
             return
         if process_token().leaves_alone(signum):
             # A question is open. This is no first signal either: the next one is.
+            return
+        if process_token().puts_aside(signum) and process_token().put_aside(_EXIT_CODES[signum]):
             return
         signal_count.stand_in_for(interrupted)
         # Counted before touching the token at all: this decides

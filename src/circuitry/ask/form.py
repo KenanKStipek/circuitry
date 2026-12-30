@@ -854,6 +854,16 @@ def answer_of_field(
         return None, str(bad)
 
 
+def still_fitting(form: Mapping[str, Any], filled_in: Any, *, places: Places | None = None) -> dict[str, Any]:
+    """What the fields of *form* still take of *filled_in*, an answer to it as it was
+    before it changed."""
+    given = {"value": filled_in} if form["single"] and filled_in is not None else filled_in
+    if not isinstance(given, Mapping):
+        return {}
+    looked = ((it["name"], answer_of_field(it, given[it["name"]], places=places)) for it in form["fields"] if it["name"] in given)
+    return {name: value for name, (value, why) in looked if why is None}
+
+
 def _as_text_key(key: Any) -> str:
     return json.dumps(key) if _type_of(key) is not None or key is None else _what_it_is(key)
 

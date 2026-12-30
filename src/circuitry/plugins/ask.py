@@ -102,8 +102,10 @@ class AskPlugin:
         answer = take(question)
         value = value_of(reading.form, answer, places=places)
         assert answer is not None
-        answered_at = datetime.now(timezone.utc).isoformat()
         waited = answer.waited
+        answered_at = datetime.now(timezone.utc).isoformat()
+        if waited is not None and waited.answered_at is not None:
+            answered_at = waited.answered_at
         record = {
             **({} if waited is None else waited.record),
             "answered_at": answered_at,

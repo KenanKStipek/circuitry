@@ -249,6 +249,16 @@ TYPED: list[tuple[dict[str, Any], list[str]]] = [
     ({"fields": {"n": {"type": "integer"}, "b": {"when": "n > 1 ? true : n"}}}, ["1", "", "1", "2", "b", ""]),
 ]
 
+#: What somebody has answered before the form changed, and what is typed then.
+CHANGED: list[tuple[dict[str, Any], Any, list[str]]] = [
+    (PUBLISH, {"what": "change", "change": "Shorter", "gone": 1}, [""]),
+    (PUBLISH, {"what": "nothing of these", "change": "Shorter"}, ["2", ""]),
+    (one(options=["publish", "stop"], default="stop"), "publish", ["1", "2"]),
+    (one(options=["publish", "stop"], default="stop"), {"what": "publish"}, [""]),
+    (one(type="integer", max=5), 7, ["5"]),
+    (one(format="file"), "notes.md", [""]),
+]
+
 
 class Disk:
     def kind(self, path: str) -> Any:
@@ -289,14 +299,16 @@ def looked_at(params: dict[str, Any], answers: list[Any]) -> dict[str, Any]:
     return entry
 
 
-def typed(params: dict[str, Any], lines: list[str], *, by_model: bool) -> dict[str, Any]:
+def typed(params: dict[str, Any], lines: list[str], *, by_model: bool = False, filled_in: Any = None) -> dict[str, Any]:
     """The plain form of *params*, and what it says to each of *lines*."""
     made = read_form(params, step="go", places=Disk())
     assert made.form is not None, made.problems
     question = {"path": "prime.go", "document": "doc.yml", "by_model": by_model, "form": made.form.data}
     if made.form.countdown_ms is not None:
         question["countdown_ms"] = made.form.countdown_ms
-    plain = PlainForm(made.form.data, places=Disk())
+    if filled_in is not None:
+        question["filled_in"] = filled_in
+    plain = PlainForm(made.form.data, places=Disk(), filled_in=filled_in)
     shown = introduction(question, how="Ctrl-D puts it off.", places=Disk()) + plain.asked()
     entry: dict[str, Any] = {"params": params, "question": question, "shown": shown, "lines": []}
     for line in lines:
@@ -316,7 +328,8 @@ def corpus() -> str:
 
 
 def plain_corpus() -> str:
-    return _written([typed(params, lines, by_model=at == 1) for at, (params, lines) in enumerate(TYPED)])
+    first = [typed(params, lines, by_model=at == 1) for at, (params, lines) in enumerate(TYPED)]
+    return _written([*first, *(typed(params, lines, filled_in=before) for params, before, lines in CHANGED)])
 
 
 def _written(forms: list[dict[str, Any]]) -> str:

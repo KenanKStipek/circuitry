@@ -1,0 +1,833 @@
+"""A run that dies while a question is open, and the one that goes on with it (#1052).
+
+Each run is a program of its own. What one engine has left, the other goes on with. The
+steps write what they do into a file, so a step that is done twice is in it twice.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .on_terminal import OnTerminal
+from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
+
+_DEADLINE_S = 60
+#: Which one asks, and which one goes on.
+_PAIRS = [("cof", "cof"), ("electricity", "electricity"), ("cof", "electricity"), ("electricity", "cof")]
+
+
+def _writes(name: str, text: str, *, then: str = "") -> str:
+    args = json.dumps(["-c", f"echo {text} >> log{then}"])
+    return (
+        f"{{type: tool, name: {name}, provider: shell, "
+        f"params: {{command: sh, allowed_commands: [sh], args: {args}}}}}"
+    )
+
+
+_ASKS = "{type: tool, name: go, provider: ask, params: {question: Go on?, options: [go, stop]}}"
+_BRANCHES = f"""
+effects:
+  - {_writes("first", "first")}
+  - type: dynamic
+    name: both
+    flow: tree
+    effects:
+      - type: dynamic
+        name: a
+        effects:
+          - {_writes("draft", "draft")}
+          - {_ASKS}
+          - {_writes("publish", "publish")}
+      - type: dynamic
+        name: b
+        effects:
+          - {_writes("one", "one")}
+          - {_writes("two", "two", then="; test -e fast || sleep 60")}
+  - {_writes("last", "last")}
+finally:
+  - {_writes("cleanup", "cleanup")}
+"""
+_PASSES = f"""
+effects:
+  - {{type: tool, name: list, provider: cel, params: {{expr: "['a', 'b', 'c', 'd']"}}}}
+  - type: loop
+    name: pages
+    each: {{in: prime.list.value, as: page}}
+    body:
+      - {_writes("draft", "draft-{{page}}")}
+      - {_ASKS}
+      - {_writes("publish", "publish-{{page}}")}
+"""
+
+
+class _Runs:
+    """The runs of one document, each in a process of its own."""
+
+    def __init__(self, folder: Path, electricity: Path) -> None:
+        self._engines = {"cof": [sys.executable, "-m", "circuitry.cli.app"], "electricity": [str(electricity)]}
+        self.work = folder / "work"
+        self.questions = folder / "questions"
+        self.work.mkdir()
+        self._env = {
+            **os.environ,
+            "HOME": str(folder / "home"),
+            "CIRCUITRY_QUESTIONS_DIR": str(self.questions),
+        }
+        for name in ("CIRCUITRY_RUN_ID", "CIRCUITRY_CONFIG", "XDG_STATE_HOME"):
+            self._env.pop(name, None)
+        # `cof answer` looks for it there.
+        (folder / "bin").mkdir()
+        (folder / "bin" / "electricity").symlink_to(electricity)
+        self._env["PATH"] = f"{folder / 'bin'}{os.pathsep}{self._env['PATH']}"
+        self._started: list[subprocess.Popen[str]] = []
+
+    def answering(self, *args: str, cwd: Path) -> tuple[int, str]:
+        """`cof answer`, and what comes of it."""
+        done = subprocess.run(
+            [*self._engines["cof"], "answer", *args], capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, cwd=cwd, env=self._env, timeout=_DEADLINE_S,
+        )  # fmt: skip
+        return done.returncode, " ".join((done.stderr + done.stdout).split())
+
+    def on_a_terminal(self, *args: str, cwd: Path) -> OnTerminal:
+        env = {**self._env, "TERM": "xterm-256color"}
+        return OnTerminal([*self._engines["cof"], *args], cwd=cwd, env=env, size=(80, 24))
+
+    def start(self, engine: str, *args: str, cwd: Path | None = None, **env: str) -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            [*self._engines[engine], "run", *args],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, cwd=cwd or self.work, env={**self._env, **env}, start_new_session=True,
+        )  # fmt: skip
+        self._started.append(process)
+        return process
+
+    def end(self, process: subprocess.Popen[str]) -> tuple[int, str]:
+        """Its exit code, and all that it said."""
+        out, err = process.communicate(timeout=_DEADLINE_S)
+        return process.returncode, " ".join((err + out).split())
+
+    def dies(self, process: subprocess.Popen[str], of: signal.Signals = signal.SIGKILL) -> tuple[int, str]:
+        os.kill(process.pid, of)
+        return self.end(process)
+
+    def log(self) -> list[str]:
+        file = self.work / "log"
+        return file.read_text().split() if file.exists() else []
+
+    def folder(self) -> Path:
+        [folder] = self.questions.iterdir()
+        return folder
+
+    def asked(self) -> Path:
+        """The folder of the question that waits, once one does."""
+        until = time.monotonic() + _DEADLINE_S
+        while time.monotonic() < until:
+            for question in self.questions.glob("*/[0-9]*/question.json"):
+                if not (question.parent / "answer.json").exists():
+                    return question.parent
+            time.sleep(0.02)
+            last = self._started[-1]
+            if last.poll() is not None and all(run.poll() is not None for run in self._started):
+                raise AssertionError(f"the run ended, and asked nothing: {self.end(last)}")
+        raise AssertionError(f"no question came; the steps that ran: {self.log()}")
+
+    def answer(self, answer: Any = "go", at: str = "2099-01-01T00:00:00+00:00") -> None:
+        question = self.asked()
+        written = question / ("." + "0" * 16)
+        written.write_text(json.dumps({"v": 1, "answer": answer, "from": "cof answer", "at": at}))
+        written.rename(question / "answer.json")
+
+    def wait_for(self, entry: str) -> None:
+        until = time.monotonic() + _DEADLINE_S
+        while entry not in self.log():
+            assert time.monotonic() < until, f"'{entry}' never ran, only {self.log()}"
+            time.sleep(0.02)
+
+    def close(self) -> None:
+        for process in self._started:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+
+
+@pytest.fixture
+def runs(tmp_path: Path, electricity_binary: Path) -> Iterator[_Runs]:  # noqa: F811
+    found = _Runs(tmp_path, electricity_binary)
+    yield found
+    found.close()
+
+
+@pytest.mark.parametrize("ended_by", [signal.SIGKILL, signal.SIGTERM])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_two_branches_have_done_is_not_done_again(
+    runs: _Runs, ended_by: signal.Signals, first: str, second: str, tmp_path: Path
+) -> None:
+    (runs.work / "doc.yml").write_text(_BRANCHES)
+    run = runs.start(first, "doc.yml")
+    question = runs.asked()
+    runs.wait_for("two")
+    code, said = runs.dies(run, ended_by)
+
+    assert code == (143 if ended_by == signal.SIGTERM else -signal.SIGKILL)
+    if ended_by == signal.SIGTERM:
+        assert "doc.yml is paused, not running: prime.both.a.go still waits for an answer." in said
+        assert f"Answer it with: cof answer {question.parent.name[:8]}" in said
+    assert "cleanup" not in runs.log()
+    assert stat.S_IMODE((runs.folder() / "state.json").stat().st_mode) == 0o600
+
+    (runs.work / "fast").touch()
+    runs.answer()
+    out = tmp_path / "out.json"
+    # From another folder: the run goes on in its own.
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name[:8], "--out", str(out), cwd=tmp_path))
+    assert code == 0, said
+    # Only `two` was cut off.
+    assert sorted(runs.log()) == sorted(["first", "draft", "one", "two", "two", "publish", "last", "cleanup"])
+    assert not list(runs.questions.iterdir())
+    record = json.loads(out.read_text())["prime"]["both"]["a"]["go"]["meta"]["question"]
+    assert record["from"] == "cof answer"
+    assert record["answered_at"] == "2099-01-01T00:00:00+00:00"
+    assert record["waited_ms"] > 1_000_000
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_loop_goes_on_in_its_pass_however_often_it_is_killed(runs: _Runs, first: str, second: str) -> None:
+    (runs.work / "doc.yml").write_text(_PASSES)
+    run = runs.start(first, "doc.yml")
+    for page in "ab":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    for page, engine, ended_by in (("c", second, signal.SIGKILL), ("d", first, signal.SIGTERM)):
+        runs.wait_for(f"draft-{page}")
+        runs.asked()
+        runs.dies(run, ended_by)
+        runs.answer()
+        run = runs.start(engine, "--resume", runs.folder().name)
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == [f"{step}-{page}" for page in "abcd" for step in ("draft", "publish")]
+
+
+def _older_state(runs: _Runs, engine: str, document: str, *args: str, **answers: str) -> str:
+    """The state that a finished run of *document* has left, for `--state`."""
+    (runs.work / "doc.yml").write_text(document)
+    (runs.work / "answers.json").write_text(json.dumps({f"prime.{path}": it for path, it in answers.items()}))
+    code, said = runs.end(runs.start(engine, "doc.yml", *args, "--answers", "answers.json", "--out", "older.json"))
+    assert code == 0, said
+    (runs.work / "log").unlink(missing_ok=True)
+    return "older.json"
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_the_passes_of_an_older_run_do_not_count(runs: _Runs, first: str, second: str, tmp_path: Path) -> None:
+    older = _older_state(runs, first, _PASSES, **{"pages.go": "stop"})
+    run = runs.start(first, "doc.yml", "--state", older)
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    run = runs.start(second, "--resume", runs.folder().name, "--out", str(out))
+    for page in "bcd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == [f"{step}-{page}" for page in "abcd" for step in ("draft", "publish")]
+    pages = json.loads(out.read_text())["prime"]["pages"]
+    assert [pages[f"iter_{number}"]["go"]["value"] for number in range(4)] == ["go"] * 4
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_the_steps_of_an_older_run_do_not_count_after_a_second_death(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    again = _ASKS.replace("name: go", "name: again")
+    draft, publish = _writes("draft", "draft"), _writes("publish", "publish")
+    older = _older_state(
+        runs, first, f"effects:\n  - {_ASKS}\n  - {draft}\n  - {again}\n  - {publish}\n", go="stop", again="stop"
+    )
+    run = runs.start(first, "doc.yml", "--state", older)
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(second, "--resume", runs.folder().name)
+    runs.wait_for("draft")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(first, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["draft", "publish"]
+    assert json.loads(out.read_text())["prime"]["again"]["value"] == "go"
+
+
+def _fails_until(file: str, name: str) -> str:
+    return _writes(name, name, then=f"; test -e {file}")
+
+
+def _indented(steps: list[str], by: int) -> str:
+    return "".join(f"{' ' * by}- {step}\n" for step in steps)
+
+
+_AGAIN = _ASKS.replace("name: go", "name: again")
+_STEPS = [_fails_until("fixed", "ok"), _ASKS, _writes("draft", "draft"), _AGAIN, _writes("publish", "publish")]
+#: Where the five steps are in the document, and in the state.
+_PLACES = {
+    "in the document": ("effects:\n" + _indented(_STEPS, 2), ""),
+    "in an if": (
+        "effects:\n  - type: if\n    name: all\n    if: {mode: cel, expr: 'true'}\n    then:\n" + _indented(_STEPS, 6),
+        "all",
+    ),
+    "in an if without a name": (
+        "effects:\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n" + _indented(_STEPS, 6),
+        "",
+    ),
+    "in a pass": (
+        "effects:\n  - type: loop\n    name: all\n    while: {mode: cel, expr: 'true'}\n    max_iterations: 1\n    body:\n" + _indented(_STEPS, 6),
+        "all.iter_0",
+    ),
+    "in a group after the step that failed": (
+        f"effects:\n  - {_STEPS[0]}\n  - type: dynamic\n    name: all\n    effects:\n" + _indented(_STEPS[1:], 6),
+        "all",
+    ),
+    "in a document that is used": (
+        "runtime: {state: {record_children: true}}\neffects:\n  - {type: use, name: all, path: child.yml}\n",
+        "all",
+    ),
+}
+
+
+def _failed_state(runs: _Runs, engine: str, older: str, *args: str) -> str:
+    """The state of a run that began with the one in *older*, and has failed."""
+    given = ("--state", older, "--answers", "answers.json", "--out", "failed.json")
+    code, said = runs.end(runs.start(engine, "doc.yml", *given, *args))
+    assert code == 1, said
+    (runs.work / "log").unlink()
+    return "failed.json"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("place", _PLACES)
+def test_after_a_resume_the_steps_of_an_older_run_do_not_count_either(
+    runs: _Runs, engine: str, place: str, tmp_path: Path
+) -> None:
+    document, group = _PLACES[place]
+    (runs.work / "child.yml").write_text("effects:\n" + _indented(_STEPS, 2))
+    (runs.work / "fixed").touch()
+    in_answers = f"{group.removesuffix('.iter_0')}." if group else ""
+    older = _older_state(runs, engine, document, **{f"{in_answers}go": "stop", f"{in_answers}again": "stop"})
+    (runs.work / "fixed").unlink()
+    failed = _failed_state(runs, engine, older)
+    (runs.work / "fixed").touch()
+
+    run = runs.start(engine, "doc.yml", "--state", failed, "--resume", "it")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(engine, "--resume", runs.folder().name)
+    runs.wait_for("draft")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["ok", "draft", "publish"]
+    steps = json.loads(out.read_text())["prime"]
+    for name in filter(None, group.split(".")):
+        steps = steps[name]
+    assert (steps["go"]["value"], steps["again"]["value"]) == ("go", "go")
+
+
+#: It ends once the test has seen the question, so it is saved while that is open, before the
+#: next one begins.
+_ONE = _writes("one", "one", then="; while test ! -e asked; do sleep 0.02; done")
+_TWO = _writes("two", "two", then="; test -e fast || sleep 60")
+
+
+def _beside_a_question(runs: _Runs, *steps: str) -> None:
+    """A document with two parallel branches: one asks, and the other has *steps*."""
+    asks = f"{{type: dynamic, name: a, effects: [{_fails_until('fixed', 'ok')}, {_ASKS}]}}"
+    does = f"{{type: dynamic, name: b, effects: [{', '.join(steps)}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{asks}, {does}]}}\n"
+    )
+
+
+def _dies_in_two(runs: _Runs, engine: str, *args: str) -> list[str]:
+    """The run dies in `two` while the question is open. All that ran, once it has gone on."""
+    run = runs.start(engine, "doc.yml", *args)
+    runs.asked()
+    (runs.work / "asked").touch()
+    runs.wait_for("two")
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    return sorted(runs.log())
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_a_resume_a_branch_does_again_what_comes_after_the_step_that_ran(runs: _Runs, engine: str) -> None:
+    one = _writes("one", "one", then="; while test ! -e asked; do sleep 0.02; done; test -e fixed")
+    _beside_a_question(runs, f"{one[:-1]}, on_error: continue}}", _TWO, _fails_until("fixed", "three"))
+    for file in ("fast", "asked"):
+        (runs.work / file).touch()
+    code, said = runs.end(runs.start(engine, "doc.yml", "--out", "failed.json"))
+    assert (code, sorted(runs.log())) == (1, ["ok", "one", "three", "two"]), said
+    (runs.work / "fixed").touch()
+    for file in ("fast", "asked", "log"):
+        (runs.work / file).unlink()
+
+    ran = _dies_in_two(runs, engine, "--state", "failed.json", "--resume", "it")
+    assert ran == ["ok", "one", "three", "two", "two"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_a_resume_the_later_passes_of_an_older_run_do_not_count(runs: _Runs, engine: str) -> None:
+    check = _writes("check", "check-{{iter.index}}", then="; test {{iter.index}} != 1 -o -e fixed")
+    steps = [check, _writes("draft", "draft-{{iter.index}}"), _ASKS, _writes("publish", "publish-{{iter.index}}")]
+    document = (
+        "effects:\n  - type: loop\n    name: pages\n    while: {mode: cel, expr: 'true'}\n"
+        "    max_iterations: 3\n    body:\n" + _indented(steps, 6)
+    )
+    (runs.work / "fixed").touch()
+    older = _older_state(runs, engine, document, **{"pages.go": "stop"})
+    (runs.work / "fixed").unlink()
+    failed = _failed_state(runs, engine, older)
+    (runs.work / "fixed").touch()
+
+    run = runs.start(engine, "doc.yml", "--state", failed, "--resume", "it")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(engine, "--resume", runs.folder().name)
+    runs.wait_for("draft-2")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert runs.log() == [f"{step}-{page}" for page in (1, 2) for step in ("check", "draft", "publish")]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("name", ["name: all, ", ""], ids=["named", "unnamed"])
+def test_after_a_resume_the_other_branch_of_an_if_does_not_count(runs: _Runs, engine: str, name: str) -> None:
+    steps = [_ONE, _TWO, _fails_until("fixed", "three")]
+    _beside_a_question(
+        runs,
+        f"{{type: if, {name}if: {{mode: cel, expr: state.input.side == 'then'}}, "
+        f"then: [{_writes('fails', 'fails', then='; exit 1')}], else: [{', '.join(steps)}]}}",
+    )
+    for file in ("fast", "asked"):
+        (runs.work / file).touch()
+    state: tuple[str, ...] = ()
+    for side, ran in (("else", ["ok", "one", "three", "two"]), ("then", ["fails", "ok"])):
+        given = ("-e", f"side={side}", "--out", "failed.json")
+        code, said = runs.end(runs.start(engine, "doc.yml", *given, *state))
+        assert (code, sorted(runs.log())) == (1, ran), said
+        (runs.work / "log").unlink()
+        state = ("--state", "failed.json", "--resume", "it")
+    (runs.work / "fixed").touch()
+    for file in ("fast", "asked"):
+        (runs.work / file).unlink()
+
+    assert _dies_in_two(runs, engine, *state, "-e", "side=else") == ["ok", "one", "three", "two", "two"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_steps_of_an_earlier_group_with_the_same_name_do_not_count(runs: _Runs, engine: str) -> None:
+    (runs.work / "fixed").touch()
+    before = [_writes(name, f"{name}-before") for name in ("one", "two")]
+    _beside_a_question(
+        runs,
+        f"{{type: dynamic, name: all, effects: [{', '.join(before)}]}}",
+        f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{type: dynamic, name: all, effects: [{_ONE}, {_TWO}]}}]}}",
+    )
+    assert _dies_in_two(runs, engine) == ["ok", "one", "one-before", "two", "two", "two-before"]
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_branch_that_had_not_begun_runs_and_still_reads_the_older_values(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    note = "{type: yield, name: note, template: '{{prime.note.value}}x'}"
+    older = _older_state(
+        runs,
+        first,
+        f"""
+effects:
+  - type: dynamic
+    name: both
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {_ASKS}
+      - type: dynamic
+        name: b
+        effects:
+          - {_writes("one", "one")}
+          - {_writes("two", "two")}
+      - type: loop
+        name: more
+        while: {{mode: cel, expr: state.iter.count < int(state.input.passes)}}
+        max_iterations: 5
+        body:
+          - {_writes("three", "three")}
+  - {note}
+""",
+        "-e",
+        "passes=2",
+        **{"both.go": "stop"},
+    )
+    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=0")
+    runs.asked()
+    runs.dies(run)
+    assert runs.log() == []
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["one", "two"]
+    assert json.loads(out.read_text())["prime"]["note"]["value"] == "xx"
+
+
+@pytest.mark.parametrize("resumes", [False, True], ids=["state", "resume"])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_while_is_asked_before_a_pass_that_only_an_older_run_had(
+    runs: _Runs, first: str, second: str, resumes: bool, tmp_path: Path
+) -> None:
+    document = f"""
+effects:
+  - {_fails_until("fixed", "ok")}
+  - type: loop
+    name: pages
+    while: {{mode: cel, expr: state.iter.count < int(state.input.passes)}}
+    max_iterations: 5
+    body:
+      - {_ASKS}
+"""
+    (runs.work / "fixed").touch()
+    older = _older_state(runs, first, document, "-e", "passes=3", **{"pages.go": "stop"})
+    if resumes:
+        (runs.work / "fixed").unlink()
+        older = _failed_state(runs, first, older, "-e", "passes=3")
+        (runs.work / "fixed").touch()
+    goes_on = ("--resume", "it") if resumes else ()
+    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=1", *goes_on)
+    runs.asked()
+    runs.dies(run)
+    # As if it had died right after the first pass.
+    state = runs.folder() / "state.json"
+    saved = json.loads(state.read_text())
+    pages = saved["prime"]["pages"]
+    assert "completed_passes" not in pages["meta"]
+    pages["meta"]["completed_passes"] = [0]
+    pages["iter_0"]["go"]["meta"]["completed_at"] = "2099-01-01T00:00:00+00:00"
+    state.write_text(json.dumps(saved))
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    pages = json.loads(out.read_text())["prime"]["pages"]
+    assert pages["value"]["iterations"] == 1
+    assert [name for name in pages if name.startswith("iter_")] == ["iter_0"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_that_goes_on_can_die_between_two_questions(runs: _Runs, engine: str) -> None:
+    slow = _writes("slow", "slow", then="; test -e fast || sleep 60")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_writes('publish', 'publish')}\n  - {slow}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    again = runs.start(engine, "--resume", runs.folder().name)
+    runs.wait_for("slow")
+    runs.dies(again)
+    (runs.work / "fast").touch()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert runs.log() == ["publish", "slow", "slow"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_without_an_open_question_is_stopped_by_a_shutdown(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_BRANCHES.replace("sleep 60", "sleep 30").replace(_ASKS, _writes("go", "go")))
+    run = runs.start(engine, "doc.yml")
+    runs.wait_for("two")
+    code, _said = runs.dies(run, signal.SIGTERM)
+    assert code == 143
+    assert runs.log()[-1] == "cleanup"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_an_interrupt_ends_a_run_that_waits(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_BRANCHES)
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.wait_for("two")
+    code, _said = runs.dies(run, signal.SIGINT)
+    assert code == 130
+    assert runs.log()[-1] == "cleanup"
+    assert not list(runs.questions.iterdir())
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_only_one_run_goes_on(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_PASSES)
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    paused = runs.folder().name
+    runs.answer()
+    both = [runs.start(engine, "--resume", paused) for _ in range(2)]
+    runs.wait_for("draft-b")
+    runs.asked()
+    until = time.monotonic() + _DEADLINE_S
+    while all(run.poll() is None for run in both):
+        assert time.monotonic() < until, "both go on"
+        time.sleep(0.02)
+    [late] = [run for run in both if run.poll() is not None]
+    code, said = runs.end(late)
+    assert code == 1
+    assert "goes on with this run already" in said or "No run waits for an answer with the id" in said
+    assert runs.log() == ["draft-a", "publish-a", "draft-b"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_document_that_has_changed_is_refused_and_nothing_is_lost(runs: _Runs, engine: str) -> None:
+    document = runs.work / "doc.yml"
+    document.write_text(_PASSES)
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    document.write_text(_PASSES + "\n# changed\n")
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 1
+    assert "changed since the run being resumed" in said
+    assert (runs.folder() / "1" / "answer.json").exists()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name, "-e", "a=b"))
+    assert code == 1
+    assert "can't be combined with -e here" in said.replace("--env", "-e")
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_run_of_a_step_ends_with_the_run_around_it(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_BRANCHES)
+    run = runs.start(engine, "doc.yml", CIRCUITRY_RUN_ID="outer")
+    folder = runs.asked().parent
+    assert json.loads((folder / "run.json").read_text())["within"] == "outer"
+    assert not (folder / "state.json").exists()
+    code, _said = runs.dies(run, signal.SIGTERM)
+    assert code == 143
+    assert "cleanup" in runs.log()
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_state_that_cannot_be_saved_is_one_warning(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_PASSES)
+    run = runs.start(engine, "doc.yml")
+    folder = runs.asked().parent
+    # Nothing can be put in the place of a folder.
+    (folder / "state.json").unlink()
+    (folder / "state.json").mkdir()
+    for page in "abcd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+        runs.wait_for(f"publish-{page}")
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert said.count("won't outlive a restart of the computer") >= 1
+    assert said.count("The state of this run can't be saved") <= 2  # On stderr, and in the JSON on stdout.
+    assert len(runs.log()) == 8
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_an_answer_to_a_form_that_has_changed_is_only_filled_in(runs: _Runs, first: str, second: str) -> None:
+    ask = "{type: tool, name: go, provider: ask, params: {question: Go on?, options: {from: prime.list.value}}}"
+    listed = (
+        "{type: tool, name: list, provider: shell, "
+        "params: {parse: json, command: sh, allowed_commands: [sh], args: [-c, 'echo list >> log; cat options']}}"
+    )
+    # The step before the question runs again, as if it had been cut off.
+    (runs.work / "options").write_text('["go", "stop"]')
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {listed}\n  - {ask}\n")
+    run = runs.start(first, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer("go")
+    state = runs.folder() / "state.json"
+    saved = json.loads(state.read_text())
+    saved["prime"]["list"]["meta"]["completed_at"] = None
+    state.write_text(json.dumps(saved))
+    (runs.work / "options").write_text('["go", "wait"]')
+    run = runs.start(second, "--resume", runs.folder().name)
+    # Nobody sees the old question without its answer.
+    question = json.loads((runs.asked() / "question.json").read_text())
+    assert question["filled_in"] == "go"
+    assert [each["value"] for each in question["form"]["fields"][0]["options"]] == ["go", "wait"]
+    runs.answer("wait")
+    code, said = runs.end(run)
+    assert code == 0, said
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_countdown_stands_while_no_run_is_there(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    ask = _ASKS.replace("options: [go, stop]", "options: [go, stop], default: stop, countdown: 1h")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {ask}\n")
+    run = runs.start(engine, "doc.yml")
+    clock = runs.asked() / "clock.json"
+    runs.dies(run)
+    # It was like this a day ago.
+    clock.write_text(json.dumps({"remaining_ms": 2000, "at": "2020-01-01T00:00:00+00:00", "stands": False}))
+    asked_at = json.loads((clock.parent / "question.json").read_text())["asked_at"]
+    out = tmp_path / "out.json"
+    began = time.monotonic()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert time.monotonic() - began > 1.5
+    node = json.loads(out.read_text())["prime"]["go"]
+    assert node["value"] == "stop"
+    assert node["meta"]["question"]["from"] == "countdown"
+    assert node["meta"]["question"]["asked_at"] == asked_at
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_list_of_answers_goes_on_where_it_was(runs: _Runs, first: str, second: str) -> None:
+    named = _ASKS.replace("name: go", "name: tone")
+    (runs.work / "doc.yml").write_text(
+        _PASSES.replace(f"- {_ASKS}\n", f"- {named}\n      - {_ASKS}\n", 1)
+        .replace("publish-{{page}}", "publish-{{page}}-{{prime.tone.value}}")
+    )
+    (runs.work / "answers.yml").write_text("prime.pages.tone: [go, stop, stop, go]\n")
+    run = runs.start(first, "doc.yml", "--answers", "answers.yml")
+    runs.answer()
+    runs.wait_for("draft-b")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(second, "--resume", runs.folder().name)
+    for page in "cd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert [each for each in runs.log() if each.startswith("publish")] == [
+        "publish-a-go", "publish-b-stop", "publish-c-stop", "publish-d-go",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(_PASSES)
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+
+    def files() -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in runs.questions.rglob("*") if path.is_file()}
+
+    before = files()
+    # The last thing that can go wrong: the file can't be put where a folder is.
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name, "--live-state", str(runs.work)))
+    assert code == 1, said
+    assert files() == before
+    assert runs.log() == ["draft-a"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_cof_answer_goes_on_with_the_run_and_ends_as_it_does(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    fails = _writes("fails", "fails", then="; exit 3")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_writes('publish', 'publish')}\n  - {fails}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    code, said = runs.answering(cwd=tmp_path)
+    assert code == 0
+    assert "paused, not running" in said
+    code, said = runs.answering(runs.folder().name[:6], "go", cwd=tmp_path)
+    assert (code, runs.log()) == (1, ["publish", "fails"]), said
+    assert "doc.yml goes on in this terminal." in said
+    assert not list(runs.questions.iterdir())
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    second = _ASKS.replace("name: go", "name: and").replace("Go on?", "And now?")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {second}\n  - {_writes('last', 'last')}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    terminal = runs.on_a_terminal("answer", cwd=tmp_path)
+    before = terminal.settings()
+    terminal.shows("Go on?", "1. go")
+    terminal.type("1\r")
+    terminal.shows("doc.yml goes on in this terminal.")
+    terminal.shows("And now?", "2. stop")
+    terminal.type("2\r")
+    assert terminal.ends() == 0
+    assert terminal.settings() == before
+    assert runs.log() == ["last"]
+    # The first run went into a pipe, and this one doesn't.
+    assert '"last_run"' not in terminal.written or engine == "electricity"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_what_a_branch_did_last_is_saved_although_nothing_follows(runs: _Runs, engine: str) -> None:
+    branch = f"{{type: dynamic, name: b, effects: [{_writes('one', 'one')}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n      - {_ASKS}\n      - {branch}\n"
+    )
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.wait_for("one")
+    state = runs.folder() / "state.json"
+    until = time.monotonic() + _DEADLINE_S
+    while '"completed_at": "' not in json.dumps(json.loads(state.read_text())["prime"].get("both", {}).get("b", {})):
+        assert time.monotonic() < until, "it isn't saved that the branch has finished"
+        time.sleep(0.02)
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert (code, runs.log()) == (0, ["one"]), said
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_step_is_saved_before_the_next_one_begins_also_in_a_document_that_is_used(runs: _Runs, engine: str) -> None:
+    looks = _writes("looks", "looks", then='; cat "$CIRCUITRY_QUESTIONS_DIR"/*/state.json > seen-in-{{input.at}}')
+    steps = f"      - {_writes('one', 'one')}\n      - {looks}\n"
+    child = "interface: {inputs: {at: {type: string}}}\neffects:\n" + steps
+    (runs.work / "child.yml").write_text(child)
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {_ASKS}\n  - {{type: use, name: used, path: child.yml, inputs: {{at: child}}}}\n"
+        f"  - type: dynamic\n    name: own\n    effects:\n{steps.replace('{{input.at}}', 'own')}"
+    )
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    for name, place in (("child", "used"), ("own", "own")):
+        seen = json.loads((runs.work / f"seen-in-{name}").read_text())
+        assert seen["prime"][place]["one"]["meta"]["completed_at"], (engine, place)

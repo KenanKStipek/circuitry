@@ -5,7 +5,7 @@
 //! readers: no colour carries a meaning, and no line is drawn over another one.
 //! `tests/ask/plain.json` holds both engines to the same screens.
 
-use crate::answers::{NEEDS_AN_ANSWER, fields_of, given, shows};
+use crate::answers::{NEEDS_AN_ANSWER, fields_of, given, shows, still_fitting};
 use crate::folder::int_of;
 use crate::form::{Choice, Field, Kind, Slot};
 use crate::texts::{as_text, get, json, one_line};
@@ -61,6 +61,13 @@ impl<'a> PlainForm<'a> {
         };
         plain.current = plain.walk().1;
         plain
+    }
+
+    /// With what still fits of an answer to the form as it was before it changed.
+    pub fn filled_in(mut self, filled_in: Option<&Value>) -> Self {
+        self.answers = still_fitting(&self.fields, self.is_single, filled_in, self.places);
+        self.current = self.walk().1;
+        self
     }
 
     /// What is asked now. Above the first one belongs [`introduction`].

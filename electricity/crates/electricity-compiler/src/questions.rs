@@ -58,6 +58,8 @@ pub struct Questions {
     unknown: Vec<Vec<String>>,
     /// If a plan that is written during the run may ask.
     plans_may_ask: bool,
+    /// If a document is used that is only known when the run gets there.
+    pub has_unseen: bool,
 }
 
 impl Questions {
@@ -65,6 +67,7 @@ impl Questions {
     fn not_known() -> Self {
         Questions {
             unknown: vec![Vec::new()],
+            has_unseen: true,
             ..Questions::default()
         }
     }
@@ -76,6 +79,7 @@ impl Questions {
     fn add(&mut self, used: Questions, at: &At) {
         let below = |rest: Vec<String>| [at.path.as_slice(), &rest].concat();
         self.plans_may_ask |= used.plans_may_ask;
+        self.has_unseen |= used.has_unseen;
         self.unknown.extend(used.unknown.into_iter().map(below));
         self.asked
             .extend(used.asked.into_iter().map(|each| Question {
@@ -240,6 +244,7 @@ impl Walk<'_> {
             };
             if inline.contains("{{") {
                 found.unknown.push(Vec::new());
+                found.has_unseen = true;
             }
             return found;
         }

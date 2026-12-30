@@ -60,6 +60,8 @@ class Questions:
     unknown: list[tuple[str, ...]] = field(default_factory=list)
     #: If a plan that is written during the run may ask.
     plans_may_ask: bool = False
+    #: If a document is used that is only known when the run gets there.
+    has_unseen: bool = False
 
     @property
     def is_empty(self) -> bool:
@@ -135,6 +137,7 @@ class _Walk:
     @staticmethod
     def _add(to: Questions, used: Questions, at: _At) -> None:
         to.plans_may_ask |= used.plans_may_ask
+        to.has_unseen |= used.has_unseen
         to.unknown += [(*at.path, *below) for below in used.unknown]
         to.asked += [
             replace(
@@ -147,13 +150,14 @@ class _Walk:
         ]
 
     def _used(self, effect: dict[str, Any], folder: Path | None, came_in: Path | None) -> Questions:
-        not_known = Questions(unknown=[()])
+        not_known = Questions(unknown=[()], has_unseen=True)
         inline = _text_in(effect, "inline")
         if inline:
             child = _parse_inline(inline)
             found = not_known if child is None else self.document(child, folder, came_in)
             if "{{" in inline:
                 found.unknown.append(())
+                found.has_unseen = True
             return found
         named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
         kind, value = next((each for each in named if each[1]), ("", ""))

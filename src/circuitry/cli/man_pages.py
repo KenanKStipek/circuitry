@@ -509,6 +509,12 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             "shows the form of one, and its last line says which keys work. With an answer "
             "it says whether the run has taken it: the first valid answer counts, wherever "
             "it comes from.\n\n"
+            "A run that isn't there any more, because the computer has restarted or the run "
+            "was killed, is listed as paused. Once it has an answer, it goes on in this "
+            "terminal, right after the question, and this command ends with its exit code. "
+            "If it has all its answers, naming it is enough. --no-start only leaves the "
+            "answer, and so does --json, whose goes_on_with is the command that goes on. "
+            "--forget removes the run instead: what its finally: would do isn't done then.\n\n"
             "For a form with several fields, ANSWER is a JSON object with a value for "
             "each, or --set gives one after the other. A field that is missing takes its "
             "default.\n\n"
@@ -519,17 +525,19 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             ("cof answer release.yml publish", "Answers the question of the run of that document."),
             ("cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'", "Answers a form."),
             ("cof answer notes.yml -- -5", "Answers with a number below zero."),
+            ("cof answer 1a2b3c4d publish --no-start", "Answers a paused run, which goes on later."),
+            ("cof answer 1a2b3c4d --forget", "Removes a paused run, after a question."),
             ("cof answer --json", "Lists what waits, with every form, for a program."),
         ),
         environment=(
             ("CIRCUITRY_FORMS", "With plain, the form is asked in plain text, line by line: for a screen reader."),
-            ("CIRCUITRY_QUESTIONS_DIR", "The folder in which the questions wait."),
+            ("CIRCUITRY_QUESTIONS_DIR", "The folder in which the questions wait, with the state of their runs."),
             ("CIRCUITRY_RUN_ID", "Set for every program that a run starts. This command refuses to answer then."),
         ),
         files=(("~/.local/state/circuitry/questions", "Where the questions wait, for you alone. In $XDG_STATE_HOME if that is set."),),
         exit_status=(
             ("0", "The run has taken the answer, or there was none to send."),
-            ("1", "It hasn't, or no question fits."),
+            ("1", "It hasn't, or no question fits. A paused run that goes on ends with its own exit code."),
             ("2", "A usage error -- an unrecognized option or missing argument."),
         ),
         see_also=(*SEE_ALSO_CORE, "cof-run(1)"),

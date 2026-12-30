@@ -1,7 +1,7 @@
 //! The folder in which the questions of a run wait (`tests/ask/test_folder.py`).
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, hold, let_go, look_at_runs_in,
+    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, all_runs_in, hold, let_go, look_at_runs_in,
     questions_dir_of, send, waiting_runs_in,
 };
 use electricity_platform::private_files::temp_dir;
@@ -616,4 +616,164 @@ fn the_folder_of_another_environment_is_named_by_its_own_variables() {
     ];
     assert_eq!(of(&both), own);
     assert!(questions_dir_of(None, |_| None).is_err());
+}
+
+/// What a run that can go on has left: an open question, and one with an answer.
+fn paused(place: &Place) -> WaitingRun {
+    let folder = dead(&place.questions(), "dead");
+    let question = |path: &str| {
+        format!(r#"{{"v": 1, "path": "{path}", "form": {{"single": true}}, "asked_at": "then"}}"#)
+    };
+    let (go, b) = (question("prime.go"), question("prime.b"));
+    let files = [
+        ("state.json", "{}"),
+        ("1/question.json", go.as_str()),
+        (
+            "1/clock.json",
+            r#"{"remaining_ms": 5000, "at": "2020-01-01T00:00:00+00:00", "stands": false}"#,
+        ),
+        ("2/question.json", b.as_str()),
+        (
+            "2/answer.json",
+            r#"{"v": 1, "answer": "yes", "from": "osi", "at": "later"}"#,
+        ),
+    ];
+    written(&folder, &files);
+    ages(&folder.join("2/answer.json"), 3600);
+    let mut runs = all_runs_in(&place.questions()).unwrap();
+    assert_eq!(runs.len(), 1);
+    runs.remove(0)
+}
+
+fn form(title: Option<&str>) -> Value {
+    let single = (Value::from("single"), Value::Bool(true));
+    let title = title.map(|title| (Value::from("title"), Value::from(title)));
+    Value::Dict([single].into_iter().chain(title).collect())
+}
+
+fn asks(path: &str, form: Value) -> Dict {
+    let mut question = dict(&[("path", path), ("asked_at", "now")]);
+    question.insert(Value::from("form"), form);
+    question
+}
+
+fn text_in(data: &Dict, key: &str) -> String {
+    let text = data.get(&Value::from(key)).and_then(Value::as_str);
+    text.unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_run_that_can_go_on_stays_and_its_countdown_stands() {
+    let (place, questions) = made();
+    let run = paused(&place);
+    assert!(run.is_paused && !run.is_there());
+    let answered: Vec<bool> = run.questions.iter().map(|it| it.is_answered()).collect();
+    assert_eq!(answered, [false, true]);
+    let left = run.questions[0].remaining();
+    assert_eq!(left, Some((Duration::from_secs(5), true)));
+    // Whoever only knows of runs that are there leaves it alone.
+    assert!(waiting_runs_in(&questions).unwrap().is_empty());
+    assert!(look_at_runs_in(&questions).unwrap().is_empty());
+    assert!(run.folder.exists());
+    std::fs::remove_file(run.folder.join("state.json")).unwrap();
+    assert!(waiting_runs_in(&questions).unwrap().is_empty());
+    assert!(!run.folder.exists());
+}
+
+#[test]
+fn the_run_that_goes_on_has_the_folder_and_its_questions() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    let mut run = place.run();
+    run.take_over(&before).unwrap();
+    let there = place.waiting();
+    assert_eq!(there.folder, questions.join("run-1"));
+    assert_eq!(text_in(&there.data, "run_id"), "run-1");
+    assert_eq!(text_in(&there.data, "continues"), "dead");
+    assert!(!before.folder.exists());
+    assert!(run.has_answer("prime.b", &form(None)));
+    assert!(!run.has_answer("prime.b", &form(Some("Another"))));
+    assert!(!run.has_answer("prime.go", &form(None)));
+
+    let again = run.ask(asks("prime.go", form(None))).unwrap();
+    assert_eq!(again.id, "run-1/1");
+    assert_eq!(text_in(&again.data, "asked_at"), "then");
+    assert_eq!(again.remaining, Some(Duration::from_secs(5)));
+    // Its number is one that no question has had.
+    let new = run.ask(asks("prime.new", form(None))).unwrap();
+    assert_eq!(new.id, "run-1/4");
+    let other = run.ask(asks("prime.b", form(Some("Another")))).unwrap();
+    assert_eq!(text_in(&other.data, "asked_at"), "now");
+    assert_eq!(text_in(&other.data, "filled_in"), "yes");
+    assert_eq!(other.answer(), None);
+}
+
+#[test]
+fn of_many_that_go_on_with_a_run_one_does() {
+    let (place, _) = made();
+    let before = paused(&place);
+    let start = Barrier::new(8);
+    let ended = Barrier::new(8);
+    let took: Vec<bool> = std::thread::scope(|scope| {
+        let each = |number: usize| {
+            let (before, start, ended, place) = (&before, &start, &ended, &place);
+            scope.spawn(move || {
+                let about = dict(&[]);
+                let mut run =
+                    QuestionsOfRun::new(format!("run-{number}"), about).within(place.questions());
+                start.wait();
+                let took = run.take_over(before).is_ok();
+                ended.wait();
+                took
+            })
+        };
+        let runs: Vec<_> = (0..8).map(each).collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    assert_eq!(took.iter().filter(|took| **took).count(), 1);
+}
+
+#[test]
+fn a_run_that_died_while_it_took_the_folder_over_has_lost_nothing() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    // Its `run.json` was there already, and the folder didn't have its new name yet.
+    let about = r#"{"v": 1, "run_id": "run-1", "continues": "dead"}"#;
+    written(&before.folder, &[("run.json", about)]);
+    let mut runs = all_runs_in(&questions).unwrap();
+    let still = runs.remove(0);
+    assert_eq!((still.is_paused, still.questions.len()), (true, 2));
+    assert_eq!(text_in(&still.data, "run_id"), "dead");
+    place.run().take_over(&still).unwrap();
+}
+
+#[test]
+fn a_folder_that_cannot_be_taken_over_says_why() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    // Nothing can be put in the place of a folder.
+    std::fs::rename(
+        before.folder.join("lock"),
+        before.folder.join("not-the-lock"),
+    )
+    .unwrap();
+    std::fs::create_dir(before.folder.join("lock")).unwrap();
+    let error = place.run().take_over(&before).unwrap_err().to_string();
+    assert!(
+        error.starts_with("The folder for questions can't be used: "),
+        "{error}"
+    );
+    std::fs::remove_dir_all(questions.join("dead")).unwrap();
+    let error = place.run().take_over(&before).unwrap_err().to_string();
+    assert_eq!(error, "Somebody else goes on with this run already.");
+}
+
+#[test]
+fn a_run_of_a_step_ends_with_the_one_around_it() {
+    let (place, questions) = made();
+    let run = paused(&place);
+    let about = r#"{"v": 1, "run_id": "dead", "within": "outer"}"#;
+    written(&run.folder, &[("run.json", about)]);
+    assert!(all_runs_in(&questions).unwrap().is_empty());
+    assert!(place.is_empty());
 }

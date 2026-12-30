@@ -634,9 +634,13 @@ pub(crate) fn execute_op<'a>(
     // `--until` ended with the step before: *op* is an `if` whose question is
     // asked and recorded, and that goes no further.
     question_only: bool,
+    // The list that *op* is in, if its steps run one after the other: when a resumed
+    // run gets to the first one that isn't reused, those after it run again, too.
+    list: &'a [Op],
 ) -> BoxExecOutcomeFuture<'a> {
     Box::pin(async move {
         let reused = resume == Resume::Reused;
+        observer.step_begins();
         let outcome = dispatch_op(
             op,
             store,
@@ -650,6 +654,7 @@ pub(crate) fn execute_op<'a>(
             check_use_input_change,
             place,
             question_only,
+            list,
         )
         .await;
         if let (Some(stop), Some(_)) = (frame.stop_after(), &op.name) {
@@ -683,8 +688,10 @@ fn dispatch_op<'a>(
     check_use_input_change: bool,
     place: Option<unnamed::RecordPlace>,
     question_only: bool,
+    list: &'a [Op],
 ) -> BoxExecOutcomeFuture<'a> {
     let mut resume = resume;
+    let asks_nodes = resume.is_saved();
     Box::pin(async move {
         // Wired now (`core/
         // dynamic.py::DynamicRuntime._execute_effect`'s own single
@@ -778,8 +785,21 @@ fn dispatch_op<'a>(
                 }
             }
         }
+        if let Some(name) = op.name.as_ref().filter(|_| resume.is_saved()) {
+            // `core/resume.py::begin_step`: it has only what an earlier run left.
+            let node = store.child(parent, &key(name)).ok().flatten();
+            if node.is_some_and(|node| !node.borrow().contains_key(&key("meta"))) {
+                resume = Resume::No;
+            }
+        }
         if let Some(place) = &place {
             resume = noted::begin_step(store, parent, op, place, resume);
+            let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
+            if asks_nodes && !is_report && !list.is_empty() {
+                if let Some((records, index)) = place.in_list() {
+                    unnamed::forget_ends(store, parent, list, index + 1, &records);
+                }
+            }
         }
         if let Some(name) = &op.name {
             // `core/resume.py::begin_step`: what the node says of a step that didn't

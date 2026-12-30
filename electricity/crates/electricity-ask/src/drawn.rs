@@ -11,7 +11,7 @@ pub use look::{answered, name_of, put_off};
 
 use crate::answers::{fields_of, given};
 use crate::cells::{clusters, rows, width};
-use crate::draft::{Draft, first_drafts, is_switch, look_at_drafts};
+use crate::draft::{Draft, drafts_with, is_switch, look_at_drafts};
 use crate::folder::small_int;
 use crate::form::{Choice, Field, Kind, Slot};
 use crate::plain::{has_lines, is_numbered, is_on, kind_of, known_text, label_of};
@@ -165,7 +165,7 @@ impl<'a> DrawnForm<'a> {
         let form = get(question, "form").cloned().unwrap_or(Value::None);
         let (fields, is_single) = fields_of(&form);
         let form_texts = form.as_dict().cloned().unwrap_or_default();
-        let drafts = first_drafts(&form);
+        let drafts = drafts_with(&form, get(question, "filled_in"), places.as_deref());
         let views = fields.iter().zip(&drafts);
         let views = views
             .map(|(field, draft)| first_view(field, draft))

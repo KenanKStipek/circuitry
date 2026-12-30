@@ -816,7 +816,8 @@ MARKS: dict[str, tuple[str, list[tuple[list[str], list[str]]]]] = {
         [
             (["--until", "prime.t.g.mail"], ["mail"]),
             (["--set", "prime.t.g.mail.value=x"], ["mail"]),
-            (["--resume", "x"], ["mail", "mail"]),
+            # It goes on inside the branch.
+            (["--resume", "x"], ["mail"]),
         ],
     ),
     "a loop without a name that --until left": (

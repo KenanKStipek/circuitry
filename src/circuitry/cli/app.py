@@ -6,8 +6,8 @@ import os
 import shlex
 import sys
 import tempfile
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -78,6 +78,13 @@ from .library_sources import (
 from .logging_setup import configure_cli_logging
 from .man_pages import register_man
 from .orchestration_loader import load_orchestration_file, serialize_orchestration
+from .paused_run import (
+    CannotGoOn,
+    arguments_of,
+    find_paused,
+    state_of,
+    work_in_its_folder,
+)
 from .profiles import ProfileError, ProfileSettings, load_profile
 from .redaction import REDACTED, redact_env_pairs, redact_set_pairs
 from .registry import eject_destination, load_index, resolve_bundled, write_ejected
@@ -94,6 +101,7 @@ from .state_merge import apply_inline_overrides
 from .trust import register_trust
 
 if TYPE_CHECKING:
+    from ..ask.folder import WaitingRun
     from .runtime_shim import RunResult
 
 #: ``ResilientConsole``, not a bare ``Console`` (#356 follow-up): reporting a
@@ -671,6 +679,60 @@ def _refuse_beside_last(given: dict[str, str]) -> None:
         raise typer.Exit(code=1)
 
 
+#: What a run that goes on takes from the command line, besides what counts beside
+#: ``--last``.
+_BESIDE_A_PAUSED_RUN = (_BESIDE_LAST - {"dry_run", "from_path", "set_pairs", "until_path"}) | {
+    "force",
+    "orchestration",
+    "resume",
+}
+
+
+def _refuse_beside_a_paused_run(given: dict[str, str]) -> None:
+    refused = [flag for name, flag in given.items() if name not in _BESIDE_A_PAUSED_RUN]
+    if refused:
+        console.print(
+            "[red]Error:[/red] A run that waited goes on with its own inputs and settings, "
+            f"so --resume can't be combined with {escape(', '.join(refused))} here.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
+
+
+@contextmanager
+def _error_ends_the_command() -> Iterator[None]:
+    try:
+        yield
+    except CannotGoOn as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}", highlight=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
+
+
+def _paused_run(
+    resume: str | None, orchestration: str | None, *, state: Path | None, starts_from_step: bool
+) -> WaitingRun | None:
+    if not resume or resume == "last" or state is not None or starts_from_step:
+        return None
+    from ..ask.folder import FolderError
+
+    with _error_ends_the_command():
+        try:
+            return find_paused(resume)
+        except FolderError as exc:
+            if orchestration is None:
+                raise CannotGoOn(str(exc)) from exc
+            # The run can be one that runtime.persistence has saved.
+            err_console.print(f"[yellow]Warning:[/yellow] {escape(str(exc))}", highlight=False, soft_wrap=True)
+            return None
+
+
+def _check_document_of(paused: WaitingRun, orchestration: str | None) -> None:
+    """If a document is named beside a paused run, it has to be the one of that run."""
+    document = Path(str(paused.data.get("cwd")), str(paused.data.get("document")))
+    if orchestration not in (None, document.stem) and Path(str(orchestration)).absolute() != document:
+        raise CannotGoOn(f"That run is one of {document}, not of {orchestration}.")
+
+
 def _limit_options(
     max_time: str | None, max_tokens: int | None, max_cost: float | None
 ) -> dict[str, Any]:
@@ -808,6 +870,7 @@ def _resolve_resume_state(
     trust_document: bool,
     library_registry: LibraryRegistry,
     remote_library_source: bool,
+    paused: WaitingRun | None = None,
 ) -> tuple[dict[str, Any], list[str], Path | None, dict[Path, bytes] | None]:
     """The saved state ``--resume`` continues from, the args to replay
     alongside it, the file it came from (``None`` for a run-id, which has
@@ -821,7 +884,9 @@ def _resolve_resume_state(
     compiles, so neither reads it, or any prompt file it references, a
     second time.
 
-    Three sources, picked by what the caller gave:
+    Its sources, picked by what the caller gave:
+
+    * *paused*: a run that has died while a question was open.
 
     * ``--state <file>`` (also given): that file, named explicitly — the
       most direct way to point at "whatever the run left behind".
@@ -838,7 +903,9 @@ def _resolve_resume_state(
     replay_env_vars: list[str] = []
     resume_source_path: Path | None = None
     resume_file_cache: dict[Path, bytes] | None = None
-    if state_arg is not None:
+    if paused is not None:
+        loaded = state_of(paused)
+    elif state_arg is not None:
         try:
             loaded = _read_state_file(state_arg)
         except FileNotFoundError as exc:
@@ -1226,8 +1293,9 @@ RUN_EPILOG = """
 orchestration from its saved state: an effect that already finished without
 error is skipped and reused; the first unfinished or failed one, and
 everything after it, reruns (a named loop resumes at its first unfinished
-pass). 'last' finds the saved state through the --last stash; a run-id is
-looked up in the orchestration's runtime.persistence backend; --state
+pass). 'last' finds the saved state through the --last stash; a run-id is that
+of a run that waited for an answer when it died, or is looked up in the
+orchestration's runtime.persistence backend; --state
 <file> --resume names a saved state file directly. Refuses a document that
 changed since that run unless --force. The inputs are those of the saved run;
 -e changes them.
@@ -1372,8 +1440,9 @@ def run_cmd(
         help=(
             "Resume an interrupted or failed run of the SAME orchestration "
             "from its saved state: 'last' (the most recent run's --out) or "
-            "a run-id (looked up in the orchestration's configured "
-            "runtime.persistence backend). Effects whose node already "
+            "a run-id: of a run that waits for an answer and isn't there any more, "
+            "or else looked up in the orchestration's configured "
+            "runtime.persistence backend. Effects whose node already "
             "finished without error are skipped and reused; the first "
             "unfinished or failed one, and everything after it, reruns. A "
             "named loop resumes at its first unfinished pass. Combine with "
@@ -1555,6 +1624,9 @@ def run_cmd(
         console.print("[red]Error:[/red] --resume and --last are mutually exclusive.")
         raise typer.Exit(code=1)
     silent_success = quiet and not json_out
+    goes_on_with = _paused_run(
+        resume, orchestration, state=state, starts_from_step=bool(from_path or set_pairs)
+    )
 
     # --last: replay stashed args
     stashed_trust: bool | None = None
@@ -1563,11 +1635,21 @@ def run_cmd(
     stashed: dict[str, Any] = {}
     changed_beside_last: set[str] = set()
     looks_at_last = False
-    if last:
+    if last or goes_on_with is not None:
         given = _given_on_the_command_line(ctx)
-        _refuse_beside_last(given)
         changed_beside_last = {*given} - {"last", "allow_capabilities"}
-        stashed = _load_last_run()
+        if goes_on_with is None:
+            _refuse_beside_last(given)
+            stashed = _load_last_run()
+        else:
+            _refuse_beside_a_paused_run(given)
+            out, live_state, events, decompose_out = (
+                path and path.absolute() for path in (out, live_state, events, decompose_out)
+            )
+            with _error_ends_the_command():
+                stashed = arguments_of(goes_on_with)
+                _check_document_of(goes_on_with, orchestration)
+                work_in_its_folder(goes_on_with)
         # A dry run of a real run must not write over what that one saved:
         # `--resume last` would take its empty steps for finished ones.
         looks_at_last = "dry_run" in given and stashed.get("dry_run") is not True
@@ -1663,7 +1745,7 @@ def run_cmd(
             from_path = stashed.get("from")
             set_pairs = stashed.get("set")
             until_path = until_path or stashed.get("until")
-            resume = stashed.get("from_run")
+            resume = resume or stashed.get("from_run")
 
         # Refuse to replay if the previous run stashed redacted secrets — the
         # sentinel string would silently flow into the new run as a literal.
@@ -1691,6 +1773,14 @@ def run_cmd(
 
     given_answers = _read_answers_file(answers)
 
+    if orchestration is None and resume and resume != "last" and state is None:
+        console.print(
+            f"[red]Error:[/red] No run waits for an answer with the id '{escape(resume)}'. "
+            "To resume another one, name its orchestration, too.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
     if orchestration is None:
         console.print("[red]Error:[/red] Missing orchestration. Use --last or provide a path/name.")
         console.print("[dim]Tip: run [bold]cof list[/bold] to see available orchestrations.[/dim]")
@@ -1795,8 +1885,9 @@ def run_cmd(
                 trust_document=trust_document,
                 library_registry=run_registry,
                 remote_library_source=remote_library_source,
+                paused=goes_on_with,
             )
-        except typer.BadParameter as exc:
+        except (typer.BadParameter, CannotGoOn) as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
@@ -1998,6 +2089,7 @@ def run_cmd(
         set_values=tuple(set_values.items()),
         until_path=until_path,
         skip_persistence_save=only_looks,
+        goes_on_with=goes_on_with,
     )
 
     # A capability-consent prompt (#275), when one actually fires, pauses this
@@ -2058,6 +2150,10 @@ def run_cmd(
         "remote_library_source": remote_library_source,
         **({"limits": req.limits} if req.limits else {}),
     }
+    if goes_on_with is not None:
+        # `--last` repeats all of it, from its own start.
+        first = goes_on_with.data["arguments"]
+        arguments.update({key: first.get(key) for key in ("env_vars", "state")})
     # SIGTERM for the duration of the run only (#338) — same resumable
     # cleanup path Ctrl-C/SIGINT already take, see `cli.interrupts`.
     with (

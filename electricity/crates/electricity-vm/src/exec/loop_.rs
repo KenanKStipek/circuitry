@@ -152,8 +152,8 @@ impl RunState {
         }
     }
 
-    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, when the
-    /// loop ends. They come after the other fields, also if an earlier run left some.
+    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, so
+    /// far. They come after the other fields, also if an earlier run left some.
     fn write_passes(&self, store: &Store, meta: &NodeRef) {
         for (field, passes) in [
             ("completed_passes", &self.completed_indices),
@@ -177,16 +177,7 @@ impl RunState {
         let Some(last) = self.last_begun else {
             return;
         };
-        let later: Vec<Value> = node
-            .borrow()
-            .keys()
-            .filter(|name| {
-                let pass = name.as_str().and_then(crate::rewind::pass_number);
-                pass.is_some_and(|pass| pass > last)
-            })
-            .cloned()
-            .collect();
-        for name in later {
+        for name in passes_after(node, last) {
             node.borrow_mut().shift_remove(&name);
             let pass = name.as_str().unwrap_or_default();
             super::unnamed::forget_record(store, node, pass);
@@ -219,6 +210,15 @@ impl RunState {
             self.place.as_ref().map(|place| place.region("body"))
         }
     }
+}
+
+/// The names of the passes after *last* that a loop's *node* has.
+fn passes_after(node: &NodeRef, last: u32) -> Vec<Value> {
+    let is_later = |name: &&Value| {
+        let pass = name.as_str().and_then(crate::rewind::pass_number);
+        pass.is_some_and(|pass| pass > last)
+    };
+    node.borrow().keys().filter(is_later).cloned().collect()
 }
 
 /// Runs a `loop` effect's own `each:`/`while:` body, chain or tree, as
@@ -283,6 +283,10 @@ pub(crate) async fn execute_loop(
         );
         if resume == Resume::No {
             super::unnamed::forget_records(store, &node, None);
+            // Or a run that is killed in this loop's first pass goes on after the
+            // passes of an earlier run (#1052).
+            super::pop_leaf(&meta, "completed_passes");
+            super::pop_leaf(&meta, "failed_passes");
         }
         let goes_on = resume != Resume::No;
         noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);
@@ -355,6 +359,12 @@ pub(crate) async fn execute_loop(
             Some(Slot::Node(_))
         ) {
             resume_pass = Some(resume_from);
+        }
+        // The later ones all run again, too.
+        for pass in passes_after(node, resume_from) {
+            if let Ok(Some(pass)) = store.child(node, &pass) {
+                super::unnamed::forget_ends_below(store, &pass);
+            }
         }
     }
 
@@ -1607,6 +1617,7 @@ async fn execute_body<'a>(
             true,
             place.clone(),
             question_only,
+            body_ops,
         )
         .await
         {
@@ -1769,6 +1780,8 @@ async fn run_each_chain<'a>(
                         key("progress"),
                         loop_progress(idx + 1, Some(total), t0.elapsed().as_secs_f64()),
                     );
+                    // A run that is killed goes on after them.
+                    state.write_passes(store, m);
                 }
                 observer.write();
             }
@@ -2550,6 +2563,8 @@ async fn run_while<'a>(
                         key("progress"),
                         loop_progress(iteration_count, max_iterations, t0.elapsed().as_secs_f64()),
                     );
+                    // A run that is killed goes on after them.
+                    state.write_passes(store, m);
                 }
                 observer.write();
             }

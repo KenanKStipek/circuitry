@@ -237,13 +237,20 @@ enum BranchResume {
     Saved {
         branch: Option<String>,
         next: Option<u32>,
+        /// Whether what is there is from the run that this one resumes.
+        resumes: bool,
     },
 }
 
 impl BranchResume {
     fn of(resume: &Resume, branch: Option<String>, next: Option<u32>) -> Self {
         let Some(cursor) = resume.placed() else {
-            return BranchResume::Saved { branch, next };
+            let resumes = resume.is_saved();
+            return BranchResume::Saved {
+                branch,
+                next,
+                resumes,
+            };
         };
         match cursor.level() {
             Level::Branch { then } => BranchResume::Placed {
@@ -653,10 +660,23 @@ async fn decide_and_run<'a>(
     // when it is the exact branch the saved node took.
     let (branch_resume, saved_next) = match branch_resume {
         BranchResume::Placed { rest, .. } => (rest, None),
-        BranchResume::Saved { branch, next } if branch.as_deref() == Some(branch_label) => {
+        BranchResume::Saved { branch, next, .. } if branch.as_deref() == Some(branch_label) => {
             (Resume::Saved, next)
         }
-        BranchResume::Saved { .. } => (Resume::No, None),
+        BranchResume::Saved { resumes, .. } => {
+            let records = match (named, place) {
+                (Some((node, _)), _) => Some(RecordRegion::of_part(
+                    node,
+                    branch_label,
+                    Default::default(),
+                )),
+                (None, place) => place.map(|place| place.region(branch_label)),
+            };
+            if let (true, Some(records)) = (resumes, records) {
+                unnamed::forget_ends(store, branch_parent, branch_ops, 0, &records);
+            }
+            (Resume::No, None)
+        }
     };
     let continues = branch_resume != Resume::No;
     let mut region = RegionResume::new(branch_resume);
@@ -771,6 +791,7 @@ async fn decide_and_run<'a>(
                 true,
                 place.clone(),
                 question_only,
+                branch_ops,
             )
             .await
         };

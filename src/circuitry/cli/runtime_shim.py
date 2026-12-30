@@ -27,7 +27,8 @@ from ..adapters.factory import (
 )
 from ..adapters.llamacpp import forget_server_url
 from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
-from ..ask.folder import QuestionsOfRun
+from ..ask.folder import QuestionsOfRun, WaitingRun
+from ..ask.kept_state import KeptState
 from ..ask.lines import stdin_lines
 from ..ask.questions import questions_of, unknown_answer, without_answer
 from ..ask.sources import Answers
@@ -72,7 +73,12 @@ from ..core.library_ref import LibraryPins
 from ..core.outputs import normalize_outputs
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.problems import finding_of, problems
-from ..core.programs_of_run import empty_program_stdin, programs_of_a_run, tell_programs
+from ..core.programs_of_run import (
+    RUN_ID,
+    empty_program_stdin,
+    programs_of_a_run,
+    tell_programs,
+)
 from ..core.prompt_files import document_folder, document_path
 from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import (
@@ -281,6 +287,10 @@ class RunRequest:
     # What repeats this run, as ``last-run.json`` has it, for the folder in which its
     # questions wait (``ask.folder``).
     arguments: Mapping[str, Any] | None = None
+    # The run that has died while a question was open, and that this one goes on with:
+    # `initial_state` is its state, and `resume` is set. Its folder is that of this run
+    # from right before the first step.
+    goes_on_with: WaitingRun | None = None
     # Caller-level overrides, ranked above the orchestration's own
     # ``adapter``/``model`` (the ``cli`` tier of resolve_effective_settings).
     # ``adapter_override`` is ignored when ``adapter`` supplies an instance —
@@ -691,6 +701,9 @@ def run(req: RunRequest) -> RunResult:
     live_mirror: LiveStateMirror | None = None
     event_log: EventLog | None = None
     people: People | None = None
+    questions_folder: QuestionsOfRun | None = None
+    kept_state: KeptState | None = None
+    keeps_state = False
     # The result this run actually produced — read back in `finally:` below
     # to emit `run_end` (ok/error/signal) only once the result itself is
     # known, and only when one was actually built (not left `None` by some
@@ -1517,18 +1530,32 @@ def run(req: RunRequest) -> RunResult:
 
         lines = None if req.no_ask or req.dry_run else stdin_lines()
         if not req.no_ask and not req.dry_run:
+            # A run that a step of another one has started ends with that one.
+            within = os.environ.get(RUN_ID)
+            # What had ended before this doesn't count as done for a run that goes on
+            # with this one: it is from the state that this one only began with.
+            if req.goes_on_with is not None:
+                done_since = req.goes_on_with.data.get("done_since")
+            else:
+                done_since = None if goes_on else started_at
+            if not within:
+                kept_state = KeptState(lock=store_lock, on_failure=warnings.append)
             questions_folder = QuestionsOfRun(
                 run_id,
                 lambda: {
                     "document": str(req.orchestration_path),
+                    "document_hash": document_hash,
                     "name": root_def.name,
                     **({"label": run_label} if run_label else {}),
                     "engine": "cof",
                     "version": resolve_version(),
                     "cwd": os.path.abspath(os.curdir),
                     "started_at": started_at,
+                    **({"done_since": done_since} if done_since else {}),
+                    **({"within": within} if within else {}),
                     "arguments": dict(req.arguments or {}),
                 },
+                kept=kept_state,
             )
             people = People(
                 questions_folder,
@@ -1540,6 +1567,8 @@ def run(req: RunRequest) -> RunResult:
                 ),
             )
         answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
+        if req.goes_on_with is not None:
+            answers.go_on_from(state, root_def.name or "prime")
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(
@@ -1555,6 +1584,9 @@ def run(req: RunRequest) -> RunResult:
             questions = questions_in(orch)
             if not questions.is_empty:
                 empty_program_stdin()
+            keeps_state = kept_state is not None and (
+                req.goes_on_with is not None or not questions.is_empty or questions.has_unseen
+            )
             problem = unknown_answer(questions, answers) if answers.given else None
             if problem is None and answers.no_ask:
                 switched_off = {
@@ -1597,6 +1629,8 @@ def run(req: RunRequest) -> RunResult:
         if req.live_state_path is not None:
             live_mirror = LiveStateMirror(req.live_state_path, store_lock=store_lock)
             callbacks.append(live_mirror)
+        if kept_state is not None and keeps_state:
+            callbacks.append(kept_state.on_write)
         if req.events_path is not None:
             event_log = EventLog(req.events_path)
             event_log.run_start(
@@ -1650,6 +1684,8 @@ def run(req: RunRequest) -> RunResult:
         if people is not None:
             start_observers.append(totals_accumulator.paused.on_start)
             effect_observers.append(totals_accumulator.paused.on_complete)
+        if kept_state is not None and keeps_state:
+            effect_observers.append(kept_state.on_complete)
         if until is not None:
             start_observers.append(until.observe_start)
             effect_observers.append(until.observe)
@@ -1725,6 +1761,10 @@ def run(req: RunRequest) -> RunResult:
             effect_observers.append(
                 make_decompose_out_observer(req.decompose_out, run_id)
             )
+
+        if req.goes_on_with is not None and questions_folder is not None:
+            # As late as this: what fails before leaves the paused run as it was.
+            questions_folder.take_over(req.goes_on_with)
 
         store = Store(
             state,

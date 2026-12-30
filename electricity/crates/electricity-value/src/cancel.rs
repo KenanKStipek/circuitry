@@ -34,8 +34,8 @@
 use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -55,6 +55,7 @@ const UNSET: i32 = 0;
 
 const SIGHUP: i32 = 1;
 const SIGINT: i32 = 2;
+const SIGTERM: i32 = 15;
 
 /// The shortest that a wait for a limit takes: while the run waits for a person, the
 /// time that is left doesn't change.
@@ -80,6 +81,10 @@ struct Inner {
     editors: AtomicUsize,
     /// See [`CancellationToken::outlives_hangup`].
     hangup: AtomicU8,
+    /// How many questions are in `last_words`, for a signal's handler.
+    outliving: AtomicUsize,
+    /// What to say of each open question that outlives this process.
+    last_words: Mutex<Vec<(usize, String)>>,
 }
 
 impl Inner {
@@ -92,6 +97,8 @@ impl Inner {
             questions: AtomicUsize::new(0),
             editors: AtomicUsize::new(0),
             hangup: AtomicU8::new(UNDECIDED),
+            outliving: AtomicUsize::new(0),
+            last_words: Mutex::default(),
         })
     }
 
@@ -101,6 +108,12 @@ impl Inner {
 
     fn limit_error(&self) -> Option<String> {
         self.limit.as_ref()?.error()
+    }
+
+    fn words(&self) -> std::sync::MutexGuard<'_, Vec<(usize, String)>> {
+        self.last_words
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -147,7 +160,7 @@ impl CancellationToken {
         if self.leaves_alone(signum) {
             return false;
         }
-        self.mark(signum);
+        self.set(signum);
         let first = !self.inner.requested.swap(true, Ordering::SeqCst);
         if first {
             self.inner.notify.notify_waiters();
@@ -158,11 +171,15 @@ impl CancellationToken {
     /// The part of [`request`](Self::request) that a signal's handler may do:
     /// from here on [`is_set`](Self::is_set) and [`signum`](Self::signum) tell
     /// of *signum*, unless there was one before. It wakes nobody, and the
-    /// `request` that follows for the same signal does.
+    /// `request` that follows for the same signal does. One that puts the run aside
+    /// marks nothing: no `finally:` may begin then.
     pub fn mark(&self, signum: i32) {
-        if self.leaves_alone(signum) {
-            return;
+        if !self.leaves_alone(signum) && !self.puts_aside(signum) {
+            self.set(signum);
         }
+    }
+
+    fn set(&self, signum: i32) {
         let signal = &self.inner.signum;
         let _ = signal.compare_exchange(UNSET, signum, Ordering::SeqCst, Ordering::SeqCst);
     }
@@ -183,6 +200,39 @@ impl CancellationToken {
         let run = self.of_run();
         run.editors.fetch_add(1, Ordering::SeqCst);
         WithAnEditor { run }
+    }
+
+    /// An open question outlives this process from now on, until what this gives is
+    /// dropped, because the state of the run is saved beside it. *last_words* say so
+    /// at the end.
+    pub fn can_be_put_aside(&self, last_words: String) -> CanBePutAside {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let (run, question) = (self.of_run(), NEXT.fetch_add(1, Ordering::SeqCst));
+        run.words().push((question, last_words));
+        run.outliving.fetch_add(1, Ordering::SeqCst);
+        CanBePutAside { run, question }
+    }
+
+    /// Whether *signum* ends this process, and not the run: the computer shuts down
+    /// while a question is open that can be answered later (#1052). Under Windows a
+    /// console that closes ends it, too.
+    fn puts_aside(&self, signum: i32) -> bool {
+        (signum == SIGTERM || (cfg!(windows) && signum == SIGHUP))
+            && self.inner.outliving.load(Ordering::SeqCst) > 0
+            && self.inner.signum.load(Ordering::SeqCst) == UNSET
+    }
+
+    /// If *signum* puts the run aside, *end* has to end this process, and gets what
+    /// there is to say. Meanwhile no question closes: whoever wants to waits here for
+    /// the end. Returns if the signal is one for the run.
+    pub fn put_aside(&self, signum: i32, end: impl FnOnce(&str)) {
+        let last_words = self.inner.words();
+        if self.puts_aside(signum) && !last_words.is_empty() {
+            end(&last_words
+                .iter()
+                .map(|(_, it)| it.as_str())
+                .collect::<String>());
+        }
     }
 
     fn of_run(&self) -> Arc<Inner> {
@@ -363,6 +413,21 @@ impl Drop for WaitingForAPerson {
     }
 }
 
+/// A question outlives this process: [`CancellationToken::can_be_put_aside`].
+#[derive(Debug)]
+pub struct CanBePutAside {
+    run: Arc<Inner>,
+    question: usize,
+}
+
+impl Drop for CanBePutAside {
+    fn drop(&mut self) {
+        let mut words = self.run.words();
+        words.retain(|(question, _)| *question != self.question);
+        self.run.outliving.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// An editor has the terminal: [`CancellationToken::with_an_editor`].
 #[derive(Debug)]
 pub struct WithAnEditor {
@@ -379,6 +444,37 @@ impl Drop for WithAnEditor {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_shutdown_puts_a_run_aside_only_while_a_question_can_wait() {
+        let run = CancellationToken::new();
+        let said = |run: &CancellationToken| {
+            let mut said = None;
+            run.put_aside(SIGTERM, |words| said = Some(words.to_string()));
+            said
+        };
+        let first = run.child().can_be_put_aside("a".to_string());
+        let second = run.can_be_put_aside("b".to_string());
+        run.mark(SIGTERM);
+        assert!(!run.is_set());
+        assert_eq!(said(&run).as_deref(), Some("ab"));
+        // The answers come before the thread that acts on the signal has its turn.
+        drop((first, second));
+        assert_eq!(said(&run), None);
+        assert!(run.request(SIGTERM) && run.is_set());
+        // While it is being stopped, a question of its `finally:` changes nothing.
+        let _late = run.can_be_put_aside("c".to_string());
+        assert_eq!(said(&run), None);
+        assert!(!run.request(SIGTERM));
+    }
+
+    #[test]
+    fn an_interrupt_ends_a_run_that_could_be_put_aside() {
+        let run = CancellationToken::new();
+        let _open = run.can_be_put_aside("a".to_string());
+        run.mark(SIGINT);
+        assert_eq!(run.signum(), Some(SIGINT));
+    }
 
     #[cfg(unix)]
     #[test]

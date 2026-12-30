@@ -107,9 +107,10 @@ alone, --state still seeds the whole run from the file, with no skip.
 .B --resume
 \fImode\fR 'last' resumes from the most recent run's own --out, through the
 same --last stash cof run keeps. Any other value, given with --state <file>,
-skips a named effect whose saved node already finished without error. A bare
-run id (looked up through a persistence backend) is not supported. Refuses a
-document that changed since the saved run unless --force.
+skips a named effect whose saved node already finished without error. The id
+of a run that waited for an answer when it died, or the beginning of it, goes
+on with that run. Refuses a document that changed since the saved run unless
+--force.
 .TP
 .B --as
 \fIpath\fR Run the text of the file as if it stood in the document at this

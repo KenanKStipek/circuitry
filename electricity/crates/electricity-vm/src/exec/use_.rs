@@ -3028,6 +3028,10 @@ impl RunObserver for ChildObserver<'_> {
         self.parent.write();
     }
 
+    fn step_begins(&self) {
+        self.parent.step_begins();
+    }
+
     fn warning(&self, message: &str) {
         self.parent.warning(message);
     }

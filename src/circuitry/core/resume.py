@@ -56,6 +56,7 @@ __all__ = [
     "ResumeMode",
     "began_again",
     "begin_step",
+    "can_go_on",
     "drop_bad_writes",
     "effect_completed_ok",
     "forget_effects",
@@ -439,14 +440,21 @@ def next_number(store: Store, place: str) -> int:
 
 def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
     """*effect* at *place* begins, and isn't reused. Notes it, and says what it is told:
-    *resume*, or False if the node that is there is from another step."""
+    *resume*, or False if the node that is there is from another step, or has only what
+    an earlier run left (``forget_ends``, ``cli.paused_run.state_of``)."""
     name = getattr(effect, "name", None)
+    if name and resume is True:
+        saved = store.state.get(name)
+        resume = not isinstance(saved, dict) or "meta" in saved
     place = place or store.noted_at
     if place is not None and name in store.noted:
         last = last_write(store.record_node, place, name)
-        if last is None or last["by"] != place:
+        is_own = last is not None and last["by"] == place
+        if not is_own:
             resume = False
-        note_writer(store, name, place, goes_on=bool(resume) and _can_go_on(effect))
+        note_writer(store, name, place, goes_on=bool(resume) and can_go_on(effect))
+        if not is_own:
+            forget_ends_below(store, store.state.get(name))
     if name:
         # After the node was noted: there, the marks belong to the step that was before.
         with store._lock:
@@ -458,7 +466,7 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
     return resume
 
 
-def _can_go_on(effect: Any) -> bool:
+def can_go_on(effect: Any) -> bool:
     """Whether a resumed run can go into *effect*, instead of running it anew."""
     from .conditional import ConditionalDefinition
     from .dynamic import DynamicDefinition
@@ -724,6 +732,55 @@ def forget_unnamed_record(node: Any, key: str) -> None:
         records.pop(key, None)
         if not records:
             del meta["unnamed"]
+
+
+def forget_ends_below(store: Store, *nodes: Any) -> None:
+    """No step in *nodes* has ended: each keeps only what it produced."""
+    with store._lock:
+        below = [node[key] for node in nodes if isinstance(node, dict) for key in _steps_of(node)]
+        while below:
+            node = below.pop()
+            if isinstance(node, dict):
+                node.pop("meta", None)
+                below += [node[key] for key in _steps_of(node)]
+
+
+def _steps_of(node: Mapping[str, Any]) -> list[str]:
+    return [key for key in node if key not in ("value", "meta")]
+
+
+def forget_ends(effects: Sequence[Any], first: int, *, store: Store, prefix: str = "") -> None:
+    """A resumed run has to do *effects* from the one at *first* on, whatever is saved of
+    them. So their nodes keep only what they produced: the state can be saved before such a
+    step begins, and the run that goes on with it would take the step for done (#1052).
+
+    *store* and *prefix* are as in ``forget_effects``, or those of an unnamed ``if``."""
+    from .dynamic import region_effect_names
+
+    before = region_effect_names(effects[:first])
+    place = f"{prefix}{first}"
+    node = store.record_node
+
+    def is_later(entry: Mapping[str, Any]) -> bool:
+        return place_order(entry["by"]) >= place_order(place)
+
+    with store._lock:
+        for name in sorted(region_effect_names(effects[first:])):
+            last = last_write(node, place, name)
+            if last is None:
+                if name in before:
+                    continue
+            elif not is_later(last):
+                continue
+            elif any(v["by"] is not None and not is_later(v) for v in last.get("before", ())):
+                # An earlier step has the name, too, and what it left counts.
+                take_back(node, store.state, place, name, is_later)
+                continue
+            else:
+                del node["meta"]["writes"][_of_pass(place) + name]
+            forget_ends_below(store, {name: store.state.get(name)})
+        for index in range(first, len(effects)):
+            forget_unnamed_record(node, f"{prefix}{index}")
 
 
 def forget_effects(
