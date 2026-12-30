@@ -231,7 +231,8 @@ def test_a_question_is_put_off_and_keeps_what_was_typed(start: Start) -> None:  
         look = [seen(run)]
         is_left_alone(run.terminal, before)
         [waiting] = waiting_runs()
-        assert not (waiting.questions[0].folder / "hold.json").exists()
+        held = waiting.questions[0].folder / "hold.json"
+        run.terminal.waits_for(lambda held=held: not held.exists(), "the countdown goes on")
         run.type("\n")
         run.terminal.shows("typed", STOPS)
         run.type(f"{TAB}b{ENTER}")
@@ -758,7 +759,8 @@ def test_cof_answer_can_be_left(
         assert other.ends() == code
         is_left_alone(other, before)
         [waiting] = waiting_runs()
-        assert not (waiting.questions[0].folder / "hold.json").exists()
+        held = waiting.questions[0].folder / "hold.json"
+        run.terminal.waits_for(lambda held=held: not held.exists(), "the countdown goes on")
         run.type(f"here{ENTER}")
         assert run.terminal.ends() == 0
 

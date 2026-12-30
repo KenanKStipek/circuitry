@@ -1909,6 +1909,7 @@ dependencies = [
  "crossterm",
  "electricity-ask",
  "electricity-bytecode",
+ "electricity-json",
  "electricity-value",
  "indexmap",
  "insta",

@@ -1,0 +1,31 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — flow · the form of its question
+#! state: answer
+#! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a question that has been open for 3m12s is in the place of the push. `a` has opened its form
+#! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope asks writes it
+{fg.faint} osi  change · verdant-warbler · ? Waits for You 3m12s         FLOW    17:52:56 {/}
+{fg.faint}╭─{/}{accent.secondary}╭ {/}{fg.default bold}Delivery windows · open_pr asks {/}{accent.secondary}─────────────────────────────────────────╮{/}{fg.faint}─╮{/}
+{fg.faint}│ {/}{accent.secondary}│                                              {/}{fg.faint}change.yml › ship › open_pr {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│                                                                          │ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.default bold}Open a pull request with this change?                                    {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│                                                                          │ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}Let customers choose the hour of a delivery (orders, storefront)       {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.faint}│                                                                        {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}12 files, +348 -61 · 214 tests pass · coverage 86%                     {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.faint}│ {/}{fg.default}An order for 14:00-16:00 arrives with that window.                     {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│                                                                          │ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{fg.default bold}Open It? {/}{fg.faint}(required)                                                      {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{accent.secondary bold}❯ {/}{fg.faint}1. {/}{fg.default}Open It                                                             {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│      {/}{fg.faint}Two pull requests, one for each repository. Your name is on them.   {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│   {/}{fg.faint}2. {/}{fg.default}Change Something                                                    {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│─{/}{accent.secondary}│      {/}{fg.faint}The agent goes back to the build with what you write.               {/}{accent.secondary}│{/}{fg.faint}─│{/}
+{fg.faint}│ {/}{accent.secondary}│   {/}{fg.faint}3. {/}{fg.default}Stop Here                                                           {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}╰─{/}{accent.secondary}│      {/}{fg.faint}The branches stay, and nothing is opened.                           {/}{accent.secondary}│{/}{fg.faint}─╯{/}
+{fg.faint}╭─{/}{accent.secondary}│ {/}{fg.faint}↓ 2 more lines                                                           {/}{accent.secondary}│{/}{fg.faint}─╮{/}
+{fg.faint}│ {/}{accent.secondary}│{/}{border.default}──────────────────────────────────────────────────────────────────────────{/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}│ {/}{accent.secondary}│ {/}{accent.secondary bold}? Waits for You {/}{fg.faint}· {/}{fg.default}3m12s   {/}{fg.faint}the run is paused                              {/}{accent.secondary}│ {/}{fg.faint}│{/}
+{fg.faint}╰─{/}{accent.secondary}│ {/}{accent.primary bold}enter {/}{fg.default}Choose  {/}{accent.primary bold}↑↓ {/}{fg.default}Move  {/}{accent.primary bold}tab {/}{fg.default}Next Field  {/}{accent.primary bold}esc {/}{fg.default}Later  {/}{accent.primary bold}ctrl+c {/}{fg.default}Stop the Run    {/}{accent.secondary}│{/}{fg.faint}─╯{/}
+{fg.faint} ?{/}{accent.secondary}╰──────────────────────────────────────────────────────────────────────────╯  {/}
+{fg.faint} a Answer  ←→ Scroll  enter In  esc Out  [/] Pass  f Follow  ⋯   ? Help  q Quit {/}

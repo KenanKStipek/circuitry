@@ -18,6 +18,7 @@ mod colors;
 mod draft;
 mod drawn;
 pub mod drawn_terminal;
+mod edited_text;
 pub mod folder;
 mod form;
 mod keys;
@@ -32,7 +33,8 @@ mod waiting;
 pub use answers::{Looked, check_answer, default_answer, look_at_answer};
 pub use colors::Colors;
 pub use draft::{Draft, as_typed, first_drafts, look_at_drafts};
-pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, put_off};
+pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, name_of, put_off};
+pub use edited_text::EditedText;
 pub use form::{Form, ReadOptions, Reading, read_form};
 pub use keys::{Keys, Sent};
 pub use lines::{Lines, MAX_LINE_BYTES};
@@ -43,7 +45,7 @@ pub use texts::did_you_mean;
 pub use texts::{one_line, several_lines};
 pub use waiting::{Countdown, FOLDER_REMOVED, PausedTime, People, Question, Waited, say};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A mistake in a form, or in an answer to one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,46 @@ pub trait Places {
     /// What is in *folder*. Without it, no path is completed.
     fn inside(&self, _folder: &str) -> Vec<(String, PlaceKind)> {
         Vec::new()
+    }
+}
+
+/// The files of this computer, from the folder that the run works in: as it is by
+/// default, that is this program's own.
+#[derive(Debug, Clone, Default)]
+pub struct PlacesOfRun {
+    pub works_in: PathBuf,
+}
+
+impl Places for PlacesOfRun {
+    fn kind(&self, path: &str) -> Option<PlaceKind> {
+        let found = std::fs::metadata(self.works_in.join(path)).ok()?;
+        Some(match found.is_dir() {
+            true => PlaceKind::Folder,
+            false => PlaceKind::File,
+        })
+    }
+
+    fn home(&self) -> Option<String> {
+        let home = std::env::home_dir()?;
+        Some(home.to_string_lossy().into_owned())
+    }
+
+    fn inside(&self, folder: &str) -> Vec<(String, PlaceKind)> {
+        entries_of(&Path::new(".").join(&self.works_in).join(folder))
+    }
+}
+
+impl<T: Places + ?Sized> Places for &T {
+    fn kind(&self, path: &str) -> Option<PlaceKind> {
+        (**self).kind(path)
+    }
+
+    fn home(&self) -> Option<String> {
+        (**self).home()
+    }
+
+    fn inside(&self, folder: &str) -> Vec<(String, PlaceKind)> {
+        (**self).inside(folder)
     }
 }
 

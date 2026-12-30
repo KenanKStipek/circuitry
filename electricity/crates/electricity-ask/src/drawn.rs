@@ -7,7 +7,7 @@
 
 mod look;
 
-pub use look::{answered, put_off};
+pub use look::{answered, name_of, put_off};
 
 use crate::answers::{fields_of, given};
 use crate::cells::{clusters, rows, width};
@@ -125,7 +125,7 @@ pub struct DrawnForm<'a> {
     details: String,
     is_single: bool,
     fields: Vec<Field>,
-    places: Option<&'a dyn Places>,
+    places: Option<Box<dyn Places + 'a>>,
     today: NaiveDate,
     size: (i64, i64),
     drafts: Vec<Draft>,
@@ -133,6 +133,7 @@ pub struct DrawnForm<'a> {
     /// Which fields each page has.
     pages: Vec<Vec<usize>>,
     has_review: bool,
+    ctrl_c: String,
     /// The fields whose mistakes are shown, and the pages that were gone through.
     judged: BTreeSet<usize>,
     gone_through: BTreeSet<usize>,
@@ -155,7 +156,7 @@ impl<'a> DrawnForm<'a> {
         question: &Dict,
         size: (u16, u16),
         today: NaiveDate,
-        places: Option<&'a dyn Places>,
+        places: Option<Box<dyn Places + 'a>>,
     ) -> Self {
         let text = |given: &Dict, key: &str| {
             let text = get(given, key).and_then(Value::as_str);
@@ -191,6 +192,7 @@ impl<'a> DrawnForm<'a> {
             drafts,
             views,
             has_review: pages.len() > 1,
+            ctrl_c: "Stop the Run".to_string(),
             pages,
             judged: BTreeSet::new(),
             gone_through: BTreeSet::new(),
@@ -213,6 +215,11 @@ impl<'a> DrawnForm<'a> {
 
     pub fn resize(&mut self, size: (u16, u16)) {
         self.size = (size.0.into(), size.1.into());
+    }
+
+    /// What `ctrl+c` is said to do, if it doesn't stop the run.
+    pub fn ctrl_c_does(&mut self, verb: &str) {
+        self.ctrl_c = verb.to_string();
     }
 
     /// What `ctrl+g` opens in an editor.
@@ -284,7 +291,7 @@ impl<'a> DrawnForm<'a> {
     // What is in it.
 
     fn look(&mut self) {
-        let looked = look_at_drafts(&self.form, &self.drafts, self.places);
+        let looked = look_at_drafts(&self.form, &self.drafts, self.places.as_deref());
         let fields = self.fields.iter().enumerate();
         let asked = fields.filter(|(_, field)| looked.asked.contains(&field.name));
         self.asked = asked.map(|(at, _)| at).collect();
@@ -793,6 +800,7 @@ impl<'a> DrawnForm<'a> {
         let takes_files = format == Some("file");
         let Some(places) = self
             .places
+            .as_deref()
             .filter(|_| takes_files || format == Some("folder"))
         else {
             return false;
