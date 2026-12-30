@@ -4228,14 +4228,17 @@ so `--state run.json --resume x` (with no `--out` of its own) still saves
 progress back to `run.json`, rather than risking losing it all again on a
 second interruption.
 
-The file that `--out` names is always whole. The state is written to a new
+The file that `--out` names is whole at any time. The state is written to a new
 file beside it, `.run.json.<letters and digits>.tmp`, which then takes its
 name. So a run that is killed at that moment, or finds the disk full, leaves
 what an earlier run had saved there, and of several runs that save to the same
 file the last one wins. (After a kill, the unfinished file can be left. Remove
 it.) The file keeps its owner and its permissions, and a symbolic link stays a
-link. What can't be replaced like this is written in place: `/dev/stdout`, a
-named pipe, a file in a folder in which `cof` may not create one.
+link. What can't be replaced like this is written in place, so a kill at that
+moment can cut it off: `/dev/stdout`, a named pipe, a file in a folder in which
+`cof` may not create one, a file of another user, a file that is mounted by
+itself (into a container, say), and, on Linux, a file with an access control
+list.
 
 **Safety.** `--resume` refuses to continue against a document that changed
 since the saved run — it compares content hashes (`document_content_digest`),

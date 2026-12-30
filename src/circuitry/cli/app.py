@@ -1365,7 +1365,8 @@ def run_cmd(
         None, "--state", "-s", help="Optional input state JSON."
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write resulting state JSON to this path."
+        None, "--out", "-o", help="Write resulting state JSON to this path.",
+        readable=False,
     ),
     pretty: bool = typer.Option(
         False, "--pretty", help="Pretty-print JSON when writing/printing."
@@ -1393,11 +1394,13 @@ def run_cmd(
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror state atomically to this file while the run goes (at most every "
         "0.5 s, and once more when it ends). For live monitoring.",
     ),
     events: Path | None = typer.Option(
         None, "--events",
+        readable=False,
         help="Write a JSONL stream of effect starts and ends to this file as the run "
         "goes (created or truncated up front). Shows what --live-state cannot: a "
         "running tree branch, use child, or chain leaf.",
@@ -1562,6 +1565,7 @@ def run_cmd(
     ),
     decompose_out: Path | None = typer.Option(
         None, "--decompose-out",
+        readable=False,
         help=(
             "Write every triggered decomposition's generated orchestration to "
             "this directory, one file per effect (failed plans included, "
@@ -2254,6 +2258,7 @@ def fetch_cmd(
         ...,
         "--out",
         "-o",
+        readable=False,
         help="Output path for fetched orchestration.",
     ),
     config: Path | None = typer.Option(
@@ -2319,7 +2324,8 @@ def run_library_cmd(
         None, "--state", "-s", help="Optional input state JSON."
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write resulting state JSON to this path."
+        None, "--out", "-o", help="Write resulting state JSON to this path.",
+        readable=False,
     ),
     pretty: bool = typer.Option(
         False, "--pretty", help="Pretty-print JSON when writing/printing."
@@ -2347,11 +2353,13 @@ def run_library_cmd(
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror state atomically to this file while the run goes (at most every "
         "0.5 s, and once more when it ends). For live monitoring.",
     ),
     events: Path | None = typer.Option(
         None, "--events",
+        readable=False,
         help="Write a JSONL stream of effect starts and ends to this file as the run "
         "goes (created or truncated up front). Shows what --live-state cannot: a "
         "running tree branch, use child, or chain leaf.",
@@ -3346,7 +3354,7 @@ def info_cmd(
 def eject_cmd(
     name: str = typer.Argument(..., help="Name of the orchestration to eject."),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Output path. Defaults to ./<name>.yml, in the category's folder "
+        None, "--out", "-o", readable=False, help="Output path. Defaults to ./<name>.yml, in the category's folder "
         "for one that ships with Circuitry."
     ),
     config: Path | None = typer.Option(
@@ -3559,10 +3567,12 @@ def gen_cmd(
     ),
     out: Path | None = typer.Option(
         None, "--out", "-o",
+        readable=False,
         help="Write the generated orchestration here (default: ./<name>.<ext>).",
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror the generation run's state JSON to this file while it goes. "
         "For live monitoring — not the generated orchestration.",
     ),
@@ -3739,7 +3749,8 @@ def wizard_cmd(
         help="File of scripted replies, one per line, used instead of stdin.",
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write the final YAML here (default: stdout)."
+        None, "--out", "-o", help="Write the final YAML here (default: stdout).",
+        readable=False,
     ),
     library: bool = typer.Option(
         False, "--library", help="Also save into the local library, indexed like a bundled entry."

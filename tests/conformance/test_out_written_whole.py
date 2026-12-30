@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -45,7 +47,12 @@ def folder(tmp_path: Path) -> Path:
 
 
 def start(
-    engine: str, binary: Path, folder: Path, *, under: Sequence[str] = ()
+    engine: str,
+    binary: Path,
+    folder: Path,
+    *,
+    under: Sequence[str] = (),
+    into: Sequence[str] = ("--out", "runs/out.json"),
 ) -> subprocess.Popen[str]:
     program = [str(binary)] if engine == "electricity" else [sys.executable, "-m", "circuitry.cli.app"]
     kept = {
@@ -53,7 +60,7 @@ def start(
         for name, value in os.environ.items()
         if name not in harness.CREDENTIAL_ENV_VARS and not name.startswith("CIRCUITRY_")
     }
-    options = ["--config", "config.json", "--state", "state.json", "--out", "runs/out.json"]
+    options = ["--config", "config.json", "--state", "state.json", *into]
     return subprocess.Popen(
         [*under, *program, "run", "doc.yml", *options],
         cwd=folder,
@@ -130,3 +137,63 @@ def test_a_link_and_the_permissions_behind_it_stay(
     assert out.is_symlink()
     assert json.loads(kept.read_text(encoding="utf-8"))["input"]["big"] == BIG
     assert kept.stat().st_mode & 0o7777 == 0o640
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_state_and_the_events_can_go_into_a_pipe(
+    folder: Path, electricity_binary: Path, engine: str
+) -> None:
+    (folder / "state.json").write_text('{"input": {"big": "x"}}', encoding="utf-8")
+    first = {}
+    for option in ("--out", "--events"):
+        run = start(engine, electricity_binary, folder, into=(option, "/dev/stdout"))
+        stdout, stderr = run.communicate(timeout=PATIENCE_S)
+        assert run.returncode == 0, stderr
+        first[option] = json.loads(stdout.splitlines()[0])
+    assert first["--out"]["prime"]["done"]["value"] == "done"
+    assert first["--events"]["ev"] == "run_start"
+
+
+def _access_list(user: int) -> bytes:
+    """What the kernel keeps for ``u::rw-,u:<user>:rw-,g::---,m::rw-,o::---``."""
+    nobody = 0xFFFFFFFF
+    entries = [(0x01, 6, nobody), (0x02, 6, user), (0x04, 0, nobody), (0x10, 6, nobody), (0x20, 0, nobody)]
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+
+
+def _give(file: Path, attribute: str) -> None:
+    if sys.platform != "linux":
+        pytest.skip("only Linux keeps these lists")
+    try:
+        os.setxattr(file, attribute, _access_list(os.getuid()))
+    except OSError as exc:
+        if exc.errno != errno.ENOTSUP:
+            raise
+        pytest.skip("this file system has no access control lists")
+
+
+def _attributes(file: Path) -> dict[str, bytes]:
+    assert sys.platform == "linux"
+    return {name: os.getxattr(file, name) for name in os.listxattr(file) if "posix_acl" in name}
+
+
+@pytest.mark.parametrize("given", ["to the file", "by the folder"])
+@pytest.mark.parametrize("engine", ENGINES)
+def test_who_gets_at_a_file_stays_with_access_control_lists(
+    folder: Path, electricity_binary: Path, engine: str, given: str
+) -> None:
+    """The group's part of the permissions is what somebody in the list can have at most:
+    on a new file without it, they would be the group's."""
+    out = folder / "runs" / "out.json"
+    out.chmod(0o640 if given == "by the folder" else 0o600)
+    if given == "by the folder":
+        _give(out.parent, "system.posix_acl_default")
+    else:
+        _give(out, "system.posix_acl_access")
+    before = (_attributes(out), out.stat().st_mode)
+    run = start(engine, electricity_binary, folder)
+    _, stderr = run.communicate(timeout=PATIENCE_S)
+    assert run.returncode == 0, stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["input"]["big"] == BIG
+    assert (_attributes(out), out.stat().st_mode) == before
+    assert os.listdir(out.parent) == [out.name]

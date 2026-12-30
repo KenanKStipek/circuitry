@@ -73,8 +73,8 @@ fn written(mut file: File, body: &[u8], new: NewFile) -> io::Result<()> {
 ///
 /// A link stays, and the file behind it is replaced. A file that is there keeps its owner
 /// and its permissions, and a new one gets the usual ones. What can't be replaced is
-/// written in place: a device, a pipe, a file in a folder where none may be created. But
-/// when the disk is full, the old file stays.
+/// written in place: a device, a pipe, a file in a folder where none may be created, one
+/// with an access control list. But when the disk is full, the old file stays.
 pub fn write_whole(path: &Path, body: &[u8]) -> io::Result<()> {
     match replaced(path, body) {
         Ok(true) => Ok(()),

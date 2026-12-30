@@ -9,7 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -146,6 +146,57 @@ def test_when_there_is_no_room_the_old_file_stays_and_the_error_names_it(
     assert refused.value.errno == problem
     assert str(refused.value).endswith(f"{os.strerror(problem)}: {str(file)!r}")
     assert file.read_text(encoding="utf-8") == "old"
+    assert names(tmp_path) == ["file"]
+
+
+def on_linux(monkeypatch: pytest.MonkeyPatch, answer: Callable[[object], bytes]) -> None:
+    """As if the program ran there, where *answer* is what a file's access control list is
+    asked for. Real lists are in ``tests/conformance/test_out_written_whole.py``."""
+    monkeypatch.setattr(whole_file.sys, "platform", "linux")
+    asked = lambda file, name: answer(file)  # noqa: E731
+    monkeypatch.setattr(whole_file.os, "getxattr", asked, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("problem", "is_replaced"),
+    [(None, False), (errno.EACCES, False), (errno.ENODATA, True), (errno.ENOTSUP, True)],
+)
+def test_a_file_that_has_an_access_control_list_or_may_have_one_is_written_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: int | None, is_replaced: bool
+) -> None:
+    file = tmp_path / "file"
+    file.write_text("a longer old text", encoding="utf-8")
+    before = file.stat().st_ino
+
+    def answer(asked: object) -> bytes:
+        is_new = asked != Path(os.path.realpath(file))
+        why = errno.ENODATA if is_new else problem
+        if why is not None:
+            raise OSError(why, os.strerror(why))
+        return b"list"
+
+    on_linux(monkeypatch, answer)
+    write_whole(file, "new")
+    assert file.read_text(encoding="utf-8") == "new"
+    assert (file.stat().st_ino != before) == is_replaced
+    assert names(tmp_path) == ["file"]
+
+
+def test_a_file_gets_no_access_control_list_from_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "file"
+    file.write_text("a longer old text", encoding="utf-8")
+    before = file.stat().st_ino
+
+    def answer(asked: object) -> bytes:
+        if asked == Path(os.path.realpath(file)):
+            raise OSError(errno.ENODATA, os.strerror(errno.ENODATA))
+        return b"list"  # The new file has one.
+
+    on_linux(monkeypatch, answer)
+    write_whole(file, "new")
+    assert (file.read_text(encoding="utf-8"), file.stat().st_ino) == ("new", before)
     assert names(tmp_path) == ["file"]
 
 

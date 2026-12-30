@@ -104,11 +104,14 @@ pub fn unlock(file: &File) {
     }
 }
 
-/// What the file at *path* is before it is replaced, if it may be written. `None` if it
+/// What the file at *path* is before it is replaced, if that may be done. `None` if it
 /// isn't *file* any more.
 pub fn to_replace(path: &Path, file: &Path) -> io::Result<Option<Metadata>> {
     let (found, named) = (path.metadata()?, file.symlink_metadata()?);
-    OpenOptions::new().write(true).open(path)?;
+    let opened = OpenOptions::new().write(true).open(path)?;
+    if has_access_list(&opened) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     Ok(((found.dev(), found.ino()) == (named.dev(), named.ino())).then_some(found))
 }
 
@@ -118,7 +121,32 @@ pub fn own_as(file: &File, before: &Metadata) -> io::Result<()> {
     if (now.uid(), now.gid()) != (before.uid(), before.gid()) {
         std::os::unix::fs::fchown(file, Some(before.uid()), Some(before.gid()))?;
     }
+    // The folder can give its new files one.
+    if has_access_list(file) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     file.set_permissions(Permissions::from_mode(before.mode() & 0o7777))
+}
+
+/// Whether there is an access control list for *file*, or the system doesn't say. The
+/// group's part of its permissions is then what anybody in the list can have at most:
+/// without the list, or with another one, they would be for others than before.
+#[cfg(target_os = "linux")]
+fn has_access_list(file: &File) -> bool {
+    let name = c"system.posix_acl_access";
+    // SAFETY: *file* is open, and nothing is written for a size of 0.
+    let size = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    size >= 0
+        || !matches!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENODATA | libc::ENOTSUP)
+        )
+}
+
+/// Elsewhere the permissions don't depend on such a list.
+#[cfg(not(target_os = "linux"))]
+fn has_access_list(_file: &File) -> bool {
+    false
 }
 
 /// Whether the disk is full, or fails.

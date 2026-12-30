@@ -469,7 +469,8 @@ The file itself is written beside its place and then renamed, as `core/whole_fil
 (`private_files::write_whole` in `electricity-platform`): whoever ends the process meanwhile
 leaves the old file or the new one. A file that is there keeps its owner and permissions, a link
 is followed, and a full disk leaves the old file. What can't be replaced (`/dev/stdout`, a named
-pipe, a file in a folder where none may be created) is written in place. `--live-state` and
+pipe, a file in a folder where none may be created, a file of another user, on Linux one with an
+access control list) is written in place. `--live-state` and
 `last-run.json` go the same way (`private_files::replace_file`), always as new files with mode
 `0600`.
 

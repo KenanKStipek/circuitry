@@ -13,6 +13,7 @@ import errno
 import os
 import secrets
 import stat
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -77,7 +78,22 @@ def _own_as(file: int, before: os.stat_result) -> None:
     now = os.fstat(file)
     if (now.st_uid, now.st_gid) != (before.st_uid, before.st_gid):
         os.fchown(file, before.st_uid, before.st_gid)
+    if _has_access_list(file):
+        raise OSError(errno.ENOTSUP, "The folder gives its new files an access control list")
     os.fchmod(file, stat.S_IMODE(before.st_mode))
+
+
+def _has_access_list(file: int | Path) -> bool:
+    """Whether Linux keeps an access control list for *file*, or doesn't say. The group's
+    part of its permissions is then what anybody in the list can have at most: without the
+    list, or with another one, they would be for others than before."""
+    if sys.platform == "linux":
+        try:
+            os.getxattr(file, "system.posix_acl_access")
+        except OSError as exc:
+            return exc.errno not in (errno.ENODATA, errno.ENOTSUP)
+        return True
+    return False
 
 
 def write_whole(path: Path, text: str) -> None:
@@ -86,8 +102,8 @@ def write_whole(path: Path, text: str) -> None:
 
     A link stays, and the file behind it is replaced. A file that is there keeps its owner
     and its permissions, and a new one gets the usual ones. What can't be replaced is
-    written in place: a device, a pipe, a file in a folder where none may be created. But
-    when the disk is full, the old file stays. An ``OSError`` names *path*.
+    written in place: a device, a pipe, a file in a folder where none may be created, one
+    with an access control list. But when the disk is full, the old file stays. An ``OSError`` names *path*.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -119,6 +135,8 @@ def _replaced(path: Path, text: str) -> bool:
             replace_file(file, text, mode=0o666, lasts=True)
             return True
         if is_the_same:
+            if _has_access_list(file):
+                return False
             replace_file(file, text, owned_as=before, lasts=True)
             return True
     return False
