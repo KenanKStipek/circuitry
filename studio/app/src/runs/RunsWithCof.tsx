@@ -37,14 +37,28 @@ function Reasons(props: { all: OnlyInCof[] }) {
         <Show when={more() > 0}> and {more()} more</Show>.{" "}
       </Show>
       <For each={props.all.filter((it) => !isTool(it))}>
-        {({ kind, name }) => (
+        {({ kind, name, from_config }) => (
           <>
-            Its {LABELS[kind]}
+            {from_config ? "The config’s" : "Its"} {LABELS[kind]}
             <code>{name}</code> {worksOnlyInCof(name)}.{" "}
           </>
         )}
       </For>
     </>
+  );
+}
+
+/** The names of steps, in a sentence. */
+function Steps(props: { all: string[] }) {
+  return (
+    <For each={props.all}>
+      {(step, index) => (
+        <>
+          <Show when={index() > 0}>, </Show>
+          <Quoted text={step} />
+        </>
+      )}
+    </For>
   );
 }
 
@@ -54,7 +68,7 @@ function Reasons(props: { all: OnlyInCof[] }) {
  */
 export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | undefined; fromAStep?: boolean }) {
   const { info } = useStudio();
-  const inSteps = () => props.all.filter(({ steps }) => steps.length > 0);
+  const inSteps = () => props.all.filter(({ steps, used }) => steps.length + used.length > 0);
   const missing = () => {
     const { cof } = props;
     if (cof === undefined || canRun(cof, props.fromAStep)) return null;
@@ -103,18 +117,25 @@ export function RunsWithCof(props: { all: OnlyInCof[]; cof: Engines["cof"] | und
           <summary>Which steps use {inSteps().length === 1 ? "it" : "them"}</summary>
           <dl>
             <For each={inSteps()}>
-              {({ name, steps }) => (
+              {({ name, steps, used }) => (
                 <div>
                   <dt>
                     <code>{name}</code>
                   </dt>
                   <dd>
-                    <For each={steps}>
-                      {(step, index) => (
-                        <>
-                          <Show when={index() > 0}>, </Show>
-                          <Quoted text={step} />
-                        </>
+                    <Show when={steps.length > 0}>
+                      <p>
+                        <Steps all={steps} />
+                      </p>
+                    </Show>
+                    <For each={used}>
+                      {({ document, steps }) => (
+                        <p>
+                          <code>
+                            <Quoted text={document} most={120} />
+                          </code>
+                          : <Steps all={steps} />
+                        </p>
                       )}
                     </For>
                   </dd>

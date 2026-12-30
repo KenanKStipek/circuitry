@@ -1154,21 +1154,45 @@ pub fn first_refused_child(
     decomposition_enabled: bool,
     supported: &electricity_bytecode::Supported<'_>,
 ) -> Option<String> {
+    let mut refused = refused_children(
+        document,
+        entry,
+        came_in,
+        runtime,
+        decomposition_enabled,
+        supported,
+    );
+    let (child, refusals) = refused.next()?;
+    let refusal = refusals.first()?;
+    Some(electricity_bytecode::format_refused_child(
+        &child.label,
+        refusal,
+    ))
+}
+
+/// Every child that [`first_refused_child`] can name, in the same order, each
+/// with all that it is refused for: for a program that tells what a run would
+/// refuse, rather than runs it (#1223).
+pub fn refused_children<'a>(
+    document: &Value,
+    entry: Option<Entry<'_>>,
+    came_in: Option<&Path>,
+    runtime: Option<&'a Value>,
+    decomposition_enabled: bool,
+    supported: &'a electricity_bytecode::Supported<'a>,
+) -> impl Iterator<Item = (Child, Vec<electricity_bytecode::Refusal>)> + 'a {
     let children = iter_use_file_children(document, entry, came_in, runtime);
-    children.into_iter().find_map(|child| {
-        let document_dir = child.path?.parent()?.to_path_buf();
-        let around = child.came_in.filter(|_| !child.is_entry);
+    children.into_iter().filter_map(move |child| {
+        let document_dir = child.path.as_deref()?.parent()?.to_path_buf();
+        let around = child.came_in.as_deref().filter(|_| !child.is_entry);
         let origin = crate::DocumentOrigin::File {
-            confinement_root: child_confinement_root(&document_dir, runtime, around.as_deref()),
+            confinement_root: child_confinement_root(&document_dir, runtime, around),
             document_dir,
         };
         let program = crate::compile::compile_document(&child.document, &origin).ok()?;
-        let refusal =
-            electricity_bytecode::first_unsupported(&program, decomposition_enabled, supported)?;
-        Some(electricity_bytecode::format_refused_child(
-            &child.label,
-            &refusal,
-        ))
+        let refusals =
+            electricity_bytecode::all_unsupported(&program, decomposition_enabled, supported);
+        (!refusals.is_empty()).then_some((child, refusals))
     })
 }
 

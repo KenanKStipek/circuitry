@@ -34,6 +34,7 @@ import type {
   RunList_Serialize,
   RunListChange_Serialize,
   RunModel_Serialize,
+  ChosenModel_Serialize,
   RunNews_Serialize,
   RunOptions_Serialize,
   RunView_Serialize,
@@ -113,6 +114,8 @@ export type ElectricityReport = ElectricityReport_Serialize;
 export type RunOptions = RunOptions_Serialize;
 /** The model that a run has, for the steps that don't name one, and where that comes from. */
 export type RunModel = RunModel_Serialize;
+/** The same once one was chosen, and why electricity can't run the document with it. */
+export type ChosenModel = ChosenModel_Serialize;
 /** The models to choose from, without those of the coding agents. */
 export type ModelList = ModelList_Serialize;
 export type ModelGroup = ModelGroup_Serialize;
@@ -284,8 +287,8 @@ export interface Core {
   agentModels(again: boolean): Promise<ModelGroup[]>;
   /** The model that a run of a document of the open folder would have now. */
   runModel(document: string): Promise<RunModel>;
-  /** From now on the runs of a document have this model, or, with null, what the settings say. */
-  chooseModel(document: string, model: NamedModel | null): Promise<RunModel>;
+  /** From now on the runs of a document have this model, or, with null, what the settings say. Answers with what the next run has. */
+  chooseModel(document: string, model: NamedModel | null): Promise<ChosenModel>;
   beforeTry(run: string, step: string, changed: TryWith): Promise<BeforeStart>;
   /** Runs only this step, and the question after it. Answers with the try's id, and the news tell how it goes. */
   tryStep(run: string, step: string, changed: TryWith, options: RunOptions): Promise<string>;

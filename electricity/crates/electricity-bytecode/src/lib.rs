@@ -105,7 +105,10 @@ pub use op::{LeafKind, NodeKind, OnError, Op, python_type_name};
 pub use param::ParamNode;
 pub use path::{EffectPath, LoopId, PathSegment};
 pub use program::{DocumentInfo, Program};
-pub use refusal::{Refusal, RefusalReason, Supported, all_unsupported, first_unsupported};
+pub use refusal::{
+    Refusal, RefusalReason, Supported, all_unsupported, default_adapter_called_directly,
+    first_unsupported,
+};
 pub use refusal_text::{
     PERMANENTLY_REFUSED_ADAPTERS, PREVIEW_MARKER, format_config_refusal,
     format_permanent_adapter_refusal, format_refusal, format_refused_child, refusal_reason_text,

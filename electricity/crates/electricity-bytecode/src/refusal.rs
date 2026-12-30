@@ -698,6 +698,56 @@ fn walk_region(
     }
 }
 
+/// Whether the document whose root is *op* has an effect that calls the run's
+/// own default adapter (#498): a `prompt`, also one with a `provider:` of its
+/// own, which can fall back to the default; an `if`/`while` in `mode: model`;
+/// or an `expect:` in `mode: model` on a `tool` or a `use`. A run whose default
+/// adapter this build can't build is refused up front exactly then. What a
+/// `use` child asks doesn't count: it isn't known here, and only that step
+/// fails.
+pub fn default_adapter_called_directly(op: &Op) -> bool {
+    fn region_calls_default_adapter(region: &Region) -> bool {
+        match region {
+            Region::Block { ops, .. } => ops.iter().any(default_adapter_called_directly),
+            Region::Parallel { branches, .. } => {
+                branches.iter().any(default_adapter_called_directly)
+            }
+            Region::TryFinally { body, finally } => {
+                region_calls_default_adapter(body) || region_calls_default_adapter(finally)
+            }
+            Region::If {
+                cond, then_, else_, ..
+            } => {
+                matches!(cond, Condition::Model { .. })
+                    || region_calls_default_adapter(then_)
+                    || else_.as_deref().is_some_and(region_calls_default_adapter)
+            }
+            Region::Loop { spec, body, .. } => {
+                matches!(spec, LoopSpec::While(Condition::Model { .. }))
+                    || region_calls_default_adapter(body)
+            }
+        }
+    }
+
+    if !op.enabled {
+        return false;
+    }
+    match &op.kind {
+        NodeKind::Leaf(leaf) => match leaf.as_ref() {
+            LeafKind::Prompt(_) => true,
+            LeafKind::Use(use_op) => {
+                matches!(&use_op.expect, Some(ExpectCondition::Model { .. }))
+            }
+            LeafKind::Tool(tool) => {
+                matches!(&tool.expect, Some(ExpectCondition::Model { .. }))
+            }
+            LeafKind::Reflector(reflector) => region_calls_default_adapter(&reflector.inner),
+            LeafKind::Yield(_) | LeafKind::Report(_) => false,
+        },
+        NodeKind::Control(region) => region_calls_default_adapter(region),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

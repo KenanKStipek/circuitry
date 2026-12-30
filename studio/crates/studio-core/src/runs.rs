@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::before_run::{self, Needed};
-pub use crate::before_run::{BeforeRun, FromLibrary, Need, OnlyInCof, Setting};
+pub use crate::before_run::{BeforeRun, FromLibrary, InUsed, Need, OnlyInCof, Setting};
 use crate::document::{self, Inspection, Outline};
 use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
@@ -28,6 +28,7 @@ use crate::questions::{Asking, Questions};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
 use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
 use crate::run_list::{self, Listing, RunList, RunListChange};
+use crate::run_model::ForRun;
 use crate::run_reader::Computer;
 use crate::run_view::{Bar, LastStep, LocalZone, Moment, RunChange, RunStatus, RunView};
 use crate::run_watch::{self, Process, Source, Watched};
@@ -48,6 +49,7 @@ mod model;
 mod tries;
 
 pub use keep::{Keep, KeptFile, OpenText};
+pub use model::ChosenModel;
 pub use tries::{TryInput, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
 
 /// What the page is told, in this order: something whole, then its changes.
@@ -384,11 +386,10 @@ impl Runs {
         started_in: &Path,
         ran: Option<&NamedModel>,
     ) -> Result<BeforeRun, String> {
-        let model = self.model_for(document, needed, started_in, ran)?.shown;
+        let run = self.model_for(document, needed, started_in, ran)?;
         let places = &self.computer.places;
-        let inspection = inspected(document, text);
+        let inspection = inspected(document, text, &run);
         Ok(BeforeRun {
-            model,
             asks: needed.asks(places, document),
             needs: needed.needs(),
             settings: needed.settings(),
@@ -398,7 +399,8 @@ impl Runs {
             not_found: needed.not_found(),
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
-            unsupported: OnlyInCof::all_in(&inspection),
+            unsupported: OnlyInCof::of_run(&inspection, needed, &run),
+            model: run.shown,
             inputs: inspection.inputs,
             last: before_run::last_inputs(places, document),
         })
@@ -540,19 +542,25 @@ impl Runs {
             Some((text, _)) => (document.to_path_buf(), text.to_string()),
             None => read_whole(document)?,
         };
+        let started_in = starts_in(&document, folder);
+        let needed = match tried {
+            Some(_) => Needed::of_text(&text, &document, &started_in, &self.computer)?,
+            None => Needed::of(&document, &started_in, &self.computer)?,
+        };
+        let ran = tried.and(from).and_then(|(earlier, begins)| {
+            // What somebody chose for the document since is for its runs.
+            earlier.model_that_ran(begins.step, &text)
+        });
+        let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
         if name == EngineName::Electricity {
-            let only_in_cof = OnlyInCof::all_in(&inspected(&document, &text));
+            let inspection = inspected(&document, &text, &model);
+            let only_in_cof = OnlyInCof::of_run(&inspection, &needed, &model);
             if !only_in_cof.is_empty() {
                 let names = Vec::from_iter(only_in_cof.iter().map(|it| it.name.as_str()));
                 let names = names.join(", ");
                 return Err(format!("electricity can't run it: only cof has {names}"));
             }
         }
-        let started_in = starts_in(&document, folder);
-        let needed = match tried {
-            Some(_) => Needed::of_text(&text, &document, &started_in, &self.computer)?,
-            None => Needed::of(&document, &started_in, &self.computer)?,
-        };
         if needed.must_fetch() {
             return Err(needed.not_fetched().join("\n"));
         }
@@ -575,11 +583,6 @@ impl Runs {
                 return Err(untold.text);
             }
         }
-        let ran = tried.and(from).and_then(|(earlier, begins)| {
-            // What somebody chose for the document since is for its runs.
-            earlier.model_that_ran(begins.step, &text)
-        });
-        let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
         let word = name.as_str();
         let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
         let place = short_path(&engine.path, &self.computer.places.home);
@@ -1201,10 +1204,11 @@ fn folder_and_name(document: &Path) -> (&Path, String) {
     (folder, name.to_string_lossy().into_owned())
 }
 
-/// What there is to know of the document at *path* with this *text*, without a look at the disk.
-fn inspected(path: &Path, text: &str) -> Inspection {
+/// What there is to know of the document at *path* with this *text* and the settings of its *run*,
+/// without a look at the disk.
+fn inspected(path: &Path, text: &str, run: &ForRun) -> Inspection {
     let (folder, name) = folder_and_name(path);
-    document::inspect(folder, &name, text, None)
+    document::inspect(folder, &name, text, run.runtime.clone())
 }
 
 #[cfg(test)]

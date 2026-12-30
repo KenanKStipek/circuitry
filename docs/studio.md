@@ -135,7 +135,9 @@ It runs with the config and the keys that you use in a terminal. If you have no 
 
 There is nothing to change in the document. Press **Run with cof**. **Which steps use them** unfolds a list with the steps of each tool. If there are more than three tools, the sentence names the first three, and the list has all.
 
-Any other reason has a short sentence of its own, for example "Its `runtime.persistence` works only in cof". The Studio says the same before it tries a step or goes on from one, and in Write there is a sentence under the line with the tool.
+The tool can also be in a document that this one uses. The list then has the name of that document before its steps: "`parts/read.yml`: extracted". That counts even if the run would never come to it, for example in a branch that isn't taken: `electricity` doesn't start such a run. It can't know everything before a run, though. If the name of a used document is a template, or its text is an `inline:`, `electricity` stops only at the step that uses it, and you can run the document with `cof` in a terminal.
+
+Any other reason has a short sentence of its own, for example "Its `runtime.persistence` works only in cof". If only your config has that setting, the sentence says "The config's `runtime.persistence`". If the reason is the adapter of the model, you can choose [another model](#the-model-of-a-run) in the same window, and `electricity` runs the document. The Studio says the same before it tries a step or goes on from one, and in Write there is a sentence under the line with the tool.
 
 If `cof` isn't installed, or is too old, the window says that first, with the command that installs the newest one. `cof` needs Python 3.10 or newer.
 

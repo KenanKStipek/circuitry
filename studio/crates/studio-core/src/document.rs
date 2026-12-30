@@ -378,11 +378,15 @@ impl Step {
     }
 }
 
+/// The path of a file in the folder *root* as the page knows it. Nothing for one that is elsewhere.
+pub(crate) fn path_seen_from(root: &Path, path: &Path) -> Option<String> {
+    let inside = path.strip_prefix(root).ok()?.to_str()?;
+    path_in_folder("", &inside.replace('\\', "/"))
+}
+
 /// The path of a file as the page knows it, seen from the open folder.
 fn shown_path(root: &Path, path: &Path) -> String {
-    let inside = path.strip_prefix(root).ok().and_then(|path| path.to_str());
-    let inside = inside.and_then(|path| path_in_folder("", &path.replace('\\', "/")));
-    inside.unwrap_or_else(|| {
+    path_seen_from(root, path).unwrap_or_else(|| {
         let name = path.file_name().unwrap_or_default();
         format!("../{}", name.to_string_lossy())
     })

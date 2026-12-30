@@ -4,11 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use electricity_bytecode::{RefusalReason, Supported, default_adapter_called_directly};
 use electricity_compiler::library::{consent_runtime, entries_used, is_cached, library_root};
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::pipeline::prepare_text;
-use electricity_compiler::use_children::{check_use_refs, iter_use_children, reached_by};
-use electricity_compiler::{DocumentText, Entry};
+use electricity_compiler::use_children::{
+    Child, check_use_refs, iter_use_children, reached_by, refused_children,
+};
+use electricity_compiler::{DocumentOrigin, DocumentText, Entry, compile_document};
 use electricity_compiler::{file_cache, load_document};
 use electricity_config::config_trust::{config_digest, host_sensitive_reason, starts_a_program};
 use electricity_config::{
@@ -23,13 +26,14 @@ use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::document::{Input, Inspection, Step, Unsupported, UnsupportedKind};
+use crate::document::{Input, Inspection, Step, Unsupported, UnsupportedKind, path_seen_from};
 use crate::engine::write_private;
 use crate::library_consent::{LibraryDocument, file_name, run_place};
 use crate::models::NamedModel;
 use crate::places::Places;
-use crate::run_model::RunModel;
+use crate::run_model::{ForRun, RunModel};
 use crate::run_reader::Computer;
+use crate::settings::short_path;
 
 /// In the order in which they matter to whoever is asked.
 const NEEDS: [(&str, &str); 7] = [
@@ -77,20 +81,115 @@ pub struct FromLibrary {
     pub place: String,
 }
 
-/// A tool, an adapter, a setting or a format of a document that `cof` has and electricity hasn't.
+/// A tool, an adapter, a setting or a format of a run that `cof` has and electricity hasn't.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct OnlyInCof {
     pub kind: UnsupportedKind,
     /// `pdf_extract`, or `runtime.persistence`
     pub name: String,
     /// The steps that have it, with the names that the Flow has for them. Empty if the document
-    /// itself has it.
+    /// itself has it, or only what it uses.
+    pub steps: Vec<String>,
+    /// The documents that it uses and that have this tool.
+    pub used: Vec<InUsed>,
+    /// The document doesn't have this setting: it is the person's config that has it.
+    pub from_config: bool,
+}
+
+/// The steps of a used document that have a tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct InUsed {
+    /// Its path from where the run starts, `parts/read.yml`, or what a library calls it.
+    pub document: String,
     pub steps: Vec<String>,
 }
 
+/// A step of a used document for which electricity refuses the run before its first step.
+#[derive(Debug)]
+struct Refused {
+    document: String,
+    tool: String,
+    step: String,
+}
+
 impl OnlyInCof {
-    /// Each one once, however many steps have it.
-    pub fn all_in(inspection: &Inspection) -> Vec<Self> {
+    /// All that electricity refuses before the first step of a run, each once: what the document
+    /// has, what it uses, and what the run has of the settings. *inspection* is of the document with
+    /// the settings of *run*.
+    pub fn of_run(inspection: &Inspection, needed: &Needed, run: &ForRun) -> Vec<Self> {
+        let mut all = Self::all_in(inspection);
+        let settings = [
+            ("runtime.persistence", run.persists),
+            ("plugins", run.has_plugins),
+        ];
+        for (name, has) in settings {
+            let known = all
+                .iter()
+                .position(|it| (it.kind, &*it.name) == (UnsupportedKind::Field, name));
+            match known {
+                // A document from a library can't set it, and then the run hasn't it.
+                Some(known) if !has => drop(all.remove(known)),
+                None if has => all.insert(
+                    0,
+                    OnlyInCof {
+                        from_config: true,
+                        ..Self::new(UnsupportedKind::Field, name)
+                    },
+                ),
+                _ => {}
+            }
+        }
+        if let Some(adapter) = &run.refused_adapter
+            && needed.asks_the_default_adapter()
+        {
+            Self::found(&mut all, UnsupportedKind::Adapter, adapter);
+        }
+        for Refused {
+            document,
+            tool,
+            step,
+        } in &needed.refused
+        {
+            let used = &mut Self::found(&mut all, UnsupportedKind::Tool, tool).used;
+            let known = used.iter().position(|it| it.document == *document);
+            let known = known.unwrap_or_else(|| {
+                used.push(InUsed {
+                    document: document.clone(),
+                    steps: Vec::new(),
+                });
+                used.len() - 1
+            });
+            let steps = &mut used[known].steps;
+            if !steps.contains(step) {
+                steps.push(step.clone());
+            }
+        }
+        all
+    }
+
+    fn new(kind: UnsupportedKind, name: &str) -> Self {
+        OnlyInCof {
+            kind,
+            name: name.to_string(),
+            steps: Vec::new(),
+            used: Vec::new(),
+            from_config: false,
+        }
+    }
+
+    /// The one in *all*, which is there afterwards.
+    fn found<'a>(all: &'a mut Vec<Self>, kind: UnsupportedKind, name: &str) -> &'a mut Self {
+        let known = all
+            .iter()
+            .position(|it| (it.kind, &*it.name) == (kind, name));
+        let known = known.unwrap_or_else(|| {
+            all.push(Self::new(kind, name));
+            all.len() - 1
+        });
+        &mut all[known]
+    }
+
+    fn all_in(inspection: &Inspection) -> Vec<Self> {
         let mut all: Vec<Self> = Vec::new();
         for Unsupported {
             kind,
@@ -99,19 +198,10 @@ impl OnlyInCof {
             ..
         } in &inspection.unsupported
         {
-            let known = all
-                .iter()
-                .position(|it| (it.kind, &it.name) == (*kind, name));
-            let known = known.unwrap_or_else(|| {
-                all.push(OnlyInCof {
-                    kind: *kind,
-                    name: name.clone(),
-                    steps: Vec::new(),
-                });
-                all.len() - 1
-            });
             let step = innermost(&inspection.outline.steps, document_path).map(name_of);
-            let steps = &mut all[known].steps;
+            let found = Self::found(&mut all, *kind, name);
+            found.from_config = *kind == UnsupportedKind::Field && document_path.is_empty();
+            let steps = &mut found.steps;
             steps.extend(step.filter(|step| !steps.contains(step)));
         }
         all
@@ -201,6 +291,8 @@ pub struct Needed {
     pub own_steps: u32,
     /// Something in it asks the model of the run.
     pub asks_the_model: bool,
+    /// What electricity refuses of the documents that it uses.
+    refused: Vec<Refused>,
 }
 
 /// What one step of a document needs.
@@ -354,6 +446,7 @@ impl Needed {
             Ok::<_, String>(unfetched.map(|it| (it.reference, it.message)).collect())
         };
         if text.is_none() && is_cached(path, runtime) {
+            needed.add_refused(entry, runtime, (started_in, &computer.places.home));
             needed.not_fetched = unfetched(runtime)?;
             let name = file_name(path);
             let at = (path, computer.places.home.as_path());
@@ -370,6 +463,7 @@ impl Needed {
         // The document can name libraries of its own.
         let runtime = consent_runtime(&document, runtime);
         let runtime = runtime.as_ref();
+        needed.add_refused(entry, runtime, (started_in, &computer.places.home));
         needed.not_fetched = unfetched(runtime)?;
         needed.read(&document, "");
         let reached = reached_by(&document, path, runtime);
@@ -417,6 +511,44 @@ impl Needed {
                     !names_one && asks_a_model(step) || is_judged_by_a_model(step);
             }
         }
+    }
+
+    /// Looks for what electricity refuses in the documents that it uses, with electricity's own
+    /// function: only in those that are there, also if the run would never come to them.
+    fn add_refused(
+        &mut self,
+        entry: Entry<'_>,
+        runtime: Option<&Value>,
+        (started_in, home): (&Path, &Path),
+    ) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let supported = Supported::current(&[]);
+        for (child, refusals) in
+            refused_children(document, Some(entry), None, runtime, false, &supported)
+        {
+            let document = name_of_used(&child, started_in, home);
+            for refusal in refusals {
+                // There is no other reason: electricity has every kind of step.
+                let RefusalReason::UnsupportedToolProvider(tool) = refusal.reason else {
+                    continue;
+                };
+                let step = refusal.path.0.last();
+                self.refused.push(Refused {
+                    document: document.clone(),
+                    tool,
+                    step: step.map(ToString::to_string).unwrap_or_default(),
+                });
+            }
+        }
+    }
+
+    /// Whether the document itself asks the adapter that its run has, as electricity sees it.
+    fn asks_the_default_adapter(&self) -> bool {
+        let document = self.document.as_ref();
+        let program = document.map(|it| compile_document(it, &DocumentOrigin::Text));
+        program.is_some_and(|it| it.is_ok_and(|it| default_adapter_called_directly(&it.root)))
     }
 
     fn own_asks(&self, places: &Places, document: &Path) -> Vec<String> {
@@ -550,6 +682,17 @@ impl Needed {
         }
         self.library.push(library);
     }
+}
+
+/// What a person calls a document that another one uses.
+fn name_of_used(child: &Child, started_in: &Path, home: &Path) -> String {
+    if child.is_entry {
+        return child.name.clone();
+    }
+    let mut paths = [&child.named, &child.path].into_iter().flatten();
+    let inside = paths.find_map(|path| path_seen_from(started_in, path));
+    let place = || Some(short_path(child.path.as_ref()?, home));
+    inside.or_else(place).unwrap_or_else(|| child.label.clone())
 }
 
 impl Use {
