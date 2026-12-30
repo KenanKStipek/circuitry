@@ -1,7 +1,7 @@
 //! The runs that wait for an answer on this computer, whoever started them, as the folder that all
 //! runs share has them. Every text here can come from anywhere, a model included.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use crate::names;
 use crate::questions::epoch_ms;
 use crate::render::Header;
 
-/// A run with a question open.
+/// A run with a question open, or one that is paused.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AskingRun {
     pub run_id: String,
@@ -29,8 +29,12 @@ pub struct AskingRun {
     /// What it writes, if it was told to.
     pub live_state: Option<PathBuf>,
     pub events: Option<PathBuf>,
-    /// The oldest first. Never empty.
+    /// The oldest first. Empty only for a paused run that has all its answers.
     pub questions: Vec<OpenQuestion>,
+    /// It isn't there any more, and goes on with an answer.
+    pub is_paused: bool,
+    /// Why a paused one can't, as `cof answer` says it.
+    pub cannot_go_on: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -75,19 +79,26 @@ impl AskingRun {
         let arguments = arguments.and_then(Value::as_dict);
         let written = |name: &str| Some(works_in.join(text(arguments?, name)?));
         let pid = data.get(&Value::from("pid")).and_then(Value::as_int);
+        // That of a run that is there looks at its answer just now.
         let questions = run.questions.iter();
+        let questions = questions.filter(|it| !(run.is_paused && it.is_answered()));
         AskingRun {
             run_id: text(data, "run_id").unwrap_or_else(named),
             label: text(data, "label").and_then(|label| names::clean_label(&label)),
             document: text(data, "document").map(|document| works_in.join(document)),
             engine: line(data, "engine"),
-            pid: pid.and_then(|pid| pid.to_string().parse().ok()),
+            // Another process can have that of a run that isn't there.
+            pid: pid
+                .and_then(|pid| pid.to_string().parse().ok())
+                .filter(|_| !run.is_paused),
             started_at: text(data, "started_at"),
             live_state: written("live_state"),
             events: written("events"),
             questions: questions
                 .map(|question| OpenQuestion::of(run, question))
                 .collect(),
+            is_paused: run.is_paused,
+            cannot_go_on: None,
             works_in,
         }
     }
@@ -166,6 +177,13 @@ pub fn add_asking<'a>(
 
 /// How often the folder of questions is read again while nothing new is known.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// How long it counts what was found out about the document of a paused run.
+const LOAD_AGAIN: Duration = Duration::from_secs(10);
+
+/// Why a paused run can't go on, as far as that shows without starting it.
+pub fn why_not_of(run: &WaitingRun) -> Option<String> {
+    electricity::paused_run::why_not(run).map(|why| one_line(&why))
+}
 
 /// The folder of questions, for whoever only shows them: nothing in it is written or
 /// removed.
@@ -180,6 +198,9 @@ pub struct QuestionsFolder {
     pub trouble: Option<String>,
     /// What [`Self::complete`] knew then.
     asked: Vec<String>,
+    /// Why each paused run can't go on, and when that was looked up: its document is loaded
+    /// for it.
+    why_not: BTreeMap<String, (Instant, Option<String>)>,
 }
 
 impl QuestionsFolder {
@@ -203,8 +224,20 @@ impl QuestionsFolder {
     pub fn look(&mut self) {
         self.looked = Some(Instant::now());
         let Some(place) = &self.place else { return };
-        (self.runs, self.trouble) = match folder::look_at_runs_in(place) {
-            Ok(runs) => (runs.iter().map(AskingRun::of).collect(), None),
+        let mut why_not = std::mem::take(&mut self.why_not);
+        let mut asking = |run: &WaitingRun| {
+            let mut asking = AskingRun::of(run);
+            if run.is_paused {
+                let known = why_not.remove(&asking.run_id);
+                let known = known.filter(|(at, _)| at.elapsed() < LOAD_AGAIN);
+                let known = known.unwrap_or_else(|| (Instant::now(), why_not_of(run)));
+                asking.cannot_go_on.clone_from(&known.1);
+                self.why_not.insert(asking.run_id.clone(), known);
+            }
+            asking
+        };
+        (self.runs, self.trouble) = match folder::look_at_all_runs_in(place) {
+            Ok(runs) => (runs.iter().map(&mut asking).collect(), None),
             Err(err) => (Vec::new(), Some(one_line(&err.to_string()))),
         };
     }
@@ -219,10 +252,20 @@ impl QuestionsFolder {
         asked.iter().rfind(|asked| asked.step == path)
     }
 
+    /// Whether the run is paused, for one whose process has gone. It is read again only after a
+    /// while.
+    pub fn is_paused(&mut self, run_id: Option<&str>) -> bool {
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
+            self.look();
+        }
+        let run = run_id.and_then(|run_id| self.of_run(run_id));
+        run.is_some_and(|run| run.is_paused)
+    }
+
     /// Adds what the folder says of the open questions of a run to *header*: it isn't
     /// read for a run without one, and again only after a while or for a new one.
     pub fn complete(&mut self, header: &mut Header) {
-        if header.waits.open.is_empty() {
+        if !header.is_for_a_person() {
             return;
         }
         let asked = header.waits.open.iter().map(|open| open.path.clone());
@@ -234,7 +277,7 @@ impl QuestionsFolder {
         }
         let run_id = header.run_id.as_deref();
         if let Some(run) = run_id.and_then(|run_id| self.of_run(run_id)) {
-            header.waits.read_from(&run.questions);
+            header.waits.read_from(run);
         }
     }
 }

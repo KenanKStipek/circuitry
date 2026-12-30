@@ -205,7 +205,7 @@ impl View<'_> {
         let fg = |color| Style::default().fg(color);
         match state {
             RunState::Running => ('●', self.styles.accent),
-            RunState::Waits => ('?', self.styles.secondary),
+            RunState::Waits | RunState::Paused => ('?', self.styles.secondary),
             RunState::Ended => ('✓', fg(self.theme().status_done)),
             RunState::Failed => ('✗', fg(self.theme().status_failed)),
         }
@@ -301,7 +301,7 @@ impl View<'_> {
         row.at(self.columns.ends, "", styles.text);
         match run.state {
             _ if run.asks() => self.push_waits(&mut row, run),
-            RunState::Running | RunState::Waits => self.push_eta(&mut row, run),
+            RunState::Running | RunState::Waits | RunState::Paused => self.push_eta(&mut row, run),
             _ => {
                 let failed = match run.state {
                     RunState::Failed => run.failed.iter().find(|step| !step.handled),
@@ -316,7 +316,11 @@ impl View<'_> {
 
     /// Nobody knows when a person answers: how long it waits stands in the place of the ETA.
     fn push_waits(&self, row: &mut Cells, run: &RunBlock) {
-        row.push("waits for you", self.styles.secondary);
+        let words = match run.state {
+            RunState::Paused => "paused, not running",
+            _ => "waits for you",
+        };
+        row.push(words, self.styles.secondary);
         if let Some(oldest) = run.header.waits.open.first() {
             let waited = format::format_duration(oldest.waited_s);
             row.push(&format!(" · {waited}"), self.styles.text);
@@ -671,7 +675,7 @@ impl View<'_> {
             return self.question_rows(run, None);
         }
         let mut out = Vec::new();
-        if self.size != Size::Wide && run.state == RunState::Waits && run.asks() {
+        if self.size != Size::Wide && run.state != RunState::Running && run.asks() {
             let place = place(&run.track, &run.header.history_phases);
             let mut lead = self.track_glyphs(&run.track);
             let at = format!(" {}/{} ", place.at, place.of);

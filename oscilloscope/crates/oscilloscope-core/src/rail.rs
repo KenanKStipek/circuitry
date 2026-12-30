@@ -1753,7 +1753,9 @@ fn end_station(header: &Header) -> Station {
         crate::model::RunStatus::Ok => StatusKind::Done,
         crate::model::RunStatus::Failed | crate::model::RunStatus::Aborted => StatusKind::Failed,
         crate::model::RunStatus::Cancelled => StatusKind::Cancelled,
-        crate::model::RunStatus::Running | crate::model::RunStatus::Waits => StatusKind::Pending,
+        crate::model::RunStatus::Running
+        | crate::model::RunStatus::Waits
+        | crate::model::RunStatus::Paused => StatusKind::Pending,
     };
     Station {
         path: String::new(),

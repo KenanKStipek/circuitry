@@ -152,6 +152,7 @@ fn tape_status_text(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Running => "Running",
         RunStatus::Waits => "Waits for You",
+        RunStatus::Paused => "Paused, Not Running",
         RunStatus::Ok => "Ended",
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
@@ -206,7 +207,7 @@ fn draw_tape_header_band(
                 ctx.theme.accent_primary,
                 tape_status_text(header.status),
             ),
-            RunStatus::Waits => (
+            RunStatus::Waits | RunStatus::Paused => (
                 '?',
                 ctx.theme.accent_secondary,
                 tape_status_text(header.status),

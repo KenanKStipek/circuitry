@@ -1156,6 +1156,8 @@ pub enum RunStatus {
     Running,
     /// A question to a person is open, and nothing else runs.
     Waits,
+    /// It isn't there any more, and goes on with an answer.
+    Paused,
     Ok,
     Failed,
     Cancelled,
@@ -1164,7 +1166,10 @@ pub enum RunStatus {
 
 impl RunStatus {
     pub fn is_going(self) -> bool {
-        matches!(self, RunStatus::Running | RunStatus::Waits)
+        matches!(
+            self,
+            RunStatus::Running | RunStatus::Waits | RunStatus::Paused
+        )
     }
 }
 
@@ -1174,6 +1179,9 @@ impl RunStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessState {
     Running,
+    /// It ended while a question was open, and the run can go on: what it was doing begins
+    /// again then.
+    Paused,
     /// The process exited.
     Exited {
         /// `prime.meta.error` starting with `"Interrupted"` — colours a
@@ -1225,7 +1233,7 @@ impl ProcessState {
     pub fn exited_at(&self) -> Option<&str> {
         match self {
             ProcessState::Exited { exited_at, .. } => exited_at.as_deref(),
-            ProcessState::Running => None,
+            ProcessState::Running | ProcessState::Paused => None,
         }
     }
 }
@@ -3691,7 +3699,7 @@ impl RunModel {
 
             let kind = if node.is_running() {
                 match &process {
-                    ProcessState::Running => StatusKind::Running,
+                    ProcessState::Running | ProcessState::Paused => StatusKind::Running,
                     ProcessState::Exited {
                         interrupted: true, ..
                     } => StatusKind::Cancelled,
@@ -3785,7 +3793,7 @@ impl RunModel {
         for path in self.event_paths() {
             let kind = match self.event_status(&path) {
                 Some(EventOutcome::Open) => match &process {
-                    ProcessState::Running => StatusKind::Running,
+                    ProcessState::Running | ProcessState::Paused => StatusKind::Running,
                     // No `run_end` ever cancelled this open start
                     // (`event_status` would have said `Cancelled`
                     // instead), yet the process has already exited:
@@ -3809,7 +3817,10 @@ impl RunModel {
         }
 
         self.note_questions(state, &flat);
-        let is_going = matches!(process, ProcessState::Running);
+        if process == ProcessState::Paused {
+            self.nothing_works(&mut rows);
+        }
+        let is_going = matches!(process, ProcessState::Running | ProcessState::Paused);
         let asked_and_worked = self.work_out_questions(&flat, &mut rows, is_going);
         if asked_and_worked != self.asked_and_worked {
             if asked_and_worked.phases_waited_ms() != self.asked_and_worked.phases_waited_ms() {
@@ -3872,6 +3883,18 @@ impl RunModel {
 
     /// Also gives the steps that wait for a person their status, and what is
     /// around them and nothing that works.
+    /// What was cut off begins again when the run goes on. What is around an open question stays.
+    fn nothing_works(&self, rows: &mut BTreeMap<String, RowStatus>) {
+        let open = self.questions().filter(|asked| asked.over_at.is_none());
+        let open: Vec<&str> = open.map(|asked| asked.path.as_str()).collect();
+        for (path, row) in rows.iter_mut() {
+            let mut open = open.iter();
+            if row.kind.may_be_running() && !open.any(|asks| questions::is_in(asks, path)) {
+                *row = RowStatus::new(StatusKind::Pending);
+            }
+        }
+    }
+
     fn work_out_questions(
         &self,
         flat: &BTreeMap<String, NodeMeta>,
@@ -4208,6 +4231,7 @@ fn classify_failure(path: &str, plan: &PlanTree) -> StatusKind {
 pub fn run_status(state: Option<&Value>, process: ProcessState) -> RunStatus {
     match process {
         ProcessState::Running => RunStatus::Running,
+        ProcessState::Paused => RunStatus::Paused,
         ProcessState::Exited {
             likely_failed,
             has_failure_reason,

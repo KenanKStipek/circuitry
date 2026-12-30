@@ -35,6 +35,8 @@ pub struct RunSlot {
     pub last_state: Option<serde_json::Value>,
     history: history_io::HistoryHandle,
     transcripts: keys::RunningTranscripts,
+    /// It isn't there, and goes on with an answer.
+    is_paused: bool,
     /// The end its registry entry records.
     end: Option<RunEnd>,
     end_seen: Option<Instant>,
@@ -95,6 +97,7 @@ impl RunSlot {
             last_state: None,
             history: history_of(&run, history_dir),
             transcripts: Default::default(),
+            is_paused: false,
             end,
             end_seen: None,
             unregistered_end: false,
@@ -251,6 +254,8 @@ impl RunSlot {
             || state.is_some_and(oscilloscope_core::model::run_ended);
         let process = if ended {
             oscilloscope_core::model::ProcessState::exited(false)
+        } else if self.is_paused {
+            oscilloscope_core::model::ProcessState::Paused
         } else {
             oscilloscope_core::model::ProcessState::Running
         };
@@ -459,7 +464,13 @@ impl Runs {
         self.tick();
         self.asking.look();
         let asking = self.asking.runs.iter();
-        let writes = |run: &&AskingRun| run.live_state.is_some() || run.events.is_some();
+        // A restart takes away what a run has written in a folder for temporary files.
+        let is_there = |run: &AskingRun, file: &Option<PathBuf>| {
+            let mut file = file.iter();
+            file.any(|file| !run.is_paused || file.is_file())
+        };
+        let writes =
+            |run: &&AskingRun| is_there(run, &run.live_state) || is_there(run, &run.events);
         let asking: Vec<&AskingRun> = asking.filter(writes).collect();
         self.asked.retain(|run| {
             let asks = asking.iter().any(|asking| asking.run_id == run.run_id);
@@ -522,6 +533,10 @@ impl Runs {
             self.built = Instant::now();
         }
         for slot in &mut self.slots {
+            let asks = self.asking.runs.iter().find(|run| slot.is_of(run));
+            let is_paused = asks.is_some_and(|run| run.is_paused);
+            slot.changed |= is_paused != slot.is_paused;
+            slot.is_paused = is_paused;
             if slot.changed || slot.block.is_none() || all && !slot.settled {
                 slot.build_block(now, &self.records);
             }
@@ -560,7 +575,7 @@ impl Runs {
                 let mut block = slot.block.clone()?;
                 let asking = self.asking.runs.iter().find(|run| slot.is_of(run));
                 if let Some(run) = asking {
-                    block.header.waits.read_from(&run.questions);
+                    block.header.waits.read_from(run);
                 }
                 Some(RunBlock {
                     name,
