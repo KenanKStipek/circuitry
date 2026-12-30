@@ -14,8 +14,9 @@ use electricity_ask::folder::{
 use electricity_value::{Dict, Value};
 use support::{
     AutoKill, DrainedPty, TestHome, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, osi_command, send_bytes, spawn_osi_on_pty, wait_for_screen_text_gone,
-    wait_for_screen_texts, wait_with_timeout, write_doc,
+    open_pty, osi_command, send_bytes, spawn_osi_in_its_terminal, spawn_osi_on_pty,
+    spawn_osi_on_pty_with_env, wait_for_screen_text_gone, wait_for_screen_texts, wait_with_timeout,
+    write_doc,
 };
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -37,18 +38,33 @@ fn ask_with_files(
     question: &str,
     arguments: &Dict,
 ) -> (OpenQuestion, QuestionsOfRun) {
+    let mut run = run_of(home, run_id, arguments);
+    let form = serde_json::json!({"fields": [{"question": question}]});
+    (ask_form(&mut run, "prime.ship.go", &form), run)
+}
+
+fn run_of(home: &TestHome, run_id: &str, arguments: &Dict) -> QuestionsOfRun {
     let mut about = dict(&[("document", "ship.yml"), ("cwd", "work")]);
-    let arguments = Value::Dict(arguments.clone());
-    about.insert(Value::from("arguments"), arguments);
-    let mut run = QuestionsOfRun::new(run_id, about).within(home.path().join("questions"));
-    let field = Value::Dict(dict(&[("question", question)]));
-    let mut form = Dict::default();
-    form.insert(Value::from("fields"), Value::List(vec![field]));
-    let mut asked = dict(&[("path", "prime.ship.go")]);
+    about.insert(Value::from("arguments"), Value::Dict(arguments.clone()));
+    QuestionsOfRun::new(run_id, about).within(home.path().join("questions"))
+}
+
+/// The step at *path* asks with *form*.
+fn ask_form(run: &mut QuestionsOfRun, path: &str, form: &serde_json::Value) -> OpenQuestion {
+    let mut asked = dict(&[("path", path)]);
     let now = timestamp(chrono::Utc::now());
     asked.insert(Value::from("asked_at"), Value::from(now.as_str()));
-    asked.insert(Value::from("form"), Value::Dict(form));
-    (run.ask(asked).unwrap(), run)
+    let form = electricity_json::loads(&form.to_string()).unwrap();
+    asked.insert(Value::from("form"), form);
+    run.ask(asked).unwrap()
+}
+
+/// A run that asks for a text of several lines.
+fn ask_for_lines(home: &TestHome) -> (OpenQuestion, QuestionsOfRun) {
+    let mut run = run_of(home, "ed170000-run", &dict(&[]));
+    let field = serde_json::json!({"name": "value", "question": "What next?", "lines": 4});
+    let form = serde_json::json!({"single": true, "fields": [field]});
+    (ask_form(&mut run, "prime.ship.go", &form), run)
 }
 
 fn bells(captured: &DrainedPty) -> usize {
@@ -168,12 +184,8 @@ fn a_opens_the_form_of_the_selected_run_and_every_key_is_the_forms() {
     let home = TestHome::new();
     let run_id = "a5c00000-run";
     let (first, mut run) = ask(&home, run_id, "What next?");
-    let field = |question| Value::Dict(dict(&[("question", question)]));
-    let mut form = dict(&[]);
-    form.insert(Value::from("fields"), Value::List(vec![field("Who?")]));
-    let mut asked = dict(&[("path", "prime.ship.who")]);
-    asked.insert(Value::from("form"), Value::Dict(form));
-    let second = run.ask(asked).unwrap();
+    let form = serde_json::json!({"fields": [{"question": "Who?"}]});
+    let second = ask_form(&mut run, "prime.ship.who", &form);
 
     let (mut master, slave) = open_pty();
     let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
@@ -240,6 +252,74 @@ fn answer_text(sent: &Sent) -> String {
     let only = given.as_dict().and_then(|it| it.values().next());
     let text = only.unwrap_or(given).as_str();
     text.unwrap_or_default().to_string()
+}
+
+/// An editor that says how it was started, adds the lines that are typed until one is `end`, and
+/// isn't ended by Ctrl-C.
+const EDITOR: &str = "#!/bin/sh
+trap 'echo interrupted' INT
+echo \"the editor has $1\"
+while :; do
+  read -r line || continue
+  test \"$line\" = end && exit
+  echo \"$line\" >> \"$2\"
+done
+";
+
+#[test]
+fn ctrl_g_gives_the_terminal_to_an_editor_and_takes_it_back() {
+    let home = TestHome::new();
+    let _asks = ask_for_lines(&home);
+    let editor = write_doc(home.path(), "an editor", EDITOR);
+    std::fs::set_permissions(&editor, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let editor = format!("'{}' --wait", editor.display());
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let env = [("EDITOR", editor.as_ref()), ("VISUAL", "".as_ref())];
+    let osi = AutoKill::new(spawn_osi_in_its_terminal(&home, &slave, &[], &env));
+    wait_for(&captured, &["What next?", "a Answer"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["go asks", "ctrl+g opens your editor"]);
+    // Twice: nothing of the first time is in the way.
+    for (line, text) in [("q?", "planq?"), ("Ta", "planq?Ta")] {
+        send_bytes(
+            &mut master,
+            if line == "q?" { b"plan\x07" } else { b"\x07" },
+        );
+        wait_for(&captured, &["the editor has --wait"]);
+        send_bytes(&mut master, b"\x03");
+        wait_for(&captured, &["interrupted"]);
+        send_bytes(&mut master, format!("{line}\rend\r").as_bytes());
+        wait_for(
+            &captured,
+            &[text, "Runs", "Totals", "a Answer", "ctrl+c Quit"],
+        );
+    }
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen_text_gone(&captured, "ctrl+c Quit", WAIT);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn an_editor_that_is_not_there_is_said_in_the_form() {
+    let home = TestHome::new();
+    let _asks = ask_for_lines(&home);
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let env = [
+        ("EDITOR", "no-such-editor".as_ref()),
+        ("VISUAL", "".as_ref()),
+    ];
+    let osi = AutoKill::new(spawn_osi_on_pty_with_env(&home, &slave, &[], &env));
+    wait_for(&captured, &["What next?", "a Answer"]);
+    send_bytes(&mut master, b"aplan\x07");
+    let said = "The editor 'no-such-editor' can't be opened";
+    wait_for(&captured, &[said, "plan", "go asks"]);
+    send_bytes(&mut master, b"\x03");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(status.code(), Some(130), "{status:?}");
 }
 
 #[test]

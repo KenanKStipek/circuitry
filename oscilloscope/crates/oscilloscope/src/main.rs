@@ -4901,11 +4901,8 @@ fn run_tui_watch(
 
     // Issue #698: a run attached from the Runs screen shares the
     // Runs loop's own `TerminalGuard` rather than leaving raw mode
-    // and the alternate screen only to re-enter them here -- toggling
-    // either twice in the same process, on a real pty, was observed
-    // to leave the terminal's own write side returning EIO for the
-    // rest of the process (never exercised before this feature: every
-    // earlier caller of `TerminalGuard::enter` only ever did so once).
+    // and the alternate screen only to re-enter them here, with the
+    // reader thread at work.
     // Only the `Terminal` itself (no raw-mode/alt-screen ioctls, no
     // fallback path of its own) is ever created fresh here in that
     // case; `_guard` stays `None`, and this function returns instead

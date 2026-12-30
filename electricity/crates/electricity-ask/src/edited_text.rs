@@ -3,7 +3,6 @@
 use electricity_platform::errors::strerror;
 use electricity_platform::private_files::temp_dir;
 use electricity_value::pycompat::shlex_split;
-use std::io;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
@@ -32,20 +31,19 @@ impl EditedText {
         self.folder.join("answer.txt")
     }
 
-    /// Opens it in the editor that `VISUAL` or `EDITOR` names, which gets the terminal.
+    /// Opens it in the editor that `VISUAL` or `EDITOR` names, which draws on *terminal*.
     ///
     /// # Errors
     ///
     /// Why that can't be started.
-    pub fn open(&self) -> Result<Child, String> {
+    pub fn open(&self, terminal: Stdio) -> Result<Child, String> {
         let named = |name| std::env::var(name).ok().filter(|it| !it.is_empty());
         let command = named("VISUAL").or_else(|| named("EDITOR"));
         let command = command.unwrap_or_else(|| "vi".to_string());
         let started = shlex_split(&command).and_then(|words| {
             let mut words = words.into_iter();
             let mut program = Command::new(words.next().unwrap_or_default());
-            // stdout can be a file.
-            program.args(words).arg(self.file()).stdout(own_stderr());
+            program.args(words).arg(self.file()).stdout(terminal);
             program.spawn().map_err(|err| strerror(&err))
         });
         started.map_err(|why| {
@@ -68,16 +66,4 @@ impl Drop for EditedText {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.folder);
     }
-}
-
-/// This program's stderr, as the stdout of another one.
-fn own_stderr() -> Stdio {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        let stderr = io::stderr().as_fd().try_clone_to_owned();
-        stderr.map_or_else(|_| Stdio::inherit(), Stdio::from)
-    }
-    #[cfg(not(unix))]
-    Stdio::inherit()
 }

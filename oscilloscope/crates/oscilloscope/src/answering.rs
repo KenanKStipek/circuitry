@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -395,7 +396,7 @@ impl Answering {
             return form.not_edited("The editor can't have this terminal.");
         }
         terminal.lend();
-        let edited = text.open().and_then(|mut editor| {
+        let edited = text.open(Stdio::inherit()).and_then(|mut editor| {
             let mut typed = Instant::now();
             let mut ends = None;
             while matches!(editor.try_wait(), Ok(None)) {

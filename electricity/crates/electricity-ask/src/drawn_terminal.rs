@@ -16,7 +16,7 @@ use electricity_value::cancel::WithAnEditor;
 use electricity_value::{CancellationToken, Value};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
-use std::process::Child;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 /// Below this, the plain form asks.
@@ -349,7 +349,7 @@ impl ShownForm<'_> {
         };
         state.screen.lend();
         let has_terminal = self.run.with_an_editor();
-        match text.open() {
+        match text.open(own_stderr()) {
             Ok(program) => {
                 state.screen.an_editor_runs(program.id(), &text.folder);
                 self.editor = Some(Editor {
@@ -422,6 +422,18 @@ impl Drop for ShownForm<'_> {
         }
         state.leave(self.said.as_deref());
     }
+}
+
+/// This program's stderr, as the stdout of an editor: its own stdout can be a file.
+fn own_stderr() -> Stdio {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        let stderr = io::stderr().as_fd().try_clone_to_owned();
+        stderr.map_or_else(|_| Stdio::inherit(), Stdio::from)
+    }
+    #[cfg(not(unix))]
+    Stdio::inherit()
 }
 
 #[cfg(test)]

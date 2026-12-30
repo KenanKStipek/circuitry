@@ -671,10 +671,10 @@ enum RunsAction {
 /// Bare `osi` on a TTY without `--log`: Runs, and from it any run,
 /// until one of them quits.
 ///
-/// One `TerminalGuard` for all of it, never re-entered: toggling raw
-/// mode and the alternate screen off and on again was observed to leave
-/// a real terminal's write side returning an I/O error for the rest of
-/// the process ([`run_tui_watch`]'s `manage_terminal`).
+/// One `TerminalGuard` for all of it ([`run_tui_watch`]'s
+/// `manage_terminal`): a run that is opened, or left, keeps the screen.
+/// Only an editor gets the terminal meanwhile, while nothing here reads
+/// it ([`terminal::FullScreenTerminal::lend`]).
 pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: bool) -> ExitCode {
     let guard = match TerminalGuard::enter() {
         Ok(guard) => guard,

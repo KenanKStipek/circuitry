@@ -1676,6 +1676,27 @@ pub fn spawn_osi_on_pty_with_env(
     args: &[&OsStr],
     extra_env: &[(&str, &OsStr)],
 ) -> Child {
+    spawn_osi_with(home, slave_path, args, extra_env, false)
+}
+
+/// [`spawn_osi_on_pty_with_env`], and the pty is the terminal that controls `osi`: Ctrl-C
+/// there is a signal for whatever has it, as in a real one.
+pub fn spawn_osi_in_its_terminal(
+    home: &TestHome,
+    slave_path: &Path,
+    args: &[&OsStr],
+    extra_env: &[(&str, &OsStr)],
+) -> Child {
+    spawn_osi_with(home, slave_path, args, extra_env, true)
+}
+
+fn spawn_osi_with(
+    home: &TestHome,
+    slave_path: &Path,
+    args: &[&OsStr],
+    extra_env: &[(&str, &OsStr)],
+    is_controlled: bool,
+) -> Child {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_osi"));
     cmd.args(args);
     cmd.env("HOME", home.path());
@@ -1755,8 +1776,11 @@ pub fn spawn_osi_on_pty_with_env(
     // its own (DESIGN.md §4.1), so a signal sent to just this pid
     // never reaches the test harness's own session either.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if is_controlled && libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
             // Ubuntu lets only a process's own ancestor attach to it,

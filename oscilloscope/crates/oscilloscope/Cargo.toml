@@ -71,3 +71,4 @@ indexmap = "2"
 # code path exercises these two outside `#[cfg(test)]`.
 electricity-bytecode = { path = "../../../electricity/crates/electricity-bytecode" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
+electricity-json = { path = "../../../electricity/crates/electricity-json" }
