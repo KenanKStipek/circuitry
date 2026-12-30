@@ -63,7 +63,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import Executor, Future
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from multiprocessing.process import BaseProcess
 from pathlib import Path
@@ -397,8 +397,12 @@ class CancellationToken:
         self._main_starting = 0
         #: The exit code of a second signal that found the main thread there.
         self._exit_code_after_start: int | None = None
+        #: What that signal has to say.
+        self._last_words = ""
         #: One for each time that a thread is inside :meth:`waiting_for_a_person`.
         self._questions: set[object] = set()
+        #: See :meth:`puts_aside`. What to say then, for each open question.
+        self._outliving: dict[object, str] = {}
         #: See :meth:`outlives_hangup`. Has at most one entry.
         self._hangup: dict[str, bool] = {}
         #: Set while somebody writes an answer in an editor on this terminal
@@ -488,9 +492,10 @@ class CancellationToken:
         ``cli.interrupts._SignalCount`` tracks that instead, independent
         of this call's own return value.
 
-        A signal that isn't for the run requests nothing (:meth:`leaves_alone`).
+        A signal that isn't for the run requests nothing (:meth:`leaves_alone`), nor
+        does one that puts it aside: no ``finally:`` may begin then.
         """
-        if signum is not None and self.leaves_alone(signum):
+        if signum is not None and (self.leaves_alone(signum) or self.puts_aside(signum)):
             return False
         first = not self._event.is_set()
         if first:
@@ -516,7 +521,7 @@ class CancellationToken:
             run.request(signum)
         return first
 
-    def end_process(self, exit_code: int) -> None:
+    def end_process(self, exit_code: int, last_words: str = "") -> None:
         """Kill every process of the run, remove what :func:`temporary_folder`
         has made, and end this process with *exit_code*: what
         ``cli.interrupts``'s handler does for a genuine *second* SIGINT/SIGTERM
@@ -533,6 +538,8 @@ class CancellationToken:
         interrupted, it returns, and the end of that start calls this again.
         One more signal waits for no start any more.
 
+        *last_words* go to stderr, when the terminal is as it was.
+
         A step on another thread whose process dies here gets no further than
         :meth:`track`, so nothing records its end, or goes on after it.
 
@@ -543,6 +550,7 @@ class CancellationToken:
         mid-release of could leave stuck forever).
         """
         if self._main_starting and self._exit_code_after_start is None:
+            self._last_words = last_words
             self._exit_code_after_start = exit_code
             return
         if self._ending is None:
@@ -556,6 +564,9 @@ class CancellationToken:
         for token in (self, *self._every_run()):
             for folder in token._folders.copy():
                 shutil.rmtree(folder, ignore_errors=True)
+        if last_words:
+            with suppress(OSError):
+                os.write(2, last_words.encode())
         os._exit(exit_code)
 
     def _kill_every_process(self) -> None:
@@ -617,7 +628,7 @@ class CancellationToken:
                 self._main_starting -= 1
                 exit_code = self._exit_code_after_start
                 if exit_code is not None and not self._main_starting:
-                    self.end_process(exit_code)
+                    self.end_process(exit_code, self._last_words)
             return
         this_start = object()
         self._others_starting.add(this_start)
@@ -650,6 +661,29 @@ class CancellationToken:
         if signum == getattr(signal, "SIGHUP", None):
             return self.outlives_hangup()
         return signum == signal.SIGINT and self.has_editor and not self._event.is_set()
+
+    def can_be_put_aside(self, last_words: str) -> Callable[[], None]:
+        """An open question from now on outlives this process, because the state of the
+        run is saved beside it. Returns what ends that."""
+        this_question = object()
+        self._outliving[this_question] = last_words
+
+        def end() -> None:
+            self._outliving.pop(this_question, None)
+
+        return end
+
+    def puts_aside(self, signum: int) -> bool:
+        """Whether *signum* ends this process, and not the run: the computer shuts down
+        while a question is open that can be answered later (#1052). The handler on the
+        main thread does it, and nobody acts on the signal before. It asks this again,
+        and if the question has got its answer since, the signal stops the run."""
+        return signum == signal.SIGTERM and bool(self._outliving) and not self._event.is_set()
+
+    def put_aside(self, exit_code: int) -> None:
+        """End this process, and leave the run to whoever answers it. Main thread only.
+        Returns only as :meth:`end_process` does."""
+        self.end_process(exit_code, "".join(self._outliving.copy().values()))
 
     def outlives_hangup(self) -> bool:
         """Whether a SIGHUP leaves the run alone, which the first one decides. A

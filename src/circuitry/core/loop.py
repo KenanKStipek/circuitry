@@ -1098,6 +1098,9 @@ class LoopRuntime:
                                                 progress["eta_s"],
                                             )
                                         )
+                                # A run that is killed goes on after them.
+                                if meta is not None:
+                                    _write_passes(meta, completed_indices, failed_passes)
                                 # Publish after every completed pass, the same
                                 # path the tree flow uses since #291 — otherwise
                                 # --live-state and other state observers see
@@ -1346,6 +1349,9 @@ class LoopRuntime:
                                             progress["eta_s"],
                                         )
                                     )
+                            # A run that is killed goes on after them.
+                            if meta is not None:
+                                _write_passes(meta, completed_indices, failed_passes)
                             # Publish after every completed pass — see the each
                             # (chain) branch above and #299.
                             if store.on_write:

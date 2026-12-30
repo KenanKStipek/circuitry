@@ -56,6 +56,7 @@ __all__ = [
     "ResumeMode",
     "began_again",
     "begin_step",
+    "can_go_on",
     "drop_bad_writes",
     "effect_completed_ok",
     "forget_effects",
@@ -446,7 +447,7 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
         last = last_write(store.record_node, place, name)
         if last is None or last["by"] != place:
             resume = False
-        note_writer(store, name, place, goes_on=bool(resume) and _can_go_on(effect))
+        note_writer(store, name, place, goes_on=bool(resume) and can_go_on(effect))
     if name:
         # After the node was noted: there, the marks belong to the step that was before.
         with store._lock:
@@ -458,7 +459,7 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
     return resume
 
 
-def _can_go_on(effect: Any) -> bool:
+def can_go_on(effect: Any) -> bool:
     """Whether a resumed run can go into *effect*, instead of running it anew."""
     from .conditional import ConditionalDefinition
     from .dynamic import DynamicDefinition

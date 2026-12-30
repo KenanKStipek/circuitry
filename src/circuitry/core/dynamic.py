@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
@@ -42,6 +43,7 @@ from .resume import (
     Resume,
     ResumeMode,
     begin_step,
+    can_go_on,
     effect_completed_ok,
     forget_effects,
     forget_unnamed_records,
@@ -669,6 +671,14 @@ class DynamicRuntime:
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
                                 isolated_stores[idx].state[branch_name] = existing
+                            elif (
+                                existing is not None
+                                and can_go_on(effect)
+                                and self._is_only_branch_with(branch_name)
+                            ):
+                                # It goes on inside, as in a chain. A copy: the other
+                                # branches show the state with this node in it meanwhile.
+                                isolated_stores[idx].state[branch_name] = deepcopy(existing)
 
                     # An empty tree runs nothing, like an empty chain;
                     # ThreadPoolExecutor itself refuses max_workers=0. Unset
@@ -1216,6 +1226,10 @@ class DynamicRuntime:
             finally:
                 if store.on_write:
                     store.on_write(store.root_state)
+
+    def _is_only_branch_with(self, name: str) -> bool:
+        """Whether what is saved under *name* is surely of the branch with that name."""
+        return sum(name in region_effect_names([effect]) for effect in self.defn.effects) == 1
 
     def _execute_branch(
         self,

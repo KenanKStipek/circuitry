@@ -74,6 +74,10 @@ class Answers:
     def take(self, path: str, question: Question) -> Answer | None:
         """The next answer for the step at *path*, which asks *question*, or None if
         there is none. It may wait for a line, or for a person."""
+        if self._people is not None and self._people.has_answer(path, question):
+            waited = self._people.wait(path, question)
+            if waited is not None:
+                return Answer(waited.source, waited.given, waited)
         key = self.key_of(path.split("."))
         if key is not None:
             return Answer("answers", self._next(key))
