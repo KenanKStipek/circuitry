@@ -6,7 +6,9 @@
 //! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
 //! [`waiting_runs`] and answers it with [`send`]. While a question is open, the state of
 //! the run is there as well ([`KeptState`]), so one that has died can go on
-//! ([`all_runs`]): the new run takes the folder over.
+//! ([`all_runs`]): the new run takes the folder over. A question that has its answer is put
+//! away under a name with a dot, and removed once that state has the end of its step: a run
+//! that dies in between has the answer still.
 
 use crate::kept_state::{Beside, KeptState};
 use crate::texts::one_line;
@@ -54,6 +56,8 @@ const FILES_OF_QUESTION: &[&str] = &[
 /// For so long, whoever has sent an answer may still look what has become of it.
 const IS_READ_WITHIN: Duration = Duration::from_secs(60);
 
+/// Of an answer that says that nobody waits for one.
+const OF_THE_RUN: &str = "run";
 const WAS_CLOSED: &str = "the run doesn't wait for this answer any more";
 
 /// Why the folder for questions can't be used.
@@ -177,17 +181,24 @@ fn remove(folder: &Path, names: &[&str]) {
     let _ = std::fs::remove_dir(folder);
 }
 
-fn remove_question(folder: &Path) {
+pub(crate) fn remove_question(folder: &Path) {
     remove(folder, FILES_OF_QUESTION);
 }
 
-/// In one step: nobody puts an answer into a folder that is going.
-fn take_away(question: &Path) {
-    let gone = question.with_file_name(format!(".{}", name_of(question)));
-    match replace(question, &gone) {
-        Ok(()) => remove_question(&gone),
-        Err(_) => remove_question(question),
+/// In one step: nobody sees the question any more, or puts an answer into it. Gives the
+/// place where it is then.
+fn put_away(question: &Path) -> PathBuf {
+    let away = question.with_file_name(format!(".{}", name_of(question)));
+    match replace(question, &away) {
+        Ok(()) => away,
+        Err(_) => question.to_path_buf(),
     }
+}
+
+/// Whether *name* is that of a question which has its answer, or which nobody asks any
+/// more.
+fn is_put_away(name: &str) -> bool {
+    name.strip_prefix('.').and_then(number_of).is_some()
 }
 
 /// For the folder of a run that has ended. It stays as long as somebody may look there
@@ -197,12 +208,9 @@ fn remove_run(folder: &Path) {
         return;
     }
     let mut asked = children(folder);
-    // One with a dot has its answer.
-    asked.retain(|child| {
-        let name = name_of(child);
-        number_of(name.strip_prefix('.').unwrap_or(name)).is_some()
-    });
-    if asked.iter().any(|question| may_be_read(question)) {
+    asked.retain(|child| number_of(name_of(child)).is_some() || is_put_away(name_of(child)));
+    let mut shown = asked.iter().filter(|it| !is_put_away(name_of(it)));
+    if shown.any(|question| may_be_read(question)) {
         return;
     }
     for question in asked {
@@ -490,17 +498,34 @@ impl QuestionsOfRun {
             number_of(name.strip_prefix('.').unwrap_or(name))
         });
         self.count = numbers.max().unwrap_or(0);
-        for question in questions_in(&own, true) {
-            let path = text_of(&question.data, "path");
-            if self.earlier.iter().all(|(other, _)| *other != path) {
-                self.earlier.push((path, question));
-            }
-        }
+        self.earlier = self.left_in(&own).map_err(unusable_at(&own))?;
         if let Some(kept) = &self.kept {
             kept.keep_until_the_end(&own);
         }
         self.made = Some((own, held));
         Ok(())
+    }
+
+    /// The questions that are asked again when their steps begin, by the paths of these. One
+    /// that was answered, and whose step has ended, goes: the run before this one has died
+    /// before it could remove it.
+    fn left_in(&self, own: &Path) -> std::io::Result<Vec<(String, WaitingQuestion)>> {
+        let mut left: Vec<(String, WaitingQuestion)> = Vec::new();
+        let kept = self.kept.as_ref();
+        for question in questions_in(own, true).into_iter().chain(answered_in(own)) {
+            let path = text_of(&question.data, "path");
+            if question.is_answered() && kept.is_some_and(|it| it.has_the_end_of(&question)) {
+                remove_question(&question.folder);
+            } else if left.iter().all(|(other, _)| *other != path) {
+                left.push((path, put_back(question)?));
+            }
+        }
+        for child in children(own) {
+            if is_put_away(name_of(&child)) {
+                remove_question(&child);
+            }
+        }
+        Ok(left)
     }
 
     /// Whether somebody has answered the question at *path* while no run was there.
@@ -599,7 +624,7 @@ impl QuestionsOfRun {
         }
         if !is_the_same {
             // In one step: nobody answers it any more, and no answer to it is one to this.
-            take_away(folder);
+            remove_question(&put_away(folder));
             return Ok(None);
         }
         if let Some(asked_at) = get(&earlier.data, "asked_at") {
@@ -808,14 +833,24 @@ impl OpenQuestion {
 
     /// The question goes, and with it the answer, which counts.
     pub fn take(&mut self) {
+        remove_question(&self.put_away().folder);
+    }
+
+    /// Nobody sees the question any more, and it has its answer still: for
+    /// [`Beside::goes_with_its_end`].
+    pub(crate) fn put_away(&mut self) -> WaitingQuestion {
         self.outliving = None;
         self.is_open = false;
-        take_away(&self.folder);
+        WaitingQuestion {
+            folder: put_away(&self.folder),
+            data: self.data.clone(),
+            is_paused: false,
+        }
     }
 
     fn close(&mut self) -> std::io::Result<()> {
         self.outliving = None;
-        if self.send(Value::None, "run")? {
+        if self.send(Value::None, OF_THE_RUN)? {
             self.take();
             return Ok(());
         }
@@ -960,7 +995,9 @@ fn can_go_on(folder: &Path, about: &Dict) -> bool {
         && get(about, "within").is_none()
         && folder.join(STATE).is_file()
         // A run that has gone on already mustn't do again what it did since.
-        && (get(about, "continues").is_some() || !questions_in(folder, true).is_empty())
+        && (get(about, "continues").is_some()
+            || !questions_in(folder, true).is_empty()
+            || !answered_in(folder).is_empty())
 }
 
 fn questions_in(run: &Path, is_paused: bool) -> Vec<WaitingQuestion> {
@@ -979,6 +1016,34 @@ fn questions_in(run: &Path, is_paused: bool) -> Vec<WaitingQuestion> {
         })
     };
     numbered.into_iter().filter_map(question).collect()
+}
+
+/// The questions that were put away with their answers, and not removed: the run has died
+/// before it had saved the end of their steps, or just then.
+fn answered_in(run: &Path) -> Vec<WaitingQuestion> {
+    let question = |folder: PathBuf| {
+        if !is_put_away(name_of(&folder)) || !is_folder(&folder) {
+            return None;
+        }
+        let data = read(&folder.join("question.json")).file()?;
+        let sent = read(&folder.join("answer.json")).file()?;
+        let is_paused = true;
+        (text_of(&sent, "from") != OF_THE_RUN).then_some(WaitingQuestion {
+            folder,
+            data,
+            is_paused,
+        })
+    };
+    children(run).into_iter().filter_map(question).collect()
+}
+
+fn put_back(mut question: WaitingQuestion) -> std::io::Result<WaitingQuestion> {
+    if let Some(number) = name_of(&question.folder).strip_prefix('.') {
+        let folder = question.folder.with_file_name(number);
+        replace(&question.folder, &folder)?;
+        question.folder = folder;
+    }
+    Ok(question)
 }
 
 /// The runs that are there and have a question open, the oldest first. The folder of

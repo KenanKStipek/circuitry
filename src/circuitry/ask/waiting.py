@@ -205,9 +205,9 @@ class People:
         asked_now = data["asked_at"]
         countdown_ms = question.form.countdown_ms
         with deferred_signal_region():
-            opened = self._folder.ask(data)
-            if opened.outlives_restart:
-                opened.on_closing = process_token().can_be_put_aside(self._last_words(path))
+            opened = self._folder.ask(
+                data, opening=lambda: process_token().opening_a_question(self._last_words(path))
+            )
         data = opened.data
         asked_at, was_asked_before = data["asked_at"], data["asked_at"] != asked_now
         if countdown_ms is not None and opened.remaining_ms is not None:

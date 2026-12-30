@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import signal
 import threading
 import time
 from collections.abc import Iterator
@@ -13,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+from circuitry.ask import folder as folder_module
 from circuitry.ask.folder import (
     QuestionsOfRun,
     WaitingQuestion,
@@ -23,10 +27,18 @@ from circuitry.ask.folder import (
     waiting_runs,
 )
 from circuitry.ask.form import read_form
+from circuitry.ask.kept_state import KeptState
 from circuitry.ask.terminal import Terminal
-from circuitry.ask.waiting import Countdown, PausedTime, People, Question
+from circuitry.ask.waiting import (
+    FOLDER_REMOVED,
+    Countdown,
+    PausedTime,
+    People,
+    Question,
+)
+from circuitry.cli.interrupts import sigterm_as_interrupt
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
-from circuitry.core.cancellation import get_token
+from circuitry.core.cancellation import get_token, process_token
 
 SECONDS = 20
 GO = {
@@ -239,6 +251,53 @@ def test_an_error_before_the_question_is_shown_is_the_one_that_is_told(questions
     people.close()
     assert screen == []
     assert list(questions.iterdir()) == []
+
+
+class _Ended(BaseException):
+    """In place of the end of this process."""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs signals")
+@pytest.mark.parametrize("on_main", [True, False], ids=["on the main thread", "in a branch"])
+def test_whoever_sees_a_question_can_shut_the_computer_down(
+    questions: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], on_main: bool
+) -> None:
+    form = read_form(GO["params"], step="go").form
+    assert form is not None
+    kept = KeptState(lock=threading.RLock(), on_failure=lambda why: None)
+    kept.on_write({"prime": {}})
+    people = People(QuestionsOfRun("1f0c", dict, kept=kept), document="doc.yml", paused=PausedTime())
+    put = folder_module.put
+
+    def puts(folder: Path, name: str, data: Any) -> None:
+        put(folder, name, data)
+        if name == "question.json":
+            # Nobody can be faster than this.
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(0.2)
+
+    def ends(code: int) -> None:
+        raise _Ended(code)
+
+    monkeypatch.setattr(folder_module, "put", puts)
+    monkeypatch.setattr(os, "_exit", ends)
+    # A question that nobody closes would stay open for the tests after this one.
+    monkeypatch.setattr(process_token(), "_outliving", {})
+    with ThreadPoolExecutor(1) as pool, sigterm_as_interrupt():
+        with pytest.raises(_Ended, match="143"):
+            try:
+                asked = pool.submit(people.wait, "prime.go", Question(form)) if not on_main else None
+                if asked is None:
+                    people.wait("prime.go", Question(form))
+                time.sleep(SECONDS)
+            except KeyboardInterrupt:
+                pytest.fail("the signal has stopped the run")
+        assert not get_token().is_set()
+        assert "doc.yml is paused, not running: prime.go still waits for an answer." in capfd.readouterr().err
+        shutil.rmtree(questions)
+        if asked is not None:
+            with pytest.raises(ValueError, match=FOLDER_REMOVED):
+                asked.result(SECONDS)
 
 
 def test_whoever_answers_at_once_was_waited_for(questions: Path) -> None:

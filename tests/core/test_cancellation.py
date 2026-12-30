@@ -11,6 +11,7 @@ shape without a real sleep or a real signal.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import locale
 import logging
@@ -2249,6 +2250,49 @@ def test_a_shutdown_puts_a_run_aside_only_while_a_question_can_wait(
     assert ending_token.request(signal.SIGTERM)
     ending_token.can_be_put_aside("late")
     assert not ending_token.puts_aside(signal.SIGTERM)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs signals")
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_shutdown_that_interrupts_the_opening_of_a_question_comes_again_after_it(
+    ending_token: CancellationToken, exit_codes: list[int], monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    again: list[tuple[int, bool]] = []
+    monkeypatch.setattr(
+        signal, "raise_signal", lambda signum: again.append((signum, ending_token.puts_aside(signum)))
+    )
+    with contextlib.suppress(OSError), ending_token.opening_a_question("it waits\n"):
+        # What the handler does, and the thread that has seen the signal first.
+        assert not ending_token.request(signal.SIGTERM)
+        assert ending_token.put_aside(143)
+        assert (exit_codes, again) == ([], [])
+        if fails:
+            raise OSError
+    # If there is no question, it is for the run.
+    assert again == [(signal.SIGTERM, not fails)]
+    ending_token.check()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs signals")
+def test_a_shutdown_waits_while_another_thread_opens_a_question(
+    ending_token: CancellationToken, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opens, is_there = threading.Event(), threading.Event()
+    seen = []
+    monkeypatch.setattr(ending_token, "end_process", lambda *_given: seen.append(is_there.is_set()))
+
+    def asks() -> None:
+        with ending_token.opening_a_question("it waits\n"):
+            opens.set()
+            time.sleep(0.1)
+            is_there.set()
+
+    asking = threading.Thread(target=asks, daemon=True)
+    asking.start()
+    assert opens.wait(10)
+    assert ending_token.put_aside(143)
+    assert seen == [True]
+    asking.join(10)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs signals")

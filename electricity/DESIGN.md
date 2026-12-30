@@ -1134,8 +1134,9 @@ by re-running from the top and skipping whatever the loaded state says already f
 the same `--last` stash `--last` itself reads (this section's own preamble, §1). A bare run-id is
 that of a run that has died while a question was open (#1052, `electricity::paused_run`): its state
 is in the folder of its questions (`electricity_ask::kept_state`), written at the beginning of a
-step (`RunObserver::step_begins`) and between two polls of the run, so never while a node is
-borrowed. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
+step and at the end of the document of a `use` (`RunObserver::step_begins`), and between two polls
+of the run, so never while a node is borrowed. A question that has its answer goes with the first state that has the end of its step
+(#1250): a run that dies in between has the answer, or the end. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
 scope row); the rest of
 this section otherwise describes the full reference behavior, including the parts (persistence
 auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:

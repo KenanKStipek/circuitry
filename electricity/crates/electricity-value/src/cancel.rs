@@ -115,6 +115,11 @@ impl Inner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn outlives_no_more(&self, words: &mut Vec<(usize, String)>, question: usize) {
+        words.retain(|(other, _)| *other != question);
+        self.outliving.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// A cancellation flag, shareable across threads and tasks, with an
@@ -202,15 +207,32 @@ impl CancellationToken {
         WithAnEditor { run }
     }
 
-    /// An open question outlives this process from now on, until what this gives is
-    /// dropped, because the state of the run is saved beside it. *last_words* say so
-    /// at the end.
-    pub fn can_be_put_aside(&self, last_words: String) -> CanBePutAside {
+    /// Around *open*, in which others begin to see a question that outlives this process,
+    /// because the state of the run is saved beside it: until what this gives is dropped,
+    /// the run can be put aside, and *last_words* say so then. A signal that comes during
+    /// *open* waits on its own thread until the question is there. So *open* neither waits
+    /// for anything, nor asks for this again.
+    ///
+    /// # Errors
+    ///
+    /// Those of *open*: there is no question then.
+    pub fn opening_a_question<T, E>(
+        &self,
+        last_words: String,
+        open: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(T, CanBePutAside), E> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let (run, question) = (self.of_run(), NEXT.fetch_add(1, Ordering::SeqCst));
-        run.words().push((question, last_words));
+        let run = self.of_run();
+        let question = NEXT.fetch_add(1, Ordering::SeqCst);
+        let mut words = run.words();
+        words.push((question, last_words));
         run.outliving.fetch_add(1, Ordering::SeqCst);
-        CanBePutAside { run, question }
+        let opened = open();
+        if opened.is_err() {
+            run.outlives_no_more(&mut words, question);
+        }
+        drop(words);
+        Ok((opened?, CanBePutAside { run, question }))
     }
 
     /// Whether *signum* ends this process, and not the run: the computer shuts down
@@ -413,7 +435,7 @@ impl Drop for WaitingForAPerson {
     }
 }
 
-/// A question outlives this process: [`CancellationToken::can_be_put_aside`].
+/// A question outlives this process: [`CancellationToken::opening_a_question`].
 #[derive(Debug)]
 pub struct CanBePutAside {
     run: Arc<Inner>,
@@ -422,9 +444,8 @@ pub struct CanBePutAside {
 
 impl Drop for CanBePutAside {
     fn drop(&mut self) {
-        let mut words = self.run.words();
-        words.retain(|(question, _)| *question != self.question);
-        self.run.outliving.fetch_sub(1, Ordering::SeqCst);
+        self.run
+            .outlives_no_more(&mut self.run.words(), self.question);
     }
 }
 
@@ -453,8 +474,12 @@ mod tests {
             run.put_aside(SIGTERM, |words| said = Some(words.to_string()));
             said
         };
-        let first = run.child().can_be_put_aside("a".to_string());
-        let second = run.can_be_put_aside("b".to_string());
+        let opens = |run: &CancellationToken, last_words: &str| {
+            let opened = run.opening_a_question(last_words.to_string(), || Ok::<_, ()>(()));
+            opened.unwrap().1
+        };
+        let first = opens(&run.child(), "a");
+        let second = opens(&run, "b");
         run.mark(SIGTERM);
         assert!(!run.is_set());
         assert_eq!(said(&run).as_deref(), Some("ab"));
@@ -463,15 +488,59 @@ mod tests {
         assert_eq!(said(&run), None);
         assert!(run.request(SIGTERM) && run.is_set());
         // While it is being stopped, a question of its `finally:` changes nothing.
-        let _late = run.can_be_put_aside("c".to_string());
+        let _late = opens(&run, "c");
         assert_eq!(said(&run), None);
         assert!(!run.request(SIGTERM));
+    }
+
+    /// Whoever sees a question finds a run that can be put aside, and what is said then is
+    /// true.
+    #[test]
+    fn a_shutdown_while_a_question_opens_waits_until_it_is_there() {
+        let run = CancellationToken::new();
+        let is_there = AtomicBool::new(false);
+        let ended_with = std::thread::scope(|scope| {
+            let (begins, has_begun) = std::sync::mpsc::channel();
+            let signals = scope.spawn({
+                let (run, is_there) = (&run, &is_there);
+                move || {
+                    has_begun.recv().unwrap();
+                    let mut found = None;
+                    run.put_aside(SIGTERM, |words| {
+                        found = Some((words.to_string(), is_there.load(Ordering::SeqCst)));
+                    });
+                    found
+                }
+            });
+            let opened = run.opening_a_question("a".to_string(), || {
+                run.mark(SIGTERM);
+                begins.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                is_there.store(true, Ordering::SeqCst);
+                Ok::<_, ()>(())
+            });
+            assert!(!run.is_set());
+            (signals.join().unwrap(), opened.is_ok())
+        });
+        assert_eq!(ended_with, (Some(("a".to_string(), true)), true));
+    }
+
+    #[test]
+    fn a_shutdown_stops_a_run_whose_question_could_not_be_opened() {
+        let run = CancellationToken::new();
+        let opened = run.opening_a_question("a".to_string(), || {
+            run.mark(SIGTERM);
+            Err::<(), _>("the disk is full")
+        });
+        assert_eq!(opened.unwrap_err(), "the disk is full");
+        run.put_aside(SIGTERM, |_| panic!("there is no question"));
+        assert!(run.request(SIGTERM));
     }
 
     #[test]
     fn an_interrupt_ends_a_run_that_could_be_put_aside() {
         let run = CancellationToken::new();
-        let _open = run.can_be_put_aside("a".to_string());
+        let _open = run.opening_a_question("a".to_string(), || Ok::<_, ()>(()));
         run.mark(SIGINT);
         assert_eq!(run.signum(), Some(SIGINT));
     }
