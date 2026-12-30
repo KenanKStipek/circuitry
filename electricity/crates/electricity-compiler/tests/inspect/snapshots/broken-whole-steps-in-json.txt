@@ -1,0 +1,217 @@
+name "whole steps in JSON" 2:7-2:26
+reads prime.draft 5:26-5:37 in prompts.as_json -> effects[3]
+reads prime.draft 6:28-6:39 in prompts.as_words -> effects[3]
+yield intent 8:25-8:31 [effects[0]] 8:5-8:56
+    state prime.intent
+    field type 8:6-8:10 = 8:12-8:17
+    field name 8:19-8:23 = 8:25-8:31
+    field template 8:33-8:41 = 8:43-8:55
+yield title 9:25-9:30 [effects[1]] 9:5-9:50
+    state prime.title
+    field type 9:6-9:10 = 9:12-9:17
+    field name 9:19-9:23 = 9:25-9:30
+    field template 9:32-9:40 = 9:42-9:49
+yield story 10:25-10:30 [effects[2]] 10:5-10:49
+    state prime.story
+    field type 10:6-10:10 = 10:12-10:17
+    field name 10:19-10:23 = 10:25-10:30
+    field template 10:32-10:40 = 10:42-10:48
+yield draft 11:25-11:30 [effects[3]] 11:5-11:52
+    state prime.draft
+    field type 11:6-11:10 = 11:12-11:17
+    field name 11:19-11:23 = 11:25-11:30
+    field template 11:32-11:40 = 11:42-11:51
+tool n_bundle 13:11-13:19 [effects[4]] 12:5-16:124
+    state prime.n_bundle
+    field type 12:5-12:9 = 12:11-12:15
+    field name 13:5-13:9 = 13:11-13:19
+    field provider 14:5-14:13 = 14:15-14:19
+    field params 15:5-15:11 = 15:13-15:30
+    field params_json 16:5-16:16 = 16:18-16:124
+    reads prime.intent 16:43-16:55 in effects[4].params_json -> effects[0]
+    reads prime.title 16:72-16:83 in effects[4].params_json -> effects[1]
+    reads prime.story.value 16:100-16:117 in effects[4].params_json -> effects[2]
+tool n_text 18:11-18:17 [effects[5]] 17:5-20:132
+    state prime.n_text
+    field type 17:5-17:9 = 17:11-17:15
+    field name 18:5-18:9 = 18:11-18:17
+    field provider 19:5-19:13 = 19:15-19:20
+    field params 20:5-20:11 = 20:13-20:132
+    reads prime.n_bundle.value 20:62-20:82 in effects[5].params.stdin -> effects[4]
+yield n_list 21:25-21:31 [effects[6]] 21:5-21:84
+    state prime.n_list
+    field type 21:6-21:10 = 21:12-21:17
+    field name 21:19-21:23 = 21:25-21:31
+    field template 21:33-21:41 = 21:43-21:83
+    reads prime.title 21:48-21:59 in effects[6].template -> effects[1]
+    reads prime.draft 21:67-21:78 in effects[6].template -> effects[3]
+yield n_brace_after_the_tag 22:25-22:46 [effects[7]] 22:5-22:107
+    state prime.n_brace_after_the_tag
+    field type 22:6-22:10 = 22:12-22:17
+    field name 22:19-22:23 = 22:25-22:46
+    field template 22:48-22:56 = 22:58-22:106
+    reads prime.draft 22:73-22:84 in effects[7].template -> effects[3]
+    reads draft 22:97-22:102 in effects[7].template -> effects[3]
+yield n_escaped_quote 23:25-23:40 [effects[8]] 23:5-23:103
+    state prime.n_escaped_quote
+    field type 23:6-23:10 = 23:12-23:17
+    field name 23:19-23:23 = 23:25-23:40
+    field template 23:42-23:50 = 23:52-23:102
+    reads draft 23:66-23:71 in effects[8].template -> effects[3]
+    reads prime.title 23:86-23:97 in effects[8].template -> effects[1]
+yield n_comment 24:25-24:34 [effects[9]] 24:5-24:82
+    state prime.n_comment
+    field type 24:6-24:10 = 24:12-24:17
+    field name 24:19-24:23 = 24:25-24:34
+    field template 24:36-24:44 = 24:46-24:81
+    reads draft 24:71-24:76 in effects[9].template -> effects[3]
+yield n_other_tags 25:25-25:37 [effects[10]] 25:5-25:150
+    state prime.n_other_tags
+    field type 25:6-25:10 = 25:12-25:17
+    field name 25:19-25:23 = 25:25-25:37
+    field template 25:39-25:47 = 25:49-25:149
+    reads prime.title 25:61-25:66 in effects[10].template -> effects[1]
+    reads prime.title.value 25:110-25:127 in effects[10].template -> effects[1]
+    reads draft 25:139-25:144 in effects[10].template -> effects[3]
+tool n_param 26:24-26:31 [effects[11]] 26:5-26:100
+    state prime.n_param
+    field type 26:6-26:10 = 26:12-26:16
+    field name 26:18-26:22 = 26:24-26:31
+    field provider 26:33-26:41 = 26:43-26:47
+    field params 26:49-26:55 = 26:57-26:99
+    reads draft 26:88-26:93 in effects[11].params.input -> effects[3]
+prompt n_prompt 27:26-27:34 [effects[12]] 27:5-27:135
+    state prime.n_prompt
+    field type 27:6-27:10 = 27:12-27:18
+    field name 27:20-27:24 = 27:26-27:34
+    field template 27:36-27:44 = 27:46-27:76
+    field split 27:78-27:83 = 27:85-27:134
+    reads draft 27:62-27:67 in effects[12].template -> effects[3]
+    reads draft 27:109-27:114 in effects[12].split.merge.template -> effects[3]
+tool n_section_in_params_json 28:24-28:48 [effects[13]] 28:5-28:177
+    state prime.n_section_in_params_json
+    field type 28:6-28:10 = 28:12-28:16
+    field name 28:18-28:22 = 28:24-28:48
+    field provider 28:50-28:58 = 28:60-28:64
+    field params 28:66-28:72 = 28:74-28:91
+    field params_json 28:93-28:104 = 28:106-28:176
+    reads input.items 28:121-28:132 in effects[13].params_json -> -
+    reads prime.draft 28:137-28:148 in effects[13].params_json -> effects[3]
+tool n_open_params_json 29:24-29:42 [effects[14]] 29:5-29:150
+    state prime.n_open_params_json
+    field type 29:6-29:10 = 29:12-29:16
+    field name 29:18-29:22 = 29:24-29:42
+    field provider 29:44-29:52 = 29:54-29:58
+    field params 29:60-29:66 = 29:68-29:85
+    field params_json 29:87-29:98 = 29:100-29:149
+    reads prime.draft 29:114-29:125 in effects[14].params_json -> effects[3]
+    reads input.more 29:133-29:143 in effects[14].params_json -> -
+tool w_quotes_in_params_json 30:24-30:47 [effects[15]] 30:5-30:149
+    state prime.w_quotes_in_params_json
+    field type 30:6-30:10 = 30:12-30:16
+    field name 30:18-30:22 = 30:24-30:47
+    field provider 30:49-30:57 = 30:59-30:63
+    field params 30:65-30:71 = 30:73-30:90
+    field params_json 30:92-30:103 = 30:105-30:148
+    reads prime.title 30:130-30:141 in effects[15].params_json -> effects[1]
+tool w_section_and_quotes_in_params_json 31:24-31:59 [effects[16]] 31:5-31:195
+    state prime.w_section_and_quotes_in_params_json
+    field type 31:6-31:10 = 31:12-31:16
+    field name 31:18-31:22 = 31:24-31:59
+    field provider 31:61-31:69 = 31:71-31:75
+    field params 31:77-31:83 = 31:85-31:102
+    field params_json 31:104-31:115 = 31:117-31:194
+    reads input.items 31:137-31:148 in effects[16].params_json -> -
+    reads prime.draft 31:154-31:165 in effects[16].params_json -> effects[3]
+tool w_alone_in_params_json 32:24-32:46 [effects[17]] 32:5-32:124
+    state prime.w_alone_in_params_json
+    field type 32:6-32:10 = 32:12-32:16
+    field name 32:18-32:22 = 32:24-32:46
+    field provider 32:48-32:56 = 32:58-32:62
+    field params 32:64-32:70 = 32:72-32:89
+    field params_json 32:91-32:102 = 32:104-32:123
+    reads prime.draft 32:108-32:119 in effects[17].params_json -> effects[3]
+yield w_quotes 33:25-33:33 [effects[18]] 33:5-33:74
+    state prime.w_quotes
+    field type 33:6-33:10 = 33:12-33:17
+    field name 33:19-33:23 = 33:25-33:33
+    field template 33:35-33:43 = 33:45-33:73
+    reads prime.draft 33:56-33:67 in effects[18].template -> effects[3]
+yield w_quotes_once 34:25-34:38 [effects[19]] 34:5-34:106
+    state prime.w_quotes_once
+    field type 34:6-34:10 = 34:12-34:17
+    field name 34:19-34:23 = 34:25-34:38
+    field template 34:40-34:48 = 34:50-34:105
+    reads prime.draft 34:60-34:71 in effects[19].template -> effects[3]
+    reads prime.draft 34:88-34:99 in effects[19].template -> effects[3]
+yield w_notes 35:25-35:32 [effects[20]] 35:5-35:71
+    state prime.w_notes
+    field type 35:6-35:10 = 35:12-35:17
+    field name 35:19-35:23 = 35:25-35:32
+    field template 35:34-35:42 = 35:44-35:70
+    reads prime.draft 35:55-35:66 in effects[20].template -> effects[3]
+yield w_alone 36:25-36:32 [effects[21]] 36:5-36:64
+    state prime.w_alone
+    field type 36:6-36:10 = 36:12-36:17
+    field name 36:19-36:23 = 36:25-36:32
+    field template 36:34-36:42 = 36:44-36:63
+    reads prime.draft 36:48-36:59 in effects[21].template -> effects[3]
+yield w_string 37:25-37:33 [effects[22]] 37:5-37:67
+    state prime.w_string
+    field type 37:6-37:10 = 37:12-37:17
+    field name 37:19-37:23 = 37:25-37:33
+    field template 37:35-37:43 = 37:45-37:66
+    reads prime.draft 37:50-37:61 in effects[22].template -> effects[3]
+yield w_words_before 38:25-38:39 [effects[23]] 38:5-38:85
+    state prime.w_words_before
+    field type 38:6-38:10 = 38:12-38:17
+    field name 38:19-38:23 = 38:25-38:39
+    field template 38:41-38:49 = 38:51-38:84
+    reads prime.draft 38:68-38:79 in effects[23].template -> effects[3]
+yield w_no_json 39:25-39:34 [effects[24]] 39:5-39:74
+    state prime.w_no_json
+    field type 39:6-39:10 = 39:12-39:17
+    field name 39:19-39:23 = 39:25-39:34
+    field template 39:36-39:44 = 39:46-39:73
+    reads prime.draft 39:56-39:67 in effects[24].template -> effects[3]
+yield w_line_in_a_string 40:25-40:43 [effects[25]] 40:5-40:101
+    state prime.w_line_in_a_string
+    field type 40:6-40:10 = 40:12-40:17
+    field name 40:19-40:23 = 40:25-40:43
+    field template 40:45-40:53 = 40:55-40:100
+    reads prime.draft 40:84-40:95 in effects[25].template -> effects[3]
+yield w_section 41:25-41:34 [effects[26]] 41:5-41:106
+    state prime.w_section
+    field type 41:6-41:10 = 41:12-41:17
+    field name 41:19-41:23 = 41:25-41:34
+    field template 41:36-41:44 = 41:46-41:105
+    reads input.items 41:51-41:62 in effects[26].template -> -
+    reads prime.draft 41:67-41:78 in effects[26].template -> effects[3]
+input items array 3:22-3:27
+input more string 3:44-3:48
+Warning WholeStep [effects[15].params_json] 30:105-30:148 effects[15]: `{{{prime.title}}}` is the whole step, with its times and cost. Its text is `{{{prime.title.value}}}`.
+  fix 30:130-30:141 "prime.title.value"
+Warning WholeStep [effects[16].params_json] 31:117-31:194 effects[16]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 31:154-31:165 "prime.draft.value"
+Warning WholeStep [effects[17].params_json] 32:104-32:123 effects[17]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 32:108-32:119 "prime.draft.value"
+Warning WholeStep [effects[18].template] 33:45-33:73 effects[18]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 33:56-33:67 "prime.draft.value"
+Warning WholeStep [effects[19].template] 34:50-34:105 effects[19]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 34:88-34:99 "prime.draft.value"
+Warning WholeStep [effects[20].template] 35:44-35:70 effects[20]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 35:55-35:66 "prime.draft.value"
+Warning WholeStep [effects[21].template] 36:44-36:63 effects[21]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 36:48-36:59 "prime.draft.value"
+Warning WholeStep [effects[22].template] 37:45-37:66 effects[22]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 37:50-37:61 "prime.draft.value"
+Warning WholeStep [effects[23].template] 38:51-38:84 effects[23]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 38:68-38:79 "prime.draft.value"
+Warning WholeStep [effects[24].template] 39:46-39:73 effects[24]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 39:56-39:67 "prime.draft.value"
+Warning WholeStep [effects[25].template] 40:55-40:100 effects[25]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 40:84-40:95 "prime.draft.value"
+Warning WholeStep [effects[26].template] 41:46-41:105 effects[26]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 41:67-41:78 "prime.draft.value"
+Warning WholeStep [prompts.as_words] 6:13-6:43 prompts.as_words: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.
+  fix 6:28-6:39 "prime.draft.value"

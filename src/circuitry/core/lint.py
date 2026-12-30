@@ -24,12 +24,14 @@ Warnings surface through ``cof validate`` / ``cof check`` and the MCP
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from .cel_lint import cel_warnings, input_kinds
 from .finding import Finding, Replace
 from .path_lint import CHILD_KEYS, StatePaths
+from .prompt_compose import prompt_file_text
 
 __all__ = [
     "CANONICAL_EFFECT_TYPES",
@@ -37,6 +39,7 @@ __all__ = [
     "DEPRECATED_FLOW_ALIASES",
     "TYPE_KEYWORDS",
     "lint_orchestration",
+    "prompt_file_warnings",
     "splitting_merge_warnings",
 ]
 
@@ -107,6 +110,65 @@ def _walk(
             _walk(
                 effect.get(key), path=f"{here}.{key}", warnings=warnings, paths=paths, inputs=inputs
             )
+
+
+def prompt_file_warnings(
+    orch: Any,
+    *,
+    document_dir: Path | None,
+    confinement_root: Path | None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> list[str]:
+    """The tags in the files of prompts (``{file: <path>}``) that put a whole step
+    into the text. Apart from :func:`lint_orchestration`, which reads no file."""
+    if not isinstance(orch, Mapping):
+        return []
+
+    def texts(fields: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+        found = []
+        for at, value in fields.items():
+            text = prompt_file_text(
+                value,
+                document_dir=document_dir,
+                confinement_root=confinement_root,
+                file_cache=file_cache,
+            )
+            if text is not None:
+                found.append((at, value["file"], text))
+        return found
+
+    effects = orch.get("effects")
+    if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
+        effects = orch.get("steps")
+    paths = StatePaths(orch, effects)
+    warnings: list[str] = []
+    for where, effect in (
+        *_each_effect(effects, "effects"),
+        *_each_effect(orch.get("finally"), "finally"),
+    ):
+        messages = effect.get("messages")
+        fields = {"template": effect.get("template")} | {
+            f"messages[{index}].content": message.get("content")
+            for index, message in enumerate(messages if isinstance(messages, list) else ())
+            if isinstance(message, Mapping)
+        }
+        warnings += paths.file_warnings(effect, where, texts(fields))
+    prompts = orch.get("prompts")
+    for name, value in prompts.items() if isinstance(prompts, Mapping) else ():
+        warnings += paths.file_warnings(None, f"prompts.{name}", texts({"": value}))
+    return warnings
+
+
+def _each_effect(effects: Any, path: str) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Every effect in the list at *path*, those in others too, and where it is."""
+    if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
+        return
+    for index, effect in enumerate(effects):
+        if isinstance(effect, Mapping):
+            here = f"{path}[{index}]"
+            yield here, effect
+            for key in CHILD_KEYS:
+                yield from _each_effect(effect.get(key), f"{here}.{key}")
 
 
 def splitting_merge_warnings(orch: Any, runtime: Mapping[str, Any] | None) -> list[str]:

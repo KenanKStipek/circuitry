@@ -77,6 +77,7 @@ __all__ = [
     "inline_as_written",
     "iter_referenced_prompt_file_refs",
     "known_effect_names",
+    "prompt_file_text",
     "referenced_prompt_file_paths",
     "render_with_composition",
     "tree_sibling_warnings",
@@ -435,7 +436,7 @@ def referenced_prompt_file_paths(
 _COMPOSABLE_SCALAR_FIELDS = ("template", "prompt", "inline", "params_json")
 
 
-def _resolve_file_field_text(
+def prompt_file_text(
     value: Any,
     *,
     document_dir: Path | None,
@@ -496,7 +497,7 @@ def _iter_composable_strings(
         if isinstance(value, str):
             found.append(value)
         elif field == "template":
-            file_text = _resolve_file_field_text(
+            file_text = prompt_file_text(
                 value,
                 document_dir=document_dir,
                 confinement_root=confinement_root,
@@ -513,7 +514,7 @@ def _iter_composable_strings(
             if isinstance(content, str):
                 found.append(content)
             else:
-                file_text = _resolve_file_field_text(
+                file_text = prompt_file_text(
                     content,
                     document_dir=document_dir,
                     confinement_root=confinement_root,

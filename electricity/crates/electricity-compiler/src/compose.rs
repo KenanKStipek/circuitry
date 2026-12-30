@@ -108,7 +108,7 @@ pub(crate) const CHILD_LISTS: [&str; 6] = ["effects", "steps", "body", "then", "
 /// may splice in -- `core/prompt_compose.py`'s `_TEXT_PRODUCING_TYPES`,
 /// folded into [`effect_is_text_producing`] since a `prompt`'s own
 /// qualification depends on its `prompt_type`.
-fn effect_is_text_producing(effect_type: &str, effect: &Value) -> bool {
+pub(crate) fn effect_is_text_producing(effect_type: &str, effect: &Value) -> bool {
     if effect_type == "yield" {
         return true;
     }
