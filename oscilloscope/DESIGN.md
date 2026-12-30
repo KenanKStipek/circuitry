@@ -3328,7 +3328,8 @@ from the document's own path, as with `--as`. osi never writes over a file that 
   them (a `use` with outputs, or one that failed, without `runtime.state.record_children`). So the plan keeps the
   hashes that it has seen, one for each pass (`PlanTree::note_what_ran`, for every state), and a plan that compiles
   again takes them over from the one that it replaces. A run opened after the outer step has ended doesn't have the
-  hash, and nothing is said.
+  hash, and nothing is said. Nor is one kept below a document that has changed itself, as the plan hasn't its steps:
+  if only the outer text comes back, after its step has ended, the inner one is drawn as its file reads now.
 - *While a run is on the screen* osi reads the documents again every two seconds (`PlanTree::look_again`).
   The tree stays, as it is of the text that ran, and the sentence has the status line for ten seconds
   (`App::say_news_of_the_document`; an open question goes first, and it waits) and the pane for as long as it is true. If a text that was missing
