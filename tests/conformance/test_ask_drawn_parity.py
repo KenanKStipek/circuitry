@@ -528,6 +528,8 @@ def test_ctrl_c_in_an_editor_is_for_the_editor(start: Start, tmp_path: Path, flo
     for run in start({"doc.yml": doc, "works.sh": waits}, size=SIZE, EDITOR=editor(tmp_path, CATCHES)):
         before = run.terminal.settings()
         _is_left_to_the_editor(run.terminal, tmp_path)
+        # The other branch has ended, too, or only one of the two runs has waited for the answer alone.
+        run.terminal.shows("all of it", "the run is paused")
         run.type(ENTER)
         told.append(run.ends())
         is_left_alone(run.terminal, before)

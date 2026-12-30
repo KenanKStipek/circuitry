@@ -226,8 +226,7 @@ fn a_run_waits_until_it_has_an_answer(engine: &str) {
     assert!(matches!(taken, Outcome::Taken));
     wait_for(&captured, &["✓ Ended"]);
     send_bytes(&mut master, b"0");
-    send_bytes(&mut master, b"g");
-    wait_for(&captured, &["Tape ·", "Waited", "for you"]);
+    wait_for(&captured, &["Tape ·", "Run · Ended", "Waited", "for you"]);
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi.into_inner(), WAIT);
     assert!(status.success(), "{status:?}");
