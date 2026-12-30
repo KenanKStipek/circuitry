@@ -40,7 +40,7 @@ from .decision import (
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
-from .effect_identity import call_path, model_call, nested_container
+from .effect_identity import call_path, model_call, nested_container, step_label
 from .label import render_effect_label
 from .resume import (
     Cursor,
@@ -1722,7 +1722,7 @@ class LoopRuntime:
             return False
 
         if self.defn.while_def.mode == "cel":
-            return self._evaluate_cel(ctx=ctx)
+            return self._evaluate_cel(store=store, ctx=ctx)
         if self.defn.while_def.decision is not None:
             return self._evaluate_decision(self.defn.while_def.decision, store=store, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
@@ -1853,7 +1853,7 @@ Answer (yes/no):"""
             ) + received
         return self._decision.probability >= defn.threshold
 
-    def _evaluate_cel(self, *, ctx: dict[str, Any]) -> bool:
+    def _evaluate_cel(self, *, store: Store, ctx: dict[str, Any]) -> bool:
         """Deterministic evaluation: evaluate CEL expression against state."""
         from .cel_eval import evaluate_cel
 
@@ -1864,6 +1864,7 @@ Answer (yes/no):"""
             self.defn.while_def.expr or "",
             ctx,
             strict=self.defn.while_def.strict,
+            where=step_label("while of loop", store, self.defn.name, own_store=True),
         )
 
     def _body_names(self) -> frozenset[str]:

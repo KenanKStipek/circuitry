@@ -1,0 +1,12 @@
+{
+  "spec_case": "issue #1232",
+  "description": "`string()` writes true, false and numbers as CEL does, the same in both engines: `true`, a whole double without a point, never an exponent, and of two texts that are equally near the larger one. Of null, a list, a map and a type there is no text: an error, whose words are each engine's own. A type as the value of a `cel` step is its name, and still compares with `int` and the others.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "third_party_text": [
+    {"location": "prime.of_null.meta.error", "pattern": "CEL evaluation failed for .*"},
+    {"location": "prime.of_list.meta.error", "pattern": "CEL evaluation failed for .*"},
+    {"location": "prime.of_map.meta.error", "pattern": "CEL evaluation failed for .*"},
+    {"location": "prime.of_type.meta.error", "pattern": "CEL evaluation failed for .*"}
+  ]
+}

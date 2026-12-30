@@ -211,6 +211,14 @@ impl Parser {
         self.call_or_macro(id, func_name, None, args)
     }
 
+    /// `target` under one call of the unary `operator` for each of `op_ids`,
+    /// the outermost first.
+    fn unary_run(&mut self, op_ids: Vec<u64>, operator: &str, target: IdedExpr) -> IdedExpr {
+        op_ids.into_iter().rev().fold(target, |operand, id| {
+            self.global_call_or_macro(id, operator.to_string(), vec![operand])
+        })
+    }
+
     fn receiver_call_or_macro(
         &mut self,
         id: u64,
@@ -884,31 +892,20 @@ impl gen::CELVisitorCompat<'_> for Parser {
                 IdedExpr::default()
             }
             Some(member) => {
-                // Whichever branch runs, `target`'s own id -- the single
-                // node this whole run of `!` resolves to either way --
-                // carries the run's full length as a nesting-depth
-                // override: cof's own grammar nests one level per `!`
-                // with no cancellation, so a consumer counting nesting
-                // depth from the AST alone (which has at most one
-                // LogicalNot node here, or none at all if the run
-                // cancels) needs the true count recorded against it.
-                if ctx.ops.len() % 2 == 0 {
-                    // Even number of `!` operators cancel — pass through without
-                    // wrapping in a LogicalNot call.  Visiting once here and
-                    // returning avoids the double-visit that would otherwise
-                    // cause exponential work on deeply nested expressions.
-                    let target = self.visit(member.as_ref());
-                    self.helper
-                        .source_info
-                        .add_nesting_override(target.id, ctx.ops.len());
-                    return target;
-                }
-                let op_id = self.helper.next_id(&ctx.ops[0]);
+                // `target`'s own id carries the run's full length as a
+                // nesting-depth override: cof's own grammar nests one level
+                // per `!`, so a consumer counting nesting depth from the AST
+                // alone (which has at most two LogicalNot nodes here) needs
+                // the true count recorded against it.
+                let op_ids = ctx.ops[..kept_of_run(ctx.ops.len())]
+                    .iter()
+                    .map(|op| self.helper.next_id(op))
+                    .collect();
                 let target = self.visit(member.as_ref());
                 self.helper
                     .source_info
                     .add_nesting_override(target.id, ctx.ops.len());
-                self.global_call_or_macro(op_id, operators::LOGICAL_NOT.to_string(), vec![target])
+                self.unary_run(op_ids, operators::LOGICAL_NOT, target)
             }
         }
     }
@@ -929,18 +926,10 @@ impl gen::CELVisitorCompat<'_> for Parser {
                 // literal at all): one fewer level than the run's own
                 // length in that one case, its full length otherwise.
                 let last_op_stop = ctx.ops[ctx.ops.len() - 1].stop;
-                if ctx.ops.len() % 2 == 0 {
-                    let target = self.visit(member.as_ref());
-                    let extra = negate_run_depth(
-                        &target,
-                        ctx.ops.len(),
-                        last_op_stop,
-                        &self.helper.source_info,
-                    );
-                    self.helper.source_info.add_nesting_override(target.id, extra);
-                    return target;
-                }
-                let op_id = self.helper.next_id(&ctx.ops[0]);
+                let op_ids = ctx.ops[..kept_of_run(ctx.ops.len())]
+                    .iter()
+                    .map(|op| self.helper.next_id(op))
+                    .collect();
                 let target = self.visit(member.as_ref());
                 let extra = negate_run_depth(
                     &target,
@@ -949,7 +938,7 @@ impl gen::CELVisitorCompat<'_> for Parser {
                     &self.helper.source_info,
                 );
                 self.helper.source_info.add_nesting_override(target.id, extra);
-                self.global_call_or_macro(op_id, operators::NEGATE.to_string(), vec![target])
+                self.unary_run(op_ids, operators::NEGATE, target)
             }
         }
     }
@@ -1422,6 +1411,13 @@ fn record_unmerged_sign<'a>(
     }
 }
 
+/// How many of a run of *ops_len* times `!` or `-` stay in the tree. Two of
+/// them cancel each other, but the last two have to stay: `!!'a'` is an error,
+/// as `!'a'` is, and not `'a'`.
+fn kept_of_run(ops_len: usize) -> usize {
+    2 - ops_len % 2
+}
+
 /// The nesting-depth override a `-` run of *ops_len* resolves to, for a
 /// target that run's own `visit_Negate` just produced (always *ops_len*
 /// >= 2 -- a single `-` directly adjacent, in the token stream, to a
@@ -1756,28 +1752,26 @@ mod tests {
         }
     }
 
-    // Regression test: even counts of `!` or `-` cancel out.  The visitor
+    // Regression test: of an even count of `!` or `-` two stay.  The visitor
     // must visit the child exactly once; visiting twice caused exponential
     // work on deeply nested expressions (the bug was a discard-and-re-visit
     // pattern that doubled work at every nesting level).
     #[test]
-    fn even_unary_operators_visit_child_once() {
-        // Even `!` → identity (no logical-not wrapper)
-        let expr = Parser::new().parse("!!a").expect("!!a should parse");
-        // !!a cancels to `a`; should be an Ident, not a Call
-        assert!(
-            matches!(expr.expr, crate::common::ast::Expr::Ident(_)),
-            "!!a should reduce to an identity ident, got {:?}",
-            expr.expr
-        );
-
-        // Even `-` → identity
-        let expr = Parser::new().parse("--1").expect("--1 should parse");
-        assert!(
-            matches!(expr.expr, crate::common::ast::Expr::Literal(_)),
-            "--1 should reduce to a literal, got {:?}",
-            expr.expr
-        );
+    fn even_unary_operators_keep_two_and_visit_child_once() {
+        fn depth_of_run(source: &str) -> usize {
+            let mut expr = Parser::new().parse(source).expect("should parse");
+            let mut depth = 0;
+            while let crate::common::ast::Expr::Call(mut call) = expr.expr {
+                expr = call.args.pop().expect("a unary operator has an operand");
+                depth += 1;
+            }
+            depth
+        }
+        for (source, depth) in [("!a", 1), ("!!a", 2), ("!!!a", 1), ("!!!!a", 2)] {
+            assert_eq!(depth_of_run(source), depth, "{source}");
+            let source = source.replace('!', "-");
+            assert_eq!(depth_of_run(&source), depth, "{source}");
+        }
 
         // Deeply nested even `--` must not cause exponential slowdown.
         // Build `--(--(--(... x ...)))` with 30 levels: 2^30 visits in the

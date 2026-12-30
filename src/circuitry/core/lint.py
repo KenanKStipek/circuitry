@@ -15,6 +15,8 @@ authored orchestrations) converge on one spelling per construct:
   the tool receives ``str()`` of that value, not the text the author wrote
 * paths of state that read nothing, or not what they look like
   (:mod:`circuitry.core.path_lint`)
+* expressions that do what CEL doesn't have, and will be errors
+  (:mod:`circuitry.core.cel_lint`)
 
 Warnings surface through ``cof validate`` / ``cof check`` and the MCP
 ``validate_orchestration`` tool. Exit codes are unaffected.
@@ -25,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .cel_lint import cel_warnings, input_kinds
 from .finding import Finding, Replace
 from .path_lint import CHILD_KEYS, StatePaths
 
@@ -73,8 +76,9 @@ def lint_orchestration(orch: Any) -> list[str]:
     if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
         effects = orch.get("steps")
     paths = StatePaths(orch, effects)
-    _walk(effects, path="effects", warnings=warnings, paths=paths)
-    _walk(orch.get("finally"), path="finally", warnings=warnings, paths=paths)
+    inputs = input_kinds(orch)
+    _walk(effects, path="effects", warnings=warnings, paths=paths, inputs=inputs)
+    _walk(orch.get("finally"), path="finally", warnings=warnings, paths=paths, inputs=inputs)
     prompts = orch.get("prompts")
     for name, text in prompts.items() if isinstance(prompts, Mapping) else ():
         if isinstance(text, str):
@@ -83,7 +87,14 @@ def lint_orchestration(orch: Any) -> list[str]:
     return warnings
 
 
-def _walk(effects: Any, *, path: str, warnings: list[str], paths: StatePaths) -> None:
+def _walk(
+    effects: Any,
+    *,
+    path: str,
+    warnings: list[str],
+    paths: StatePaths,
+    inputs: Mapping[str, str],
+) -> None:
     if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
         return
     for index, effect in enumerate(effects):
@@ -91,8 +102,11 @@ def _walk(effects: Any, *, path: str, warnings: list[str], paths: StatePaths) ->
             continue
         here = f"{path}[{index}]"
         _check_effect(effect, where=here, warnings=warnings, paths=paths)
+        warnings.extend(cel_warnings(effect, here, inputs))
         for key in CHILD_KEYS:
-            _walk(effect.get(key), path=f"{here}.{key}", warnings=warnings, paths=paths)
+            _walk(
+                effect.get(key), path=f"{here}.{key}", warnings=warnings, paths=paths, inputs=inputs
+            )
 
 
 def splitting_merge_warnings(orch: Any, runtime: Mapping[str, Any] | None) -> list[str]:

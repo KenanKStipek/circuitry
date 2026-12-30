@@ -30,8 +30,8 @@
 //! ([`chain_depth`] undoes that, weighting each flattened operand the
 //! way cof's left fold would -- its own docs), a grouping parenthesis
 //! has no AST node of its own at all (`(((1)))` parses to exactly the
-//! same tree as `1`), and a run of prefix `!`/`-` collapses to zero or
-//! one AST node by parity regardless of the run's own length. The
+//! same tree as `1`), and a run of prefix `!`/`-` collapses to one or
+//! two AST nodes by parity regardless of the run's own length. The
 //! latter two leave no trace in the AST to recover from source text
 //! either, in general (a grouping paren wrapping a `&&`/`||` operand
 //! inside a larger run of the same operator is genuinely
@@ -168,8 +168,8 @@ fn intrinsic_depth(expr: &IdedExpr, info: &SourceInfo) -> usize {
         {
             // No level of its own: the run's full, correct depth
             // (module docs -- cof's grammar nests one level per `!`/`-`
-            // with no cancellation, unlike this node, which exists only
-            // if the run's length was odd) is already in the single
+            // with no cancellation, while the AST keeps one node of an
+            // odd run and two of an even one) is already in the run's
             // target's own `nesting_override`, added in when
             // `ast_nesting_depth` recurses into it below.
             ast_nesting_depth(&call.args[0], info)

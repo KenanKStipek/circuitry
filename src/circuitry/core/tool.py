@@ -57,7 +57,7 @@ from ..secrets import (
 )
 from .cancellation import RunCancelledBySignal, get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
-from .effect_identity import model_call
+from .effect_identity import model_call, step_label
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
 from .label import render_effect_label
 from .output_limit import (
@@ -1347,9 +1347,14 @@ class ToolRuntime:
                                 by_model=self.runtime_config.get(_IS_GENERATED_KEY) is True,
                                 take=partial(store.answer_for, self.defn.name),
                                 on_open=partial(_waits_for_a_person, store, meta),
+                                where=step_label("tool", store, self.defn.name),
                             )
                         elif isinstance(plugin, CelPlugin):
-                            result = plugin.evaluate(params=plugin_params, ctx=ctx)
+                            result = plugin.evaluate(
+                                params=plugin_params,
+                                ctx=ctx,
+                                where=step_label("tool", store, self.defn.name),
+                            )
                         elif isinstance(plugin, HttpPlugin):
                             result = plugin.execute(
                                 params=plugin_params,
@@ -1590,6 +1595,7 @@ class ToolRuntime:
                     and model_argument(self.adapter, self.model, self.runtime_config),
                                 timeout_seconds=limit,
                                 effect_label=f"tool '{self.defn.name}'",
+                                where=step_label("expect of tool", store, self.defn.name),
                             )
                     except Exception as expect_exc:
                         failure = expect_exc

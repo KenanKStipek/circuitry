@@ -37,7 +37,7 @@ from .cancellation import (
 )
 from .child_templates import render_child_document, render_child_text
 from .document_check import structural_errors
-from .effect_identity import call_path, model_call, nested_container
+from .effect_identity import call_path, model_call, nested_container, step_label
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
 from .finding import mistake
 from .interface_inputs import check_interface_inputs
@@ -2346,6 +2346,7 @@ class UseRuntime:
                     and model_argument(self.adapter, self.model, self.runtime_config),
                                 timeout_seconds=self.timeout_seconds,
                                 effect_label=f"use '{self.defn.name}'",
+                                where=step_label("expect of use", store, self.defn.name),
                             )
                         meta["expect"] = outcome.meta
                         if not outcome.passed:

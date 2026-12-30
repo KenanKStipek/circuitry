@@ -1,0 +1,18 @@
+name: c1232-cel-number-too-large
+interface:
+  inputs:
+    n: {type: integer, default: 1}
+effects:
+  - type: tool
+    name: first
+    provider: cel
+    params: {expr: "-9223372036854775808 < 9223372036854775807 && 0u < 18446744073709551615u"}
+  - type: if
+    name: never_reached
+    if: {mode: cel, expr: "state.input.n == 1"}
+    then: []
+    else:
+      - type: if
+        name: too_large
+        if: {mode: cel, expr: "state.input.n == 9223372036854775808"}
+        then: []

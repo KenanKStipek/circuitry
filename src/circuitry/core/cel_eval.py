@@ -77,8 +77,11 @@ import math
 import operator
 import re
 import threading
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 from functools import reduce as functools_reduce
 from typing import Any, cast
 
@@ -136,6 +139,14 @@ class CelEvaluationError(CelError, RuntimeError):
     chained as ``__cause__``.
     """
 
+
+
+class _Refused(CELEvalError):
+    """Stands in for what still works and will be an error (:func:`_old_way`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 #: ``_StateEvaluator``'s marks, shared and empty, for a site with no
@@ -211,7 +222,8 @@ def _error_text(exc: CELEvalError) -> str:
             # failure (its `cel::ExecutionError::ValuesNotComparable`,
             # raised by the same four operators) exactly.
             return f"cannot compare {phrases[0]} to {phrases[1]}"
-        return f"cannot apply {symbol!r} to {_join_phrases(phrases)}"
+        hint = one_kind_hint(symbol, phrases)
+        return f"cannot apply {symbol!r} to {_join_phrases(phrases)}{hint}"
     return message
 
 
@@ -222,6 +234,18 @@ def _error_text(exc: CELEvalError) -> str:
 #: never the generic "cannot apply '<' to ..." template every other
 #: operator here gets.
 _COMPARISON_SYMBOLS = frozenset({"<", "<=", ">", ">="})
+
+
+def one_kind_hint(symbol: str, phrases: list[str]) -> str:
+    """What to write instead of *symbol* between a whole number and a decimal
+    one, in the words of electricity's ``one_kind_hint``; else nothing."""
+    if len(phrases) != 2 or "a double" not in phrases or not {"an int", "a uint"} & {*phrases}:
+        return ""
+    if symbol == "%":
+        return ". '%' is for whole numbers: write int(x) for a decimal x"
+    if symbol in ("+", "-", "*", "/"):
+        return ". Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
+    return ""
 
 
 def _join_phrases(phrases: list[str]) -> str:
@@ -366,9 +390,9 @@ def _repr_key(value: Any) -> str:
 class _StateEvaluator(Evaluator):
     """Evaluates CEL the way :mod:`cel_eval` needs, not the way cel-python does.
 
-    Every method below replaces its base-class counterpart's body outright
-    (never a ``super()`` call, never a shared helper called per tree
-    level). Every tree this evaluator ever walks already passed
+    Every method below that walks the tree replaces its base-class
+    counterpart's body outright (never a ``super()`` call, never a shared
+    helper called per tree level). Every tree this evaluator ever walks already passed
     :func:`_compile`'s own :data:`MAX_CEL_NESTING_DEPTH` check, well under
     where cel-python's own recursive evaluator (or this one) could
     exhaust Python's recursion budget for any shape -- see
@@ -386,6 +410,15 @@ class _StateEvaluator(Evaluator):
 
     def sub_evaluator(self, ast: lark.Tree) -> _StateEvaluator:
         return _StateEvaluator(ast, self.activation, self._marks)
+
+    def function_eval(self, name_token: lark.Token, exprlist: Any = None) -> Any:
+        return super().function_eval(_called(name_token), exprlist)
+
+    def method_eval(self, object: Any, method_ident: lark.Token, exprlist: Any = None) -> Any:
+        result = super().method_eval(object, _called(method_ident), exprlist)
+        if method_ident.value in OF_ONE_VALUE and not isinstance(result, CELEvalError):
+            return _old_way(called_as_method(method_ident.value)) or result
+        return result
 
     def member_dot(self, tree: lark.Tree) -> Any:
         path = self._marks.get(id(tree))
@@ -635,6 +668,10 @@ class _StateEvaluator(Evaluator):
             if isinstance(member_list, CELEvalError):
                 return member_list
             name = method_name_token.value
+            if isinstance(member_list, str) and name in LIST_MACROS:
+                refused = _old_way(text_as_list(name))
+                if refused is not None:
+                    return refused
             if name == "map":
                 # build_ss_macro_eval (not build_macro_eval), matching all/exists
                 # below: the base build_macro_eval's sub_expr *raises* a
@@ -725,8 +762,245 @@ def _mark_unset(
     }
 
 
+# ---------------------------------------------------------------------------
+# What still works, and will be an error (#1185, #1232, #1237)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _OldWays:
+    """What one evaluation does with an expression that CEL has no answer to, and
+    what it has seen of that."""
+
+    #: Whether it is an error already, to see what a later release will give.
+    refuse: bool = False
+    reasons: list[str] = field(default_factory=list)
+    #: Whether ``string()`` gives ``True`` and ``False``, to see what an earlier
+    #: release gave.
+    python_texts: bool = False
+    #: Whether ``string()`` takes true for false, to see what the expression
+    #: gives for the other one.
+    flipped: bool = False
+    #: Whether what ``string()`` made of true or false met ``'True'`` or ``'False'``.
+    met_python_text: bool = False
+
+
+_old_ways: ContextVar[_OldWays | None] = ContextVar("cel_old_ways", default=None)
+
+
+def _old_way(reason: str) -> _Refused | None:
+    """Called where cel-python gives an answer and CEL has none: what to give
+    instead of that answer, if anything."""
+    old = _old_ways.get()
+    if old is None:
+        return None
+    if old.refuse:
+        return _Refused(reason)
+    old.reasons.append(reason)
+    return None
+
+
+#: Why each of them will be an error, and what to write instead. ``cof check``
+#: (``core.cel_lint``) and a run say it in the same words.
+COUNTS_WITH_BOOL = (
+    "true and false aren't numbers in CEL, and count as 1 and 0 here. "
+    "Write (x ? 1 : 0) to count an x that is true or false"
+)
+
+
+def spaced_number(function: str) -> str:
+    return (
+        f"a number has no spaces and no underscores in CEL, and {function}() leaves them out "
+        "here. Take them out of the text before, in the step that it comes from"
+    )
+
+
+def digits_only(function: str) -> str:
+    return (
+        f"{function}() reads only the digits 0 to 9 in CEL, and more than them here, such as "
+        "0x1f. Write the number with these digits, in the step that it comes from"
+    )
+
+
+COUNTS_WITH_DOUBLE = (
+    "CEL counts whole and decimal numbers only with their own kind. "
+    "Write double(x) for a whole number x, and 1.0 for 1"
+)
+COUNTS_WITH_UINT = (
+    "CEL counts numbers with and without a 'u' only with their own kind. "
+    "Write int(x) for an x with a 'u'"
+)
+COUNTS_WITH_DURATION = (
+    "a duration has only + and - with another one or with a time in CEL. "
+    "Count with its seconds, as in duration(string(x.getSeconds() * 2) + 's')"
+)
+MINUS_DURATION = "CEL has no minus before a duration. Write duration('0s') - x"
+FILLS_IN_TEXT = (
+    "CEL has no '%' after a text, which fills in its places here. "
+    "Write 'a text ' + string(x), or use a template"
+)
+NUMBER_AS_BOOL = (
+    "a number isn't true or false in CEL, and bool() makes one of them of it here. "
+    "Write x != 0"
+)
+NUMBER_TEXT_AS_BOOL = (
+    "of all numbers in a text, bool() reads only '1' and '0' in CEL, and every one here. "
+    "Write int(x) != 0 for such a text x"
+)
+
+
+def bytes_as_text(function: str) -> str:
+    return (
+        f"{function}() reads a text and no bytes in CEL, and both here. "
+        f"Write {function}(string(x)) for bytes x"
+    )
+
+
+def null_as_value(function: str) -> str:
+    empty = {"bool": "false", "double": "0.0", "uint": "0u"}.get(function, "0")
+    return (
+        f"null has no value in CEL, and {function}() makes {empty} of it here. "
+        f"Write (x == null ? {empty} : {function}(x)) for an x that can be null"
+    )
+
+
+def more_than_one(function: str) -> str:
+    return f"{function}() takes one value in CEL, and more here. Write {function}(x)"
+
+
+def called_as_method(function: str) -> str:
+    return f"CEL has no x.{function}(), which works here. Write {function}(x)"
+
+
+def text_as_list(macro: str) -> str:
+    return (
+        f"a text isn't a list in CEL, and {macro}() goes through its letters here. "
+        "Write x.contains('a') or x.matches('[a-z]') to look into a text x"
+    )
+
+
+def later_error(expr: str, reason: str) -> str:
+    """The warning for *expr*, which still works."""
+    return f"the expression {expr!r} relies on something that will be an error in a later release: {reason}."
+
+
+def changed_text(expr: str) -> str:
+    """The warning for *expr*, which an earlier release may have answered
+    in another way."""
+    return (
+        f"the expression {expr!r} compares with 'True' or 'False': string() gives 'true' and "
+        "'false' now, as CEL does, and no longer 'True' and 'False'. Compare with 'true' or "
+        "'false', or use the value itself."
+    )
+
+
+#: The step, the expression, and which of the two warnings.
+_Warning = tuple[str, str, Callable[..., str]]
+
+
+@dataclass
+class _Said:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    warnings: set[_Warning] = field(default_factory=set)
+
+
+_said: ContextVar[_Said | None] = ContextVar("cel_warnings_said", default=None)
+
+
+@contextmanager
+def cel_warnings_of_a_run() -> Iterator[None]:
+    """Around a run, which says of an expression only once that it will be an
+    error, and once that it has changed, in all of its threads and however often
+    it is evaluated."""
+    token = _said.set(_Said())
+    try:
+        yield
+    finally:
+        _said.reset(token)
+
+
+def _was_said(warning: _Warning) -> bool:
+    said = _said.get()
+    return said is not None and warning in said.warnings
+
+
+def _say(warning: _Warning, *reason: str) -> None:
+    said = _said.get()
+    if said is not None:
+        with said.lock:
+            if warning in said.warnings:
+                return
+            said.warnings.add(warning)
+    where, expr, sentence = warning
+    logger.warning("%s%s", f"{where}: " if where else "", sentence(expr, *reason))
+
+
+def _outcome(
+    compiled: _Compiled, bindings: dict[str, Any], marks: dict[int, str], old: _OldWays
+) -> Any:
+    """What *compiled* gives, or the exception that it raises."""
+    evaluator = _StateEvaluator(compiled.runner.ast, compiled.runner.new_activation(), marks)
+    token = _old_ways.set(old)
+    try:
+        return evaluator.evaluate(bindings)
+    except Exception as exc:
+        return exc
+    finally:
+        _old_ways.reset(token)
+
+
+def _shown(outcome: Any) -> str:
+    """*outcome* as a text, to compare it with another one."""
+    return _error_text(outcome) if isinstance(outcome, CELEvalError) else repr(outcome)
+
+
+def _evaluate(
+    expr: str,
+    compiled: _Compiled,
+    bindings: dict[str, Any],
+    marks: dict[int, str],
+    *,
+    where: str | None,
+) -> Any:
+    """The CEL value of *compiled*. Raises what the evaluation raises.
+
+    An expression that a later release answers in another way, because it does
+    what CEL doesn't have, gets a warning that begins with *where*; none if that
+    is ``None``. What doesn't change the result, such as the side of an ``||``
+    that doesn't decide, is no reason for one.
+
+    So does one that an earlier release answered in another way, because it
+    compares the text of true or false with Python's. It is looked at for both of
+    them: ``string(x) == 'False'`` is wrong while *x* is true, too, and what
+    compares with ``'true'`` as well as with ``'True'`` is right.
+    """
+    old = _OldWays()
+    outcome = _outcome(compiled, bindings, marks, old)
+    works = not isinstance(outcome, Exception) or isinstance(outcome, _UnsetRead)
+    warning: _Warning
+    if old.reasons and works and where is not None:
+        warning = (where, expr, later_error)
+        if not _was_said(warning):
+            later = _outcome(compiled, bindings, marks, _OldWays(refuse=True))
+            if _shown(later) != _shown(outcome):
+                _say(warning, later.reason if isinstance(later, _Refused) else old.reasons[0])
+    if old.met_python_text and where is not None:
+        warning = (where, expr, changed_text)
+        if not _was_said(warning) and any(
+            _shown(_outcome(compiled, bindings, marks, _OldWays(flipped=flipped)))
+            != _shown(
+                _outcome(compiled, bindings, marks, _OldWays(flipped=flipped, python_texts=True))
+            )
+            for flipped in (False, True)
+        ):
+            _say(warning)
+    if isinstance(outcome, Exception):
+        raise outcome
+    return outcome
+
+
 def _evaluate_in_state(
-    expr: str, ctx: dict[str, Any], *, strict: bool, unset_outcome: str
+    expr: str, ctx: dict[str, Any], *, strict: bool, unset_outcome: str, where: str
 ) -> Any:
     """*expr*'s CEL result with *ctx* bound as ``state``: what
     :func:`evaluate_cel` and :func:`evaluate_cel_value` share.
@@ -758,10 +1032,8 @@ def _evaluate_in_state(
         ) from exc
 
     marks = _mark_unset(compiled.occurrences, ctx)
-    activation = compiled.runner.new_activation()
-    evaluator = _StateEvaluator(compiled.runner.ast, activation, marks)
     try:
-        result = evaluator.evaluate({"state": compiled.context(ctx)})
+        result = _evaluate(expr, compiled, {"state": compiled.context(ctx)}, marks, where=where)
     except _UnsetRead as exc:
         if strict:
             raise CelEvaluationError(
@@ -790,7 +1062,9 @@ def _evaluate_in_state(
     return result
 
 
-def evaluate_cel(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> bool:
+def evaluate_cel(
+    expr: str, ctx: dict[str, Any], *, strict: bool = False, where: str = ""
+) -> bool:
     """Evaluate a CEL expression against *ctx* and return a bool.
 
     *ctx* is exposed as ``state`` inside the expression, converted to CEL
@@ -807,8 +1081,12 @@ def evaluate_cel(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> boo
     ``strict=True`` to raise :class:`CelEvaluationError` for that case
     instead. See the module docstring: absent state is data, not a defect,
     unless the author says otherwise.
+
+    *where* names the step, for a warning (:func:`_evaluate`).
     """
-    result = _evaluate_in_state(expr, ctx, strict=strict, unset_outcome="condition is false")
+    result = _evaluate_in_state(
+        expr, ctx, strict=strict, unset_outcome="condition is false", where=where
+    )
     return False if isinstance(result, _UnsetRead) else bool(result)
 
 
@@ -820,11 +1098,15 @@ def unset_path(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> str |
     only the resulting bool :func:`evaluate_cel` gives. Returns ``None``
     when the rule didn't fire (an ordinary result, or *strict* raised).
     """
-    result = _evaluate_in_state(expr, ctx, strict=strict, unset_outcome="condition is false")
+    result = _evaluate_in_state(
+        expr, ctx, strict=strict, unset_outcome="condition is false", where=""
+    )
     return result.path if isinstance(result, _UnsetRead) else None
 
 
-def evaluate_cel_value(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> Any:
+def evaluate_cel_value(
+    expr: str, ctx: dict[str, Any], *, strict: bool = False, where: str = ""
+) -> Any:
     """Evaluate a CEL expression against *ctx* and return its result as JSON.
 
     The ``cel`` tool's evaluator: the same binding (``state``), the same
@@ -837,7 +1119,9 @@ def evaluate_cel_value(expr: str, ctx: dict[str, Any], *, strict: bool = False) 
     Raises :class:`CelEvaluationError` for every case :func:`evaluate_cel`
     raises on, and for a result JSON cannot carry.
     """
-    result = _evaluate_in_state(expr, ctx, strict=strict, unset_outcome="value is null")
+    result = _evaluate_in_state(
+        expr, ctx, strict=strict, unset_outcome="value is null", where=where
+    )
     if isinstance(result, _UnsetRead):
         return None
     try:
@@ -849,7 +1133,12 @@ def evaluate_cel_value(expr: str, ctx: dict[str, Any], *, strict: bool = False) 
 
 
 def evaluate_cel_expect(
-    expr: str, *, value: Any, meta: Mapping[str, Any], state: Mapping[str, Any]
+    expr: str,
+    *,
+    value: Any,
+    meta: Mapping[str, Any],
+    state: Mapping[str, Any],
+    where: str = "",
 ) -> bool:
     """Evaluate a tool/use ``expect:`` CEL expression and return a bool.
 
@@ -886,10 +1175,8 @@ def evaluate_cel_expect(
         "meta": _to_cel(dict(meta)),
         "state": _to_cel(state),
     }
-    activation = compiled.runner.new_activation()
-    evaluator = _StateEvaluator(compiled.runner.ast, activation, _NO_MARKS)
     try:
-        result = evaluator.evaluate(bindings)
+        result = _evaluate(expr, compiled, bindings, _NO_MARKS, where=where)
     except CELEvalError as exc:
         text = _error_text(exc)
         raise CelEvaluationError(
@@ -902,19 +1189,18 @@ def evaluate_cel_expect(
     return bool(result)
 
 
-def evaluate_cel_names(expr: str, names: Mapping[str, Any]) -> Any:
+def evaluate_cel_names(expr: str, names: Mapping[str, Any], *, where: str | None = None) -> Any:
     """*expr*'s result as JSON, with each of *names* bound by itself instead
     of the state: a field's ``when`` in a form reads the answers before it.
 
-    Raises :class:`CelEvaluationError` for every failure. Logs nothing: the
-    caller has its own words for it.
+    Raises :class:`CelEvaluationError` for every failure, and logs none: the
+    caller has its own words for it. A form is evaluated with every key that
+    somebody types, so what will be an error is only said with a *where*.
     """
     try:
         compiled = _compile(expr)
         bindings = {name: _to_cel(value) for name, value in names.items()}
-        activation = compiled.runner.new_activation()
-        evaluator = _StateEvaluator(compiled.runner.ast, activation, _NO_MARKS)
-        return cel_to_json(evaluator.evaluate(bindings))
+        return cel_to_json(_evaluate(expr, compiled, bindings, _NO_MARKS, where=where))
     except Exception as exc:
         raise CelEvaluationError(
             f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
@@ -1104,9 +1390,9 @@ def free_identifiers(expr: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-#: The exactly-two-argument macros whose first argument names the variable
-#: bound in their second (and only other) argument.
-_BINDING_MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
+#: The macros that go through a list or a map: with exactly two arguments, whose
+#: first names the variable bound in the second.
+LIST_MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
 
 
 def _walk_free_identifiers(
@@ -1134,7 +1420,7 @@ def _walk_free_identifiers(
         exprlist = node.children[2] if len(node.children) > 2 else None
         _walk_free_identifiers(member_tree, bound, out)
         args = list(exprlist.children) if exprlist is not None else []
-        if method_name in _BINDING_MACROS and len(args) == 2:
+        if method_name in LIST_MACROS and len(args) == 2:
             var_idents = list(args[0].find_data("ident"))
             if var_idents:
                 bound = bound | {str(var_idents[0].children[0])}
@@ -1224,8 +1510,31 @@ def _numeric(value: Any) -> bool:
     return isinstance(value, _NUMERIC) and not isinstance(value, celtypes.BoolType)
 
 
+_TEXTS_OF_PYTHON = ("True", "False")
+
+
+def _look_for_python_text(one: Any, other: Any) -> None:
+    """Notes that one of two compared values is ``string()``'s text of true or
+    false, and the other one Python's."""
+    for text, met in ((one, other), (other, one)):
+        if _is_text_of_bool(text) and isinstance(met, str) and met in _TEXTS_OF_PYTHON:
+            old = _old_ways.get()
+            if old is not None:
+                old.met_python_text = True
+
+
+def _in(item: Any, container: Any) -> Any:
+    """``in``, which compares *item* with each value of a list or key of a map."""
+    may_meet = isinstance(item, str) and (item in _TEXTS_OF_PYTHON or _is_text_of_bool(item))
+    if may_meet and isinstance(container, (list, Mapping)):
+        for each in container:
+            _look_for_python_text(item, each)
+    return base_functions["_in_"](item, container)
+
+
 def _spec_eq(left: Any, right: Any) -> Any:
     """``==`` per the CEL spec: cross-numeric compares, other cross-type is false."""
+    _look_for_python_text(left, right)
     if isinstance(left, CELEvalError) or isinstance(right, CELEvalError):
         return _BASE_EQ(left, right)
     try:
@@ -1238,6 +1547,7 @@ def _spec_eq(left: Any, right: Any) -> Any:
 
 def _spec_ne(left: Any, right: Any) -> Any:
     """``!=`` per the CEL spec — the negation of :func:`_spec_eq`."""
+    _look_for_python_text(left, right)
     if isinstance(left, CELEvalError) or isinstance(right, CELEvalError):
         return _BASE_NE(left, right)
     try:
@@ -1272,6 +1582,245 @@ def _propagate_first_error(op: Any) -> Any:
     return wrapped
 
 
+#: ``true`` and ``false``. Some of cel-python's operators give Python's own.
+_BOOL = (celtypes.BoolType, bool)
+
+
+#: CEL's own type for each that Python's operators give, such as ``float`` for
+#: the sum of two doubles. Nothing in CEL is equal to that, or of its type.
+_OF_PYTHON: dict[type, Callable[[Any], Any]] = {
+    bytes: celtypes.BytesType,
+    datetime.timedelta: celtypes.DurationType,
+    float: celtypes.DoubleType,
+    list: celtypes.ListType,
+    str: celtypes.StringType,
+}
+
+
+def _arithmetic(symbol: str, op: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
+    """*op*, which cel-python lets count with more than CEL does."""
+
+    def wrapped(left: Any, right: Any) -> Any:
+        kinds = {_number_kind(left), _number_kind(right)}
+        if symbol in ("/", "%") and "double" in kinds and kinds & {"int", "uint"}:
+            # cel-python drops what is behind the point.
+            raise TypeError("a whole and a decimal number")
+        result = op(left, right)
+        result = _OF_PYTHON.get(type(result), lambda same: same)(result)
+        reason = _why_not_in_cel(symbol, left, right)
+        return result if reason is None else _old_way(reason) or result
+
+    return _propagate_first_error(wrapped)
+
+
+def _number_kind(value: Any) -> str | None:
+    if isinstance(value, _BOOL):
+        return None
+    if isinstance(value, celtypes.UintType):
+        return "uint"
+    if isinstance(value, int):
+        return "int"
+    return "double" if isinstance(value, float) else None
+
+
+def _why_not_in_cel(symbol: str, left: Any, right: Any) -> str | None:
+    """Why CEL has no answer to ``left symbol right``, which works here."""
+    both = (left, right)
+    if any(isinstance(value, _BOOL) for value in both):
+        return COUNTS_WITH_BOOL
+    if symbol == "%" and isinstance(left, (str, bytes)):
+        return FILLS_IN_TEXT
+    if symbol in ("*", "/", "%") and any(isinstance(v, datetime.timedelta) for v in both):
+        return COUNTS_WITH_DURATION
+    kinds = {_number_kind(value) for value in both}
+    if len(kinds) == 2 and None not in kinds:
+        return COUNTS_WITH_DOUBLE if "double" in kinds else COUNTS_WITH_UINT
+    return None
+
+
+def _divide(left: Any, right: Any) -> Any:
+    """``/``, which cel-python makes endless for everything divided by ``0.0``."""
+    if not isinstance(right, float) or right != 0.0 or isinstance(left, _BOOL):
+        return left / right
+    if not isinstance(left, float):
+        raise TypeError("no number")
+    if left == 0.0 or math.isnan(left):
+        return math.nan
+    return math.copysign(math.inf, left) * math.copysign(1.0, right)
+
+
+def _negate(value: Any) -> Any:
+    if isinstance(value, CELEvalError):
+        return value
+    result = base_functions["-_"](value)
+    if isinstance(value, datetime.timedelta):
+        return _old_way(MINUS_DURATION) or celtypes.DurationType(result)
+    return result
+
+
+#: The functions of CEL that make another value of one value.
+OF_ONE_VALUE = frozenset(
+    {"bool", "bytes", "double", "duration", "int", "string", "timestamp", "type", "uint"}
+)
+
+
+def _of_one_value(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
+    """The function *name* of CEL. In cel-python some of them take more than one value."""
+
+    def wrapped(source: Any, *others: Any) -> Any:
+        result = convert(source, *others)
+        if others and not isinstance(result, CELEvalError):
+            return _old_way(more_than_one(name)) or result
+        return result
+
+    return wrapped
+
+
+#: The texts that CEL reads as a number, and those that it reads as true or false.
+_NUMBER_TEXTS = {
+    "double": re.compile(r"[\x00-\x7f]*"),
+    "int": re.compile(r"[+-]?[0-9]+"),
+    "uint": re.compile(r"\+?[0-9]+"),
+}
+_YES_OR_NO = frozenset(
+    {"1", "t", "true", "TRUE", "True", "0", "f", "false", "FALSE", "False"}
+)
+
+
+def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
+    """The function *name* of CEL, which cel-python lets read more than CEL does."""
+
+    def wrapped(source: Any, *args: Any) -> Any:
+        number = _whole(convert, source, *args)
+        reason = None
+        if isinstance(source, _BOOL):
+            reason = COUNTS_WITH_BOOL
+        elif source is None:
+            reason = null_as_value(name)
+        elif isinstance(source, bytes):
+            reason = bytes_as_text(name)
+        elif isinstance(source, str):
+            reason = _why_no_number(name, source)
+        return number if reason is None else _old_way(reason) or number
+
+    return _of_one_value(name, wrapped)
+
+
+def _whole(convert: Callable[..., Any], source: Any, *args: Any) -> Any:
+    """What *convert* gives. An endless double, of which Python makes no whole
+    number, is an error of the expression as every other one is."""
+    try:
+        return convert(source, *args)
+    except OverflowError as ex:
+        raise ValueError("overflow") from ex
+
+
+def _why_no_number(function: str, text: str) -> str | None:
+    """Why *function* reads no number in *text* in CEL, if it does here."""
+    if has_space_or_underscore(text):
+        return spaced_number(function)
+    return None if _NUMBER_TEXTS[function].fullmatch(text) else digits_only(function)
+
+
+def _to_bool(source: Any) -> Any:
+    """``bool()``, which cel-python lets take every number for true or false."""
+    value = _whole(celtypes.BoolType, source)
+    reason = None
+    if isinstance(source, _BOOL):
+        pass
+    elif source is None:
+        reason = null_as_value("bool")
+    elif isinstance(source, (int, float)):
+        reason = NUMBER_AS_BOOL
+    elif isinstance(source, bytes):
+        reason = bytes_as_text("bool")
+    elif source not in _YES_OR_NO:
+        reason = NUMBER_TEXT_AS_BOOL
+    return value if reason is None else _old_way(reason) or value
+
+
+def why_not_read(function: str, given: str | None) -> str | None:
+    """Why the function *function* of CEL has no answer to the text or null
+    *given*, if it works here."""
+    old = _OldWays()
+    token = _old_ways.set(old)
+    try:
+        _FUNCTIONS[f"@{function}"](None if given is None else celtypes.StringType(given))
+    except (TypeError, ValueError):
+        return None  # It doesn't.
+    finally:
+        _old_ways.reset(token)
+    return old.reasons[0] if old.reasons else None
+
+
+def _called(name: lark.Token) -> lark.Token:
+    """The name in :data:`_FUNCTIONS` of the function that an expression calls *name*."""
+    own = f"@{name.value}"
+    return name.update(value=own) if own in _FUNCTIONS else name
+
+
+def has_space_or_underscore(text: str) -> bool:
+    return "_" in text or text != text.strip()
+
+
+def _to_text(source: Any, *args: Any) -> Any:
+    """``string()``: of true, false, numbers and times as CEL writes them. Python
+    has a text for everything, such as ``None``, and CEL hasn't."""
+    if _is_text_of_bool(source):
+        return source
+    if isinstance(source, _BOOL):
+        return _text_of_bool(bool(source))
+    if isinstance(source, float):
+        return celtypes.StringType(_double_text(float(source)))
+    if isinstance(source, datetime.datetime):
+        return celtypes.StringType(_iso_timestamp(source))
+    if isinstance(source, datetime.timedelta):
+        return celtypes.StringType(_duration_text(source))
+    if source is None or isinstance(source, celtypes.NullType):
+        return CELEvalError(
+            "string() has no text for null. Write (x == null ? '' : string(x)) for an x "
+            "that can be null"
+        )
+    if isinstance(source, (list, tuple, Mapping)):
+        kind = "map" if isinstance(source, Mapping) else "list"
+        return CELEvalError(
+            f"string() has no text for a {kind}. Use size() for how many it has, "
+            f"or a template for the text of the whole {kind}"
+        )
+    if isinstance(source, type):
+        return CELEvalError(
+            "string() has no text for a type. Compare it with another one, such as "
+            "type(x) == int"
+        )
+    return celtypes.StringType(source, *args)
+
+
+def _text_of_bool(value: bool) -> celtypes.StringType:
+    old = _old_ways.get() or _OldWays()
+    python_text = str(value != old.flipped)
+    text = celtypes.StringType(python_text if old.python_texts else python_text.lower())
+    # Not a class of its own, which `type(string(x)) == string` would see.
+    vars(text)["of_bool"] = True
+    return text
+
+
+def _is_text_of_bool(value: Any) -> bool:
+    return isinstance(value, celtypes.StringType) and "of_bool" in vars(value)
+
+
+def _double_text(number: float) -> str:
+    """*number* with the fewest digits that give it back, as electricity writes
+    it: never with an exponent, and a whole one without a point. Where two such
+    texts are equally near, Python takes the even one and Rust the larger."""
+    if math.isnan(number):
+        return "NaN"
+    if math.isinf(number):
+        return "inf" if number > 0 else "-inf"
+    shortest = Decimal(repr(number))
+    larger = Decimal(number).quantize(shortest, rounding=ROUND_HALF_UP)
+    return format(larger if float(larger) == number else shortest, "f").removesuffix(".0")
+
+
 #: CEL's heterogeneous equality (cel-spec #103): comparing values of
 #: different runtime types yields false rather than an error, while
 #: int/uint/double are one numeric family and do compare. celpy raises a
@@ -1281,15 +1830,30 @@ def _propagate_first_error(op: Any) -> Any:
 #: ``_+_``/``_-_``/``_*_``/``_/_``/``_%_``/``_[_]`` are overridden so a
 #: ``CELEvalError`` operand (an unset read, or any other) is the result
 #: outright, rather than becoming celpy's own "no such overload" error.
+#:
+#: The arithmetic and the conversions to numbers and texts are CEL's, and not
+#: Python's (#1232, #1237).
+#: Their names have an ``@`` because ``int`` by itself is a type, which
+#: ``type(x) == int`` compares with (:func:`_called`).
 _FUNCTIONS: dict[str, Any] = {
     "_==_": _spec_eq,
     "_!=_": _spec_ne,
-    "_+_": _propagate_first_error(operator.add),
-    "_-_": _propagate_first_error(operator.sub),
-    "_*_": _propagate_first_error(operator.mul),
-    "_/_": _propagate_first_error(operator.truediv),
-    "_%_": _propagate_first_error(operator.mod),
+    "_in_": _in,
+    "-_": _negate,
+    "_+_": _arithmetic("+", operator.add),
+    "_-_": _arithmetic("-", operator.sub),
+    "_*_": _arithmetic("*", operator.mul),
+    "_/_": _arithmetic("/", _divide),
+    "_%_": _arithmetic("%", operator.mod),
     "_[_]": _propagate_first_error(operator.getitem),
+    "@bool": _to_bool,
+    "@bytes": _of_one_value("bytes", celtypes.BytesType),
+    "@double": _to_number("double", celtypes.DoubleType),
+    "@duration": _of_one_value("duration", celtypes.DurationType),
+    "@int": _to_number("int", celtypes.IntType),
+    "@string": _of_one_value("string", _to_text),
+    "@timestamp": _of_one_value("timestamp", celtypes.TimestampType),
+    "@uint": _to_number("uint", celtypes.UintType),
 }
 
 _ENV = celpy.Environment()
@@ -1460,6 +2024,9 @@ def _compile(expr: str) -> _Compiled:
         # be the thing that overflows, whatever the real depth is.
         if _nesting_depth(tree) > MAX_CEL_NESTING_DEPTH:
             raise _too_deeply_nested_error(expr)
+        too_large = _too_large_number(tree)
+        if too_large is not None:
+            raise CelValidationError(too_large, expression=expr)
         try:
             found = _collect_state_paths(tree)
             runner = _ENV.program(tree, functions=_FUNCTIONS)
@@ -1484,6 +2051,25 @@ def _compile(expr: str) -> _Compiled:
             _CACHE.clear()
         _CACHE[expr] = compiled
         return compiled
+
+
+def _too_large_number(tree: lark.Tree) -> str | None:
+    """What is wrong with a whole number in *tree* that CEL has no room for."""
+    for literal in tree.find_data("literal"):
+        token = cast(lark.Token, literal.children[0])
+        try:
+            if token.type == "INT_LIT":
+                celtypes.IntType(token.value)
+            elif token.type == "UINT_LIT":
+                celtypes.UintType(token.value[:-1])
+        except ValueError:
+            limits = (
+                "with 'u' goes from 0 to 18446744073709551615"
+                if token.type == "UINT_LIT"
+                else "goes from -9223372036854775808 to 9223372036854775807"
+            )
+            return f"{token.value} is too large for CEL, where a whole number {limits}"
+    return None
 
 
 def clear_expression_cache() -> None:
@@ -1594,6 +2180,24 @@ def _first_unresolved(
 # ---------------------------------------------------------------------------
 
 
+#: The names of CEL's types as values, by the Python classes that cel-python
+#: has for them; `bool` before `int`, which it subclasses.
+_TYPE_VALUES: tuple[tuple[Any, str], ...] = (
+    (_BOOL, "bool"),
+    (celtypes.UintType, "uint"),
+    (int, "int"),
+    (float, "double"),
+    (str, "string"),
+    (bytes, "bytes"),
+    (list, "list"),
+    (dict, "map"),
+    ((celtypes.NullType, type(None)), "null_type"),
+    (datetime.datetime, "google.protobuf.Timestamp"),
+    (datetime.timedelta, "google.protobuf.Duration"),
+    (type, "type"),
+)
+
+
 def cel_to_json(value: Any) -> Any:
     """Convert a CEL result into a JSON value.
 
@@ -1603,8 +2207,10 @@ def cel_to_json(value: Any) -> Any:
     (``2026-01-02T03:04:05Z``, with a fraction only when it has one) and a
     duration an ISO 8601 duration (``PT1H30M``, ``PT0.5S``, ``-PT1M30S``).
 
-    Raises ``ValueError`` for bytes, a non-finite double, a type value, or
-    anything else with no JSON form.
+    A type, such as ``type(x)`` gives, becomes its name.
+
+    Raises ``ValueError`` for bytes, a non-finite double, or anything else
+    with no JSON form.
     """
     # celpy hands back its own types, and plain Python ones from some
     # operations (string concatenation gives a `str`); `bool` is checked
@@ -1632,6 +2238,10 @@ def cel_to_json(value: Any) -> Any:
         return {_json_key(key): cel_to_json(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [cel_to_json(item) for item in value]
+    if isinstance(value, type):
+        for of_python, name in _TYPE_VALUES:
+            if issubclass(value, of_python):
+                return name
     raise ValueError(f"a {type(value).__name__} has no JSON form")
 
 
@@ -1651,10 +2261,18 @@ def _iso_timestamp(value: datetime.datetime) -> str:
         if value.tzinfo is not None
         else value
     )
-    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    text = moment.replace(tzinfo=None, microsecond=0).isoformat()
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"
+
+
+def _duration_text(value: datetime.timedelta) -> str:
+    """The seconds of *value*, as ``string()`` writes them: ``1.5s``."""
+    micros = value // datetime.timedelta(microseconds=1)
+    seconds, fraction = divmod(abs(micros), 1_000_000)
+    text = f"{seconds}.{fraction:06d}".rstrip("0").rstrip(".")
+    return f"{'-' if micros < 0 else ''}{text}s"
 
 
 def _iso_duration(value: datetime.timedelta) -> str:

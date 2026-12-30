@@ -1,0 +1,31 @@
+{"v":1,"seq":0,"ts":"2026-12-30T07:20:18.980Z","ev":"run_start","run_id":"c0f78bea-9281-4278-87a5-ee8fe3cc8d53","orchestration":"orchestration.yml","label":"c1232-cel-texts-and-types","config":null,"engine":"cof 0.4.1","pid":5331}
+{"v":1,"seq":1,"ts":"2026-12-30T07:20:18.982Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-30T07:20:18.982Z","ev":"start","id":1,"path":"prime.texts"}
+{"v":1,"seq":3,"ts":"2026-12-30T07:20:18.984Z","ev":"end","id":1,"path":"prime.texts","ok":true,"ms":1}
+{"v":1,"seq":4,"ts":"2026-12-30T07:20:18.984Z","ev":"start","id":2,"path":"prime.numbers"}
+{"v":1,"seq":5,"ts":"2026-12-30T07:20:18.985Z","ev":"end","id":2,"path":"prime.numbers","ok":true,"ms":1}
+{"v":1,"seq":6,"ts":"2026-12-30T07:20:18.985Z","ev":"start","id":3,"path":"prime.halves"}
+{"v":1,"seq":7,"ts":"2026-12-30T07:20:18.985Z","ev":"end","id":3,"path":"prime.halves","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-30T07:20:18.985Z","ev":"start","id":4,"path":"prime.ready"}
+{"v":1,"seq":9,"ts":"2026-12-30T07:20:18.986Z","ev":"decision","path":"prime.ready","kind":"if","mode":"cel","branch":"then","values":{"state.input.b":true}}
+{"v":1,"seq":10,"ts":"2026-12-30T07:20:18.986Z","ev":"start","id":5,"path":"prime.ready.way"}
+{"v":1,"seq":11,"ts":"2026-12-30T07:20:18.986Z","ev":"end","id":5,"path":"prime.ready.way","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-30T07:20:18.986Z","ev":"end","id":4,"path":"prime.ready","ok":true,"ms":0}
+{"v":1,"seq":13,"ts":"2026-12-30T07:20:18.986Z","ev":"start","id":6,"path":"prime.guarded"}
+{"v":1,"seq":14,"ts":"2026-12-30T07:20:18.986Z","ev":"end","id":6,"path":"prime.guarded","ok":true,"ms":0}
+{"v":1,"seq":15,"ts":"2026-12-30T07:20:18.986Z","ev":"start","id":7,"path":"prime.of_null"}
+{"v":1,"seq":16,"ts":"2026-12-30T07:20:18.986Z","ev":"end","id":7,"path":"prime.of_null","ok":false,"ms":0,"error":"CEL evaluation failed for 'string(null)': string() has no text for null. Write (x == null ? '' : string(x)) for an x that can be null"}
+{"v":1,"seq":17,"ts":"2026-12-30T07:20:18.987Z","ev":"start","id":8,"path":"prime.of_list"}
+{"v":1,"seq":18,"ts":"2026-12-30T07:20:18.987Z","ev":"end","id":8,"path":"prime.of_list","ok":false,"ms":0,"error":"CEL evaluation failed for 'string([1, 2])': string() has no text for a list. Use size() for how many it has, or a template for the text of the whole list"}
+{"v":1,"seq":19,"ts":"2026-12-30T07:20:18.987Z","ev":"start","id":9,"path":"prime.of_map"}
+{"v":1,"seq":20,"ts":"2026-12-30T07:20:18.987Z","ev":"end","id":9,"path":"prime.of_map","ok":false,"ms":0,"error":"CEL evaluation failed for \"string({'a': 1})\": string() has no text for a map. Use size() for how many it has, or a template for the text of the whole map"}
+{"v":1,"seq":21,"ts":"2026-12-30T07:20:18.987Z","ev":"start","id":10,"path":"prime.of_type"}
+{"v":1,"seq":22,"ts":"2026-12-30T07:20:18.987Z","ev":"end","id":10,"path":"prime.of_type","ok":false,"ms":0,"error":"CEL evaluation failed for 'string(type(1))': string() has no text for a type. Compare it with another one, such as type(x) == int"}
+{"v":1,"seq":23,"ts":"2026-12-30T07:20:18.987Z","ev":"start","id":11,"path":"prime.types"}
+{"v":1,"seq":24,"ts":"2026-12-30T07:20:18.988Z","ev":"end","id":11,"path":"prime.types","ok":true,"ms":1}
+{"v":1,"seq":25,"ts":"2026-12-30T07:20:18.988Z","ev":"start","id":12,"path":"prime.one_type"}
+{"v":1,"seq":26,"ts":"2026-12-30T07:20:18.989Z","ev":"end","id":12,"path":"prime.one_type","ok":true,"ms":0}
+{"v":1,"seq":27,"ts":"2026-12-30T07:20:18.989Z","ev":"start","id":13,"path":"prime.compared"}
+{"v":1,"seq":28,"ts":"2026-12-30T07:20:18.989Z","ev":"end","id":13,"path":"prime.compared","ok":true,"ms":0}
+{"v":1,"seq":29,"ts":"2026-12-30T07:20:18.989Z","ev":"end","id":0,"path":"prime","ok":true,"ms":7}
+{"v":1,"seq":30,"ts":"2026-12-30T07:20:18.989Z","ev":"run_end","ok":true}

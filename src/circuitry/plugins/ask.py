@@ -16,6 +16,7 @@ from ..ask.form import FORMATS, MAX_FIELDS, MAX_LINES, MAX_OPTIONS, TYPES, joine
 from ..ask.sources import Answer, PlacesOfRun, value_of
 from ..ask.step import form_of_run
 from ..ask.waiting import Question
+from ..core.cel_eval import evaluate_cel_names
 from ..preflight import CheckResult
 from .base import ToolResult
 from .tool_params import OneOf, Param, ToolParams, When
@@ -78,6 +79,16 @@ PARAMS = ToolParams(
 )
 
 
+def _warn_of_conditions(form: Mapping[str, Any], value: Any, where: str) -> None:
+    """Says which ``when`` of the answered *form* will be an error. Not before: a
+    form that is being filled in evaluates them with every key."""
+    for entry in form["fields"]:
+        if entry.get("when") is not None:
+            evaluate_cel_names(
+                entry["when"], value, where=f"'when' of field '{entry['name']}' of {where}"
+            )
+
+
 @dataclass(frozen=True)
 class AskPlugin:
     name: str = "ask"
@@ -90,10 +101,12 @@ class AskPlugin:
         by_model: bool,
         take: Callable[[Question], Answer | None],
         on_open: Callable[[dict[str, Any]], None],
+        where: str = "",
     ) -> tuple[ToolResult, dict[str, Any]]:
         """The step's result, and what goes on record of the question. *take* gives
         the answer that the run has for it; it isn't called for a wrong form.
-        *on_open* gets the record as it is while a person is waited for."""
+        *on_open* gets the record as it is while a person is waited for. *where*
+        names the step in a warning about the ``when`` of a field."""
         places = PlacesOfRun()
         reading = form_of_run(params, step=step, places=places)
         if reading.form is None:
@@ -102,6 +115,7 @@ class AskPlugin:
         answer = take(question)
         value = value_of(reading.form, answer, places=places)
         assert answer is not None
+        _warn_of_conditions(reading.form.data, value, where)
         waited = answer.waited
         answered_at = datetime.now(timezone.utc).isoformat()
         if waited is not None and waited.answered_at is not None:

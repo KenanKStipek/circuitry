@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #1237",
+  "description": "A whole and a decimal number are an error with each other, in either order and with the same words in both engines, instead of `7 / 10.0` being 0. A decimal number divided by zero is endless or no number, as IEEE 754 has it, and a sum of decimal numbers is one. The text of a time and of a duration has the fraction of a second. A type isn't the text of its name, and `!!'a'` is an error. Also pinned: of which kind a number is that comes from an argument, a default, JSON or a model.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "config": "config.json",
+  "cli_args": ["-e", "whole=2", "-e", "decimal=2.0", "-e", "large=1e3"],
+  "third_party_text": [
+    {"location": "prime.not_not.meta.error", "pattern": "CEL evaluation failed for .*"}
+  ]
+}
