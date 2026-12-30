@@ -173,6 +173,7 @@ use cel::{Context, Env};
 use electricity_value::Value;
 
 pub use nesting::{MAX_CEL_NESTING_DEPTH, MAX_SAFETY_CHAIN_DEPTH};
+pub use paths::stand_in;
 
 /// Python's `repr()` of a `str`, used to match `core/cel_eval.py`'s own
 /// `{expr!r}`/`{unresolved!r}` messages word for word: a message
@@ -791,7 +792,8 @@ fn truthy(value: &cel::Value) -> bool {
 /// expression `false` (a warning is logged naming the path, through the
 /// `log` facade — nothing swallows it), unless `strict` is `true`, which
 /// turns the same case into `Err`. `has(...)` always exempts the path it
-/// names, strict or not.
+/// names, strict or not, and so does a comparison with the word `null`, for
+/// which such a path is `null`.
 ///
 /// # Errors
 ///
@@ -899,6 +901,7 @@ fn evaluate_condition_inner(
     };
 
     let mut tree = program.expression().clone();
+    paths::answer_null(&mut tree, &[("state", state)]);
     paths::rewrite(&mut tree);
     // Each unguarded `state.` occurrence that is unset against the state
     // this evaluation actually uses becomes a call to
@@ -992,7 +995,7 @@ fn evaluate_condition_inner(
 /// unresolved path here — `value.prompt_id` on a value with no such key —
 /// raises the same as any other evaluation failure; there is no
 /// absent-path-is-false convention for `expect:` (runtime-semantics.md
-/// §4.4/§9, Quirk Q6).
+/// §4.4/§9, Quirk Q6). Only `value.prompt_id == null` is answered.
 ///
 /// # Errors
 ///
@@ -1044,7 +1047,9 @@ fn evaluate_bound<'a>(
     let program = compile(&env, expr)?;
     check_nesting_depth(expr, &program)?;
 
+    let names: Vec<(&str, &Value)> = names.collect();
     let mut tree = program.expression().clone();
+    paths::answer_null(&mut tree, &names);
     paths::rewrite(&mut tree);
 
     let mut ctx = Context::with_env(Arc::clone(&env));
@@ -1344,7 +1349,8 @@ pub struct ConditionPaths {
 /// [`evaluate_condition`] itself evaluates against) has a value for
 /// and what it doesn't -- `Value::None` counts as unset, the same
 /// absent-reads-empty rule this crate's own evaluation already
-/// applies. A duplicate path (the same `state.` read occurring twice
+/// applies. A path that *expr* only compares with `null` is `null` in
+/// `values` instead: that is what the comparison has read. A duplicate path (the same `state.` read occurring twice
 /// in *expr*) is reported once, at its first occurrence. An
 /// expression that reads `state` as a whole
 /// ([`ConditionPaths::reads_whole_state`]) records `{"state": state}`
@@ -1356,24 +1362,38 @@ pub struct ConditionPaths {
 ///
 /// Same as [`condition_paths`].
 pub fn decision_inputs(expr: &str, state: &Value) -> Result<(Value, Vec<String>), CelError> {
-    let collected = condition_paths(expr)?;
+    check_pre_parse_safety(expr)?;
+    let program = compile(&stdlib_env(), expr)?;
+    check_nesting_depth(expr, &program)?;
+    let collected = paths::collect_state_paths(program.expression());
     if collected.reads_whole_state {
         let mut whole = electricity_value::Dict::new();
         whole.insert(Value::Str("state".to_string()), state.clone());
         return Ok((Value::Dict(whole), Vec::new()));
     }
+    let read_as_null = |path: &str| {
+        let names: Vec<&str> = path.split('.').collect();
+        collected
+            .paths
+            .iter()
+            .all(|read| read.path != path || read.asked_for_null)
+            && paths::is_not_there(&names, &[("state", state)])
+    };
     let mut values = electricity_value::Dict::new();
     let mut unset = Vec::new();
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for path in &collected.paths {
-        if !seen.insert(path.as_str()) {
+    for path in collected.paths.iter().map(|read| read.path.as_str()) {
+        if !seen.insert(path) {
             continue;
         }
         match decision_input_value(path, state) {
             Some(value) => {
-                values.insert(Value::Str(path.clone()), value);
+                values.insert(Value::Str(path.to_string()), value);
             }
-            None => unset.push(path.clone()),
+            None if read_as_null(path) => {
+                values.insert(Value::Str(path.to_string()), Value::None);
+            }
+            None => unset.push(path.to_string()),
         }
     }
     Ok((Value::Dict(values), unset))
@@ -2359,9 +2379,23 @@ mod tests {
     #[test]
     fn decision_inputs_none_value_counts_as_unset() {
         let state = dict(vec![("a", Value::None)]);
-        let (values, unset) = decision_inputs("state.a == null", &state).unwrap();
-        assert_eq!(values, Value::Dict(Dict::new()));
-        assert_eq!(unset, vec!["state.a".to_string()]);
+        for expr in ["state.a == 1", "state.a == null || state.a > 1"] {
+            let (values, unset) = decision_inputs(expr, &state).unwrap();
+            assert_eq!(values, Value::Dict(Dict::new()), "{expr}");
+            assert_eq!(unset, vec!["state.a".to_string()], "{expr}");
+        }
+    }
+
+    #[test]
+    fn decision_inputs_of_a_path_only_compared_with_null_is_null() {
+        let state = dict(vec![("a", Value::None), ("n", Value::from(1_i64))]);
+        let expr = "state.a == null && null != state.b.c['d'] && state.n.x == null";
+        let (values, unset) = decision_inputs(expr, &state).unwrap();
+        assert_eq!(
+            values,
+            dict(vec![("state.a", Value::None), ("state.b.c", Value::None)])
+        );
+        assert_eq!(unset, vec!["state.n.x".to_string()]);
     }
 
     #[test]

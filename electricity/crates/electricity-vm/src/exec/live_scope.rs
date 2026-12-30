@@ -409,11 +409,15 @@ pub(crate) fn project_live(store: &Store, chain: &CtxChain, paths: &[String]) ->
                 Some(Value::Dict(_)) => {}
                 Some(_) => break,
                 None => {
-                    target.insert(key.clone(), Value::Dict(IndexMap::new()));
+                    let placed = match &current {
+                        LiveStep::Node(_) => Value::Dict(IndexMap::new()),
+                        LiveStep::Value(value) => electricity_cel::stand_in(value),
+                    };
+                    target.insert(key.clone(), placed);
                 }
             }
             let Some(Value::Dict(next_target)) = target.get_mut(&key) else {
-                unreachable!("just inserted or confirmed to be a dict")
+                break;
             };
             target = next_target;
         }
@@ -733,6 +737,14 @@ mod differential_tests {
         // `getattr` fallback would.
         "state.prime.today.year == 2026",
         "has(state.prime.today.year)",
+        // The question whether something is there tells a path that goes on after
+        // a text or a number from one that is missing (#1198).
+        "state.input.n.x == null",
+        "state.prime.today.year == null",
+        "state.prime.items.x == null",
+        "state.prime.a.missing.x == null",
+        "state.prime.nullable.x == null",
+        "state.missing.key != null",
     ];
 
     /// Exercised with `strict: true` -- `evaluate_condition`'s `strict`
@@ -747,7 +759,10 @@ mod differential_tests {
         // None" rule treats this exactly like a missing key, so strict
         // raises here too ("a value that resolves to `None`
         // under a strict condition").
+        "state.prime.nullable == 1",
+        // Unless it is the question whether it is `null`.
         "state.prime.nullable == null",
+        "state.input.n.x == null",
         // A plain missing key, strict's ordinary case.
         "state.missing.key == 1",
         // A date's own field, which the attribute fallback never
