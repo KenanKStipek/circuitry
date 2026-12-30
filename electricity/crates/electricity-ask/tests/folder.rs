@@ -1,8 +1,9 @@
 //! The folder in which the questions of a run wait (`tests/ask/test_folder.py`).
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, all_runs_in, hold, let_go, look_at_runs_in,
-    questions_dir_of, send, waiting_runs_in,
+    OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, all_runs_in, forget, goes_on_already, hold,
+    leave_answer, let_go, look_at_all_runs_in, look_at_runs_in, questions_dir_of, send,
+    waiting_runs_in,
 };
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
@@ -678,6 +679,47 @@ fn a_run_that_can_go_on_stays_and_its_countdown_stands() {
     std::fs::remove_file(run.folder.join("state.json")).unwrap();
     assert!(waiting_runs_in(&questions).unwrap().is_empty());
     assert!(!run.folder.exists());
+}
+
+#[test]
+fn an_answer_stays_beside_a_question_whose_run_is_not_there() {
+    let (place, _) = made();
+    let run = paused(&place);
+    assert_eq!(look_at_all_runs_in(&place.questions()).unwrap(), [run]);
+    let run = &all_runs_in(&place.questions()).unwrap()[0];
+    let [go, b] = &run.questions[..] else {
+        panic!("{:?}", run.questions)
+    };
+    let leave = |question| leave_answer(question, Value::from("yes"), "osi").unwrap();
+    assert!(!go.is_answered());
+    assert_eq!(leave(go), Outcome::Waits);
+    assert_eq!(go.answered_from().as_deref(), Some("osi"));
+    // Whoever was first counts.
+    assert_eq!((leave(go), leave(b)), (Outcome::Another, Outcome::Another));
+    std::fs::remove_dir_all(&go.folder).unwrap();
+    assert_eq!(leave(go), Outcome::Gone);
+}
+
+#[test]
+fn a_paused_run_is_forgotten_unless_it_goes_on() {
+    let (place, _) = made();
+    let before = paused(&place);
+    let mut run = place.run();
+    run.take_over(&before).unwrap();
+    let own = place.questions().join("run-1");
+    let there = tree(&own);
+    // As somebody has it who looked before.
+    assert_eq!(forget(&before), Err(goes_on_already()));
+    let now = WaitingRun {
+        folder: own.clone(),
+        ..before
+    };
+    assert_eq!(forget(&now), Err(goes_on_already()));
+    assert_eq!(tree(&own), there);
+    drop(run);
+
+    forget(&paused(&place)).unwrap();
+    assert!(place.is_empty());
 }
 
 #[test]

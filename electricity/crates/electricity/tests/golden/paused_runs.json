@@ -1,0 +1,117 @@
+[
+ {
+  "case": "as it was",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": null
+ },
+ {
+  "case": "the document has changed",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n# more\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": "<work>/doc.yml has changed since. To go on all the same: cof run --resume 1f0c2a9b --force"
+ },
+ {
+  "case": "a prompt of it has changed",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Bye"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": "<work>/doc.yml has changed since. To go on all the same: cof run --resume 1f0c2a9b --force"
+ },
+ {
+  "case": "the document can't be read any more",
+  "files": {
+   "doc.yml": "effects: [",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": null
+ },
+ {
+  "case": "the document has gone",
+  "files": {
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": "Its document has gone: <work>/doc.yml"
+ },
+ {
+  "case": "the folder has gone",
+  "files": null,
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": "The folder that this run worked in has gone: <work>"
+ },
+ {
+  "case": "nobody saved how to repeat it",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {},
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": "The program that started this run didn't save how to repeat it."
+ },
+ {
+  "case": "another text stood for the document",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n# more\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml",
+    "as": "other.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
+  },
+  "why_not": null
+ }
+]
