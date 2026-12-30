@@ -168,6 +168,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use cel::common::types::CelType;
 use cel::{Context, Env};
 use electricity_value::Value;
 
@@ -449,6 +450,7 @@ fn cel_type_name(value: &cel::Value) -> &'static str {
         cel::Value::Duration(_) => "duration",
         cel::Value::Timestamp(_) => "timestamp",
         cel::Value::Struct(_) => "struct",
+        cel::Value::Opaque(o) if o.downcast_ref::<CelType>().is_some() => "type",
         cel::Value::Opaque(_) => "opaque",
         cel::Value::Function(..) => "function",
     }
@@ -630,11 +632,12 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
             )
         }
         cel::ExecutionError::UnsupportedBinaryOperator(op, a, b) => {
+            let symbol = binary_operator_symbol(op);
             format!(
-                "cannot apply '{}' to {} and {}",
-                binary_operator_symbol(op),
+                "cannot apply '{symbol}' to {} and {}{}",
                 cel_type_phrase(a),
-                cel_type_phrase(b)
+                cel_type_phrase(b),
+                one_kind_hint(symbol, a, b)
             )
         }
         cel::ExecutionError::NotSupportedAsMethod { method, target } => {
@@ -669,6 +672,21 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
             message.clone()
         }
         other => other.to_string(),
+    }
+}
+
+/// What to write instead of `a symbol b`, where one is a whole number and the
+/// other a decimal one (`core/cel_eval.py::one_kind_hint`); else nothing.
+fn one_kind_hint(symbol: &str, a: &cel::Value, b: &cel::Value) -> String {
+    use cel::Value::{Float, Int, UInt};
+    match (a, b) {
+        (Int(_) | UInt(_), Float(_)) | (Float(_), Int(_) | UInt(_)) if symbol == "%" => {
+            ". '%' is for whole numbers: write int(x) for a decimal x".to_string()
+        }
+        (Int(_) | UInt(_), Float(_)) | (Float(_), Int(_) | UInt(_)) => {
+            format!(". Make both of one kind, such as double(state.input.passed) {symbol} 10.0")
+        }
+        _ => String::new(),
     }
 }
 

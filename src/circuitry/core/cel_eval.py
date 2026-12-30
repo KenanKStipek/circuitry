@@ -222,7 +222,8 @@ def _error_text(exc: CELEvalError) -> str:
             # failure (its `cel::ExecutionError::ValuesNotComparable`,
             # raised by the same four operators) exactly.
             return f"cannot compare {phrases[0]} to {phrases[1]}"
-        return f"cannot apply {symbol!r} to {_join_phrases(phrases)}"
+        hint = one_kind_hint(symbol, phrases)
+        return f"cannot apply {symbol!r} to {_join_phrases(phrases)}{hint}"
     return message
 
 
@@ -233,6 +234,18 @@ def _error_text(exc: CELEvalError) -> str:
 #: never the generic "cannot apply '<' to ..." template every other
 #: operator here gets.
 _COMPARISON_SYMBOLS = frozenset({"<", "<=", ">", ">="})
+
+
+def one_kind_hint(symbol: str, phrases: list[str]) -> str:
+    """What to write instead of *symbol* between a whole number and a decimal
+    one, in the words of electricity's ``one_kind_hint``; else nothing."""
+    if len(phrases) != 2 or "a double" not in phrases or not {"an int", "a uint"} & {*phrases}:
+        return ""
+    if symbol == "%":
+        return ". '%' is for whole numbers: write int(x) for a decimal x"
+    if symbol in ("+", "-", "*", "/"):
+        return f". Make both of one kind, such as double(state.input.passed) {symbol} 10.0"
+    return ""
 
 
 def _join_phrases(phrases: list[str]) -> str:
@@ -402,7 +415,10 @@ class _StateEvaluator(Evaluator):
         return super().function_eval(_called(name_token), exprlist)
 
     def method_eval(self, object: Any, method_ident: lark.Token, exprlist: Any = None) -> Any:
-        return super().method_eval(object, _called(method_ident), exprlist)
+        result = super().method_eval(object, _called(method_ident), exprlist)
+        if method_ident.value in OF_ONE_VALUE and not isinstance(result, CELEvalError):
+            return _old_way(called_as_method(method_ident.value)) or result
+        return result
 
     def member_dot(self, tree: lark.Tree) -> Any:
         path = self._marks.get(id(tree))
@@ -747,7 +763,7 @@ def _mark_unset(
 
 
 # ---------------------------------------------------------------------------
-# What still works, and will be an error (#1185, #1232)
+# What still works, and will be an error (#1185, #1232, #1237)
 # ---------------------------------------------------------------------------
 
 
@@ -797,6 +813,56 @@ def spaced_number(function: str) -> str:
         f"a number has no spaces and no underscores in CEL, and {function}() leaves them out "
         "here. Take them out of the text before, in the step that it comes from"
     )
+
+
+def digits_only(function: str) -> str:
+    return (
+        f"{function}() reads only the digits 0 to 9 in CEL, and more than them here, such as "
+        "0x1f. Write the number with these digits, in the step that it comes from"
+    )
+
+
+COUNTS_WITH_DOUBLE = (
+    "CEL counts whole and decimal numbers only with their own kind. "
+    "Write double(x) for a whole number x, and 1.0 for 1"
+)
+COUNTS_WITH_UINT = (
+    "CEL counts numbers with and without a 'u' only with their own kind. "
+    "Write int(x) for an x with a 'u'"
+)
+COUNTS_WITH_DURATION = (
+    "a duration has only + and - with another one or with a time in CEL. "
+    "Count with its seconds, as in duration(string(x.getSeconds() * 2) + 's')"
+)
+MINUS_DURATION = "CEL has no minus before a duration. Write duration('0s') - x"
+FILLS_IN_TEXT = (
+    "CEL has no '%' after a text, which fills in its places here. "
+    "Write 'a text ' + string(x), or use a template"
+)
+NUMBER_AS_BOOL = (
+    "a number isn't true or false in CEL, and bool() makes one of them of it here. "
+    "Write x != 0"
+)
+NUMBER_TEXT_AS_BOOL = (
+    "of all numbers in a text, bool() reads only '1' and '0' in CEL, and every one here. "
+    "Write int(x) != 0 for such a text x"
+)
+
+
+def null_as_value(function: str) -> str:
+    empty = {"bool": "false", "double": "0.0", "uint": "0u"}.get(function, "0")
+    return (
+        f"null has no value in CEL, and {function}() makes {empty} of it here. "
+        f"Write (x == null ? {empty} : {function}(x)) for an x that can be null"
+    )
+
+
+def more_than_one(function: str) -> str:
+    return f"{function}() takes one value in CEL, and more here. Write {function}(x)"
+
+
+def called_as_method(function: str) -> str:
+    return f"CEL has no x.{function}(), which works here. Write {function}(x)"
 
 
 def text_as_list(macro: str) -> str:
@@ -1513,16 +1579,103 @@ def _propagate_first_error(op: Any) -> Any:
 _BOOL = (celtypes.BoolType, bool)
 
 
-def _arithmetic(op: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
-    """*op*, which cel-python lets count with true and false as with 1 and 0."""
+#: CEL's own type for each that Python's operators give, such as ``float`` for
+#: the sum of two doubles. Nothing in CEL is equal to that, or of its type.
+_OF_PYTHON: dict[type, Callable[[Any], Any]] = {
+    bytes: celtypes.BytesType,
+    datetime.timedelta: celtypes.DurationType,
+    float: celtypes.DoubleType,
+    list: celtypes.ListType,
+    str: celtypes.StringType,
+}
+
+
+def _arithmetic(symbol: str, op: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
+    """*op*, which cel-python lets count with more than CEL does."""
 
     def wrapped(left: Any, right: Any) -> Any:
+        kinds = {_number_kind(left), _number_kind(right)}
+        if symbol in ("/", "%") and "double" in kinds and kinds & {"int", "uint"}:
+            # cel-python drops what is behind the point.
+            raise TypeError("a whole and a decimal number")
         result = op(left, right)
-        if isinstance(left, _BOOL) or isinstance(right, _BOOL):
-            return _old_way(COUNTS_WITH_BOOL) or result
-        return result
+        result = _OF_PYTHON.get(type(result), lambda same: same)(result)
+        reason = _why_not_in_cel(symbol, left, right)
+        return result if reason is None else _old_way(reason) or result
 
     return _propagate_first_error(wrapped)
+
+
+def _number_kind(value: Any) -> str | None:
+    if isinstance(value, _BOOL):
+        return None
+    if isinstance(value, celtypes.UintType):
+        return "uint"
+    if isinstance(value, int):
+        return "int"
+    return "double" if isinstance(value, float) else None
+
+
+def _why_not_in_cel(symbol: str, left: Any, right: Any) -> str | None:
+    """Why CEL has no answer to ``left symbol right``, which works here."""
+    both = (left, right)
+    if any(isinstance(value, _BOOL) for value in both):
+        return COUNTS_WITH_BOOL
+    if symbol == "%" and isinstance(left, (str, bytes)):
+        return FILLS_IN_TEXT
+    if symbol in ("*", "/", "%") and any(isinstance(v, datetime.timedelta) for v in both):
+        return COUNTS_WITH_DURATION
+    kinds = {_number_kind(value) for value in both}
+    if len(kinds) == 2 and None not in kinds:
+        return COUNTS_WITH_DOUBLE if "double" in kinds else COUNTS_WITH_UINT
+    return None
+
+
+def _divide(left: Any, right: Any) -> Any:
+    """``/``, which cel-python makes endless for every double divided by zero."""
+    if not isinstance(left, float) or not isinstance(right, float) or right != 0.0:
+        return left / right
+    if left == 0.0 or math.isnan(left):
+        return math.nan
+    return math.copysign(math.inf, left) * math.copysign(1.0, right)
+
+
+def _negate(value: Any) -> Any:
+    if isinstance(value, CELEvalError):
+        return value
+    result = base_functions["-_"](value)
+    if isinstance(value, datetime.timedelta):
+        return _old_way(MINUS_DURATION) or celtypes.DurationType(result)
+    return result
+
+
+#: The functions of CEL that make another value of one value.
+OF_ONE_VALUE = frozenset(
+    {"bool", "bytes", "double", "duration", "int", "string", "timestamp", "type", "uint"}
+)
+
+
+def _of_one_value(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
+    """The function *name* of CEL. In cel-python some of them take more than one value."""
+
+    def wrapped(source: Any, *others: Any) -> Any:
+        result = convert(source, *others)
+        if others and not isinstance(result, CELEvalError):
+            return _old_way(more_than_one(name)) or result
+        return result
+
+    return wrapped
+
+
+#: The texts that CEL reads as a number, and those that it reads as true or false.
+_NUMBER_TEXTS = {
+    "double": re.compile(r"[\x00-\x7f]*"),
+    "int": re.compile(r"[+-]?[0-9]+"),
+    "uint": re.compile(r"\+?[0-9]+"),
+}
+_YES_OR_NO = frozenset(
+    {"1", "t", "true", "TRUE", "True", "0", "f", "false", "FALSE", "False"}
+)
 
 
 def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
@@ -1530,13 +1683,54 @@ def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
 
     def wrapped(source: Any, *args: Any) -> Any:
         number = convert(source, *args)
+        reason = None
         if isinstance(source, _BOOL):
-            return _old_way(COUNTS_WITH_BOOL) or number
-        if isinstance(source, str) and has_space_or_underscore(source):
-            return _old_way(spaced_number(name)) or number
-        return number
+            reason = COUNTS_WITH_BOOL
+        elif source is None:
+            reason = null_as_value(name)
+        elif isinstance(source, (str, bytes)):
+            reason = _why_no_number(name, source)
+        return number if reason is None else _old_way(reason) or number
 
-    return wrapped
+    return _of_one_value(name, wrapped)
+
+
+def _why_no_number(function: str, text: str | bytes) -> str | None:
+    """Why *function* reads no number in *text* in CEL, if it does here."""
+    if isinstance(text, bytes):
+        return digits_only(function)
+    if has_space_or_underscore(text):
+        return spaced_number(function)
+    return None if _NUMBER_TEXTS[function].fullmatch(text) else digits_only(function)
+
+
+def _to_bool(source: Any) -> Any:
+    """``bool()``, which cel-python lets take every number for true or false."""
+    value = celtypes.BoolType(source)
+    reason = None
+    if isinstance(source, _BOOL):
+        pass
+    elif source is None:
+        reason = null_as_value("bool")
+    elif isinstance(source, (int, float)):
+        reason = NUMBER_AS_BOOL
+    elif source not in _YES_OR_NO:
+        reason = NUMBER_TEXT_AS_BOOL
+    return value if reason is None else _old_way(reason) or value
+
+
+def why_not_read(function: str, given: str | None) -> str | None:
+    """Why the function *function* of CEL has no answer to the text or null
+    *given*, if it works here."""
+    old = _OldWays()
+    token = _old_ways.set(old)
+    try:
+        _FUNCTIONS[f"@{function}"](None if given is None else celtypes.StringType(given))
+    except (TypeError, ValueError):
+        return None  # It doesn't.
+    finally:
+        _old_ways.reset(token)
+    return old.reasons[0] if old.reasons else None
 
 
 def _called(name: lark.Token) -> lark.Token:
@@ -1550,14 +1744,18 @@ def has_space_or_underscore(text: str) -> bool:
 
 
 def _to_text(source: Any, *args: Any) -> Any:
-    """``string()``: of true, false and numbers as CEL writes them. Python has
-    a text for everything, such as ``None``, and CEL hasn't."""
+    """``string()``: of true, false, numbers and times as CEL writes them. Python
+    has a text for everything, such as ``None``, and CEL hasn't."""
     if _is_text_of_bool(source):
         return source
     if isinstance(source, _BOOL):
         return _text_of_bool(bool(source))
     if isinstance(source, float):
         return celtypes.StringType(_double_text(float(source)))
+    if isinstance(source, datetime.datetime):
+        return celtypes.StringType(_iso_timestamp(source))
+    if isinstance(source, datetime.timedelta):
+        return celtypes.StringType(_duration_text(source))
     if source is None or isinstance(source, celtypes.NullType):
         return CELEvalError(
             "string() has no text for null. Write (x == null ? '' : string(x)) for an x "
@@ -1613,22 +1811,28 @@ def _double_text(number: float) -> str:
 #: ``CELEvalError`` operand (an unset read, or any other) is the result
 #: outright, rather than becoming celpy's own "no such overload" error.
 #:
-#: The conversions to numbers and texts are CEL's, and not Python's (#1232).
+#: The arithmetic and the conversions to numbers and texts are CEL's, and not
+#: Python's (#1232, #1237).
 #: Their names have an ``@`` because ``int`` by itself is a type, which
 #: ``type(x) == int`` compares with (:func:`_called`).
 _FUNCTIONS: dict[str, Any] = {
     "_==_": _spec_eq,
     "_!=_": _spec_ne,
     "_in_": _in,
-    "_+_": _arithmetic(operator.add),
-    "_-_": _arithmetic(operator.sub),
-    "_*_": _arithmetic(operator.mul),
-    "_/_": _arithmetic(operator.truediv),
-    "_%_": _arithmetic(operator.mod),
+    "-_": _negate,
+    "_+_": _arithmetic("+", operator.add),
+    "_-_": _arithmetic("-", operator.sub),
+    "_*_": _arithmetic("*", operator.mul),
+    "_/_": _arithmetic("/", _divide),
+    "_%_": _arithmetic("%", operator.mod),
     "_[_]": _propagate_first_error(operator.getitem),
+    "@bool": _to_bool,
+    "@bytes": _of_one_value("bytes", celtypes.BytesType),
     "@double": _to_number("double", celtypes.DoubleType),
+    "@duration": _of_one_value("duration", celtypes.DurationType),
     "@int": _to_number("int", celtypes.IntType),
-    "@string": _to_text,
+    "@string": _of_one_value("string", _to_text),
+    "@timestamp": _of_one_value("timestamp", celtypes.TimestampType),
     "@uint": _to_number("uint", celtypes.UintType),
 }
 
@@ -2037,10 +2241,18 @@ def _iso_timestamp(value: datetime.datetime) -> str:
         if value.tzinfo is not None
         else value
     )
-    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    text = moment.replace(tzinfo=None, microsecond=0).isoformat()
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"
+
+
+def _duration_text(value: datetime.timedelta) -> str:
+    """The seconds of *value*, as ``string()`` writes them: ``1.5s``."""
+    micros = value // datetime.timedelta(microseconds=1)
+    seconds, fraction = divmod(abs(micros), 1_000_000)
+    text = f"{seconds}.{fraction:06d}".rstrip("0").rstrip(".")
+    return f"{'-' if micros < 0 else ''}{text}s"
 
 
 def _iso_duration(value: datetime.timedelta) -> str:
