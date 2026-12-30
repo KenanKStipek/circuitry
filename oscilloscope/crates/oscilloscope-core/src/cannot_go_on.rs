@@ -46,36 +46,41 @@ impl CannotGoOn {
     }
 
     /// `Release notes can't go on: release.yml has changed. All the same: cof run --resume …` in at most
-    /// *width* cells. The command is whole or not there. If the reason needs the room, the name of the
-    /// *run* is cut. It is empty where only one run is shown.
+    /// *width* cells. The command is whole or not there. The name of the *run* is cut, or left out, if
+    /// the two need the room. It is empty where only one run is shown.
     pub fn line(&self, run: &str, width: usize) -> String {
         self.line_at(run, width, home().as_deref())
     }
 
     fn line_at(&self, run: &str, width: usize, home: Option<&Path>) -> String {
-        let least = display_width(CANNOT) + display_width(&self.least_reason());
-        let named = |width: usize| {
-            let room = width.checked_sub(least)?;
-            if run.is_empty() {
-                return Some(String::new());
-            }
-            let room = room.saturating_sub(1);
-            let fits = display_width(run) <= room || room >= LEAST_NAME;
-            fits.then(|| format!("{} ", truncate_display_width(run, room)))
-        };
-        let line = |name: &str, width: usize| {
-            let room = width.saturating_sub(display_width(name) + display_width(CANNOT));
-            format!("{name}{CANNOT}{}", self.reason_in(room, home))
-        };
         let command = self.command().map(|it| format!(". All the same: {it}"));
         let with_command = command.and_then(|command| {
             let width = width.checked_sub(display_width(&command))?;
-            Some(line(&named(width)?, width) + &command)
+            let fits = width >= self.least_width();
+            fits.then(|| self.without_command_at(run, width, home) + &command)
         });
-        with_command.unwrap_or_else(|| {
-            let line = line(&named(width).unwrap_or_default(), width);
-            truncate_display_width(&line, width)
-        })
+        with_command.unwrap_or_else(|| self.without_command_at(run, width, home))
+    }
+
+    /// The same for a place that has the command in a row of its own.
+    pub fn line_without_command(&self, run: &str, width: usize) -> String {
+        self.without_command_at(run, width, home().as_deref())
+    }
+
+    fn without_command_at(&self, run: &str, width: usize, home: Option<&Path>) -> String {
+        let room = width.saturating_sub(self.least_width() + 1);
+        let is_named = !run.is_empty() && (display_width(run) <= room || room >= LEAST_NAME);
+        let name = match is_named {
+            true => format!("{} ", truncate_display_width(run, room)),
+            false => String::new(),
+        };
+        let room = width.saturating_sub(display_width(&name) + display_width(CANNOT));
+        let line = format!("{name}{CANNOT}{}", self.reason_in(room, home));
+        truncate_display_width(&line, width)
+    }
+
+    fn least_width(&self) -> usize {
+        display_width(CANNOT) + display_width(&self.least_reason())
     }
 
     /// The shortest reason that has the names a person needs.
@@ -238,9 +243,11 @@ mod tests {
             let reason = "can't go on: release.yml has changed";
             assert!(line.contains(reason) || width < reason.len(), "{line}");
             assert_eq!(line.contains(". All"), line.ends_with(COMMAND), "{line}");
-            let least = LEAST_NAME + 1 + line_with_command.len();
-            assert_eq!(line.ends_with(COMMAND), width >= least, "{width}: {line}");
+            let has_room = width >= line_with_command.len();
+            assert_eq!(line.ends_with(COMMAND), has_room, "{width}: {line}");
         }
+        // The list has the run's name as well, and the command is nowhere else.
+        assert_eq!(line(&why, run, line_with_command.len()), line_with_command);
         let cut = "Release not⋯ can't go on: release.yml has changed";
         assert_eq!(line(&why, run, display_width(cut)), cut);
         assert_eq!(line(&why, run, display_width(cut) - 1), &cut[15..]);

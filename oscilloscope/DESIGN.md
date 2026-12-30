@@ -1123,7 +1123,8 @@ still reads from glyphs and modifiers, never colour alone.
   value, not a sentence (`cannot_go_on::CannotGoOn`), and `cof answer`'s words are its `Display`. Whoever
   draws a line asks for one of its width (`CannotGoOn::line`): the reason with the name of the file comes first,
   then the command, whole or not at all, and the run's name gives way to both. The run's own pane begins
-  with it (`Note`), since at 80 columns that pane has two rows. The answer is
+  with it (`Note`), since at 80 columns that pane has two rows: one for the reason, where a long name is cut
+  in its middle, and one for the command. The answer is
   left (`folder::leave_answer`), the status line says that the run is started, and once that is drawn
   `going_on::start` starts `<engine> run --resume <id>` in a new run folder. It waits until the engine has
   taken the paused run over (`asking_runs::takes_over`). That it writes events or state doesn't say so: it

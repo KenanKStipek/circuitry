@@ -4477,10 +4477,8 @@ fn run_started_pane_lines(
     let mut fields: DetailFields = Vec::new();
     // First: on 80 columns the pane has two rows, and the status line no room for the command.
     if let Some(why) = &header.waits.cannot_go_on {
+        let says = format!("This run can't go on: {}", why.reason());
         let warning = Style::default().fg(ctx.theme.warning);
-        let command = why.command();
-        let help = command.as_ref().map_or("", |_| ". All the same:");
-        let says = format!("This run can't go on: {}{help}", why.reason());
         fields.push(("Note", vec![Span::styled(says, warning)]));
     }
     if let Some(name) = &header.label {
@@ -4509,10 +4507,22 @@ fn run_started_pane_lines(
     fields.push(("Started", vec![started]));
     fields.push(("Engine", vec![Span::styled(engine.to_string(), default)]));
     let key_width = detail_field_key_width(&fields);
-    let command = header.waits.cannot_go_on.as_ref();
-    let Some(command) = command.and_then(|why| why.command()) else {
+    let why = header.waits.cannot_go_on.as_ref();
+    let Some((why, command)) = why.and_then(|why| Some((why, why.command()?))) else {
         return detail_field_lines(&fields, key_width, width, ctx);
     };
+    // A long name of the file, which `File` has whole, must not push the command out of the pane: the
+    // note has one row, or a few in a pane that is too narrow for that, which has more of them.
+    const HELP: &str = ". All the same:";
+    const LEAST_IN_ONE_ROW: usize = 40;
+    const MOST_IN_SOME_ROWS: usize = 80;
+    let one_row = width.saturating_sub(key_width + 2 + HELP.len());
+    let room = match one_row >= LEAST_IN_ONE_ROW {
+        true => one_row,
+        false => MOST_IN_SOME_ROWS,
+    };
+    let says = why.line_without_command("This run", room) + HELP;
+    fields[0].1 = vec![Span::styled(says, Style::default().fg(ctx.theme.warning))];
     // Below the note, in a row of its own. In a narrow pane it begins further left, so that it is whole.
     let mut lines = detail_field_lines(&fields[..1], key_width, width, ctx);
     let used = oscilloscope_core::names::display_width(&command);
@@ -15501,6 +15511,43 @@ mod tape_frame_goldens {
         assert!(pane(&header, 75).contains(&says));
     }
 
+    /// At 80x24 the run's own pane has two rows, and no other place has room for the command.
+    #[test]
+    fn a_long_name_of_the_file_leaves_the_command_in_the_pane_of_the_run() {
+        let (mut rendered, screen, now) = build_lanes_flow_screen("cannot-go-on", Some("prime"));
+        rendered.header.description = Some("What is new, for the web site".to_string());
+        rendered.header.goes_on_with = Some("clean-quail".to_string());
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let command = "cof run --resume 363ec50a --force";
+        let longest = format!("{}.yml", "release-notes-".repeat(17));
+        for name in [
+            "release-notes.yml",
+            "release-notes-of-the-web-site.yml",
+            &longest,
+        ] {
+            rendered.header.document = name.to_string();
+            rendered.header.waits.cannot_go_on = Some(document_has_changed(name, "363ec50a"));
+            for size in [(80, 24), (99, 40), (100, 30), (120, 30), (187, 61)] {
+                let of = (&rendered, &screen, now.as_str());
+                let buffer = draw_lanes_flow(of, Some("prime"), size, &theme, |_, _| {});
+                let row = |y| {
+                    (0..size.0)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                };
+                let rows: Vec<String> = (0..size.1).map(row).collect();
+                let top = rows.iter().position(|row| row.contains("Start · Selected"));
+                let pane = &rows[top.unwrap()..rows.len() - 2];
+                let at = pane.iter().position(|row| row.contains(command));
+                let at = at.unwrap_or_else(|| panic!("{size:?}: {pane:#?}"));
+                let note = pane[1..at].concat();
+                for says in ["can't go on: ", "release-not", "same:"] {
+                    assert!(note.contains(says), "{size:?}: {pane:#?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_paused_run_that_cannot_go_on_says_so_on_the_clock() {
         let clock = RunsState {
@@ -16955,7 +17002,7 @@ mod tape_frame_goldens {
     fn assert_lanes_frame_under(
         name: &str,
         (which, selected): (&str, Option<&str>),
-        mut over: impl FnMut(&mut Frame, &Theme),
+        over: impl FnMut(&mut Frame, &Theme),
     ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -16964,40 +17011,8 @@ mod tape_frame_goldens {
             .and_then(|(_, size)| size.split_once('x'));
         let (width, height) = size.expect("a frame's name ends with its size");
         let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = App::new(false);
-        app.follow = selected.is_none();
-        app.selected_path = selected.map(str::to_string);
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    &now,
-                    None,
-                    None,
-                    Some(&screen),
-                    None,
-                    None,
-                );
-                over(f, &theme);
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let of = (&rendered, &screen, now.as_str());
+        let buffer = &draw_lanes_flow(of, selected, (width, height), &theme, over);
         match which {
             "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
             "asks" | "paused" | "cannot-go-on" => {
@@ -17012,6 +17027,49 @@ mod tape_frame_goldens {
             assert_eq!(got, want, "{name}: row {y}");
         }
         assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
+    }
+
+    fn draw_lanes_flow(
+        (rendered, screen, now): (&RenderState, &oscilloscope_core::screens::FlowScreen, &str),
+        selected: Option<&str>,
+        (width, height): (u16, u16),
+        theme: &Theme,
+        mut over: impl FnMut(&mut Frame, &Theme),
+    ) -> ratatui::buffer::Buffer {
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = selected.is_none();
+        app.selected_path = selected.map(str::to_string);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    None,
+                    None,
+                    Some(screen),
+                    None,
+                    None,
+                );
+                over(f, theme);
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
     }
 
     /// The whole screen of the finished run.
