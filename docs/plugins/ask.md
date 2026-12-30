@@ -114,10 +114,10 @@ An entry of `options` can be a mapping, with:
 <!-- /params -->
 
 - **`required: false`** lets a question have no answer. A template can leave a part out
-  then (`{{#prime.go.value}}...{{/prime.go.value}}`). But a condition in CEL can't ask
-  for it: a path that leads to `null` counts as one that isn't there, so `== null` is
-  never true, and `has(...)` is true. If a later step has to go another way, let a field
-  with `options` say so, and ask for the text with `when`, as `what` and `change` above do.
+  then (`{{#prime.go.value}}...{{/prime.go.value}}`), and a condition in CEL can ask for
+  it: `state.prime.go.value == null`. (`has(...)` is true, because the value is there.) If
+  a later step has to go another way, it is clearer to let a field with `options` say so,
+  and to ask for the text with `when`, as `what` and `change` above do.
 - **`when`** is a [CEL](../orchestration-reference.md#cel-expressions) expression.
   It sees the fields before its own, by their names, and nothing else of the run.
 - **Quote `yes`, `no`, `on` and `off`.** YAML reads them as true and false, so

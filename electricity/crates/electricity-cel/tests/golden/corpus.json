@@ -13469,5 +13469,6384 @@
     },
     "strict": false,
     "unset_path": "state.n"
+  },
+  {
+    "expr": "state.n == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.n)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.n) || state.n == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.n == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.none"
+  },
+  {
+    "expr": "state.none == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.none)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.none) || state.none == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.none == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.missing == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.missing)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.missing) || state.missing == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.missing == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.missing.a.b == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.missing.a.b)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.missing.a.b) || state.missing.a.b == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.missing.a.b == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.missing['a'][0].b == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.missing['a'][0].b)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.missing['a'][0].b) || state.missing['a'][0].b == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.missing['a'][0].b == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.none.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.none.a)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.none.a) || state.none.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.none.a == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.none['a'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.none['a'])",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.none['a']) || state.none['a'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.none['a'] == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.m.none == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.m.none)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.m.none) || state.m.none == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.m.none == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.m['none'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.m['none'])",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.m['none']) || state.m['none'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.m['none'] == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.l[0] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.l[0])",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.l[0]) || state.l[0] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.l[0] == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.l.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.l.a)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.l.a) || state.l.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.l.a == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.big.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.big.a"
+  },
+  {
+    "expr": "null != (state.big.a)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL expression 'null != (state.big.a)' reads unset state path 'state.big.a' and is marked strict."
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.big.a) || state.big.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.big.a == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.big.a"
+  },
+  {
+    "expr": "state.n.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.n.a"
+  },
+  {
+    "expr": "null != (state.n.a)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL expression 'null != (state.n.a)' reads unset state path 'state.n.a' and is marked strict."
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.n.a) || state.n.a == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.n.a == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.n.a"
+  },
+  {
+    "expr": "state.m['missing'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for \"state.m['missing'] == null\": no such key: 'missing'"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "null != (state.m['missing'])",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for \"null != (state.m['missing'])\": no such key: 'missing'"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.m['missing']) || state.m['missing'] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.m['missing'] == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.m[state.missing] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.missing"
+  },
+  {
+    "expr": "null != (state.m[state.missing])",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL expression 'null != (state.m[state.missing])' reads unset state path 'state.missing' and is marked strict."
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "!has(state.m[state.missing]) || state.m[state.missing] == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[1].exists(i, state.m[state.missing] == (null)) ? true : state.none > i",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.missing"
+  },
+  {
+    "expr": "state.missing == null && state.none > 3",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.none"
+  },
+  {
+    "expr": "state.missing == null || state.none > 3",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "state.none == state.missing",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.none"
+  },
+  {
+    "expr": "(true ? state.none : 1) == null",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.none"
+  },
+  {
+    "expr": "[state.none] == [null]",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": "state.none"
+  },
+  {
+    "expr": "has(state.missing == null)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.missing == null == true",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": true,
+    "unset_path": null
+  },
+  {
+    "expr": "[{}].exists(m, m.x == null)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for '[{}].exists(m, m.x == null)': no such key: 'x'"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "n"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "none"
+          },
+          {
+            "t": "none"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "m"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "none"
+                },
+                {
+                  "t": "none"
+                }
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "l"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "none"
+              },
+              {
+                "t": "dict",
+                "v": [
+                  [
+                    {
+                      "t": "str",
+                      "v": "n"
+                    },
+                    {
+                      "t": "none"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "big"
+          },
+          {
+            "t": "int",
+            "v": "1000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[{}].exists(state, state.x == null)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": "state.x"
+  },
+  {
+    "expr": "value.a == null && null == value.a.b && meta.b['c'] == null",
+    "meta": {
+      "t": "dict",
+      "v": []
+    },
+    "mode": "expect",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "value": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "a"
+          },
+          {
+            "t": "none"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "expr": "state.missing.a == null && value['a'] == null",
+    "meta": {
+      "t": "dict",
+      "v": []
+    },
+    "mode": "expect",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "value": {
+      "t": "none"
+    }
+  },
+  {
+    "expr": "value.a == null",
+    "meta": {
+      "t": "dict",
+      "v": []
+    },
+    "mode": "expect",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for 'value.a == null': cannot select field 'a' on a string"
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "value": {
+      "t": "str",
+      "v": "text"
+    }
+  },
+  {
+    "expr": "value.a == 1",
+    "meta": {
+      "t": "dict",
+      "v": []
+    },
+    "mode": "expect",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for 'value.a == 1': no such key: 'a'"
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "value": {
+      "t": "dict",
+      "v": []
+    }
+  },
+  {
+    "expr": "[{}].exists(value, value.x == null)",
+    "meta": {
+      "t": "dict",
+      "v": []
+    },
+    "mode": "expect",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for '[{}].exists(value, value.x == null)': no such key: 'x'"
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "value": {
+      "t": "dict",
+      "v": []
+    }
   }
 ]

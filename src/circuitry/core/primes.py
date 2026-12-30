@@ -535,9 +535,9 @@ Until the person is content:
 - What the person has said must not get lost. It can be about the whole document
   although it was said of one page: give it in their own words to every step that
   changes something, also where a model finds nothing to change on that page.
-- No condition can tell that a text wasn't answered: `== null` is never true. A
-  field with `options` says what to do, as `what` does, and the text has a `when`.
-  A list can be asked: without an answer it is [], and size(...) == 0 finds that.
+- `== null` finds a text that wasn't answered, and has() doesn't. To go another way,
+  a field with `options` says it better, as `what` does, and the text has a `when`.
+  A list without an answer is [], and size(...) == 0 finds that.
 - To choose from what a model proposes: type: array, required: false, and
   {from: prime.<step>.value.<list>} for `options` and `default`. Two equal options
   fail the step, and so does an empty list: uniqueItems: true in the schema of the

@@ -1,0 +1,65 @@
+{"v":1,"seq":0,"ts":"2026-12-30T14:46:46.630Z","ev":"run_start","run_id":"186f168d-64b6-4308-8ac3-fad70a888320","orchestration":"orchestration.yml","label":"c1198-cel-null","config":null,"engine":"cof 0.4.1","pid":39560}
+{"v":1,"seq":1,"ts":"2026-12-30T14:46:46.632Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-30T14:46:46.632Z","ev":"start","id":1,"path":"prime.found"}
+{"v":1,"seq":3,"ts":"2026-12-30T14:46:46.633Z","ev":"end","id":1,"path":"prime.found","ok":true,"ms":0}
+{"v":1,"seq":4,"ts":"2026-12-30T14:46:46.633Z","ev":"start","id":2,"path":"prime.table_there"}
+{"v":1,"seq":5,"ts":"2026-12-30T14:46:46.633Z","ev":"end","id":2,"path":"prime.table_there","ok":true,"ms":1}
+{"v":1,"seq":6,"ts":"2026-12-30T14:46:46.634Z","ev":"start","id":3,"path":"prime.table_there_strict"}
+{"v":1,"seq":7,"ts":"2026-12-30T14:46:46.634Z","ev":"end","id":3,"path":"prime.table_there_strict","ok":true,"ms":1}
+{"v":1,"seq":8,"ts":"2026-12-30T14:46:46.634Z","ev":"start","id":4,"path":"prime.table_is_null"}
+{"v":1,"seq":9,"ts":"2026-12-30T14:46:46.635Z","ev":"end","id":4,"path":"prime.table_is_null","ok":true,"ms":1}
+{"v":1,"seq":10,"ts":"2026-12-30T14:46:46.635Z","ev":"start","id":5,"path":"prime.table_is_null_strict"}
+{"v":1,"seq":11,"ts":"2026-12-30T14:46:46.635Z","ev":"end","id":5,"path":"prime.table_is_null_strict","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-30T14:46:46.635Z","ev":"start","id":6,"path":"prime.table_missing"}
+{"v":1,"seq":13,"ts":"2026-12-30T14:46:46.636Z","ev":"end","id":6,"path":"prime.table_missing","ok":true,"ms":0}
+{"v":1,"seq":14,"ts":"2026-12-30T14:46:46.636Z","ev":"start","id":7,"path":"prime.table_missing_strict"}
+{"v":1,"seq":15,"ts":"2026-12-30T14:46:46.636Z","ev":"end","id":7,"path":"prime.table_missing_strict","ok":true,"ms":0}
+{"v":1,"seq":16,"ts":"2026-12-30T14:46:46.636Z","ev":"start","id":8,"path":"prime.table_on_the_way"}
+{"v":1,"seq":17,"ts":"2026-12-30T14:46:46.637Z","ev":"end","id":8,"path":"prime.table_on_the_way","ok":true,"ms":0}
+{"v":1,"seq":18,"ts":"2026-12-30T14:46:46.640Z","ev":"start","id":9,"path":"prime.table_on_the_way_strict"}
+{"v":1,"seq":19,"ts":"2026-12-30T14:46:46.641Z","ev":"end","id":9,"path":"prime.table_on_the_way_strict","ok":true,"ms":1}
+{"v":1,"seq":20,"ts":"2026-12-30T14:46:46.641Z","ev":"start","id":10,"path":"prime.written_otherwise"}
+{"v":1,"seq":21,"ts":"2026-12-30T14:46:46.642Z","ev":"end","id":10,"path":"prime.written_otherwise","ok":true,"ms":1}
+{"v":1,"seq":22,"ts":"2026-12-30T14:46:46.642Z","ev":"start","id":11,"path":"prime.in_longer_ones"}
+{"v":1,"seq":23,"ts":"2026-12-30T14:46:46.642Z","ev":"end","id":11,"path":"prime.in_longer_ones","ok":true,"ms":1}
+{"v":1,"seq":24,"ts":"2026-12-30T14:46:46.643Z","ev":"start","id":12,"path":"prime.beside_another"}
+{"v":1,"seq":25,"ts":"2026-12-30T14:46:46.643Z","ev":"end","id":12,"path":"prime.beside_another","ok":true,"ms":0}
+{"v":1,"seq":26,"ts":"2026-12-30T14:46:46.643Z","ev":"start","id":13,"path":"prime.two_paths"}
+{"v":1,"seq":27,"ts":"2026-12-30T14:46:46.643Z","ev":"end","id":13,"path":"prime.two_paths","ok":true,"ms":0}
+{"v":1,"seq":28,"ts":"2026-12-30T14:46:46.643Z","ev":"start","id":14,"path":"prime.a_path_to_null"}
+{"v":1,"seq":29,"ts":"2026-12-30T14:46:46.643Z","ev":"end","id":14,"path":"prime.a_path_to_null","ok":true,"ms":0}
+{"v":1,"seq":30,"ts":"2026-12-30T14:46:46.643Z","ev":"start","id":15,"path":"prime.after_a_text"}
+{"v":1,"seq":31,"ts":"2026-12-30T14:46:46.644Z","ev":"end","id":15,"path":"prime.after_a_text","ok":true,"ms":0}
+{"v":1,"seq":32,"ts":"2026-12-30T14:46:46.644Z","ev":"start","id":16,"path":"prime.of_a_choice"}
+{"v":1,"seq":33,"ts":"2026-12-30T14:46:46.644Z","ev":"end","id":16,"path":"prime.of_a_choice","ok":true,"ms":0}
+{"v":1,"seq":34,"ts":"2026-12-30T14:46:46.644Z","ev":"start","id":17,"path":"prime.no_such_key"}
+{"v":1,"seq":35,"ts":"2026-12-30T14:46:46.644Z","ev":"end","id":17,"path":"prime.no_such_key","ok":false,"ms":0,"error":"CEL evaluation failed for \"state.prime.found.value.map['nowhere'] == null\": no such key: 'nowhere'"}
+{"v":1,"seq":36,"ts":"2026-12-30T14:46:46.644Z","ev":"start","id":18,"path":"prime.of_a_variable"}
+{"v":1,"seq":37,"ts":"2026-12-30T14:46:46.644Z","ev":"end","id":18,"path":"prime.of_a_variable","ok":false,"ms":0,"error":"CEL evaluation failed for 'state.prime.found.value.maps.map(m, m.x == null) == [true, false] && [{}].exists(m, m.x == null)': no such key: 'x'"}
+{"v":1,"seq":38,"ts":"2026-12-30T14:46:46.645Z","ev":"start","id":19,"path":"prime.after_a_text_strict"}
+{"v":1,"seq":39,"ts":"2026-12-30T14:46:46.645Z","ev":"end","id":19,"path":"prime.after_a_text_strict","ok":false,"ms":0,"error":"CEL expression 'state.prime.found.value.text.a == null' reads unset state path 'state.prime.found.value.text.a' and is marked strict."}
+{"v":1,"seq":40,"ts":"2026-12-30T14:46:46.645Z","ev":"start","id":20,"path":"prime.decided"}
+{"v":1,"seq":41,"ts":"2026-12-30T14:46:46.645Z","ev":"decision","path":"prime.decided","kind":"if","mode":"cel","branch":"then","values":{"state.prime.found.value.nowhere":null,"state.prime.found.value.nothing":null,"state.prime.found.value.there":1}}
+{"v":1,"seq":42,"ts":"2026-12-30T14:46:46.645Z","ev":"start","id":21,"path":"prime.decided.way"}
+{"v":1,"seq":43,"ts":"2026-12-30T14:46:46.645Z","ev":"end","id":21,"path":"prime.decided.way","ok":true,"ms":0}
+{"v":1,"seq":44,"ts":"2026-12-30T14:46:46.645Z","ev":"end","id":20,"path":"prime.decided","ok":true,"ms":0}
+{"v":1,"seq":45,"ts":"2026-12-30T14:46:46.645Z","ev":"start","id":22,"path":"prime.partly_unset"}
+{"v":1,"seq":46,"ts":"2026-12-30T14:46:46.645Z","ev":"decision","path":"prime.partly_unset","kind":"if","mode":"cel","branch":"else","values":{"state.prime.found.value.nowhere":null},"unset":["state.prime.found.value.not_here"]}
+{"v":1,"seq":47,"ts":"2026-12-30T14:46:46.645Z","ev":"start","id":23,"path":"prime.partly_unset.way"}
+{"v":1,"seq":48,"ts":"2026-12-30T14:46:46.645Z","ev":"end","id":23,"path":"prime.partly_unset.way","ok":true,"ms":0}
+{"v":1,"seq":49,"ts":"2026-12-30T14:46:46.646Z","ev":"end","id":22,"path":"prime.partly_unset","ok":true,"ms":0}
+{"v":1,"seq":50,"ts":"2026-12-30T14:46:46.646Z","ev":"start","id":24,"path":"prime.until_there"}
+{"v":1,"seq":51,"ts":"2026-12-30T14:46:46.646Z","ev":"decision","path":"prime.until_there","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.prime.pass.value":null}}
+{"v":1,"seq":52,"ts":"2026-12-30T14:46:46.646Z","ev":"start","id":25,"path":"prime.until_there.iter_0.pass"}
+{"v":1,"seq":53,"ts":"2026-12-30T14:46:46.646Z","ev":"end","id":25,"path":"prime.until_there.iter_0.pass","ok":true,"ms":0}
+{"v":1,"seq":54,"ts":"2026-12-30T14:46:46.646Z","ev":"decision","path":"prime.until_there","kind":"while","mode":"cel","continue":false,"iteration":1,"values":{"state.prime.pass.value":"0"}}
+{"v":1,"seq":55,"ts":"2026-12-30T14:46:46.646Z","ev":"end","id":24,"path":"prime.until_there","ok":true,"ms":0}
+{"v":1,"seq":56,"ts":"2026-12-30T14:46:46.646Z","ev":"start","id":26,"path":"prime.expected"}
+{"v":1,"seq":57,"ts":"2026-12-30T14:46:46.647Z","ev":"end","id":26,"path":"prime.expected","ok":true,"ms":1}
+{"v":1,"seq":58,"ts":"2026-12-30T14:46:46.647Z","ev":"start","id":27,"path":"prime.not_expected"}
+{"v":1,"seq":59,"ts":"2026-12-30T14:46:46.648Z","ev":"end","id":27,"path":"prime.not_expected","ok":false,"ms":1,"error":"expect failed: value.b != null"}
+{"v":1,"seq":60,"ts":"2026-12-30T14:46:46.648Z","ev":"start","id":28,"path":"prime.asked"}
+{"v":1,"seq":61,"ts":"2026-12-30T14:46:46.662Z","ev":"answer","id":28,"path":"prime.asked","from":"stdin","waited_ms":0}
+{"v":1,"seq":62,"ts":"2026-12-30T14:46:46.662Z","ev":"end","id":28,"path":"prime.asked","ok":true,"ms":14}
+{"v":1,"seq":63,"ts":"2026-12-30T14:46:46.662Z","ev":"end","id":0,"path":"prime","ok":true,"ms":30}
+{"v":1,"seq":64,"ts":"2026-12-30T14:46:46.662Z","ev":"run_end","ok":true}

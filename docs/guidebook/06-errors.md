@@ -260,7 +260,7 @@ The agent can look around now, and it survives what goes wrong. But it does the 
 
 **`skip` on everything.** A run in which every step may fail is always green, and tells you nothing. Skip what the rest can do without, and let the rest fail.
 
-**A question about a skipped step.** The value is empty, and as in chapter 4, a condition that depends on something empty is a no. So `value == null` is a no, even right after a skip. Ask for the value that you need, or for the error:
+**A question about a skipped step.** The value is empty, and as in chapter 4, a condition that depends on something empty is a no: `value == ''` as well as `value != ''`. Only `value == null` is a yes after a skip, and it doesn't say why there is nothing. So ask for the value that you need, or for the error:
 
 ```
 size(state.prime.context.related.value) > 0

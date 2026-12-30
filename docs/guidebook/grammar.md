@@ -23,6 +23,8 @@ CEL         ::= STRING in CEL (cel-python); 'state' bound to the shadow
                 false (unless strict).
                 (has(), ?:, && / || and the list macros guard a read, as CEL
                 defines them.)
+                A comparison with the word null has an answer: a state. path
+                that is unset is null there.
                 Exception: a Tool/Use Expect's CEL binds 'value' and 'meta'
                 directly (this effect's own result, not
                 state.value/state.meta) plus 'state' as usual.

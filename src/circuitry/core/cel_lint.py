@@ -35,6 +35,7 @@ from .cel_eval import (
     _compile,
     _dotted_chain,
     called_as_method,
+    inner_node,
     later_error,
     more_than_one,
     one_kind_hint,
@@ -161,7 +162,7 @@ def _sentence(code: str, expr: str, text: str) -> str:
 
 
 def _mistakes(tree: Any, kinds: _Kinds) -> Iterator[tuple[str, str]]:
-    node = _inner(tree)
+    node = inner_node(tree)
     if not isinstance(node, lark.Tree):
         return
     rule = str(node.data)
@@ -187,7 +188,7 @@ def _mistakes(tree: Any, kinds: _Kinds) -> Iterator[tuple[str, str]]:
         arguments = _arguments(node, 2)
         if len(arguments) == 2:
             yield from _mistakes(parts[0], kinds)
-            yield from _mistakes(arguments[1], _without(_inner(arguments[0]), kinds))
+            yield from _mistakes(arguments[1], _without(inner_node(arguments[0]), kinds))
             return
     for part in parts:
         yield from _mistakes(part, kinds)
@@ -263,18 +264,6 @@ def _never_equal(text: str) -> str:
     )
 
 
-def _inner(node: Any) -> Any:
-    """*node* without the rules around it that only pass on what is in them."""
-    while (
-        isinstance(node, lark.Tree)
-        and len(node.children) == 1
-        and isinstance(node.children[0], lark.Tree)
-        and str(node.data) not in ("list_lit", "map_lit")
-    ):
-        node = node.children[0]
-    return node
-
-
 def _arguments(call: lark.Tree, after: int) -> list[Any]:
     given = call.children[after:]
     return list(given[0].children) if given and isinstance(given[0], lark.Tree) else []
@@ -288,7 +277,7 @@ def _without(variable: Any, kinds: _Kinds) -> _Kinds:
 
 
 def _literal_text(node: Any) -> str | None:
-    literal = _inner(node)
+    literal = inner_node(node)
     if isinstance(literal, lark.Tree) and str(literal.data) == "literal":
         token = literal.children[0]
         if isinstance(token, lark.Token) and token.type in _TEXT_TOKENS:
@@ -297,7 +286,7 @@ def _literal_text(node: Any) -> str | None:
 
 
 def _is_text_of_yes_or_no(node: Any, kinds: _Kinds) -> bool:
-    call = _inner(node)
+    call = inner_node(node)
     if not isinstance(call, lark.Tree) or str(call.data) != "ident_arg":
         return False
     arguments = _arguments(call, 1)
@@ -310,7 +299,7 @@ def _is_text_of_yes_or_no(node: Any, kinds: _Kinds) -> bool:
 
 def _kind(tree: Any, kinds: _Kinds) -> str | None:
     """What *tree* gives if it gives anything, or None where only a run knows."""
-    node = _inner(tree)
+    node = inner_node(tree)
     if not isinstance(node, lark.Tree):
         return None
     rule = str(node.data)

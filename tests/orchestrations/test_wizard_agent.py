@@ -1366,7 +1366,7 @@ def test_prime_makes_doing_nothing_the_default_before_what_cannot_be_undone() ->
 
 def test_prime_says_which_empty_answers_a_condition_finds(tmp_path: Path) -> None:
     section = " ".join(_prime_section("ASKING A PERSON").split())
-    assert "No condition can tell that a text wasn't answered" in section
+    assert "`== null` finds a text that wasn't answered, and has() doesn't" in section
     assert "size(...) == 0 finds that" in section
     fields = {
         "text": {"required": False},
@@ -1375,6 +1375,7 @@ def test_prime_says_which_empty_answers_a_condition_finds(tmp_path: Path) -> Non
     form = {"type": "tool", "name": "form", "provider": "ask", "params": {"fields": fields}}
     tests = {
         "text_is_null": "state.prime.form.value.text == null",
+        "has_no_text": "!has(state.prime.form.value.text)",
         "list_is_empty": "size(state.prime.form.value.list) == 0",
     }
     found = [
@@ -1386,7 +1387,7 @@ def test_prime_says_which_empty_answers_a_condition_finds(tmp_path: Path) -> Non
     ]  # fmt: skip
     result = _run_text(yaml.safe_dump({"effects": [form, *found]}), tmp_path, no_ask=True)
     said = {name: "said" in result.state["prime"][name] for name in tests}
-    assert said == {"text_is_null": False, "list_is_empty": True}
+    assert said == {"text_is_null": True, "has_no_text": False, "list_is_empty": True}
 
 
 def test_the_example_of_a_json_prompt_names_every_key_of_its_schema() -> None:

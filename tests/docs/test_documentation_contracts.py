@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import circuitry
 import circuitry.adapters as adapters
+from circuitry.core.cel_eval import evaluate_cel
 
 README_PATH = Path("README.md")
 API_REFERENCE_PATH = Path("docs/api-reference.md")
@@ -81,3 +83,16 @@ def test_the_reference_says_everywhere_that_a_resume_keeps_the_passes_of_a_tree_
     [after_until] = [p for p in paragraphs if p.startswith("**To go on after `--until`**")]
     assert "a loop without a name begins again" in after_until
     assert "flow: tree" not in after_until
+
+
+def test_the_reference_says_what_a_condition_on_a_disabled_step_gives() -> None:
+    text = _read(ORCHESTRATION_REFERENCE_PATH)
+    passage = " ".join(text.split("**Downstream coherence.**")[1].split("A run with no `--profile`")[0].split())
+    false_ones, _, true_one = passage.partition("Only a comparison with the word `null` [has an answer](#cel-null): ")
+    assert true_one == "`state.prime.goal.value == null` is `True`."
+
+    state = {"prime": {"goal": {"value": None}}}
+    conditions = re.findall(r"\(`([^`]*state\.prime\.goal\.value[^`]*)`\)", false_ones)
+    assert len(conditions) == 3
+    assert [evaluate_cel(condition, state) for condition in conditions] == [False] * 3
+    assert evaluate_cel("state.prime.goal.value == null", state) is True
