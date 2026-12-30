@@ -81,6 +81,7 @@ export type {
   ModelChoice,
   NamedModel,
   OlderElectricity,
+  OnlyInCof,
   OpenFile,
   OpenText,
   Platform,

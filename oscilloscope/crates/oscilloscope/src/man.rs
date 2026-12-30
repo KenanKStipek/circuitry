@@ -229,7 +229,8 @@ const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "CIRCUITRY_QUESTIONS_DIR",
         "The folder of the questions that runs ask, instead of \
-         circuitry/questions under XDG_STATE_HOME. osi only reads it.",
+         circuitry/questions under XDG_STATE_HOME. osi reads the \
+         questions there and writes your answers.",
     ),
     (
         "XDG_STATE_HOME",

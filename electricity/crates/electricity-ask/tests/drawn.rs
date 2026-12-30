@@ -182,7 +182,12 @@ fn draw(entry: &Dict, corpus: &Corpus, today: NaiveDate) -> Result<(), String> {
     let question = at(entry, "question").as_dict().expect("a question");
     let form = at(question, "form");
     let path = at(question, "path").as_str().expect("a path");
-    let mut drawn = DrawnForm::new(question, size_of(at(entry, "size")), today, Some(corpus));
+    let mut drawn = DrawnForm::new(
+        question,
+        size_of(at(entry, "size")),
+        today,
+        Some(Box::new(corpus)),
+    );
     let mut clock = clock_of(at(entry, "clock"));
     let mut before = Vec::new();
     let first = at(entry, "first").as_dict().expect("a look");
@@ -202,6 +207,7 @@ fn draw(entry: &Dict, corpus: &Corpus, today: NaiveDate) -> Result<(), String> {
                 Some("clock") => clock = clock_of(given),
                 Some("size") => drawn.resize(size_of(given)),
                 Some("edited") => drawn.edited(given.as_str().expect("a text")),
+                Some("ctrl_c") => drawn.ctrl_c_does(given.as_str().expect("a text")),
                 Some("not_edited") => drawn.not_edited(given.as_str().expect("a text")),
                 Some("refused") => drawn.refused(given.as_str().expect("a text")),
                 _ => {}

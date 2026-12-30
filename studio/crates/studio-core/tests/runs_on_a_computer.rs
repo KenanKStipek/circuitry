@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
 use playback::Recording;
 use serde_json::{Value, json};
+use studio_core::document::UnsupportedKind;
 use studio_core::engine::EngineName;
 use studio_core::models::NamedModel;
 use studio_core::places::Places;
@@ -22,8 +23,8 @@ use studio_core::run_model::ModelFrom;
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{
-    GoOnWith, KeptFile, News, OpenText, RunInput, RunOptions, Runs, StartNoteKind, TryStatus,
-    TryView, TryWith,
+    GoOnWith, KeptFile, News, OnlyInCof, OpenText, RunInput, RunOptions, Runs, StartNoteKind,
+    TryStatus, TryView, TryWith,
 };
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
@@ -380,6 +381,145 @@ fn a_yes_is_only_to_what_was_told() {
     // Neither is a yes to remember.
     let asks = page.runs.before_run(&document, None).unwrap().asks;
     assert_eq!(asks, ["network:http", "shell:shell"]);
+}
+
+/// Nine steps, some in others, with two tools that only `cof` has.
+const PAGES: &str = "\
+runtime: {persistence: {enabled: true, provider: sqlite}}
+effects:
+  - {type: tool, name: extracted, provider: pdf_extract, params: {path: a.pdf}}
+  - {type: tool, name: pages, provider: python_eval, params: {code: '1'}}
+  - type: if
+    name: is_long
+    if: {expr: 'true'}
+    then:
+      - {type: tool, name: words, provider: Python_Eval, params: {code: '1'}}
+      - {type: tool, provider: pdf_extract, params: {path: b.pdf}}
+  - {type: tool, name: c, provider: pdf_extract, params: {path: c.pdf}}
+  - {type: tool, name: d, provider: pdf_extract, params: {path: d.pdf}}
+  - {type: tool, name: e, provider: python_eval, params: {code: '1'}}
+  - {type: tool, name: f, provider: python_eval, params: {code: '1'}}
+  - {type: tool, name: g, provider: pdf_extract, params: {path: g.pdf}}
+  - {type: prompt, name: say, provider: 'litellm:gpt', template: Hello}
+  - {type: tool, name: day, provider: clock, params: {mode: now}}
+";
+
+#[test]
+fn what_only_cof_has_is_told_once_with_the_steps_that_have_it() {
+    let desk = Desk::new();
+    let document = desk.document("pages.yml", PAGES);
+    let page = desk.open();
+    let only_in_cof = |kind, name: &str, steps: &[&str]| OnlyInCof {
+        kind,
+        name: name.to_string(),
+        steps: steps.iter().map(|step| step.to_string()).collect(),
+    };
+    let extract = ["extracted", "tool", "c", "d", "g"];
+    let told = page.runs.before_run(&document, None).unwrap().unsupported;
+    let expected = [
+        only_in_cof(UnsupportedKind::Field, "runtime.persistence", &[]),
+        only_in_cof(UnsupportedKind::Tool, "pdf_extract", &extract),
+        only_in_cof(
+            UnsupportedKind::Tool,
+            "python_eval",
+            &["pages", "words", "e", "f"],
+        ),
+        only_in_cof(UnsupportedKind::Adapter, "litellm", &["say"]),
+    ];
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn a_document_that_needs_cof_since_it_was_asked_about_is_refused_in_one_sentence() {
+    let desk = Desk::new();
+    let document = desk.document("pages.yml", QUICK);
+    let page = desk.open();
+    assert_eq!(
+        page.runs.before_run(&document, None).unwrap().unsupported,
+        []
+    );
+    desk.document("pages.yml", PAGES);
+    let options = RunOptions::default();
+    let error = page.runs.start(&document, None, &[], &options);
+    let names = "runtime.persistence, pdf_extract, python_eval, litellm";
+    let refused = format!("electricity can't run it: only cof has {names}");
+    assert_eq!(error.unwrap_err(), refused);
+}
+
+/// A page that finds only this `cof`, which says *says* to everything. The computer that the test
+/// runs on can have one, too.
+#[cfg(unix)]
+fn with_a_cof(desk: &Desk) -> (Page, impl Fn(&str)) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = desk.places.home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let page = desk.open_with(&[("PATH", bin.to_str().unwrap())]);
+    let cof = bin.join("cof");
+    let says = move |says: &str| {
+        std::fs::write(&cof, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+        std::fs::set_permissions(&cof, PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    (page, says)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cof_can_run_documents_and_be_too_old_to_start_from_a_step() {
+    let desk = Desk::new();
+    let (page, says) = with_a_cof(&desk);
+    for (version, new_enough, starts_from_a_step) in [
+        ("0.2.1", false, false),
+        ("0.3.0", true, false),
+        ("0.4.0", true, true),
+    ] {
+        says(&format!("cof {version}"));
+        let found = page.runs.engines().cof.unwrap();
+        assert_eq!(found.version.as_deref(), Some(version));
+        let can = (found.new_enough, found.starts_from_a_step);
+        assert_eq!(can, (new_enough, starts_from_a_step), "{version}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_yes_is_not_kept_for_a_run_that_no_cof_can_start() {
+    let desk = Desk::new();
+    let document = desk.document("pages.yml", PAGES);
+    let (page, says) = with_a_cof(&desk);
+    let model = NamedModel {
+        provider: "ollama".to_string(),
+        model: "qwen4".to_string(),
+    };
+    let chosen = page.runs.choose_model(&document, None, Some(model));
+    chosen.unwrap();
+    let asks = page.runs.before_run(&document, None).unwrap().asks;
+    assert!(!asks.is_empty());
+    let place = Path::new("~").join(".local").join("bin").join("cof");
+    let place = place.display();
+    for (it_says, refused) in [
+        ("no", format!("cof doesn't say its version: {place}")),
+        (
+            "cof 0.2.1",
+            format!("cof 0.2.1 is too old for the Studio: {place}"),
+        ),
+        // It says so in place of its help, too, which then has no `--model`.
+        (
+            "cof 0.4.0",
+            "cof 0.4.0 can't be given a model for a run: a newer one can".to_string(),
+        ),
+    ] {
+        says(it_says);
+        let options = RunOptions {
+            engine: Some(EngineName::Cof),
+            allow: asks.clone(),
+            ..RunOptions::default()
+        };
+        let error = page.runs.start(&document, None, &[], &options);
+        assert_eq!(error.unwrap_err(), refused);
+        let still = page.runs.before_run(&document, None).unwrap().asks;
+        assert_eq!(still, asks, "after {it_says:?}");
+    }
+    assert!(desk.kept().is_empty());
 }
 
 #[test]

@@ -206,7 +206,7 @@ impl DrawnForm<'_> {
                 }
             }
             Some(ms) => {
-                let mut goes_on = match default_answer(&self.form, self.places) {
+                let mut goes_on = match default_answer(&self.form, self.places.as_deref()) {
                     Ok(value) => vec![
                         dim("goes on with "),
                         plain(cut(&self.shown_default(&value), 24)),
@@ -275,8 +275,8 @@ impl DrawnForm<'_> {
     }
 
     /// The keys that do something now. *has_more* if a text isn't shown to its end.
-    fn hints(&self, has_more: bool) -> Vec<(&'static str, &'static str)> {
-        let stop = ("ctrl+c", "Stop the Run");
+    fn hints(&self, has_more: bool) -> Vec<(&'static str, &str)> {
+        let stop = ("ctrl+c", self.ctrl_c.as_str());
         let later = ("esc", "Later");
         if self.reader.is_some() {
             let scroll = ("↑↓", "Scroll");

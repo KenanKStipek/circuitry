@@ -280,7 +280,8 @@ def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytes
         finally:
             other.close()
         [waiting] = waiting_runs()
-        assert not (waiting.questions[0].folder / "hold.json").exists()
+        held = waiting.questions[0].folder / "hold.json"
+        run.terminal.waits_for(lambda held=held: not held.exists(), "the countdown goes on")
         run.type("here\n")
         assert run.terminal.ends() == 0
 

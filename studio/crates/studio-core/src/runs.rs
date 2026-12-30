@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use electricity_compiler::inspect::{Format, InspectOptions, inspect};
 use oscilloscope_core::format::ClockZone;
 use oscilloscope_core::history::{self, HistoryRecord};
 use oscilloscope_core::observe::now_rfc3339;
@@ -18,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::before_run::{self, Needed};
-pub use crate::before_run::{BeforeRun, FromLibrary, Need, Setting};
-use crate::document::{self, Outline};
+pub use crate::before_run::{BeforeRun, FromLibrary, Need, OnlyInCof, Setting};
+use crate::document::{self, Inspection, Outline};
 use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
@@ -127,6 +126,8 @@ pub struct EngineInfo {
     pub version: Option<String>,
     /// The Studio can run documents with it.
     pub new_enough: bool,
+    /// It can also try a step, or go on from one.
+    pub starts_from_a_step: bool,
     /// Where it is, with `~` for the home folder.
     pub place: String,
 }
@@ -305,6 +306,7 @@ impl Runs {
         let info = |name| {
             let engine = self.engine(name)?;
             Some(EngineInfo {
+                starts_from_a_step: engine.starts_from_a_step(),
                 version: engine.version,
                 new_enough: engine.new_enough,
                 place: short_path(&engine.path, &self.computer.places.home),
@@ -384,7 +386,7 @@ impl Runs {
     ) -> Result<BeforeRun, String> {
         let model = self.model_for(document, needed, started_in, ran)?.shown;
         let places = &self.computer.places;
-        let (folder, name) = folder_and_name(document);
+        let inspection = inspected(document, text);
         Ok(BeforeRun {
             model,
             asks: needed.asks(places, document),
@@ -396,8 +398,8 @@ impl Runs {
             not_found: needed.not_found(),
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
-            unsupported: unsupported(text, document),
-            inputs: document::inspect(folder, &name, text, None).inputs,
+            unsupported: OnlyInCof::all_in(&inspection),
+            inputs: inspection.inputs,
             last: before_run::last_inputs(places, document),
         })
     }
@@ -539,9 +541,11 @@ impl Runs {
             None => read_whole(document)?,
         };
         if name == EngineName::Electricity {
-            let reasons = unsupported(&text, &document);
-            if !reasons.is_empty() {
-                return Err(reasons.join("\n"));
+            let only_in_cof = OnlyInCof::all_in(&inspected(&document, &text));
+            if !only_in_cof.is_empty() {
+                let names = Vec::from_iter(only_in_cof.iter().map(|it| it.name.as_str()));
+                let names = names.join(", ");
+                return Err(format!("electricity can't run it: only cof has {names}"));
             }
         }
         let started_in = starts_in(&document, folder);
@@ -576,30 +580,31 @@ impl Runs {
             earlier.model_that_ran(begins.step, &text)
         });
         let model = self.model_for(&document, &needed, &started_in, ran.as_ref())?;
-        if !asks.is_empty() {
-            needed.allow(places, &document)?;
-        }
         let word = name.as_str();
         let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
+        let place = short_path(&engine.path, &self.computer.places.home);
+        let Some(version) = engine.version.as_deref() else {
+            return Err(format!("{word} doesn't say its version: {place}"));
+        };
         if !engine.new_enough {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
-                "{word} {version} is too old for the Studio: {}",
-                short_path(&engine.path, &self.computer.places.home)
+                "{word} {version} is too old for the Studio: {place}"
             ));
         }
         if from.is_some() && !engine.starts_from_a_step() {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
                 "{word} {version} can't start from a step of an earlier run: that needs 0.4.0"
             ));
         }
         let environment = &self.computer.environment;
         if model.chosen.is_some() && !engine.takes_a_model(environment) {
-            let version = engine.version.as_deref().unwrap_or("this one");
             return Err(format!(
                 "{word} {version} can't be given a model for a run: a newer one can"
             ));
+        }
+        // Only now: a yes is for a run that starts.
+        if !asks.is_empty() {
+            needed.allow(places, &document)?;
         }
         let inputs = inputs.iter();
         let inputs = inputs.map(|input| (input.name.clone(), input.value.clone()));
@@ -1196,15 +1201,10 @@ fn folder_and_name(document: &Path) -> (&Path, String) {
     (folder, name.to_string_lossy().into_owned())
 }
 
-/// Why electricity can't run the document, before anything is started.
-fn unsupported(text: &str, path: &Path) -> Vec<String> {
-    let options = InspectOptions {
-        format: Format::of(path).unwrap_or_default(),
-        path: Some(path.to_path_buf()),
-        ..InspectOptions::default()
-    };
-    let reasons = inspect(text, &options).unsupported.into_iter();
-    reasons.map(|reason| reason.message).collect()
+/// What there is to know of the document at *path* with this *text*, without a look at the disk.
+fn inspected(path: &Path, text: &str) -> Inspection {
+    let (folder, name) = folder_and_name(path);
+    document::inspect(folder, &name, text, None)
 }
 
 #[cfg(test)]

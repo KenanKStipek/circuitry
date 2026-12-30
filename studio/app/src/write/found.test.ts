@@ -1,7 +1,7 @@
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { EditorView, type WidgetType } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import type { Inspection } from "../core/core";
+import type { Inspection, Step } from "../core/core";
 import { recorded } from "../test/recorded";
 import { editorFor } from "./editor";
 import { applyFix, fixHere, foundIn, nextProblem, setInspection } from "./found";
@@ -157,5 +157,24 @@ describe("a problem", () => {
     applyFix(view, fixHere(state)!);
     expect(view.state.doc.toString()).toBe(`# a line\n${recorded("issue").text}`);
     view.destroy();
+  });
+});
+
+describe("what only cof has", () => {
+  it("is one short sentence where it is written", () => {
+    const { inspection } = recorded("issue");
+    const [first, second] = inspection.outline.steps;
+    const at = (step: Step) => ({ message: "not shown", document_path: "", span: step.span });
+    const unsupported: Inspection["unsupported"] = [
+      { ...at(first!), kind: "tool", name: "pdf_extract" },
+      { ...at(second!), kind: "adapter", name: "litellm" },
+      { ...at(second!.steps[0]!), kind: "field", name: "plugins" },
+    ];
+    const state = after(written("issue"), found({ ...inspection, unsupported }));
+    expect(sentences(state)).toEqual([
+      "▲electricity doesn’t have pdf_extract yet: the document runs with cof",
+      "▲litellm works only in cof",
+      "▲plugins work only in cof",
+    ]);
   });
 });

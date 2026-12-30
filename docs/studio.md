@@ -123,9 +123,41 @@ Before a document runs, the Studio asks what there is to ask:
 
 - **It needs more than a model**, for example to start programs or to reach other computers. The Studio lists what it needs, and which step needs it. Nothing runs until you press **Allow and Run**. Your yes holds for this document until it needs something else.
 - **It has inputs.** There is a field for each, with what you gave the last time.
-- **`electricity` can't run it yet.** The Studio says why, and offers to run it with `cof` if you have that installed.
+- **It runs with `cof`.** Nothing is wrong with it: [it has something that `electricity` doesn't have yet](#a-document-that-runs-with-cof).
 
 It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+
+### A document that runs with `cof`
+
+`electricity` doesn't have every tool of Circuitry yet. For a document with such a tool, the window before a run says:
+
+> **This one runs with cof.** electricity doesn't have these tools yet: `pdf_extract`, `python_eval`.
+
+There is nothing to change in the document. Press **Run with cof**. **Which steps use them** unfolds a list with the steps of each tool. If there are more than three tools, the sentence names the first three, and the list has all.
+
+Any other reason has a short sentence of its own, for example "Its `runtime.persistence` works only in cof". The Studio says the same before it tries a step or goes on from one, and in Write there is a sentence under the line with the tool.
+
+If `cof` isn't installed, or is too old, the window says that first, with the command that installs the newest one. `cof` needs Python 3.10 or newer.
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://circuitry.studio/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+py -m pip install -U https://github.com/KenanKStipek/circuitry/archive/refs/heads/main.zip
+```
+
+Then open the window again. If it still doesn't name the new `cof`:
+
+- **It says that `cof` isn't installed.** Quit the Studio and start it again: it looks in the folders that your `PATH` had at its start. On Windows, pip warns when it puts `cof` into a folder that isn't in `Path`. Add the folder that the warning names to your `Path` first.
+- **It goes on naming an old `cof`.** That one comes first in your `PATH`. The window says where it is: remove it.
+- **It says that `cof` doesn't say its version.** Something is wrong with that one. `cof --version` in a terminal shows what.
+
+To try a step or to go on from one, `cof` has to be 0.4.0 or newer.
 
 ### The model of a run
 
