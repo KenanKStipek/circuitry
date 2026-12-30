@@ -283,14 +283,16 @@ impl QuestionsFolder {
         Ok(())
     }
 
-    /// Whether the run is paused, for one whose process has gone. It is read again only after a
-    /// while.
+    /// Whether the run is paused, for one whose process has gone. If it was the last time, that
+    /// counts for a while.
     pub fn is_paused(&mut self, run_id: Option<&str>) -> bool {
-        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
+        let Some(run_id) = run_id else { return false };
+        let is_new = self.looked.is_some_and(|at| at.elapsed() < LOOK_AGAIN);
+        let is_paused = |it: &Self| it.of_run(run_id).is_some_and(|run| run.is_paused);
+        if !(is_new && is_paused(self)) {
             self.look();
         }
-        let run = run_id.and_then(|run_id| self.of_run(run_id));
-        run.is_some_and(|run| run.is_paused)
+        is_paused(self)
     }
 
     /// Adds what the folder says of the open questions of a run to *header*: it isn't
@@ -513,6 +515,37 @@ mod tests {
             is_of_a_newer_version: false,
         };
         assert_eq!(asking.questions, [asked]);
+    }
+
+    #[test]
+    fn a_run_that_is_not_there_any_more_is_paused_until_it_goes_on() {
+        let around = tempfile::tempdir().unwrap();
+        let place = around.path().join("questions");
+        let about = r#"{"document": "gone.yml", "cwd": "no-such-folder",
+            "arguments": {"orchestration": "gone.yml"}}"#;
+        let mut run = QuestionsOfRun::new("run-1", dict(about)).within(place.clone());
+        let first = run.ask(dict(r#"{"path": "prime.a"}"#)).unwrap();
+        let _second = run.ask(dict(r#"{"path": "prime.b"}"#)).unwrap();
+        let mut folder = QuestionsFolder::at(place.clone());
+        folder.look();
+        assert!(!folder.is_paused(Some("run-1")) && folder.runs[0].pid.is_some());
+        // Nobody holds the lock of one that was killed.
+        let its_files = place.join("run-1");
+        std::fs::write(its_files.join("state.json"), "{}").unwrap();
+        std::fs::remove_file(its_files.join("lock")).unwrap();
+        first.send("yes".into(), "osi").unwrap();
+        folder.look();
+        assert!(folder.is_paused(Some("run-1")) && !folder.is_paused(Some("run-2")));
+        let paused = &folder.runs[0];
+        // Its process id can be that of another program by now.
+        assert_eq!(paused.pid, None);
+        let steps: Vec<&str> = paused.questions.iter().map(|it| it.step.as_str()).collect();
+        assert_eq!(steps, ["prime.b"]);
+        let why = paused.cannot_go_on.as_deref().unwrap();
+        assert!(why.contains("has gone"), "{why}");
+        folder.forget("run-1").unwrap();
+        assert!(folder.runs.is_empty() && !its_files.exists());
+        assert!(folder.forget("run-1").is_err());
     }
 
     #[test]

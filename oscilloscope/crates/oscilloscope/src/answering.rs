@@ -952,6 +952,72 @@ mod tests {
         assert!(asks.question.folder.join("question.json").exists());
     }
 
+    /// Its process has gone, and the run can go on if *document* is there.
+    fn paused(document: bool) -> Asks {
+        let dir = tempfile::tempdir().unwrap();
+        if document {
+            std::fs::write(dir.path().join("ship.yml"), "effects: []").unwrap();
+        }
+        let about = dict(&serde_json::json!({
+            "document": "ship.yml", "cwd": dir.path(), "engine": "electricity",
+            "arguments": {"orchestration": "ship.yml"},
+        }));
+        let mut run = QuestionsOfRun::new(RUN, about).within(dir.path().join("questions"));
+        let question = Asks::ask(&mut run, "prime.ship.go");
+        let folder = dir.path().join("questions").join(RUN);
+        std::fs::write(folder.join("state.json"), "{}").unwrap();
+        std::fs::remove_file(folder.join("lock")).unwrap();
+        Asks { question, run, dir }
+    }
+
+    #[test]
+    fn the_answer_to_a_paused_run_stays_and_lets_it_go_on() {
+        let asks = paused(true);
+        asks.question.write_clock(600_000, false).unwrap();
+        let mut answering = asks.opened();
+        assert!(answering.is_open() && answering.goes_on().is_none());
+        // It is open as long as nobody else goes on with the run.
+        assert_eq!(look(&mut answering).said, None);
+        assert!(answering.is_open());
+        assert_eq!(send(&mut answering, "plan"), None);
+        assert!(!answering.is_open() && !asks.question.is_held());
+        let run = answering.goes_on().unwrap();
+        assert_eq!((run.run_id.as_str(), run.is_paused), (RUN, true));
+        let sent = asks.question.answer().unwrap();
+        assert_eq!((sent.given, &*sent.source), ("plan".into(), FROM));
+        // It didn't start: `a` tries again, and doesn't ask again.
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        assert!(!answering.is_open());
+        assert_eq!(answering.goes_on().unwrap().run_id, RUN);
+        assert_eq!(look(&mut answering).said, None);
+    }
+
+    #[test]
+    fn why_a_paused_run_cannot_go_on_is_said_before_anybody_types() {
+        let asks = paused(false);
+        let mut answering = asks.opened();
+        assert!(!answering.is_open() && answering.goes_on().is_none());
+        let said = look(&mut answering).said.unwrap();
+        assert!(
+            said.starts_with("this run can't go on: Its document has gone"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_paused_run_that_somebody_else_goes_on_with_closes_the_form() {
+        let asks = paused(true);
+        let mut answering = asks.opened();
+        let folder = asks.dir.path().join("questions");
+        std::fs::rename(folder.join(RUN), folder.join("another-run")).unwrap();
+        let said = look(&mut answering).said;
+        assert_eq!(
+            said.as_deref(),
+            Some("Somebody else goes on with this run already.")
+        );
+        assert!(!answering.is_open() && answering.goes_on().is_none());
+    }
+
     #[test]
     fn a_question_of_a_newer_version_is_not_opened() {
         let asks = Asks::new();

@@ -667,3 +667,75 @@ fn ctrl_c_stops_the_run_and_closes_the_form_on_electricity() {
     }
     ctrl_c_stops_the_run_and_closes_the_form("electricity");
 }
+
+/// The engine of a run that osi has started goes while a question is open. The answer in another
+/// osi starts it again, and what was done isn't done again.
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone(engine: &str, signal: i32) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let note = |name: &str, text: &str| {
+        let command = format!("echo {text} >> '{}/steps.txt'", work.path().display());
+        serde_json::json!({"name": name, "type": "tool", "provider": "shell",
+            "params": {"command": "sh", "allowed_commands": ["sh"], "args": ["-c", command]}})
+    };
+    let go = serde_json::json!({"name": "go", "type": "tool", "provider": "ask",
+        "params": {"question": "Ship it?", "options": ["now", "later"]}});
+    let effects = [note("first", "one"), go, note("last", "{{prime.go.value}}")];
+    let text = &serde_json::json!({ "effects": effects }).to_string();
+    let document = write_doc(work.path(), "ship.yml", text);
+    let config = write_doc(work.path(), "config.json", "{}");
+    let out = work.path().join("out");
+    let steps = || std::fs::read_to_string(work.path().join("steps.txt")).unwrap();
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let options = ["--engine".as_ref(), engine.as_ref(), "--out-dir".as_ref()];
+    let args = [&[document.as_os_str(), config.as_os_str()], &options[..]].concat();
+    let args = [&args[..], &[out.as_os_str()]].concat();
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &args));
+    wait_for(&captured, &["? Waits for You", "a Answer"]);
+    let runs = look_at_runs_in(&home.path().join("questions")).unwrap();
+    let pid = runs[0].data.get(&Value::from("pid")).unwrap();
+    let pid: i32 = pid.as_int().unwrap().to_string().parse().unwrap();
+    // SAFETY: it takes no pointer, and the engine is one that this test has started.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    wait_for(&captured, &["? Paused, Not Running"]);
+    send_bytes(&mut master, b"q");
+    wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(steps(), "one\n");
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    wait_for(&captured, &["1 Waits for You", "paused, not running"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["Your answer starts the run again"]);
+    send_bytes(&mut master, b"2");
+    send_bytes(&mut master, b"\r");
+    wait_for(&captured, &["✓ Ended"]);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+    assert_eq!(steps(), "one\nlater\n");
+    assert_eq!(names_in(&home.path().join("questions")), [""; 0]);
+}
+
+#[test]
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set");
+        return;
+    }
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("cof", libc::SIGKILL);
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("cof", libc::SIGTERM);
+}
+
+#[test]
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set");
+        return;
+    }
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("electricity", libc::SIGKILL);
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("electricity", libc::SIGTERM);
+}
