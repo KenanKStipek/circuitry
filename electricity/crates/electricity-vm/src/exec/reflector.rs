@@ -883,14 +883,14 @@ pub(crate) fn plan_ended(record: &Value, generated: Option<&Dict>) -> bool {
 }
 
 /// `ReflectorRuntime._can_go_on`: the iteration of *record* if the state has its plan, and
-/// that it had begun. Then it wasn't refused.
+/// that it hadn't ended. Its node may have no `inputs` yet: a run of `cof` can save its state
+/// when the plan begins, and not again before the first step of the plan has finished.
 fn can_go_on(record: &Value, generated: Option<&Dict>) -> Option<u32> {
     let i = super::loop_::small_int(record.as_dict()?.get(&key("i")).cloned())?;
     let node = generated?.get(&Value::from(format!("iter_{i}")))?;
     let meta = node.as_dict()?.get(&key("meta"))?.as_dict()?;
     let has_plan = matches!(record.as_dict()?.get(&key("parsed")), Some(Value::Dict(_)));
-    let has_begun = matches!(meta.get(&key("inputs")), Some(Value::Dict(_)));
-    (has_plan && has_begun && !super::is_truthy(meta.get(&key("completed_at")))).then_some(i)
+    (has_plan && !super::is_truthy(meta.get(&key("completed_at")))).then_some(i)
 }
 
 /// Puts *rec* at its place in the reflector's `meta.iterations`.

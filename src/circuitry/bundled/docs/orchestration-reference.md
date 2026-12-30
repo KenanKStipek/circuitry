@@ -3874,9 +3874,11 @@ saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
 branch, that branch runs from its start. This is the same for an **unnamed** `if`, whose record is in the group around
 it (below). A `reflector` whose node already finished without error is skipped whole
-too, keeping its saved value and the record of its generated plan; one
-that didn't finish reruns from its start, planning call and generated
-plan included.
+too, keeping its saved value and the record of its generated plan. One
+that was in a generated plan when its run was killed, waited for an answer or
+ended there by `--until` goes on in that plan, by the same positional rule, and
+the plan isn't made again. One that failed or was interrupted, or was still
+planning, begins again with its first planning.
 
 <a id="unnamed-records"></a>
 **An `if` or a loop without a name** has no node of its own. The group around
@@ -4299,7 +4301,7 @@ reused step has written: nobody checks whether they are still there. A path with
 
 **A reflector** goes on in the plan that is recorded, with `--from` and with `--resume`: also
 if the run was killed in it, or waited for an answer there. `--resume` lets a reflector that failed
-or was interrupted plan anew, and one that hadn't begun its plan. Each planning writes over
+or was interrupted plan anew, and one that was still planning. Each planning writes over
 what the one before left under `inner`, which the planner may read, so a run can't start in a
 planning that has one before it in `meta.iterations`, or in a plan after which the reflector
 planned again: the error says to start at the reflector. It says so, too, for a plan that

@@ -148,6 +148,30 @@ def test_a_restart_in_the_second_try_goes_on_in_that_try(
     assert meta["created_at"] == meta["attempts"][0]["created_at"]
 
 
+@_ACROSS
+def test_a_run_that_dies_again_at_the_question_of_the_second_try_goes_on_in_that_try(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    # Nothing has finished between the end of the first try and the question.
+    tries = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
+    use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: 1}}}}"
+    _write(runs, f"effects:\n  - {use}\n", f"effects:\n  - {_ASKS}\n  - {tries}\n")
+    run = runs.start(first, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    again = runs.start(second, "--resume", runs.folder().name)
+    runs.wait_for("tries")
+    runs.asked()
+    runs.dies(again)
+    runs.answer()
+    out = tmp_path / "out.json"
+    _goes_on(runs, first, "--out", str(out))
+    assert runs.log() == ["tries", "tries"]
+    meta = json.loads(out.read_text())["prime"]["part"]["meta"]
+    assert (meta["retries_used"], len(meta["attempts"])) == (1, 2)
+
+
 @_ENGINES
 @pytest.mark.parametrize("why", ["restart", "inputs", "document"])
 def test_it_begins_again_if_it_says_so_or_is_another_one(runs: _Runs, engine: str, why: str) -> None:
@@ -400,6 +424,36 @@ def test_a_plan_that_asks_is_not_made_again(
     part = json.loads(out.read_text())["prime"]["part"]
     assert [plan["i"] for plan in part["meta"]["iterations"]] == [0, 1, 2]
     assert part["value"] is True
+
+
+@pytest.mark.parametrize("begins_with", ["a question", "another step"])
+@_ACROSS
+def test_a_run_that_dies_again_in_the_first_step_of_a_plan_keeps_that_plan(
+    runs: _Runs, first: str, second: str, begins_with: str
+) -> None:
+    # A run that goes on saves its state when the planning has ended, and the plan just begins.
+    _plan_that_asks(runs)
+    asks, after = read_yaml(_ASKS), read_yaml(_writes("after", "after"))
+    slow = read_yaml(_writes("slow", "slow", then="; test -e fast || sleep 60"))
+    _write_plans(runs, {"effects": [read_yaml(_writes("draft", "draft")), asks]})
+    run = runs.start(first, "doc.yml", "--config", "config.json")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    has_question = begins_with == "a question"
+    _write_plans(runs, {"effects": [asks if has_question else slow, after]})
+    again = runs.start(second, "--resume", runs.folder().name)
+    if has_question:
+        assert "iter_1" in (runs.asked() / "question.json").read_text()
+    else:
+        runs.wait_for("slow")
+    runs.dies(again)
+    if has_question:
+        runs.answer()
+    (runs.work / "fast").touch()
+    _write_plans(runs, {"done": True, "effects": []})
+    _goes_on(runs, first)
+    assert runs.log() == ["own", "draft", *([] if has_question else ["slow", "slow"]), "after"]
 
 
 @_ACROSS

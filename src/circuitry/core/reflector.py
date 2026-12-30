@@ -385,8 +385,9 @@ class ReflectorRuntime:
             questions[question_at] = question
 
     def _can_go_on(self, record: dict[str, Any], generated: dict[str, Any]) -> bool:
-        """Whether the state has the plan of *record*, and that it had begun. Then it
-        wasn't refused."""
+        """Whether the state has the plan of *record*, and that it hadn't ended. Its node may
+        have no ``inputs`` yet: a run can save its state when the plan begins, and not again
+        before the first step of the plan has finished."""
         i = record.get("i")
         node = generated.get(f"iter_{i}")
         meta = node.get("meta") if isinstance(node, dict) else None
@@ -395,7 +396,6 @@ class ReflectorRuntime:
             and 0 <= i < max(1, int(self.defn.max_iterations or 1))
             and isinstance(record.get("parsed"), dict)
             and isinstance(meta, dict)
-            and isinstance(meta.get("inputs"), dict)
             and not meta.get("completed_at")
         )
 

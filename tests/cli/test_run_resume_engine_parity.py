@@ -459,8 +459,8 @@ def _scenario(name: str) -> _Scenario:
     # issue #585: a reflector interrupted mid-plan reruns from its own
     # start on resume -- the scripted replies file provides two
     # identical replies, one for the interrupted attempt's own
-    # planning call and one for the resumed attempt's fresh one (an
-    # unfinished reflector never continues inside a generated plan).
+    # planning call and one for the resumed attempt's fresh one (after
+    # an interrupt or a failure, it doesn't go on in the plan).
     reply = (
         "  - text: |\n"
         "      done: false\n"

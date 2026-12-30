@@ -51,12 +51,16 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     first = run.run.ask({"path": "prime.x"})
     assert seen == [["lock", "run.json"]]
     assert first.outlives_restart
+    # No step has finished since, but there can be more to go on from: a `use` that tries again.
+    run.state["prime"]["part"] = {"meta": {"attempts": [{}]}}
     second = run.run.ask({"path": "prime.y"})
-    # Nothing has finished since, and what only began isn't written.
+    assert "part" in json.loads(file.read_text())["prime"]
+    # What only began isn't written.
     run.kept.on_write(run.state)
-    assert len(seen) == 1
-    run.finishes("b")
     assert len(seen) == 2
+    del run.state["prime"]["part"]
+    run.finishes("b")
+    assert len(seen) == 3
     assert list(json.loads(file.read_text())["prime"]) == ["a", "b"]
     first.take()
     assert file.exists()

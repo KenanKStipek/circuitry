@@ -67,6 +67,8 @@ class KeptState:
         with deferred_signal_region(), self._lock:
             self._folder = folder
             self._open_questions += 1
+            # Also what is new without a step that has finished: another try of a `use`.
+            self._written = None
             self._write_what_is_new()
             return self._written is not None
 

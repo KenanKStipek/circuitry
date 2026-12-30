@@ -416,8 +416,9 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   in the pass of a loop and in the branch in which it was. A step that was cut off
   begins again, and so does a `flow: tree` loop that wasn't finished, with what its
   finished passes did. In the document of a `use`, and in the plan of a `reflector`, it goes
-  on after the last finished step, too, and the plan isn't made again. Only a question among a
-  reflector's own steps, before there is a plan, lets the reflector begin again. If the run dies once more, it can go on once more, also if no
+  on after the last finished step, too, and the plan isn't made again. A question among a
+  reflector's own steps lets the reflector begin again, with the plans that it had already run.
+  If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.
