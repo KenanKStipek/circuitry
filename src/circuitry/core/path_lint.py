@@ -290,7 +290,7 @@ class StatePaths:
             opening, closing = read.braces
             fix = None
             same = [r for r in reads if (r.at, r.path) == (read.at, read.path) and r.braces]
-            if read.can_fix and not file and len(same) == 1:
+            if read.can_fix and len(same) == 1:
                 fix = Rewrite(read.start, read.end, f"{read.path}.value")
             in_file = f" in '{file}'" if file else ""
             message = (

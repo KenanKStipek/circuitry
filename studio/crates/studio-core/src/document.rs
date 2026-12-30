@@ -799,6 +799,29 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_step_in_a_text_is_a_warning_at_its_place_with_a_fix() {
+        let text = "name: Whole step\n\
+             effects:\n\
+             \x20 - {type: yield, name: draft, template: \"Hello\"}\n\
+             \x20 - {type: yield, name: post, template: \"Post: {{draft}}\"}\n";
+        let folder = folder(&[("a.yml", text)]);
+        let [warning] = &check(folder.path(), "a.yml", text, None).problems[..] else {
+            panic!("not one warning");
+        };
+        assert_eq!(warning.code, "whole-step");
+        assert_eq!(
+            warning.message,
+            "effects[1]: `{{draft}}` is the whole step, with its times and cost. \
+             Its text is `{{draft.value}}`."
+        );
+        assert_eq!(warning.document_path, "effects[1].template");
+        let fix = warning.fix.as_ref().unwrap();
+        let (start, end) = (fix.span.start.offset, fix.span.end.offset);
+        assert_eq!(&text[start as usize..end as usize], "draft");
+        assert_eq!(fix.text, "draft.value");
+    }
+
+    #[test]
     fn a_use_of_what_is_no_file_or_too_long_stays_one_step() {
         let long = format!(
             "effects: [{{type: yield, name: a, value: 1}}]\n{}",

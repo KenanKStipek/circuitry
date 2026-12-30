@@ -11,6 +11,7 @@ effects:
   - {type: yield, name: n_section, template: "[{{#draft}}{{value}}{{/draft}}{{^prime.draft}}x{{/prime.draft}}]"}
   - {type: yield, name: n_quoted, template: "[{{=<% %>=}}{{draft}}<%={{ }}=%>{{! {{draft}} }}]"}
   - {type: yield, name: n_later, template: "[{{last_one}} {{prime.last_one}}]"}
+  - {type: yield, name: n_loop_later, template: "[{{prime.l.last.s}} {{l.iter_0.s}}]"}
   - type: dynamic
     name: g
     effects:
@@ -36,6 +37,8 @@ effects:
       - {type: yield, name: n_item, template: "[{{row}} {{iter.index}}]"}
       - {type: yield, name: w_in_loop, template: "[{{s}}]"}
       - {type: yield, name: w_pass_before, template: "[{{prime.l.prev.w_pass_before}}]"}
+      - {type: yield, name: w_later_in_pass_before, template: "[{{prime.l.prev.later}}]"}
+      - {type: yield, name: later, template: "L"}
   - {type: yield, name: w_last, template: "[{{prime.l.last.s}}]"}
   - {type: yield, name: w_pass, template: "[{{l.iter_0.s}}]"}
   - {type: yield, name: w_step_called_row, template: "[{{row}}]"}
@@ -45,4 +48,9 @@ effects:
     effects:
       - {type: yield, name: b, template: "B"}
       - {type: yield, name: n_neighbor, template: "[{{b}}]"}
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then: [{type: yield, name: y, template: "Y"}]
+        else: [{type: yield, name: y, template: "N"}]
+      - {type: yield, name: n_neighbor_in_branches, template: "[{{t.y}}]"}
   - {type: yield, name: last_one, template: "[{{t.b.value}}]"}

@@ -464,6 +464,9 @@ def test_a_whole_step_in_each_field_that_takes_a_template(step: str, at: str) ->
         # The names of an `inline:` child are its own.
         ("effects: [{type: yield, name: draft, template: x}, {type: use, name: u, inline: "
         "\"effects: [{type: yield, name: draft, template: y}, {type: yield, name: b, template: '{{prime.draft}} {{draft}}'}]\"}]"),
+        # Nothing tells what steps a text brings into one.
+        ("effects: [{type: yield, name: draft, template: x}, {type: use, name: u, inline: "
+        "\"{{{input.steps}}}\\n  - {type: yield, name: b, template: '{{prime.draft}}'}\"}]"),
         # The steps of a reflector read its own node.
         ("effects: [{type: yield, name: draft, template: x}, {type: reflector, name: r, "
         "prime_template: '{{draft}}', effects: [{type: prompt, name: plan, template: '{{draft}}'}]}]"),

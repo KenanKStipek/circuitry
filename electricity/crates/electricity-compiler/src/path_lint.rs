@@ -430,7 +430,7 @@ impl StatePaths {
             let mut finding = Finding::at(read.place(where_), Code::WholeStep, message);
             let is_same =
                 |other: &&Read| other.at == read.at && other.path == path && other.braces.is_some();
-            if read.can_fix && file.is_none() && reads.iter().filter(is_same).count() == 1 {
+            if read.can_fix && reads.iter().filter(is_same).count() == 1 {
                 let fix = Correction::Rewrite(read.range.clone(), format!("{path}.value"));
                 finding = finding.with_fix(fix);
             }
