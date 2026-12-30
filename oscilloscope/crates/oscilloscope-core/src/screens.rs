@@ -3901,6 +3901,7 @@ mod tests {
         crate::render::Header {
             document: "feature-0417.yml".to_string(),
             description: None,
+            change_notice: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,

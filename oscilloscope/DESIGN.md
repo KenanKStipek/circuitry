@@ -489,6 +489,7 @@ oscilloscope/
       observe.rs   # live-state poller (mtime/size/inode, reread on rename), events tailer (partial-line safe)
       model.rs     # RunModel: rows, status (§2), loop progress, totals, `$ref` handling
       diff.rs      # snapshot diff -> Vec<LogLine>, events -> Vec<LogLine>, time-sorted by meta timestamps
+      text_of_run.rs # which text a run is of, now that its document may have changed (§6.3h)
       engine.rs    # trait Engine { fn command(&RunSpec) -> Command; fn caps() }: CofEngine, ElectricityEngine
       supervise.rs # spawn (process_group 0, stdin null, pipes), signal forwarding, exit status
       screens.rs   # Screen, header_line (the one source for the TUI header and --glance), what each screen draws
@@ -3272,7 +3273,7 @@ same directory (§6.3f), its plan compiles the same way, from its own first stat
 as it reads then, and the earlier run's steps and notice are gone from the moment the new run is
 seen. That includes a watch started in a directory an earlier run left its `state.json` in: it
 shows that run's plan until the next run starts.
-`osi watch --plan` always compiles the document it names. An attached run compiles the
+`osi watch --plan` compiles the document it names. An attached run compiles the
 document its state names in `runtime.last_run.orchestration_path` when that path is absolute,
 else the orchestration its registry entry names, with that entry's config. `osi <doc> -e …`
 compiles with its own `-e` entries, as §5 describes.
@@ -3298,6 +3299,46 @@ compile, every one is named ahead of the first one's reason, of which only the f
 `▸ couldn't compile use children a.yml, b.yml (a.yml: <reason>)`, so the cut takes the reason's end
 rather than a name. The rest of the plan is drawn as usual. Runs' list says nothing, and
 neither does any screen about a child whose file osi doesn't find (§5).
+
+**Which text is the run's (issue #1225).** The file at a document's path can be another text than the
+one that ran. `text_of_run::text_of_run` is the one place that decides, for every plan of a run:
+`plan::compile_for_run` asks it, and `osi <doc>`, `osi watch --plan`, Runs, a run opened from
+there and an earlier one all compile through that (`main::WatchPlanSource`). It
+compares `runtime.last_run.document_hash` with the hash of each text at hand, made by the engine's own
+code (`Loaded::content_digest`, and `legacy_sha256` for a state from before #407), so the files with
+prompts count too. The texts are, in this order: the one `--plan` names, or the file that `--as` ran
+(`runtime.last_run.text_path`), or the document's own file; then the copy in the run's
+folder (`text_of_run::copy_in`: `document` with the document's extension), which Circuitry Studio and
+`osi <doc>` leave there. The first with the run's hash gives the plan. What a copy names is looked for
+from the document's own path, as with `--as`. osi never writes over a file that is there: in a used
+`--out-dir`, `document.yml` can be the user's own.
+
+- *Without the run's text* the tree is empty, and everything is drawn from the state and the events.
+  `PlanTree::change_notice` is the sentence, `<file> has changed since this run began`. It stays on the status
+  line as a plan that doesn't compile does, and the run's own pane has it as `Note`
+  (`Header::change_notice`). A text that the run can't be said to have been one of, such as another
+  document after `--plan`, `isn't the text that this run began with`.
+- *A `use` child* is compared with `meta.orchestration_sha256` of its step, in every pass it ran in. If one
+  is another, the child's steps are left out and the sentence names it. Steps of one name in `then` and `else`
+  have the same path, so a node counts only for the step whose document it names (`meta.orchestration`), and so
+  does each `use` around it. A step that hasn't begun has no hash,
+  and nothing is said. When one begins with a text other than the plan's, `PlanTree::is_of` says so and the plan
+  compiles again.
+- *A `use` in a `use`.* When the outer one ends, the state can lose the steps in it, and the inner one's hash with
+  them (a `use` with outputs, or one that failed, without `runtime.state.record_children`). So the plan keeps the
+  hashes that it has seen, one for each pass (`PlanTree::note_what_ran`, for every state), and a plan that compiles
+  again takes them over from the one that it replaces. A run opened after the outer step has ended doesn't have the
+  hash, and nothing is said. Nor is one kept below a document that has changed itself, as the plan hasn't its steps:
+  if only the outer text comes back, after its step has ended, the inner one is drawn as its file reads now.
+- *While a run is on the screen* osi reads the documents again every two seconds (`PlanTree::look_again`).
+  The tree stays, as it is of the text that ran, and the sentence has the status line for ten seconds
+  (`App::say_news_of_the_document`; an open question goes first, and it waits) and the pane for as long as it is true. If a text that was missing
+  is back, the document's own or a `use` child's, the plan compiles.
+- *Before the hash is known* nothing flickers. Both engines write `last_run` with the hash before the first
+  live state, so a watched run has no plan until its hash is there. `osi <doc>` compiles from the file just
+  before it starts the engine and draws that at once; the first state then says whether the engine read the same
+  text. Only if the file was written in between does the plan compile again.
+- *A state without a hash* has the plan of the file, as before.
 
 ### 6.4 Tests
 
@@ -3330,6 +3371,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **The Signal screen (issue #956).** `oscilloscope-core/src/spending.rs` unit-tests the figures: a call's input spread over the columns it covers, an instant call keeping its tokens even at the run's end, the scale's round tops, the rate over the last minute or the whole shorter run, an agent drawn turn by turn and evenly when its turns' starts are missing, what `CALLS` says, and, on the `lanes` fixture, the ledger, the usual figures and `Ahead`, which leaves out the phase that seldom runs. `spending_screen.rs` unit-tests which rows show: finished phases opening in the rows to spare, the largest first; what `enter` opened or folded staying so; the order in which phases fold; the selection moving over folded phases too, starting on the running phase and, once the run has ended, on the largest; and the axis's ticks. `oscilloscope/src/spending_view.rs` unit-tests the drawing: the scale only growing while the run goes on and fitting once it has ended, the texts beside the chart, the title, the selected row's mark, what `enter` does on it, and which rows the chart and Biggest Calls have at each height. `biggest_calls.rs` unit-tests which prompts open, which calls share the last row and what a row opens, and `biggest_calls_view.rs` the columns at each width and the mark. `spending_chart.rs` unit-tests the zoom steps, the window under a cursor and the cursor's ends. `tui.rs` compares the whole screen with the five `signal--*` frames, and its `signal_*` tests press the keys: on the ledger, on Biggest Calls beside it and in its place, and on the chart. `oscilloscope/tests/e2e_tui_pty.rs` presses `1` during a live run on each engine: it folds the running phase and opens it again, opens a step full-screen and closes it, returns to the Tape, resizes to 120×30 and 80×24, and checks that below 80 columns the Tape is back without a key. `e2e_tui_pty_signal_long.rs` watches a synthetic run that started an hour ago: `┃` stays on screen, the time beside it moves, and the axis reads `1h00m`. `e2e_tui_pty_signal_keys.rs` presses `tab`, `enter`, `+`, `-`, `Home`, `←→` and `n` during a live run on each engine.
 - **The one summary function (issue #739).** `oscilloscope-core/src/summary.rs` unit-tests `json_value_summary`/`first_words`/`first_sentence_end`/`is_json_shaped` directly: a top-level string, a JSON-looking string that never parses (kept to the first-words rule), a string that genuinely does parse as an object or an array (summarised exactly as if it had arrived typed), null, a number and a boolean, an object with and without a summary-like field (tried in order, a blank one skipped), a nested empty object and array reading `0 keys`/`0 items`, a single item or key reading the singular (`1 item`/`1 key`), mixed value kinds in one object, an array of strings and of non-strings, an empty array, and cutting a long result to width with `⋯`. `oscilloscope-core/src/screens.rs` covers a finished prompt's own JSON reply on the Tape row and the Signal's own step row, an agent step whose `meta.raw` has nothing recorded falling through to the same summary on its own value, and the Flow rail's own selected pass pane summarising a prompt's JSON reply rather than dropping it; `oscilloscope-core/src/render.rs` covers a non-prompt step's own JSON value the same way, and that a plain-text, non-JSON reply or value keeps its own full preview rather than the summary's first-words cut at its first sentence. Issue #745's two fixes: the detail pane's own title cut (`tui::tape_detail_title_cut`) is unit-tested directly for a two-segment breadcrumb (dropping the first segment entirely rather than hard-clipping the step's own name), plus a `tui.rs` golden-style test over a real mid-run snapshot of `tests/fixtures/nested_tree_loops` at 120x30 for the deeper breadcrumb case; the same fixture's golden test covers `■ Run Started`/`■ Run End` reading at the exact column (in cells, not bytes) every other row's own widened name field starts at. `oscilloscope/tests/e2e_tui_pty.rs`'s `json_replies_read_as_short_summaries_not_raw_json` scripts an object with a summary field, an object of lists, an array of strings, an array of objects, a string holding JSON and plain text as a live `cof` run's own replies, and checks the replayed screen's finished rows: each reads its own short summary, and none shows `{"`/`["` anywhere.
 - **Flow rail order for a decision without evidence (issue #779).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against two unnamed `if`s on one host, the first (`a`) taking an `else` with no steps and the second (`b`) taking a branch with a real step: the rail's own station order matches the plan both before and after `b` resolves, `a`'s decision always ahead of `b`'s, never behind it. `oscilloscope/tests/e2e_tui_pty.rs`'s `an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one` runs the same shape against a real `cof`, pressing `2` once the run has ended, and checks the rail's own rendered row left to right: `a`'s own headline (`→ none`) reads at an earlier column than `b`'s (`→ then`).
+- **A document that has changed (issue #1225).** `oscilloscope-core/src/text_of_run.rs` unit-tests which text is the run's: the file, a changed one, a changed prompt file, one that doesn't parse, a state without a hash, an old hash, the copy, `--as`, `--plan`, a `use` child, one per pass, one in a `use` that has ended, and looking again. `main.rs` tests that the sentence is news once or stays, that a started run follows the text the engine read, and that the copy never replaces a file. `oscilloscope/tests/e2e_tui_pty_changed_document.rs` runs it on both engines: a run watched after its document changed, live and after its end, on the Flow, the Store and the Tape; a run osi starts, and the same one opened again; a changed `use` child; and one in a `use` that ends.
 - **A pending decision apart from its own branch rows (issue #797).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against all three narrower shapes, each built from hand-made `Row`s rather than a real run: a decision still pending, with a real step on both its own branches, spliced ahead of a plain sibling that already ran -- the decision's own `then`/`else` rows must not draw again, as plain stations, after that sibling; that same shape with the decision's own branch holding nothing but another unnamed `if` -- neither decision may draw after a later sibling that has nothing to do with either of them; and a decision whose own branch already ran but whose row carries no timestamp, sorting it after a later sibling -- the decision must place once the walk reaches that branch's own row, with the branch's real row inside its own taken lane rather than drawn again as a plain station.
 - **A watched run's plan, and a plan osi can't compile (issue #933).** `oscilloscope-core/src/plan.rs` unit-tests `watched_run_inputs`: a run's own string and integer inputs compile a document that requires both, a state with no `input` compiles nothing, and an `-e` entry is laid over the run's own value. `oscilloscope/src/tui.rs`'s `the_status_line_says_why_there_is_no_plan` draws the Flow with `App::plan_notice` set and checks the status line reads the notice while the header row is the same as without it. `oscilloscope/tests/e2e_tui_pty_watch_plan.rs`, on `cof` and on electricity: `osi watch --plan` started while the run has written nothing yet draws the required-input document's later step as waiting on the Tape and on the Flow; bare `osi` attached to a run that `osi <doc> -e … --log` launched does the same; a `--plan` whose required input the run never had shows the notice on the status line, with the header row ending on its clock and nothing about the plan written ahead of the TUI's alternate screen; and one `osi watch` over two runs of a document in one directory shows two loop passes on the Flow, then the second run's four, with a step the document gained between the runs drawn as waiting. `oscilloscope/src/main.rs` unit-tests the switch itself: a run whose plan can't compile followed by one whose plan can clears the notice, a `run_start` read ahead of its run's first state drops the replaced run's tree, and a `state.json` an earlier run left gives way to the watched run's plan.
 - **A finished container's station (issue #934).** `oscilloscope-core/src/rail.rs`'s `a_finished_container_station_reads_its_duration_and_tokens` covers a finished `use`, `dynamic` and `try`, one with no tokens, and a finished `use` whose own steps have left the state, its tokens included.
