@@ -74,12 +74,14 @@ def test_the_reference_says_that_a_step_cannot_change_the_id_of_its_run() -> Non
     assert paragraph.endswith("The step's own `env` can't change it.")
 
 
-def test_the_reference_says_everywhere_that_a_resume_keeps_the_passes_of_a_tree_loop() -> None:
+def test_the_reference_says_everywhere_that_a_resume_keeps_the_passes_and_branches_of_a_tree() -> None:
     """Three sections speak of it: `--resume`, what a signal stops, and `--until`."""
     text = _read(ORCHESTRATION_REFERENCE_PATH)
     paragraphs = [" ".join(paragraph.split()) for paragraph in text.split("\n\n")]
     [stopping] = [p for p in paragraphs if p.startswith("**Stopping a parallel step promptly.**")]
-    assert "A **named** `loop` with `flow: tree` is the exception: it keeps what its passes did" in stopping
+    assert "A `dynamic` with `flow: tree` keeps what its branches have done" in stopping
+    assert "A **named** `loop` with `flow: tree` keeps what its passes did in the same way." in stopping
+    assert "One without a name begins again as a whole." in stopping
     [after_until] = [p for p in paragraphs if p.startswith("**To go on after `--until`**")]
     assert "a loop without a name begins again" in after_until
     assert "flow: tree" not in after_until

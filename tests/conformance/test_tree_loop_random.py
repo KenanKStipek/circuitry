@@ -1,8 +1,9 @@
 """Made-up loops with ``flow: tree`` that end at a random moment, and go on (#1221).
 
 A case has up to three runs that end early (by a signal, or because a step fails), each on
-either engine, and one that finishes. Its list can change in between. The steps note when
-they begin and when they end. Then two things have to be so:
+either engine, and one that finishes. Its list can change in between. The loop can be a branch
+of a group with ``flow: tree`` (#1238), and have such groups in it. The steps note when they
+begin and when they end. Then two things have to be so:
 
 * A step that has ended runs again only if the run ended right then, and nothing that comes
   after the step had begun yet.
@@ -67,6 +68,9 @@ class _Case:
         self.label = pick.random() < 0.3
         self.items = [self._item(f"i{i}") for i in range(pick.randint(1, 7))]
         self.max_iterations = pick.choice([None, None, len(self.items) + 2, max(1, len(self.items) - 1)])
+        #: What runs beside the loop, or None if nothing is around it.
+        self.beside = [self._nodes(pick.randint(1, 3), depth=1) for _ in range(pick.randint(1, 2))]
+        self.is_in_a_group = pick.random() < 0.6
 
     def _item(self, name: str) -> dict[str, Any]:
         return {"id": name, "odd": self.random.choice(_ODD)}
@@ -82,7 +86,7 @@ class _Case:
             node: Node = {"is": self.random.choice(kinds), "name": self._name()}
             if node["is"] in ("group", "if", "loop"):
                 node["in"] = self._nodes(self.random.randint(1, 2), depth + 1)
-            if node["is"] == "loop":
+            if node["is"] in ("group", "loop"):
                 node["flow"] = self.random.choice(["chain", "tree"])
             nodes.append(node)
         return nodes
@@ -112,6 +116,12 @@ class _Case:
             loop["max_iterations"] = self.max_iterations
         if self.label:
             loop["label"] = "of {{it.id}}"
+        if self.is_in_a_group:
+            groups = [
+                {"type": "dynamic", "name": f"g{i}", "effects": [_written(n, "") for n in nodes]}
+                for i, nodes in enumerate(self.beside)
+            ]
+            loop = {"type": "dynamic", "name": "all", "flow": "tree", "effects": [loop, *groups]}
         first, last = ({"is": "step", "name": name} for name in ("first", "last"))
         return json.dumps({"effects": [_written(first, ""), loop, _written(last, "")]})
 
@@ -120,8 +130,16 @@ class _Case:
         items = self.items[: self.max_iterations]
         found: dict[str, Place] = {"first-": ((True, 0),), "last-": ((True, 2),)}
         for i, item in enumerate(items):
-            found.update(_places(self.body, item["id"], ((True, 1), (False, i))))
+            found.update(_places(self.body, item["id"], ((True, 1), (False, 0), (False, i))))
+        if self.is_in_a_group:
+            for i, nodes in enumerate(self.beside, 1):
+                found.update(_places(nodes, "", ((True, 1), (False, i))))
         return found
+
+    def loop_in(self, state: dict[str, Any]) -> dict[str, Any]:
+        prime = state.get("prime", {})
+        loop: dict[str, Any] = (prime.get("all", {}) if self.is_in_a_group else prime).get("files", {})
+        return loop
 
 
 def _written(node: Node, of: str) -> dict[str, Any]:
@@ -138,7 +156,7 @@ def _written(node: Node, of: str) -> dict[str, Any]:
         params = {"command": "sh", "allowed_commands": ["sh"], "args": ["-c", script]}
         return {"type": "tool", "name": name, "provider": "shell", "params": params}
     if kind == "group":
-        return {"type": "dynamic", "name": name, "effects": [_written(n, of) for n in node["in"]]}
+        return {"type": "dynamic", "name": name, "flow": node["flow"], "effects": [_written(n, of) for n in node["in"]]}
     if kind == "if":
         condition = {"mode": "cel", "expr": "size(state.input.items) > 0"}
         return {"type": "if", "if": condition, "then": [_written(n, of) for n in node["in"]]}
@@ -157,6 +175,9 @@ def _places(nodes: list[Node], of: str, at: Place) -> Iterator[tuple[str, Place]
         elif node["is"] == "loop":
             for j, item in enumerate(("x", "y")):
                 yield from _places(node["in"], f"{of}.{item}", (*here, (node["flow"] == "chain", j)))
+        elif node["is"] == "group" and node["flow"] == "tree":
+            for j, branch in enumerate(node["in"]):
+                yield from _places([branch], of, (*here, (False, j)))
         elif node["is"] != "ask":
             yield from _places(node["in"], of, here)
 
@@ -172,6 +193,8 @@ def _without_times(value: Any) -> Any:
     if isinstance(value, dict):
         if "last" in value:  # A loop with `flow: chain` that goes on leaves it where it was.
             value = {**{k: v for k, v in value.items() if k != "last"}, "last": value["last"]}
+        if value.get("meta", {}).get("flow") == "tree" and "item_digests" not in value["meta"]:
+            value = dict(sorted(value.items()))  # What a branch without a name still does comes last.
         return {
             k: _without_times(v)
             for k, v in value.items()
@@ -280,7 +303,8 @@ class _Player:
         (work / "doc.yml").write_text(case.document())
         given = work / "input.json"
         given.write_text(json.dumps({"input": {"items": case.items, "pair": ["x", "y"]}}))
-        inside = [step for step in case.steps() if step not in ("first-", "last-")]
+        ids = [item["id"] for item in case.items]
+        inside = [step for step in case.steps() if step.partition("-")[2].partition(".")[0] in ids]
         broken = set(pick.sample(inside, min(len(inside), pick.choice([0, 0, 1, 2]))))
         for step in broken:
             (work / f"broken-{step}").touch()
@@ -294,7 +318,7 @@ class _Player:
             how, state = self.left()
             seen[f"{'a signal' if code < 0 or code > 128 else 'failed'}, {how[0]}"] += 1
             saved = json.loads(state.read_text())
-            loop = saved.get("prime", {}).get("files", {}).get("meta", {})
+            loop = case.loop_in(saved).get("meta", {})
             if loop.get("completed_at") and not loop.get("error"):
                 continue  # The loop is over. It keeps what it has, whatever changes now.
             if how[0] == "doc.yml" and pick.random() < 0.4:

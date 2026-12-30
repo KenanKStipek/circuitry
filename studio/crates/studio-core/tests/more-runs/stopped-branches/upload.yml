@@ -1,0 +1,32 @@
+# Somebody stops it while two of its branches run.
+adapter: scripted
+model: scripted-model
+effects:
+  - type: dynamic
+    name: both
+    flow: tree
+    max_concurrency: 2
+    effects:
+      - type: prompt
+        name: summary
+        template: "What is in the files?"
+      - type: dynamic
+        name: upload
+        effects:
+          - type: yield
+            name: name
+            template: "a.txt"
+          - type: tool
+            name: send
+            provider: shell
+            params: {command: sleep, args: ["30"], allowed_commands: ["sleep"]}
+          - type: yield
+            name: sent
+            template: "yes"
+      - type: tool
+        name: check
+        provider: shell
+        params: {command: sleep, args: ["30"], allowed_commands: ["sleep"]}
+      - type: yield
+        name: last
+        template: "It never begins."

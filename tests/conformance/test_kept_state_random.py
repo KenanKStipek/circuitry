@@ -12,8 +12,13 @@ to be so:
 That doesn't depend on the moment of a kill, but for a step in another branch that ends
 just when a copy is made: it may be done again.
 
+Another run of a made-up document is stopped, by Ctrl-C or SIGTERM, up to three times while
+some of its steps wait (#1238). The same two things have to be so when a run goes on from what
+it has written with ``--out``. Everything in it is in a group with ``flow: tree``.
+
 ``python -m tests.conformance.test_kept_state_random <electricity> <first seed> <how many>
-<engine that is killed> <engine that goes on>`` runs more of them.
+<engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped`` after
+that, more of those that are stopped.
 """
 
 from __future__ import annotations
@@ -24,6 +29,8 @@ import os
 import random
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,7 +43,7 @@ from typing import Any
 import pytest
 
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
-from .test_paused_run_parity import _Runs
+from .test_paused_run_parity import _PAIRS, _Runs
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
 
@@ -50,13 +57,17 @@ Node = dict[str, Any]
 
 
 class _Case:
-    """What one seed makes up."""
+    """What one seed makes up. One that is *stopped* has no steps that fail: after a stop, a
+    `use` counts its tries from the start."""
 
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, *, stopped: bool = False) -> None:
         self.random = random.Random(seed)
+        self.stopped = stopped
         self._names = 0
         self._retried = 0
         self.nodes = self._nodes(self.random.randint(2, 3), depth=0, in_while=False)
+        if stopped:
+            self.nodes = [{"is": "group", "name": "all", "has_name": True, "flow": "tree", "in": self.nodes}]
 
     def _nodes(self, count: int, depth: int, in_while: bool) -> list[Node]:
         return [self._node(depth, in_while) for _ in range(count)]
@@ -70,7 +81,7 @@ class _Case:
         self._names += 1
         node: Node = {"is": kind, "name": f"n{self._names}"}
         if kind == "step":
-            node["waits"] = pick.random() < 0.2
+            node["waits"] = pick.random() < (0.5 if self.stopped else 0.2)
             return node
         node["has_name"] = kind in ("group", "use") or pick.random() < 0.5
         node["flow"] = pick.choice(["chain", "tree"])
@@ -80,7 +91,7 @@ class _Case:
         node["then"] = pick.random() < 0.7
         node["fails_first"] = False
         steps = list(_that_can_fail(node["in"]))
-        if kind == "use" and steps and self._retried < 2 and pick.random() < 0.6:
+        if not self.stopped and kind == "use" and steps and self._retried < 2 and pick.random() < 0.6:
             self._retried += 1
             node["fails_first"] = True
             pick.choice(steps)["fails"] = True
@@ -90,7 +101,9 @@ class _Case:
         files = {"step.sh": _STEP}
         ask = {"type": "tool", "name": "go", "provider": "ask", "params": {"question": "Go?", "options": ["yes", "no"]}}
         effects = [ask, *(_written(node, "", files) for node in self.nodes)]
-        files["doc.yml"] = json.dumps({"effects": effects})
+        # After a stop, a `use` goes on inside only with this.
+        runtime = {"runtime": {"state": {"record_children": True}}} if self.stopped else {}
+        files["doc.yml"] = json.dumps({"effects": effects, **runtime})
         return files
 
 
@@ -104,7 +117,8 @@ def _that_can_fail(nodes: list[Node]) -> Iterator[Node]:
             yield from _that_can_fail(node["in"])
 
 
-#: `sh step.sh <step> [waits] [fails]`. Only the run that is killed has the folder `copies`.
+#: `sh step.sh <step> [waits] [fails]`. Only the run that is killed has the folder `copies`, and
+#: only those that are stopped have `stops`.
 _STEP = """\
 i=$1
 if test -d copies; then
@@ -114,7 +128,7 @@ if test -d copies; then
 fi
 echo "B $i" >> log
 sleep 0.0$(( $$ % 5 + 1 ))
-if test "$2" = waits && test -d copies; then
+if test "$2" = waits && { test -d copies || test -d stops; }; then
   n=0; while ! test -e go-$i; do sleep 0.02; n=$((n + 1)); test $n -lt 9000 || exit 9; done
 fi
 if test "$3" = fails && ! grep -qx "F $i" log; then
@@ -350,8 +364,8 @@ def _comparable(value: Any) -> Any:
 
 
 class _Player:
-    def __init__(self, folder: Path, electricity: Path, seed: int) -> None:
-        self.case = _Case(seed)
+    def __init__(self, folder: Path, electricity: Path, seed: int, *, stopped: bool = False) -> None:
+        self.case = _Case(seed, stopped=stopped)
         self.whole = _InOneGo(self.case)
         self.files = self.case.files()
         self.electricity = electricity
@@ -432,6 +446,69 @@ class _Player:
             self.copies.append(_Copy(name, state, before, after, by))
             self.seen["when a step begins"] += 1
 
+    def _stops(self, run: subprocess.Popen[str], ends: signal.Signals) -> bool:
+        """Lets the waiting steps of *run* go, one after the other, and stops it at some moment
+        when nothing else goes on. False if it ended before."""
+        until, since = time.monotonic() + _DEADLINE_S, time.monotonic()
+        before = seen = len(self._log())
+        while run.poll() is None:
+            assert time.monotonic() < until, f"it didn't end: {self._log()}"
+            time.sleep(0.01)
+            log = self._log()
+            if len(log) != seen:
+                seen, since = len(log), time.monotonic()
+            # `cof` takes a while to begin.
+            if time.monotonic() - since < _QUIET_S or seen == before:
+                continue
+            open_ones = _counted(log, "B") - _counted(log, "EF")
+            waits = sorted(step for step in open_ones if not (self.runs.work / f"go-{step}").exists())
+            if not waits:
+                continue
+            if self.case.random.random() < 0.5:
+                run.send_signal(ends)
+                return True
+            (self.runs.work / f"go-{self.case.random.choice(waits)}").touch()
+            since = time.monotonic()
+        return False
+
+    def is_stopped_and_goes_on(self, engines: list[str], final: Any) -> None:
+        """Each of the *engines* goes on with what the one before it has left."""
+        work, pick = self.runs.work, self.case.random
+        self._write_files(work)
+        (work / "answers.json").write_text('{"prime.go": "yes"}')
+        (work / "log").touch()
+        (work / "stops").mkdir()
+        given = ["--state", "input.json", "--answers", "answers.json"]
+        expected: _Expected | None = None
+        for i, engine in enumerate(engines):
+            if i == len(engines) - 1:
+                (work / "stops").rmdir()  # It gets to the end.
+            kept = self._log()
+            run = self.runs.start(engine, "doc.yml", *given, "--out", "out.json")
+            ends = pick.choice([signal.SIGINT, signal.SIGTERM])
+            has_stopped = self._stops(run, ends)
+            code, said = self.runs.end(run)
+            lines = self._log()[len(kept) :]
+            assert code == ({signal.SIGINT: 130, signal.SIGTERM: 143}[ends] if has_stopped else 0), f"{said}\n{lines}"
+            if expected is not None:
+                self.check(expected, lines, whole=not has_stopped)
+                self.seen["gone on with"] += 1
+            if not has_stopped:
+                self.seen["ended before"] += expected is None
+                break
+            self.seen[f"stopped by {ends.name}"] += 1
+            log = self._log()
+            state = (work / "out.json").read_text()
+            expected = _Expected(self.whole, _Copy("stopped", state, log, log, None))
+            # What has to be done again counts as not done.
+            again = {step.step for step in expected.must}
+            self.seen["began again as a whole"] += len({id(step) for step in expected.must} & expected.done)
+            (work / "log").write_text("".join(f"{line}\n" for line in log if line[2:] not in again))
+            (work / "stopped.json").write_text(state)
+            given = ["--state", "stopped.json", "--resume", "it", "--answers", "answers.json"]
+        state = _comparable(json.loads((work / "out.json").read_text())["prime"])
+        self._is_same(final, state)
+
     def final_state(self) -> Any:
         """That of a run in one go."""
         folder = self.folder / "whole"
@@ -473,20 +550,26 @@ class _Player:
         assert code == 0, f"{said}\n{lines}"
         self.check(expected, lines)
         state = _comparable(json.loads((folder / "out.json").read_text())["prime"])
-        texts = [json.dumps(each, indent=1, sort_keys=True).splitlines() for each in (final, state)]
-        diff = list(difflib.unified_diff(*texts, "in one go", "gone on with", lineterm="", n=3))
-        assert not diff, "\n".join(diff[:40])
+        self._is_same(final, state)
         self.seen["gone on with"] += 1
         self.seen["done again"] += len([line for line in lines if line[0] in "EF"]) - len(expected.must)
         self.seen["began again as a whole"] += len({id(step) for step in expected.must} & expected.done)
         shutil.rmtree(folder)
 
-    def check(self, expected: _Expected, lines: list[str]) -> None:
+    def _is_same(self, final: Any, state: Any) -> None:
+        texts = [json.dumps(each, indent=1, sort_keys=True).splitlines() for each in (final, state)]
+        diff = list(difflib.unified_diff(*texts, "in one go", "gone on with", lineterm="", n=3))
+        assert not diff, "\n".join(diff[:40])
+
+    def check(self, expected: _Expected, lines: list[str], *, whole: bool = True) -> None:
+        """*whole*: the run has come to its end."""
         ran = _counted(lines, "EF")
         must = Counter(step.step for step in expected.must)
         may = Counter(step.step for step in expected.may)
         again = ran - must - may
         assert not again, f"done, and done again: {sorted(again)}"
+        if not whole:
+            return
         assert not must - ran, f"not done: {sorted(must - ran)}"
         # Which time of a step this is: its last ones.
         found: list[tuple[int, int, _Run]] = []
@@ -501,18 +584,23 @@ class _Player:
                     assert end < begin, f"{step.step} began before {other.step} had ended"
 
 
-def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str) -> Counter[str]:
-    player = _Player(folder, electricity, seed)
+def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str, *, stopped: bool = False) -> Counter[str]:
+    player = _Player(folder, electricity, seed, stopped=stopped)
     copy: _Copy | None = None
     try:
         final = player.final_state()
+        if stopped:
+            engines = [killed, goes_on] * 2
+            player.is_stopped_and_goes_on(engines[: player.case.random.randint(2, 4)], final)
+            player.seen["documents"] += 1
+            return player.seen
         player.play(killed)
         for copy in player.copies:
             player.goes_on(copy, goes_on, final)
         player.seen["documents"] += 1
         return player.seen
     except Exception as exc:
-        where = f"copy {copy.name}, made after {copy.after}" if copy else "no copy"
+        where = f"copy {copy.name}, made after {copy.after}" if copy else f"no copy, log {player.runs.log()}"
         told = [f"seed {seed}, {killed} killed, {goes_on} goes on, {where}: {exc!r}", str(exc)]
         raise AssertionError("\n".join([*told, *(f"{name}: {text}" for name, text in player.files.items() if name != "step.sh")])) from exc
     finally:
@@ -538,7 +626,15 @@ def test_a_run_goes_on_from_what_is_saved_when_a_step_begins(
     _play(tmp_path, electricity_binary, seed, killed, goes_on)
 
 
-def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str) -> int:
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(("stopped", "goes_on"), _PAIRS)
+def test_a_run_goes_on_from_what_it_has_when_it_is_stopped(
+    seed: int, stopped: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
+) -> None:
+    _play(tmp_path, electricity_binary, seed, stopped, goes_on, stopped=True)
+
+
+def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str, *more: str) -> int:
     from concurrent.futures import ThreadPoolExecutor
 
     seen: Counter[str] = Counter()
@@ -546,7 +642,7 @@ def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str) 
     def one(seed: int) -> None:
         folder = Path(tempfile.mkdtemp())
         try:
-            seen.update(_play(folder, electricity, seed, killed, goes_on))
+            seen.update(_play(folder, electricity, seed, killed, goes_on, stopped="stopped" in more))
         except Exception as exc:
             seen["WRONG"] += 1
             print(str(exc)[:3500], "\n---", flush=True)
@@ -560,4 +656,4 @@ def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str) 
 
 
 if __name__ == "__main__":
-    sys.exit(min(1, _many(Path(sys.argv[1]).absolute(), int(sys.argv[2]), int(sys.argv[3]), *sys.argv[4:6])))
+    sys.exit(min(1, _many(Path(sys.argv[1]).absolute(), int(sys.argv[2]), int(sys.argv[3]), *sys.argv[4:7])))
