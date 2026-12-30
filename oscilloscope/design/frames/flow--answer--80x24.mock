@@ -3,7 +3,7 @@
 #! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
 #! title: osi — flow · the form of its question
 #! state: answer
-#! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a question that has been open for 3m12s is in the place of the push `a` has opened its form.
+#! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a question that has been open for 3m12s is in the place of the push. `a` has opened its form
 #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope asks writes it
 {fg.faint} osi  change · verdant-warbler · ? Waits for You 3m12s         FLOW    17:52:56 {/}
 {fg.faint}╭─{/}{accent.secondary}╭ {/}{fg.default bold}Delivery windows · open_pr asks {/}{accent.secondary}─────────────────────────────────────────╮{/}{fg.faint}─╮{/}

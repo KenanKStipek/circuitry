@@ -1111,6 +1111,9 @@ still reads from glyphs and modifiers, never colour alone.
   checks: it gives the form a size, the keys (`key_of`) and, while an answer is on its way, no more
   keys; and it draws its lines (`Line`, `Style`) in the roles of the theme. One `Answering` lives as long
   as osi does, above Runs and the run that is opened from it, so a form that was put off keeps its text.
+  So does one whose answer the run hasn't looked at within ten seconds (`Outcome::Waits`): it is closed and
+  put off, as the run may still refuse the answer. If another answer is in the way (`Outcome::Another`) and
+  the question is still open, the form stays. It goes with the question.
 - **Keys while it is open.** All go to the form but Ctrl-C, which osi handles as always, before anything
   else. `events::EventReader` splits Alt with a key into `esc` and the key, except for a form. Bracketed
   paste is on only while a form is open. What is typed before the next question opens is dropped.

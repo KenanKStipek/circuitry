@@ -33,7 +33,8 @@ use crate::tui::asks_style;
 /// Whose answers these are, and who holds the countdown.
 const FROM: &str = "osi";
 /// How long a run has to look at an answer.
-const TAKES: Duration = Duration::from_secs(10);
+const TAKES: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+const ANOTHER_WAITS: &str = "The run hasn't looked at an earlier answer yet. This one wasn't sent.";
 /// How often it is looked whether the question is still open, and what its clock says.
 const LOOKS: Duration = Duration::from_millis(200);
 /// How long the state of a run has to say who else has answered.
@@ -297,9 +298,8 @@ impl Answering {
             if open.sent.is_none() && open.looked.elapsed() >= LOOKS {
                 open.looked = Instant::now();
                 needs_draw = true;
-                let is_open = open.question.folder.join("question.json").exists();
                 // One that was killed leaves its folder.
-                if !is_open || !open.run.is_there() {
+                if !open.is_asked() || !open.run.is_there() {
                     self.has_gone();
                 } else if let Some(from) = open.question.answered_from() {
                     // It is gone in a moment, if its run takes that.
@@ -345,6 +345,7 @@ impl Answering {
             }
         };
         open.sent = None;
+        let waits = matches!(outcome, Ok(Outcome::Waits));
         let form = self.forms.get_mut(&open.id);
         let said = match outcome {
             Err(err) => {
@@ -361,6 +362,13 @@ impl Answering {
                 }
                 return true;
             }
+            // The run may yet refuse the one that is there.
+            Ok(Outcome::Another) if open.is_asked() => {
+                if let Some(form) = form {
+                    form.not_edited(ANOTHER_WAITS);
+                }
+                return true;
+            }
             Ok(Outcome::Another) => {
                 self.has_gone();
                 return true;
@@ -374,10 +382,15 @@ impl Answering {
         let Some(open) = self.close() else {
             return true;
         };
-        self.forms.remove(&open.id);
         self.said = Some(format!("{}: {said}", step_of(&open.question)));
         // What is typed before the next question is there must not answer it.
         events.discard();
+        if waits {
+            // The question is still open, and what was typed is needed if the run refuses it.
+            self.put_off.push(open.id);
+            return true;
+        }
+        self.forms.remove(&open.id);
         let run_id = text(&open.run.data, "run_id");
         self.open_next(run_id.as_deref(), open.ctrl_c, open.done + 1);
         true
@@ -516,6 +529,10 @@ impl Drop for Answering {
 }
 
 impl Open {
+    fn is_asked(&self) -> bool {
+        self.question.folder.join("question.json").exists()
+    }
+
     /// With each key: the countdown stands while somebody is typing.
     fn hold(&mut self) {
         if self.question.clock().is_some() {
@@ -726,11 +743,15 @@ mod tests {
             let about = dict(&serde_json::json!({"document": "ship.yml"}));
             let run = QuestionsOfRun::new(RUN, about).within(dir.path().join("questions"));
             let mut run = run;
+            let question = Self::ask(&mut run, "prime.ship.go");
+            Asks { question, run, dir }
+        }
+
+        fn ask(run: &mut QuestionsOfRun, path: &str) -> OpenQuestion {
             let field = serde_json::json!({"name": "value", "question": "Go?", "type": "string"});
             let form = serde_json::json!({"title": "Go?", "single": true, "fields": [field]});
-            let asked = serde_json::json!({"path": "prime.ship.go", "form": form});
-            let question = run.ask(dict(&asked)).unwrap();
-            Asks { question, run, dir }
+            let asked = serde_json::json!({"path": path, "form": form});
+            run.ask(dict(&asked)).unwrap()
         }
 
         fn opened(&self) -> Answering {
@@ -744,6 +765,89 @@ mod tests {
     fn look(answering: &mut Answering) -> Looked {
         std::thread::sleep(LOOKS);
         answering.look(&mut EventReader::without_a_terminal(), |_| None)
+    }
+
+    /// Types *text* and sends the form. What is said once that has come to something.
+    fn send(answering: &mut Answering, text: &str) -> Option<String> {
+        if !text.is_empty() {
+            answering.key(&Key::Text(text.to_string()));
+        }
+        answering.key(&Key::Enter);
+        let is_sent = |it: &Answering| it.open.as_ref().is_some_and(|open| open.sent.is_some());
+        assert!(is_sent(answering));
+        let deadline = Instant::now() + TAKES * 10;
+        loop {
+            let said = look(answering).said;
+            if !is_sent(answering) {
+                return said;
+            }
+            assert!(Instant::now() < deadline, "nothing came of the answer");
+        }
+    }
+
+    fn path_of_open(answering: &Answering) -> String {
+        path_of(&answering.open.as_ref().unwrap().question)
+    }
+
+    fn shows(answering: &mut Answering, text: &str) -> bool {
+        let id = &answering.open.as_ref().unwrap().id;
+        let form = answering.forms.get_mut(id).unwrap();
+        form.resize((76, 20));
+        let lines = form.lines(&Clock::default());
+        let words = lines
+            .iter()
+            .flatten()
+            .flat_map(|(text, _)| text.split_whitespace());
+        words.collect::<Vec<_>>().join(" ").contains(text)
+    }
+
+    #[test]
+    fn an_answer_the_run_has_not_looked_at_closes_the_form_and_keeps_its_text() {
+        let mut asks = Asks::new();
+        let _second = Asks::ask(&mut asks.run, "prime.ship.who");
+        let mut answering = asks.opened();
+        let said = send(&mut answering, "plan");
+        let waits = "go: the run hasn't looked at the answer yet: it will once it goes on";
+        assert_eq!(said.as_deref(), Some(waits));
+        assert!(!answering.is_open(), "{}", path_of_open(&answering));
+        // The run goes on, and refuses it.
+        let sent = asks.question.answer().unwrap();
+        assert_eq!(sent.given, "plan".into());
+        asks.question.refuse(&sent, vec!["no".into()]).unwrap();
+        // It is put off, so the other one is first.
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        assert_eq!(path_of_open(&answering), "prime.ship.who");
+        answering.key(&Key::Esc);
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        assert_eq!(path_of_open(&answering), "prime.ship.go");
+        send(&mut answering, "");
+        assert_eq!(asks.question.answer().unwrap().given, "plan".into());
+    }
+
+    #[test]
+    fn an_answer_behind_one_that_waits_stays_in_the_form() {
+        let mut asks = Asks::new();
+        let mut answering = asks.opened();
+        let other = |asks: &Asks| asks.question.send("other".into(), "terminal").unwrap();
+        assert!(other(&asks));
+        assert_eq!(send(&mut answering, "plan"), None);
+        assert!(answering.is_open() && shows(&mut answering, ANOTHER_WAITS));
+        // The run refuses the other one, and it is the turn of this one.
+        let sent = asks.question.answer().unwrap();
+        asks.question.refuse(&sent, vec!["no".into()]).unwrap();
+        send(&mut answering, "");
+        let sent = asks.question.answer().unwrap();
+        assert_eq!((sent.given.clone(), &*sent.source), ("plan".into(), FROM));
+        asks.question.refuse(&sent, vec!["no".into()]).unwrap();
+        // The run takes the other one.
+        assert!(other(&asks));
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        assert_eq!(send(&mut answering, ""), None);
+        assert_eq!(look(&mut answering).said, None);
+        asks.question.take();
+        let said = look(&mut answering).said;
+        assert_eq!(said.as_deref(), Some("go was answered in the terminal"));
+        assert!(!answering.is_open() && answering.forms.is_empty());
     }
 
     #[test]

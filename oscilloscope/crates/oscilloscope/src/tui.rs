@@ -13551,7 +13551,7 @@ mod tape_frame_goldens {
             true => (
                 "answer",
                 "the form of its question",
-                " `a` has opened its form.",
+                ". `a` has opened its form",
             ),
             false => ("asks", "a run that waits for a person", ""),
         };

@@ -265,12 +265,12 @@ long as nothing else in there runs. A run in which only a question is open is
 `● Running`, and the question is shown all the same.
 
 - **Runs** has every run on this computer that waits on top, whoever started it: with the
-  step, the question, its first options and the command that answers it. The first line of the
-  screen counts them. A run that was started without `--live-state` and `--events` is there as
+  step, the question, its first options and, where there is room, the command that answers it. The
+  first line of the screen counts them. A run that was started without `--live-state` and `--events` is there as
   well, with what is known about it; there is nothing to open, and `enter` says so. You can
   answer it all the same.
-- **In a run,** the status line of every screen has the oldest open question and the command
-  (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
+- **In a run,** the status line of every screen has the oldest open question and, where there is
+  room, the command (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
   options. While osi follows, it selects the step that asks, on every screen and before anything
   that works: with several open, the one that has waited longest. What you select yourself stays.
   Once there is an answer, the pane says where it came from and after how long:
@@ -295,6 +295,10 @@ is for the form, so `q`, `?` and the digits are text there. What you paste comes
   next one opens. With `esc` and `a` you also get to the next without an answer.
 - **If the run doesn't take the answer,** the form stays, with the reason. If somebody answers
   somewhere else first, it closes, and the status line says where.
+- **If the run hasn't looked at the answer after ten seconds,** because it is paused, for example,
+  the form closes, and the status line says so. The run looks at it once it goes on. If it refuses it
+  then, the question stays open, and what you have filled in is there again with `a`. As long as an
+  answer waits like this, no other one is sent.
 - **Ctrl-C** does what it does without the form: it stops a run that osi has started, and else it
   leaves osi. The last line of the form says which.
 
