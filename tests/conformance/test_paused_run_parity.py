@@ -426,6 +426,54 @@ def test_an_answered_question_has_gone_when_the_next_step_begins(runs: _Runs, en
     assert (runs.work / "seen").read_text().split() == ["lock", "run.json"]
 
 
+#: Of all that the document has done, only the answer stays in the state.
+_USES_FOR_ITS_ANSWER = "type: use, name: all, path: child.yml, outputs: {go: prime.go.value}"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_an_answered_question_has_gone_with_the_document_that_ended_with_it(runs: _Runs, engine: str) -> None:
+    looks = _writes("looks", "looks", then='; ls -A "$CIRCUITRY_QUESTIONS_DIR"/*/ > seen')
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {{{_USES_FOR_ITS_ANSWER}}}\n  - {looks}\n")
+    (runs.work / "child.yml").write_text(f"effects:\n  - {_ASKS}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert (runs.work / "seen").read_text().split() == ["lock", "run.json"]
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_an_answer_does_not_count_for_the_next_attempt(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    """A document that is used asks, its answer isn't the expected one, and the run dies in
+    the second attempt, before it asks."""
+    slow = _writes("draft", "draft", then="; test $(wc -l < log) -ne 2 || sleep 60")
+    (runs.work / "child.yml").write_text(f"effects:\n  - {slow}\n  - {_ASKS}\n")
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{{_USES_FOR_ITS_ANSWER}, retries: {{max_attempts: 2, backoff_ms: 0}}, "
+        "expect: {mode: cel, expr: value.go == 'go'}}\n"
+    )
+    run = runs.start(first, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer("stop")
+    run = runs.start(second, "--resume", runs.folder().name)
+    until = time.monotonic() + _DEADLINE_S
+    while runs.log() != ["draft", "draft"]:
+        assert time.monotonic() < until and run.poll() is None, f"no second attempt, only {runs.log()}"
+        time.sleep(0.02)
+    runs.dies(run)
+    out = tmp_path / "out.json"
+    run = runs.start(first, "--resume", runs.folder().name, "--out", str(out))
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert json.loads(out.read_text())["prime"]["all"]["value"] == {"go": "go"}
+    assert runs.log() == ["draft"] * 3
+    assert not list(runs.questions.iterdir())
+
+
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_whoever_sees_a_question_can_shut_the_computer_down(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n")
