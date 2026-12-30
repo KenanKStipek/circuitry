@@ -644,6 +644,13 @@ impl Runs {
         self.refresh(now);
     }
 
+    /// Removes a paused run with its questions. What there is to say of it.
+    fn forget(&mut self, run_id: &str, now: &str) -> Option<String> {
+        let forgotten = self.asking.forget(run_id);
+        self.refresh(now);
+        forgotten.err()
+    }
+
     /// The run at `cursor`, or why it can't be opened.
     fn at(&self, cursor: usize) -> Result<OpenRun, Option<String>> {
         let current = self.screen.running.iter().chain(&self.screen.finished);
@@ -685,6 +692,8 @@ enum OpenRun {
 enum RunsAction {
     Quit(u8),
     Open(OpenRun),
+    /// A paused run has its answer, and osi has started it.
+    GoOn(Box<going_on::GoesOn>),
 }
 
 /// Bare `osi` on a TTY without `--log`: Runs, and from it any run,
@@ -717,6 +726,15 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         };
         let outcome = match action {
             RunsAction::Quit(code) => break (ExitCode::from(code), Vec::new()),
+            RunsAction::GoOn(run) => {
+                let mut handed_back = handed_back;
+                handed_back.rest();
+                drop(guard);
+                for slot in &runs.slots {
+                    print_warnings(slot.history.finish_writing());
+                }
+                return going_on::show(*run, handed_back, no_animation, theme_name, no_history);
+            }
             RunsAction::Open(OpenRun::Current(run)) => attach_discovered_run(
                 &run,
                 no_animation,
@@ -737,6 +755,13 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         };
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),
+            WatchOutcome::GoesOn(run, handed_back, new_theme) => {
+                drop(guard);
+                for slot in &runs.slots {
+                    print_warnings(slot.history.finish_writing());
+                }
+                return going_on::show(*run, handed_back, no_animation, new_theme, no_history);
+            }
             WatchOutcome::BackToRuns(handed_back, new_theme) => {
                 // The opened run has called for its own.
                 runs.asking.look();
@@ -812,6 +837,23 @@ fn run_runs_leg(
             state.note = Some(said);
             // Its run may ask no more.
             last_refresh = None;
+        }
+        if let Some(run) = answering.goes_on() {
+            match going_on::start(&run) {
+                Ok(run) => break RunsAction::GoOn(Box::new(run)),
+                Err(why) => {
+                    state.note = Some(format!("the run didn't start: {why}"));
+                    runs.refresh(&now_rfc3339());
+                    // Somebody else was faster: that is the run to look at.
+                    let by_another = runs.asking.runs.iter();
+                    let mut by_another =
+                        by_another.filter(|it| it.continues.as_deref() == Some(&run.run_id));
+                    if let Some(other) = by_another.next() {
+                        state.key = Some(other.run_id.clone());
+                    }
+                    needs_draw = true;
+                }
+            }
         }
         if needs_draw && last_draw.is_none_or(|t| t.elapsed() >= REDRAW_INTERVAL) {
             let now = now_rfc3339();
@@ -891,7 +933,18 @@ fn run_runs_leg(
                         let run_id = run.map(|run| run.key.as_str());
                         answering.open(run_id, CtrlC::LeavesOsi);
                     }
+                    keys::RunsKeyOutcome::Forget(run) => {
+                        state.note = runs.forget(&run, &now_rfc3339());
+                    }
                     keys::RunsKeyOutcome::Dismiss => {
+                        let run = runs.screen.running.get(state.cursor);
+                        let paused = run.filter(|run| run.state == runs::RunState::Paused);
+                        if let Some(run) = paused {
+                            state.forgets = Some(run.key.clone());
+                            continue;
+                        }
+                        // The row below takes the dismissed run's place.
+                        state.key = None;
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),

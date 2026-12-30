@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use electricity_ask::folder::{self, FolderError, Outcome, WaitingQuestion, WaitingRun};
 use electricity_ask::{Clock, Did, DrawnForm, EditedText, Key, Line, PlacesOfRun, Style, joined};
-use oscilloscope_core::asking_runs::{AskingRun, text};
+use oscilloscope_core::asking_runs::{AskingRun, text, why_not_of};
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::questions::{self, StepQuestion};
 use oscilloscope_core::supervise::SignalWatcher;
@@ -35,6 +35,7 @@ const FROM: &str = "osi";
 /// How long a run has to look at an answer.
 const TAKES: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 const ANOTHER_WAITS: &str = "The run hasn't looked at an earlier answer yet. This one wasn't sent.";
+const STARTS: &str = " Your answer starts the run again, here: ctrl+c stops it then ";
 /// How often it is looked whether the question is still open, and what its clock says.
 const LOOKS: Duration = Duration::from_millis(200);
 /// How long the state of a run has to say who else has answered.
@@ -65,6 +66,8 @@ pub struct Answering {
     open: Option<Open>,
     /// A question that somebody else has answered, or nobody any more.
     gone: Option<Gone>,
+    /// A paused run that has its answer.
+    goes_on: Option<AskingRun>,
     said: Option<String>,
 }
 
@@ -116,6 +119,7 @@ impl Answering {
             put_off: Vec::new(),
             open: None,
             gone: None,
+            goes_on: None,
             said: None,
         }
     }
@@ -129,18 +133,36 @@ impl Answering {
         text(&self.open.as_ref()?.run.data, "run_id")
     }
 
+    /// The paused run that is to be started now: it has its answer.
+    pub fn goes_on(&mut self) -> Option<AskingRun> {
+        self.goes_on.take()
+    }
+
     /// Shows a question of the run, the oldest that wasn't put off. [`Self::look`] says why
     /// there is none.
     pub fn open(&mut self, run_id: Option<&str>, ctrl_c: CtrlC) {
-        if !self.open_next(run_id, ctrl_c, 0) && self.said.is_none() {
+        let is_open = self.open_next(run_id, ctrl_c, 0);
+        if !is_open && self.said.is_none() && self.goes_on.is_none() {
             self.said = Some("nothing waits for your answer here".to_string());
         }
     }
 
     fn open_next(&mut self, run_id: Option<&str>, ctrl_c: CtrlC, done: usize) -> bool {
-        let Some(run) = run_id.and_then(|run_id| self.run(run_id)) else {
+        let Some(mut run) = run_id.and_then(|run_id| self.run(run_id)) else {
             return false;
         };
+        if run.is_paused {
+            // Before anybody types.
+            if let Some(why) = why_not_of(&run) {
+                self.said = Some(format!("this run can't go on: {why}"));
+                return false;
+            }
+            run.questions.retain(|question| !question.is_answered());
+            if run.questions.is_empty() {
+                self.goes_on = Some(AskingRun::of(&run));
+                return false;
+            }
+        }
         let ids: Vec<String> = run.questions.iter().map(id_of).collect();
         let is_free = |id: &String| !self.put_off.contains(id);
         let at = match ids.iter().position(is_free) {
@@ -192,7 +214,7 @@ impl Answering {
     }
 
     fn run(&mut self, run_id: &str) -> Option<WaitingRun> {
-        match folder::look_at_runs_in(self.place.as_deref()?) {
+        match folder::look_at_all_runs_in(self.place.as_deref()?) {
             Ok(runs) => runs
                 .into_iter()
                 .find(|run| text(&run.data, "run_id").as_deref() == Some(run_id)),
@@ -277,7 +299,11 @@ impl Answering {
                 let (run, question) = (open.run.clone(), open.question.clone());
                 let (tell, told) = channel();
                 std::thread::spawn(move || {
-                    let _ = tell.send(folder::send(&run, &question, answer, FROM, TAKES));
+                    let sent = match run.is_paused {
+                        true => folder::leave_answer(&question, answer, FROM),
+                        false => folder::send(&run, &question, answer, FROM, TAKES),
+                    };
+                    let _ = tell.send(sent);
                 });
                 open.sent = Some(told);
             }
@@ -299,7 +325,12 @@ impl Answering {
                 open.looked = Instant::now();
                 needs_draw = true;
                 // One that was killed leaves its folder.
-                if !open.is_asked() || !open.run.is_there() {
+                if open.run.is_paused {
+                    if !open.is_asked() || open.run.is_there() {
+                        self.close();
+                        self.said = Some(folder::goes_on_already().to_string());
+                    }
+                } else if !open.is_asked() || !open.run.is_there() {
                     self.has_gone();
                 } else if let Some(from) = open.question.answered_from() {
                     // It is gone in a moment, if its run takes that.
@@ -360,6 +391,20 @@ impl Answering {
                 if let Some(form) = form {
                     form.refused(&joined(errors.unwrap_or_else(nothing)));
                 }
+                return true;
+            }
+            Ok(Outcome::Waits) if open.run.is_paused => {
+                self.goes_on = Some(AskingRun::of(&open.run));
+                let answered = self.close();
+                if let Some(answered) = answered {
+                    self.forms.remove(&answered.id);
+                }
+                events.discard();
+                return true;
+            }
+            Ok(Outcome::Another | Outcome::Gone) if open.run.is_paused => {
+                self.close();
+                self.said = Some("somebody else has answered this question already".to_string());
                 return true;
             }
             // The run may yet refuse the one that is there.
@@ -510,6 +555,8 @@ impl Answering {
             .style(within);
         if open.sent.is_some() {
             block = block.title_bottom(" Sending… ");
+        } else if open.run.is_paused {
+            block = block.title_bottom(STARTS);
         }
         let inside = block.inner(place);
         let caret = place_of_caret(&lines);
@@ -535,7 +582,7 @@ impl Open {
 
     /// With each key: the countdown stands while somebody is typing.
     fn hold(&mut self) {
-        if self.question.clock().is_some() {
+        if !self.run.is_paused && self.question.clock().is_some() {
             self.held = Some(Instant::now());
             folder::hold(&self.question.folder, FROM);
         }

@@ -918,8 +918,13 @@ pub fn draw_runs(
         frame.render_widget(Paragraph::new(says(text)), status);
     }
     let current = screen.running.get(state.cursor);
-    let answer = current.is_some_and(RunBlock::asks);
-    let answer = answer.then_some(("a", "Answer")).into_iter();
+    let answer = current.and_then(|run| crate::tui::answer_key(&run.header));
+    let answer = answer.into_iter();
+    let is_paused = current.is_some_and(|run| run.state == RunState::Paused);
+    let dismiss = match is_paused {
+        true => "Forget",
+        false => "Dismiss",
+    };
     let keys: &[(&str, &str)] = match state.clock {
         true => &[
             ("←→", "Scroll"),
@@ -930,12 +935,56 @@ pub fn draw_runs(
         ],
         false => &[("↑↓", "Select"), ("enter", "Open"), ("t", "Timeline")],
     };
-    let others = [("x", "Dismiss"), ("?", "Help"), ("q", "Quit")];
+    let others = [("x", dismiss), ("?", "Help"), ("q", "Quit")];
     let keys = answer.chain(keys.iter().copied()).chain(others);
     draw_key_bar(frame, row(area.height - 1), &keys.collect::<Vec<_>>(), ctx);
     if state.help_open {
         draw_runs_help(frame, state.clock, ctx);
     }
+    let mut runs = screen.running.iter();
+    if let Some(run) = runs.find(|run| Some(&run.key) == state.forgets.as_ref()) {
+        draw_forget(frame, run, ctx);
+    }
+}
+
+/// `x` on a paused run.
+fn draw_forget(frame: &mut Frame, run: &RunBlock, ctx: &DrawCtx) {
+    let (area, theme) = (frame.area(), ctx.theme);
+    let text = Style::default().fg(theme.text);
+    let key = bold(Style::default().fg(theme.keyhint_key));
+    let lines = vec![
+        Line::styled(
+            "Its questions, their answers and what it has done go.",
+            text,
+        ),
+        Line::styled(
+            "What it would have tidied up at its end isn't done then.",
+            text,
+        ),
+        Line::default(),
+        Line::from(vec![
+            Span::styled("y", key),
+            Span::styled(" Forget It   ", text),
+            Span::styled("any other key", key),
+            Span::styled(" Keep It", text),
+        ]),
+    ];
+    let (width, height) = (62.min(area.width), 6);
+    let popup = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    };
+    let name = cut(&run.name, width as usize - 14);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(ratatui::symbols::border::ROUNDED)
+        .border_style(Style::default().fg(theme.border_focused))
+        .title(Span::styled(format!(" Forget {name}? "), bold(text)))
+        .style(Style::default().bg(theme.bg_surface));
+    frame.render_widget(Clear, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 /// The run whose question the status line names: the selected one, or the first that asks.

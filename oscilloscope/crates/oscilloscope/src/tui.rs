@@ -475,6 +475,23 @@ pub(crate) fn question_spans(
 ) -> Option<Vec<Span<'static>>> {
     use oscilloscope_core::names::{display_width, truncate_display_width};
     use oscilloscope_core::{format::format_duration, questions};
+    let paused = header.status == RunStatus::Paused;
+    let why_not = header.waits.cannot_go_on.as_deref().filter(|_| paused);
+    if why_not.is_some() || paused && header.waits.open.is_empty() {
+        let run = run.map_or(String::new(), |run| format!("{run} "));
+        let says = match why_not {
+            Some(why) => format!("{run}can't go on: {why}"),
+            None => format!("{run}has its answer, and can go on"),
+        };
+        let room = (width as usize).saturating_sub(" ? ".len());
+        return Some(vec![
+            Span::styled(" ? ", asks_style(ctx.theme)),
+            Span::styled(
+                truncate_display_width(&says, room),
+                Style::default().fg(ctx.theme.text),
+            ),
+        ]);
+    }
     let question = header.waits.open.first()?;
     let mut place = questions::place(&question.path);
     if let Some(run) = run {
@@ -641,6 +658,18 @@ pub(crate) fn draw_finished_step_line(
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// `a`, as long as it does something.
+pub(crate) fn answer_key(
+    header: &oscilloscope_core::render::Header,
+) -> Option<(&'static str, &'static str)> {
+    let words = match header.waits.open.is_empty() {
+        true => "Go On",
+        false => "Answer",
+    };
+    let can = header.is_for_a_person() && header.waits.cannot_go_on.is_none();
+    can.then_some(("a", words))
+}
+
 /// The key bar of a run's screen: with the key for its question, first, as long as one is open.
 fn draw_run_key_bar(
     frame: &mut Frame,
@@ -649,7 +678,7 @@ fn draw_run_key_bar(
     header: &oscilloscope_core::render::Header,
     ctx: &DrawCtx,
 ) {
-    let answer = (!header.waits.open.is_empty()).then_some(("a", "Answer"));
+    let answer = answer_key(header);
     let items: Vec<(&str, &str)> = answer.into_iter().chain(items.iter().copied()).collect();
     draw_key_bar(frame, area, &items, ctx);
 }
@@ -4810,7 +4839,7 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.status_notice(!header.waits.open.is_empty()),
+            app.status_notice(header.is_for_a_person()),
             ctx,
             now,
         );
@@ -4869,7 +4898,7 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.status_notice(!header.waits.open.is_empty()),
+        app.status_notice(header.is_for_a_person()),
         ctx,
         now,
     );
@@ -4907,7 +4936,7 @@ fn draw_signal(
         sections[2],
         screen,
         header,
-        app.status_notice(!header.waits.open.is_empty()),
+        app.status_notice(header.is_for_a_person()),
         ctx,
         now,
     );
@@ -6852,7 +6881,7 @@ fn draw_store_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    if let Some(notice) = app.status_notice(!header.waits.open.is_empty()) {
+    if let Some(notice) = app.status_notice(header.is_for_a_person()) {
         draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
@@ -8519,7 +8548,7 @@ fn draw_flow(
         sections[2],
         screen,
         header,
-        app.status_notice(!header.waits.open.is_empty()),
+        app.status_notice(header.is_for_a_person()),
         ctx,
         now,
     );

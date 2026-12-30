@@ -28,6 +28,7 @@ mod events;
 mod exit_trace;
 mod flow_timeline;
 mod flow_track;
+mod going_on;
 mod highlight;
 mod history_io;
 mod icon;
@@ -395,7 +396,10 @@ fn print_discovered_runs() -> ExitCode {
     for (run, name) in runs.iter().zip(names.iter()) {
         let mut line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
         if let Some(asks) = asking.runs.iter().find(|asks| asks.is_found(run)) {
-            line += "  waits  ";
+            line += match asks.is_paused {
+                true => "  paused  ",
+                false => "  waits  ",
+            };
             line += &oscilloscope_core::questions::answer_command(&asks.run_id);
         }
         println!("{}", without_controls(&line));
@@ -1891,6 +1895,8 @@ fn do_run(args: RunArgs) -> ExitCode {
             theme_name,
             &history,
             &mut registry,
+            None,
+            args.no_history,
         );
     }
 
@@ -2545,9 +2551,14 @@ fn build_store_screen_if_active(
     ))
 }
 
+/// Whether the run itself says that it is over.
+fn has_ended(state: Option<&serde_json::Value>, model: &RunModel) -> bool {
+    model.run_ended_by_events() || state.is_some_and(oscilloscope_core::model::run_ended)
+}
+
 /// Notes what following selects now, and selects it while osi follows.
 fn follow_the_run(app: &mut App, render_state: &oscilloscope_core::render::RenderState) {
-    app.run_asks = !render_state.header.waits.open.is_empty();
+    app.run_asks = render_state.header.is_for_a_person();
     let waits = &render_state.header.waits;
     app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, waits, app);
     if app.follow && app.tape_followed_row.is_some() {
@@ -2961,6 +2972,9 @@ fn run_tui(
     mut theme_name: theme::ThemeChoice,
     history: &history_io::HistoryHandle,
     registry: &mut registry_io::RegistryHandle,
+    // One that rests, if there is one already.
+    event_rx: Option<EventReader>,
+    no_history: bool,
 ) -> ExitCode {
     let mut live_poller = LiveStatePoller::new(spec.live_state_path());
     let mut events_tailer = EventsTailer::new(spec.events_path());
@@ -3107,8 +3121,15 @@ fn run_tui(
     // Design: crossterm's own blocking
     // `event::read()` runs on its own thread from here on, never
     // this one -- see `EventReader::spawn`'s own doc comment.
-    let mut event_rx = EventReader::spawn();
+    let mut event_rx = match event_rx {
+        Some(mut event_rx) => {
+            event_rx.go_on();
+            event_rx
+        }
+        None => EventReader::spawn(),
+    };
     let mut answering = Answering::of_the_user();
+    let mut goes_on: Option<going_on::GoesOn> = None;
 
     let mut last_draw = Instant::now() - REDRAW_INTERVAL;
     let mut last_rebuild = Instant::now() - RENDER_REBUILD_INTERVAL;
@@ -3342,7 +3363,8 @@ fn run_tui(
         // frozen at its own final value, so forcing a rebuild with
         // nothing changed would only cost cycles (the Flow screen's
         // own model among them) for no visible difference at all.
-        if exit_status.is_none() && last_rebuild.elapsed() >= RENDER_REBUILD_INTERVAL {
+        let is_going = exit_status.is_none() || render_state.header.status.is_going();
+        if is_going && last_rebuild.elapsed() >= RENDER_REBUILD_INTERVAL {
             needs_rebuild = true;
             needs_draw = true;
         }
@@ -3353,8 +3375,14 @@ fn run_tui(
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
+            let run_id = render_state.header.run_id.as_deref();
             let process = match exit_status {
                 None => ProcessState::Running,
+                Some(_)
+                    if !has_ended(current_state.as_ref(), &model) && asking.is_paused(run_id) =>
+                {
+                    ProcessState::Paused
+                }
                 // DESIGN.md §2.1 rule 7: `likely_failed` is the real
                 // exit code being exactly 1 (what cof exits with for
                 // a pre-execution validation failure, §4.1), never
@@ -3753,6 +3781,16 @@ fn run_tui(
         if let Some(said) = looked.said {
             app.say(said);
         }
+        if let Some(run) = answering.goes_on() {
+            match going_on::start(&run) {
+                Ok(run) => {
+                    goes_on = Some(run);
+                    break 'tui;
+                }
+                Err(why) => app.say(format!("the run didn't start: {why}")),
+            }
+            needs_draw = true;
+        }
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
@@ -3908,6 +3946,9 @@ fn run_tui(
     // gone there is nothing left to show a cursor on or to hand that
     // write to, so skip the whole drop.
     answering.leave();
+    if goes_on.is_some() {
+        event_rx.rest();
+    }
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -3915,6 +3956,9 @@ fn run_tui(
     }
     drop(_guard);
     flush_history_notices(history);
+    if let Some(run) = goes_on {
+        return going_on::show(run, event_rx, no_animation, theme_name, no_history);
+    }
 
     // `OSI_EXIT_TRACE`'s own classification of how this loop ended
     // (issue #825): a lost terminal takes priority over a forwarded
@@ -4834,6 +4878,13 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             &mut Answering::of_the_user(),
         ) {
             WatchOutcome::Exited(code, _) => code,
+            WatchOutcome::GoesOn(run, event_rx, theme_name) => going_on::show(
+                *run,
+                event_rx,
+                args.no_animation,
+                theme_name,
+                args.no_history,
+            ),
             // `opened_from_runs` is false here, so `run_tui_watch`
             // never actually returns this for a plain `osi watch`.
             WatchOutcome::BackToRuns(..) => {
@@ -4927,6 +4978,8 @@ enum WatchOutcome {
     /// whatever the user last cycled to here, rather than
     /// reverting to what it started this leg with.
     BackToRuns(EventReader, theme::ThemeChoice),
+    /// The run was paused, and osi has started it again. The reader rests.
+    GoesOn(Box<going_on::GoesOn>, EventReader, theme::ThemeChoice),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4986,6 +5039,7 @@ fn run_tui_watch(
 
     let mut asking = QuestionsFolder::of_the_user();
     let mut called = Called::new(&now_rfc3339());
+    let mut goes_on: Option<going_on::GoesOn> = None;
     let mut app = App::new(true);
     app.opened_from_runs = opened_from_runs;
     app.screen = starting_screen;
@@ -5443,7 +5497,8 @@ fn run_tui_watch(
         // frozen and a forced rebuild past that point would only
         // cost cycles (the Flow screen's own model among them) for no
         // visible difference at all.
-        if !ended && last_rebuild.elapsed() >= RENDER_REBUILD_INTERVAL {
+        let is_going = !ended || render_state.header.status.is_going();
+        if is_going && last_rebuild.elapsed() >= RENDER_REBUILD_INTERVAL {
             needs_rebuild = true;
             needs_draw = true;
         }
@@ -5454,7 +5509,12 @@ fn run_tui_watch(
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
-            let process = if ended {
+            let run_id = render_state.header.run_id.as_deref();
+            let process = if !ended {
+                ProcessState::Running
+            } else if !has_ended(last_state.as_ref(), &model) && asking.is_paused(run_id) {
+                ProcessState::Paused
+            } else {
                 // DESIGN.md §2.1 rule 7: `osi watch` owns no process
                 // of its own, so `run_end`'s own `ok` stands in for a
                 // real exit code of 1.
@@ -5464,8 +5524,6 @@ fn run_tui_watch(
                     has_failure_reason: failure_reason_fallback(&run_dir, &model).is_some(),
                     exited_at: None,
                 }
-            } else {
-                ProcessState::Running
             };
             now_str = now_rfc3339();
             document = watch_document_name(last_state.as_ref(), &fallback_document);
@@ -5791,6 +5849,16 @@ fn run_tui_watch(
         if let Some(said) = looked.said {
             app.say(said);
         }
+        if let Some(run) = answering.goes_on() {
+            match going_on::start(&run) {
+                Ok(run) => {
+                    goes_on = Some(run);
+                    break 'tui;
+                }
+                Err(why) => app.say(format!("the run didn't start: {why}")),
+            }
+            needs_draw = true;
+        }
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
@@ -5862,6 +5930,9 @@ fn run_tui_watch(
     // gone there is nothing left to show a cursor on or to hand that
     // write to, so skip the whole drop.
     answering.leave();
+    if goes_on.is_some() {
+        event_rx.rest();
+    }
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -5870,6 +5941,10 @@ fn run_tui_watch(
     drop(_guard);
     if manage_terminal {
         flush_history_notices(history);
+    }
+    if let Some(run) = goes_on {
+        registry.remove();
+        return WatchOutcome::GoesOn(Box::new(run), event_rx, theme_name);
     }
 
     // Issue #698: `manage_terminal` false means Runs' own

@@ -21,6 +21,9 @@ pub struct AskingRun {
     /// Clean, as `--label` gave it.
     pub label: Option<String>,
     pub document: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+    /// The run that it goes on with.
+    pub continues: Option<String>,
     /// Where the run works: a path in an answer starts there.
     pub works_in: PathBuf,
     pub engine: Option<String>,
@@ -86,6 +89,8 @@ impl AskingRun {
             run_id: text(data, "run_id").unwrap_or_else(named),
             label: text(data, "label").and_then(|label| names::clean_label(&label)),
             document: text(data, "document").map(|document| works_in.join(document)),
+            config: written("config"),
+            continues: text(data, "continues"),
             engine: line(data, "engine"),
             // Another process can have that of a run that isn't there.
             pid: pid
@@ -250,6 +255,25 @@ impl QuestionsFolder {
     pub fn of_step(&self, run_id: Option<&str>, path: &str) -> Option<&OpenQuestion> {
         let asked = &self.of_run(run_id?)?.questions;
         asked.iter().rfind(|asked| asked.step == path)
+    }
+
+    /// Removes a paused run with its questions.
+    ///
+    /// # Errors
+    ///
+    /// Why it stays.
+    pub fn forget(&mut self, run_id: &str) -> Result<(), String> {
+        let place = self
+            .place
+            .as_deref()
+            .ok_or("you have no folder for questions")?;
+        let runs = folder::look_at_all_runs_in(place).map_err(|err| err.to_string())?;
+        let mut paused = runs.iter().filter(|run| run.is_paused);
+        let run = paused.find(|run| AskingRun::of(run).run_id == run_id);
+        let run = run.ok_or_else(|| folder::goes_on_already().to_string())?;
+        folder::forget(run).map_err(|err| err.to_string())?;
+        self.look();
+        Ok(())
     }
 
     /// Whether the run is paused, for one whose process has gone. It is read again only after a

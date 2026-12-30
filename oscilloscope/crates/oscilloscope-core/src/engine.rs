@@ -343,6 +343,20 @@ pub trait Engine {
     fn name(&self) -> &'static str;
     fn caps(&self) -> EngineCaps;
     fn command(&self, spec: &RunSpec) -> Result<Command, EngineError>;
+    /// Goes on with the paused run *run_id*, which has its document and its inputs. Of *spec*
+    /// only its folder counts.
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command;
+}
+
+fn go_on_command(binary: &str, caps: EngineCaps, run_id: &str, spec: &RunSpec) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.args(["run", "--resume", run_id]);
+    cmd.arg("--live-state").arg(spec.live_state_path());
+    cmd.arg("--out").arg(spec.out_path());
+    if caps.events {
+        cmd.arg("--events").arg(spec.events_path());
+    }
+    cmd
 }
 
 /// `cof run <doc> [--config <cfg>] --quiet --live-state <dir>/state.live.json
@@ -460,6 +474,12 @@ impl Engine for CofEngine {
         }
         Ok(cmd)
     }
+
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command {
+        let mut cmd = go_on_command(&self.binary, self.caps, run_id, spec);
+        cmd.arg("--quiet");
+        cmd
+    }
 }
 
 /// `electricity run <orchestration.yml> --config <config.json> -e k=v...
@@ -540,6 +560,10 @@ impl ElectricityEngine {
 }
 
 impl Engine for ElectricityEngine {
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command {
+        go_on_command(&self.binary, self.caps, run_id, spec)
+    }
+
     fn name(&self) -> &'static str {
         "electricity"
     }
