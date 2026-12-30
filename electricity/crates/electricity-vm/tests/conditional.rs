@@ -370,9 +370,9 @@ async fn an_unnamed_if_is_transparent_and_fires_no_hooks() {
     // The transparent `if` itself contributes no hook of its own, but
     // `inner` (a real, named tool effect) fires its own balanced start/
     // write/complete/write around the one retry attempt it gets --
-    // nested inside prime's own start/.../complete, with prime's own
-    // chain-level write (one per step, success or failure alike) after
-    // `inner`'s own pair settles.
+    // nested inside prime's own start/.../complete. After `inner`'s own
+    // pair settles, the branch and prime's chain write once each (one
+    // per step, success or failure alike).
     assert_eq!(
         events,
         vec![
@@ -380,6 +380,7 @@ async fn an_unnamed_if_is_transparent_and_fires_no_hooks() {
             Event::Start("prime.inner".to_string()),
             Event::Write,
             Event::Complete("prime.inner".to_string(), Some(TOOL_FAIL_TEXT.to_string())),
+            Event::Write,
             Event::Write,
             Event::Write,
             Event::Complete(
