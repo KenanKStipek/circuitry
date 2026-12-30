@@ -1,4 +1,4 @@
-//! Which text a run is of (issue #1225, DESIGN.md §6.3j). A document can be
+//! Which text a run is of (issue #1225, DESIGN.md §6.3h). A document can be
 //! written again while its run goes, or before somebody looks at an earlier
 //! run, and the plan of the new text isn't the plan of that run. The state has
 //! the hash of the text that ran (`runtime.last_run.document_hash`), so

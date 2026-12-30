@@ -3083,6 +3083,18 @@ mod detail_renderer_tests {
         );
     }
 
+    /// Issue #1225.
+    #[test]
+    fn the_run_started_pane_says_that_the_document_has_changed() {
+        let mut header = test_run_header(None, None);
+        header.change_notice = Some("run.yml has changed since this run began".to_string());
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[1].contains("File  run.yml"), "{rows:#?}");
+        let note = "Note  run.yml has changed since this run began";
+        assert!(rows[2].contains(note), "{rows:#?}");
+        assert!(rows[3].contains("Started"), "{rows:#?}");
+    }
+
     /// Issue #908: a run with no name and a document with no
     /// description of its own leave both rows out.
     #[test]
