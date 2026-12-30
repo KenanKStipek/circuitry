@@ -70,6 +70,8 @@ impl Desk {
         let cof = program("STUDIO_TEST_COF");
         let cof = cof.iter().filter_map(|cof| cof.parent());
         let folders = cof.map(PathBuf::from).chain(std::env::split_paths(&path));
+        // Where a test puts an engine of its own.
+        let folders = std::iter::once(self.folder.path().join("bin")).chain(folders);
         let path = std::env::join_paths(folders).unwrap();
         for (name, value) in [
             ("HOME", home.as_os_str()),
@@ -863,6 +865,77 @@ mod after_a_restart {
         page.runs.open(next).unwrap();
         page.wait("its end", |page| page.status() == Some(RunStatus::Ended));
         assert_eq!(steps(&document), "one\nnow\n");
+    }
+
+    /// An engine that writes its files as every engine does, and then finds that somebody else has taken
+    /// the paused run over: once there is a file `go` beside its `found`.
+    const LATE_ENGINE: &str = r#"#!/bin/sh
+if [ "$1" != run ]; then echo "cof 0.4.1"; exit 0; fi
+while [ $# -gt 0 ]; do
+  case "$1" in --events) events=$2;; --live-state) state=$2;; esac
+  shift
+done
+echo '{"v":1,"seq":0,"ts":"2026-12-30T10:00:00Z","ev":"run_start","run_id":"1a7e0000-run"}' > "$events"
+echo '{"runtime":{"last_run":{"run_id":"1a7e0000-run"}}}' > "$state"
+echo > "$HOME/found"
+tries=0
+until [ -e "$HOME/go" ] || [ $tries -ge 300 ]; do sleep 0.1; tries=$((tries + 1)); done
+echo "Somebody else goes on with this run already." >&2
+exit 1
+"#;
+
+    #[test]
+    fn whoever_is_second_to_go_on_with_a_run_has_not_gone_on_with_it() {
+        if program("STUDIO_TEST_COF").is_none() {
+            return;
+        }
+        let desk = Desk::new();
+        let document = ship(&desk);
+        let mut page = desk.open();
+        let run = start(&page, &document, EngineName::Cof);
+        page.runs.show_list(true);
+        page.wait_for_a_question();
+        let there = asking(&desk);
+        end(&there, libc::SIGKILL);
+        let line = page.wait_for_a_paused_question();
+        let bin = desk.folder.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        // Another process writes it: a fork of another test can't hold it open then.
+        let written = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+            .args([LATE_ENGINE.as_ref(), bin.join("cof").as_os_str()])
+            .status();
+        assert!(written.unwrap().success());
+
+        // It writes to no files that anybody knows of.
+        let mut about = there.data.clone();
+        about.insert("arguments".into(), value("{}"));
+        about.shift_remove(&Value::from("run_id"));
+        let mut first = QuestionsOfRun::new("f1a57000-run", about);
+        first = first.within(desk.places.questions.clone());
+        let sent = std::thread::scope(|scope| {
+            let sent = scope.spawn(|| page.runs.answer(&line.id, &[chosen(0)]));
+            let home = &desk.places.home;
+            wait_for("the engine", || home.join("found").exists().then_some(()));
+            first.take_over(&asking(&desk)).unwrap();
+            std::fs::write(home.join("go"), "").unwrap();
+            sent.join().unwrap().unwrap()
+        });
+        let AnswerSent::NotStarted(why) = sent else {
+            panic!("{sent:?}");
+        };
+        assert!(why.contains("goes on with this run already"), "{why}");
+        let _asked = first.ask(desk.question(FORM)).unwrap();
+        // The earlier run names the other one, and nothing is left of what didn't start.
+        page.wait("it went on", |page| {
+            page.status_of(&run) == Some(RunStatus::WentOn)
+                && page.status_of("f1a57000-run").is_some()
+        });
+        let lines = page.list.lines.iter();
+        let ids: Vec<&str> = lines.map(|line| line.id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        let of = |id: &str| page.list.lines.iter().find(|line| line.id == id).unwrap();
+        assert_eq!(of(&run).went_on_in.as_ref(), Some(&of("f1a57000-run").name));
     }
 
     /// As `cof answer` does it, with the arguments that the run had.

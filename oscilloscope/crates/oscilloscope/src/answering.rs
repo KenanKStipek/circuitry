@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use electricity_ask::folder::{self, FolderError, Outcome, WaitingQuestion, WaitingRun};
 use electricity_ask::{Clock, Did, DrawnForm, EditedText, Key, Line, PlacesOfRun, Style, joined};
-use oscilloscope_core::asking_runs::{AskingRun, text, why_not_of};
+use oscilloscope_core::asking_runs::{AskingRun, text, why_not_here};
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::questions::{self, StepQuestion};
 use oscilloscope_core::supervise::SignalWatcher;
@@ -35,6 +35,7 @@ const FROM: &str = "osi";
 /// How long a run has to look at an answer.
 const TAKES: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 const ANOTHER_WAITS: &str = "The run hasn't looked at an earlier answer yet. This one wasn't sent.";
+const STARTING: &str = "starting the run again…";
 const STARTS: &str = " Your answer starts the run again, here: ctrl+c stops it then ";
 /// How often it is looked whether the question is still open, and what its clock says.
 const LOOKS: Duration = Duration::from_millis(200);
@@ -68,6 +69,10 @@ pub struct Answering {
     gone: Option<Gone>,
     /// A paused run that has its answer.
     goes_on: Option<AskingRun>,
+    /// The screen says that it is started: osi stands still until it has begun.
+    says_so: bool,
+    /// Why a paused run can't go on.
+    why_not: fn(&WaitingRun) -> Option<String>,
     said: Option<String>,
 }
 
@@ -120,8 +125,18 @@ impl Answering {
             open: None,
             gone: None,
             goes_on: None,
+            says_so: false,
+            why_not: why_not_here,
             said: None,
         }
+    }
+
+    /// On a computer that has every engine, whatever this one has.
+    #[cfg(test)]
+    pub fn with_every_engine(place: PathBuf) -> Self {
+        let mut answering = Self::within(Some(place));
+        answering.why_not = oscilloscope_core::asking_runs::why_not_of;
+        answering
     }
 
     pub fn is_open(&self) -> bool {
@@ -133,9 +148,15 @@ impl Answering {
         text(&self.open.as_ref()?.run.data, "run_id")
     }
 
-    /// The paused run that is to be started now: it has its answer.
+    /// The paused run that is to be started now: it has its answer, and the screen says so.
     pub fn goes_on(&mut self) -> Option<AskingRun> {
-        self.goes_on.take()
+        self.goes_on.take_if(|_| self.says_so)
+    }
+
+    fn starts(&mut self, run: &WaitingRun) {
+        self.goes_on = Some(AskingRun::of(run));
+        self.says_so = false;
+        self.said = Some(STARTING.to_string());
     }
 
     /// Shows a question of the run, the oldest that wasn't put off. [`Self::look`] says why
@@ -153,13 +174,13 @@ impl Answering {
         };
         if run.is_paused {
             // Before anybody types.
-            if let Some(why) = why_not_of(&run) {
+            if let Some(why) = (self.why_not)(&run) {
                 self.said = Some(format!("this run can't go on: {why}"));
                 return false;
             }
             run.questions.retain(|question| !question.is_answered());
             if run.questions.is_empty() {
-                self.goes_on = Some(AskingRun::of(&run));
+                self.starts(&run);
                 return false;
             }
         }
@@ -394,9 +415,8 @@ impl Answering {
                 return true;
             }
             Ok(Outcome::Waits) if open.run.is_paused => {
-                self.goes_on = Some(AskingRun::of(&open.run));
-                let answered = self.close();
-                if let Some(answered) = answered {
+                if let Some(answered) = self.close() {
+                    self.starts(&answered.run);
                     self.forms.remove(&answered.id);
                 }
                 events.discard();
@@ -509,6 +529,8 @@ impl Answering {
         now: DateTime<Utc>,
         theme: &Theme,
     ) {
+        // Said at the last look, and so in this frame.
+        self.says_so = self.goes_on.is_some() && self.said.is_none();
         let Some(open) = &mut self.open else { return };
         let Some(form) = self.forms.get_mut(&open.id) else {
             return;
@@ -970,17 +992,35 @@ mod tests {
         Asks { question, run, dir }
     }
 
+    fn draw(answering: &mut Answering) {
+        let screen = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(screen).unwrap();
+        let theme = Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let drawn = terminal.draw(|frame| answering.draw(frame, None, &theme));
+        drawn.unwrap();
+    }
+
+    /// The form of a paused run, on a computer that has its engine.
+    fn opened_with_an_engine(asks: &Asks) -> Answering {
+        let mut answering = Answering::with_every_engine(asks.dir.path().join("questions"));
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        answering
+    }
+
     #[test]
     fn the_answer_to_a_paused_run_stays_and_lets_it_go_on() {
         let asks = paused(true);
         asks.question.write_clock(600_000, false).unwrap();
-        let mut answering = asks.opened();
+        let mut answering = opened_with_an_engine(&asks);
         assert!(answering.is_open() && answering.goes_on().is_none());
         // It is open as long as nobody else goes on with the run.
         assert_eq!(look(&mut answering).said, None);
         assert!(answering.is_open());
-        assert_eq!(send(&mut answering, "plan"), None);
+        assert_eq!(send(&mut answering, "plan").as_deref(), Some(STARTING));
         assert!(!answering.is_open() && !asks.question.is_held());
+        // The screen says it first.
+        assert!(answering.goes_on().is_none());
+        draw(&mut answering);
         let run = answering.goes_on().unwrap();
         assert_eq!((run.run_id.as_str(), run.is_paused), (RUN, true));
         let sent = asks.question.answer().unwrap();
@@ -988,6 +1028,10 @@ mod tests {
         // It didn't start: `a` tries again, and doesn't ask again.
         answering.open(Some(RUN), CtrlC::LeavesOsi);
         assert!(!answering.is_open());
+        draw(&mut answering);
+        assert!(answering.goes_on().is_none(), "nothing has said it yet");
+        assert_eq!(look(&mut answering).said.as_deref(), Some(STARTING));
+        draw(&mut answering);
         assert_eq!(answering.goes_on().unwrap().run_id, RUN);
         assert_eq!(look(&mut answering).said, None);
     }
@@ -1007,7 +1051,7 @@ mod tests {
     #[test]
     fn a_paused_run_that_somebody_else_goes_on_with_closes_the_form() {
         let asks = paused(true);
-        let mut answering = asks.opened();
+        let mut answering = opened_with_an_engine(&asks);
         let folder = asks.dir.path().join("questions");
         std::fs::rename(folder.join(RUN), folder.join("another-run")).unwrap();
         let said = look(&mut answering).said;

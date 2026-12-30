@@ -323,11 +323,12 @@ was cut off beside the question is shown as still to come: it begins again.
   as after `osi <document>`: `q` asks whether to cancel it, and Ctrl-C stops it. The last line of the
   form says so before you answer. Until then osi starts nothing: looking at the list or at the form
   doesn't let a run go on.
-- **If it can't go on,** because its document has changed or has gone, for example, the status line
-  says why, and `a` opens no form.
+- **If it can't go on,** because its document has changed or has gone, or no engine for it is on the
+  `PATH`, the status line says why, and `a` opens no form.
 - **If it doesn't start,** the status line says why, and your answer stays. `a` (`Go On`) tries again
   and doesn't ask again.
-- **If somebody else was faster,** osi says so. Only one goes on with a run.
+- **If somebody else was faster,** osi says so, and Runs selects the run that has gone on with it. Only
+  one goes on with a run.
 - **The two know each other.** `osi watch` of the earlier run says `Went On in amber-falcon`, the
   name of the run that has gone on with it, and the pane of the new one's start has the earlier
   one's name at `Goes On With`.

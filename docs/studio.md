@@ -217,6 +217,10 @@ In the form, `1` to `9` choose, and Tab goes to the next field. A field with mor
 - **The first answer counts.** If somebody was quicker in a terminal, or the run has ended, the form says so and keeps what you wrote until you close it.
 - **A question that a model wrote** says so, with the document that it is in.
 
+After the answer, the step shows it, with where it was given and how long the run waited. The time that a run waited isn't counted as work: the last line has **Worked** and **Waited**, and the timeline shows a wait as a hatched bar.
+
+**In Write,** the pane **Step** shows the form of the `ask` step under the cursor, as the run will show it, and its mistakes. You can try its fields; nothing is sent. Where it has a template, only the run knows what that gives.
+
 ### After a restart
 
 If the computer restarts while a run waits for you, or the run's engine is gone for another reason, nothing is lost. The run is **Paused**: it isn't running, and it stays in the list with its question under **Waiting for You**.
@@ -228,10 +232,6 @@ If the computer restarts while a run waits for you, or the run's engine is gone 
 - **`x`, Forget This Run…,** removes the run with its question. What it would have tidied up at its end isn't done then.
 
 It is the same for a run that you started in `osi` or in a terminal, and a run of the Studio can go on there too. [How it works](plugins/ask.md#after-a-restart) has the details.
-
-After the answer, the step shows it, with where it was given and how long the run waited. The time that a run waited isn't counted as work: the last line has **Worked** and **Waited**, and the timeline shows a wait as a hatched bar.
-
-**In Write,** the pane **Step** shows the form of the `ask` step under the cursor, as the run will show it, and its mistakes. You can try its fields; nothing is sent. Where it has a template, only the run knows what that gives.
 
 ## Trying one step, and going on from it
 

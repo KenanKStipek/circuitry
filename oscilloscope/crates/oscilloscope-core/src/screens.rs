@@ -3535,7 +3535,7 @@ pub fn build_flow(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Issue #865: a prompt row's preview line keeps 120 characters
@@ -3903,7 +3903,7 @@ mod tests {
         FixedOffset::east_opt(0).unwrap()
     }
 
-    fn base_header() -> crate::render::Header {
+    pub(crate) fn base_header() -> crate::render::Header {
         crate::render::Header {
             document: "feature-0417.yml".to_string(),
             description: None,

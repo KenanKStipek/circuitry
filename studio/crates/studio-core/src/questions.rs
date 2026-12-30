@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use electricity_ask::folder::{self, Clock, FolderError, WaitingQuestion, WaitingRun};
 use electricity_ask::{PlaceKind, default_answer};
 use electricity_value::Value;
-use oscilloscope_core::asking_runs::{self, AskingRun, OpenQuestion, text, why_not_of};
+use oscilloscope_core::asking_runs::{
+    self, AskingRun, OpenQuestion, engine_that_goes_on, text, why_not_of,
+};
 use oscilloscope_core::diff::parse_instant;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -178,13 +180,13 @@ pub(crate) fn engine_for(
         chosen.is_some_and(engine::is_program)
             || engine::program(name.as_str(), &computer.environment, home).is_some()
     };
-    let had = match text(&run.data, "engine").as_deref() {
-        Some("electricity") => EngineName::Electricity,
+    let engine = text(&run.data, "engine");
+    let name_of = |name: &str| match name {
+        "electricity" => EngineName::Electricity,
         _ => EngineName::Cof,
     };
-    let mut names = [had, EngineName::Cof].into_iter();
-    let found = names.find(|name| is_there(*name));
-    found.ok_or_else(|| format!("{} isn't installed", had.as_str()))
+    let found = engine_that_goes_on(engine.as_deref(), |name| is_there(name_of(name)))?;
+    Ok(name_of(found))
 }
 
 /// Why a paused *run* can't go on, as far as that shows without starting it.

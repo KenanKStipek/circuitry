@@ -845,11 +845,8 @@ fn run_runs_leg(
                     state.note = Some(format!("the run didn't start: {why}"));
                     runs.refresh(&now_rfc3339());
                     // Somebody else was faster: that is the run to look at.
-                    let by_another = runs.asking.runs.iter();
-                    let mut by_another =
-                        by_another.filter(|it| it.continues.as_deref() == Some(&run.run_id));
-                    if let Some(other) = by_another.next() {
-                        state.key = Some(other.run_id.clone());
+                    if let Some(other) = runs.asking.who_went_on_with(&run.run_id) {
+                        state.key = Some(other);
                     }
                     needs_draw = true;
                 }

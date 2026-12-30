@@ -2,6 +2,7 @@
 //! two implementations, `CofEngine` and `ElectricityEngine` (DESIGN.md
 //! §4 and §6.1).
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -359,6 +360,29 @@ fn go_on_command(binary: &str, caps: EngineCaps, run_id: &str, spec: &RunSpec) -
     cmd
 }
 
+/// Whether *path* is a file that can be started.
+pub fn is_program(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let can_run = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
+    #[cfg(windows)]
+    let can_run = true;
+    metadata.is_file() && can_run
+}
+
+/// Whether the program *name* is on the `PATH`, without starting it.
+pub fn is_installed(name: &str) -> bool {
+    // Without a `PATH` the system has places of its own.
+    std::env::var_os("PATH").is_none_or(|path| is_on(&path, name))
+}
+
+fn is_on(path: &OsStr, name: &str) -> bool {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(path).any(|folder| is_program(&folder.join(&file)))
+}
+
 /// `cof run <doc> [--config <cfg>] --quiet --live-state <dir>/state.live.json
 /// --out <dir>/state.json [--events <dir>/events.jsonl] [--profile <name>]
 /// [--state <file>] [-e k=v]...` (DESIGN.md §4.1).
@@ -670,6 +694,23 @@ mod tests {
         // The caller passed `config` first, `orchestration` second --
         // exactly the swapped-argument case this hint exists for.
         assert!(looks_swapped(&config, &orchestration));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_installed_if_a_file_on_the_path_can_be_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let around = tempfile::tempdir().unwrap();
+        let (one, two) = (around.path().join("one"), around.path().join("two"));
+        let path = std::env::join_paths([&one, &two]).unwrap();
+        std::fs::create_dir_all(one.join("cof")).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        assert!(!is_on(&path, "cof"));
+        let file = two.join("cof");
+        std::fs::write(&file, "").unwrap();
+        assert!(!is_on(&path, "cof"));
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(is_on(&path, "cof") && !is_on(&path, "electricity"));
     }
 
     #[test]

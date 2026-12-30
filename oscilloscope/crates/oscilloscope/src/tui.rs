@@ -15721,7 +15721,7 @@ mod tape_frame_goldens {
             std::fs::write(its.join("state.json"), "{}").unwrap();
             std::fs::remove_file(its.join("lock")).unwrap();
         }
-        let mut answering = crate::answering::Answering::within(Some(place));
+        let mut answering = crate::answering::Answering::with_every_engine(place);
         answering.open(Some(run_id), ctrl_c);
         assert!(answering.is_open());
         (answering, (dir, run))

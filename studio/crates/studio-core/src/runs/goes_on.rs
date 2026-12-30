@@ -2,7 +2,7 @@
 //! on: the Studio starts it again, and from then on it is one of its own.
 
 use electricity_ask::folder::{self, WaitingRun};
-use oscilloscope_core::asking_runs::AskingRun;
+use oscilloscope_core::asking_runs::{AskingRun, TakesOver, live_state_of, takes_over};
 
 use super::*;
 use crate::places::Places;
@@ -10,7 +10,6 @@ use crate::questions::{self, engine_for, paused_run};
 
 /// How long an engine may take until its run has begun. One that takes longer is shown all the same.
 const BEGINS_WITHIN: Duration = Duration::from_secs(30);
-const POLL: Duration = Duration::from_millis(50);
 
 /// What becomes of a run that the Studio started when its engine is gone.
 pub(super) enum After {
@@ -71,23 +70,32 @@ impl Runs {
         };
         let (folder, mut child) = RunFolder::launch(places, environment, &launch)?;
         drop(held);
-        if !has_begun(&folder, &mut child) {
-            let why = folder.printed();
-            let _ = std::fs::remove_dir_all(&folder.path);
-            return Err(why.unwrap_or_else(|| "it gave no reason".to_string()));
-        }
-        if let Some(its) = its {
-            self.has_gone_on(&its.name(), folder.run_id());
+        let live_state = folder.files().live_state;
+        let has_ended = || !matches!(child.try_wait(), Ok(None));
+        let questions = Some(places.questions.as_path());
+        match takes_over(questions, run_id, &live_state, BEGINS_WITHIN, has_ended) {
+            TakesOver::No => {
+                let why = folder.printed();
+                let _ = std::fs::remove_dir_all(&folder.path);
+                return Err(why.unwrap_or_else(|| "it gave no reason".to_string()));
+            }
+            TakesOver::Yes(other) => {
+                if let Some(its) = its {
+                    self.has_gone_on(&its.name(), other);
+                }
+            }
+            // It can still fail, or somebody else be faster. Its end is looked at as every other's.
+            TakesOver::NotYet => {}
         }
         Ok(self.look_after(folder, child, false))
     }
 
     /// The Studio's run *name* went on in the run that the engine calls *other*.
-    fn has_gone_on(&self, name: &str, other: Option<String>) {
+    fn has_gone_on(&self, name: &str, other: String) {
         let mut state = self.shared.state();
         let mut own = state.own.iter_mut();
         if let Some(own) = own.find(|own| own.folder.name() == name) {
-            own.folder.note.went_on_in = other;
+            own.folder.note.went_on_in = Some(other);
             // Its end is noted at the next look, and this with it.
             let _ = own.folder.save();
         }
@@ -109,21 +117,6 @@ impl Runs {
         self.shared.wake.notify_all();
         Ok(())
     }
-}
-
-/// False if its engine has ended before it wrote anything.
-fn has_begun(folder: &RunFolder, child: &mut Child) -> bool {
-    let files = folder.files();
-    let writes = |path: &Path| path.metadata().is_ok_and(|file| file.len() > 0);
-    let began = || writes(&files.events) || writes(&files.live_state);
-    let deadline = Instant::now() + BEGINS_WITHIN;
-    while Instant::now() < deadline && !began() {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return began();
-        }
-        std::thread::sleep(POLL);
-    }
-    true
 }
 
 impl Own {
@@ -167,13 +160,7 @@ impl Own {
     /// Whether the run that has just taken over *run_id* is about to write to the files here.
     fn goes_on_here(&self, places: &Places, run_id: &str) -> bool {
         let about = folder::went_on_in(&places.questions, run_id);
-        let run = about.map(|data| WaitingRun {
-            folder: PathBuf::new(),
-            data,
-            questions: Vec::new(),
-            is_paused: false,
-        });
-        let live_state = run.and_then(|run| AskingRun::of(&run).live_state);
+        let live_state = about.as_ref().and_then(live_state_of);
         live_state == Some(self.folder.files().live_state)
     }
 

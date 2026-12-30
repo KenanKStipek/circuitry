@@ -10,6 +10,7 @@ use electricity_ask::one_line;
 use electricity_value::{Dict, Value};
 
 use crate::discovery::DiscoveredRun;
+use crate::engine::is_installed;
 use crate::model::RunStatus;
 use crate::names;
 use crate::questions::epoch_ms;
@@ -217,6 +218,83 @@ pub fn who_went_on_with(
     Some(run.run_id)
 }
 
+/// What has come of an engine that was started to go on with a paused run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakesOver {
+    /// It has taken it over, as the run with this id.
+    Yes(String),
+    /// It has ended before that: somebody else was faster, for example.
+    No,
+    /// It is still at it.
+    NotYet,
+}
+
+/// Waits until the engine that writes to *live_state* has taken the paused run *run_id* over. That it
+/// writes says nothing yet: it does so before, and ends if somebody else was faster.
+pub fn takes_over(
+    questions: Option<&Path>,
+    run_id: &str,
+    live_state: &Path,
+    within: Duration,
+    mut has_ended: impl FnMut() -> bool,
+) -> TakesOver {
+    const LOOKS: Duration = Duration::from_millis(50);
+    let deadline = Instant::now() + within;
+    loop {
+        // First, so that all that it has done is there.
+        let is_over = has_ended();
+        let there = questions.and_then(|questions| folder::went_on_in(questions, run_id));
+        let its_file = there.as_ref().and_then(live_state_of);
+        if its_file.as_deref() == Some(live_state) {
+            let its_id = there.and_then(|there| text(&there, "run_id"));
+            return TakesOver::Yes(its_id.unwrap_or_default());
+        }
+        if is_over {
+            // The folder of a run goes with its end.
+            return match run_that_goes_on_with(live_state, run_id) {
+                Some(its_id) => TakesOver::Yes(its_id),
+                None => TakesOver::No,
+            };
+        }
+        if Instant::now() >= deadline {
+            return TakesOver::NotYet;
+        }
+        std::thread::sleep(LOOKS);
+    }
+}
+
+/// The file that the run with this `run.json` writes its state to.
+pub fn live_state_of(about: &Dict) -> Option<PathBuf> {
+    let arguments = about.get(&Value::from("arguments"))?.as_dict()?;
+    let works_in = text(about, "cwd").unwrap_or_default();
+    Some(Path::new(&works_in).join(text(arguments, "live_state")?))
+}
+
+/// The id of the run in the file *live_state*, if it has gone on with *run_id*.
+fn run_that_goes_on_with(live_state: &Path, run_id: &str) -> Option<String> {
+    let state: serde_json::Value = serde_json::from_slice(&std::fs::read(live_state).ok()?).ok()?;
+    let its_id = state.pointer("/runtime/last_run/run_id")?.as_str()?;
+    (goes_on_with(&state) == Some(run_id)).then(|| its_id.to_string())
+}
+
+/// The engine that goes on with a run that *engine* had: that one, or `cof` without electricity.
+///
+/// # Errors
+///
+/// If neither *is_there*.
+pub fn engine_that_goes_on(
+    engine: Option<&str>,
+    is_there: impl Fn(&str) -> bool,
+) -> Result<&'static str, String> {
+    let had = match engine {
+        Some("electricity") => "electricity",
+        _ => "cof",
+    };
+    let mut names = [had, "cof"].into_iter();
+    let found = names.find(|name| is_there(name));
+    found.ok_or_else(|| format!("{had} isn't installed"))
+}
+
 /// How often the folder of questions is read again while nothing new is known.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long it counts what was found out about the document of a paused run.
@@ -225,6 +303,13 @@ const LOAD_AGAIN: Duration = Duration::from_secs(10);
 /// Why a paused run can't go on, as far as that shows without starting it.
 pub fn why_not_of(run: &WaitingRun) -> Option<String> {
     electricity::paused_run::why_not(run).map(|why| one_line(&why))
+}
+
+/// The same for a terminal, which only finds an engine on its `PATH`.
+pub fn why_not_here(run: &WaitingRun) -> Option<String> {
+    let engine = text(&run.data, "engine");
+    let engine = || engine_that_goes_on(engine.as_deref(), is_installed);
+    why_not_of(run).or_else(|| engine().err())
 }
 
 /// The folder of questions, for whoever only shows them: nothing in it is written or
@@ -245,6 +330,9 @@ pub struct QuestionsFolder {
     /// Why each paused run can't go on, and when that was looked up: its document is loaded
     /// for it.
     why_not: BTreeMap<String, (Instant, Option<String>)>,
+    /// Who has gone on with the run that is shown, and when that was looked up: the states of
+    /// all runs are read for it.
+    went_on: Option<(String, Instant, Option<String>)>,
 }
 
 impl QuestionsFolder {
@@ -274,7 +362,7 @@ impl QuestionsFolder {
             if run.is_paused {
                 let known = why_not.remove(&asking.run_id);
                 let known = known.filter(|(at, _)| at.elapsed() < LOAD_AGAIN);
-                let known = known.unwrap_or_else(|| (Instant::now(), why_not_of(run)));
+                let known = known.unwrap_or_else(|| (Instant::now(), why_not_here(run)));
                 asking.cannot_go_on.clone_from(&known.1);
                 self.why_not.insert(asking.run_id.clone(), known);
             }
@@ -315,6 +403,11 @@ impl QuestionsFolder {
         Ok(())
     }
 
+    /// The id of the run that goes on with *run_id*, or has.
+    pub fn who_went_on_with(&self, run_id: &str) -> Option<String> {
+        who_went_on_with(self.place.as_deref(), self.registry.as_deref(), run_id)
+    }
+
     /// Whether the run is paused, for one whose process has gone. If it was the last time, that
     /// counts for a while.
     pub fn is_paused(&mut self, run_id: Option<&str>) -> bool {
@@ -333,9 +426,15 @@ impl QuestionsFolder {
         if header.status == RunStatus::Aborted
             && let Some(run_id) = &header.run_id
         {
-            let (questions, registry) = (self.place.as_deref(), self.registry.as_deref());
-            let other = who_went_on_with(questions, registry, run_id);
-            header.went_on_in = other.as_deref().map(names::run_name);
+            let known = self.went_on.take().filter(|(known, at, other)| {
+                known == run_id && (other.is_some() || at.elapsed() < LOOK_AGAIN)
+            });
+            let known = known.unwrap_or_else(|| {
+                let other = self.who_went_on_with(run_id);
+                (run_id.clone(), Instant::now(), other)
+            });
+            header.went_on_in = known.2.as_deref().map(names::run_name);
+            self.went_on = Some(known);
         }
         if !header.is_for_a_person() {
             return;
@@ -631,6 +730,122 @@ mod tests {
         };
         registry::write_entry(&registry, &entry).unwrap();
         assert_eq!(who().as_deref(), Some("run-2"));
+    }
+
+    /// `run-1`, which is paused.
+    fn paused_in(place: &Path) -> WaitingRun {
+        let mut run = QuestionsOfRun::new("run-1", Dict::default()).within(place.to_path_buf());
+        // Neither tidies up.
+        std::mem::forget(run.ask(dict(r#"{"path": "prime.a"}"#)).unwrap());
+        std::mem::forget(run);
+        let its_files = place.join("run-1");
+        std::fs::write(its_files.join("state.json"), "{}").unwrap();
+        std::fs::remove_file(its_files.join("lock")).unwrap();
+        folder::look_at_all_runs_in(place).unwrap().remove(0)
+    }
+
+    /// An engine writes its state before it takes the paused run over, and only one can.
+    #[test]
+    fn an_engine_that_writes_has_not_taken_the_run_over_if_another_one_was_faster() {
+        let around = tempfile::tempdir().unwrap();
+        let place = around.path().join("questions");
+        let paused = paused_in(&place);
+        let writes = |id: &str, continues: Option<&str>| {
+            let state = serde_json::json!({"runtime": {"last_run": {
+                "run_id": id, "continues": continues}}});
+            let file = around.path().join(format!("{id}.json"));
+            std::fs::write(&file, state.to_string()).unwrap();
+            file
+        };
+        let (slow, fast) = (writes("run-2", None), writes("run-3", None));
+        let wait = |file: &Path, has_ended: &mut dyn FnMut() -> bool| {
+            takes_over(
+                Some(&place),
+                "run-1",
+                file,
+                Duration::from_millis(120),
+                has_ended,
+            )
+        };
+        assert_eq!(wait(&slow, &mut || false), TakesOver::NotYet);
+        let about = serde_json::json!({"cwd": around.path(),
+            "arguments": {"live_state": "run-3.json"}});
+        let mut next = QuestionsOfRun::new("run-3", dict(&about.to_string())).within(place.clone());
+        let mut taken = false;
+        // While both are waited for.
+        let mut another_takes_it = || {
+            if !std::mem::replace(&mut taken, true) {
+                next.take_over(&paused).unwrap();
+                return false;
+            }
+            true
+        };
+        assert_eq!(wait(&slow, &mut another_takes_it), TakesOver::No);
+        assert_eq!(
+            wait(&fast, &mut || false),
+            TakesOver::Yes("run-3".to_string())
+        );
+
+        // It has ended before anybody looked, and its folder has gone.
+        drop(next);
+        std::fs::remove_dir_all(&place).unwrap();
+        assert_eq!(wait(&fast, &mut || true), TakesOver::No);
+        writes("run-3", Some("run-1"));
+        assert_eq!(
+            wait(&fast, &mut || true),
+            TakesOver::Yes("run-3".to_string())
+        );
+        assert_eq!(wait(&slow, &mut || true), TakesOver::No);
+    }
+
+    #[test]
+    fn cof_goes_on_with_a_run_of_electricity_if_that_is_not_installed() {
+        let on = |engine, there: &'static [&str]| {
+            engine_that_goes_on(engine, |name| there.contains(&name))
+        };
+        assert_eq!(
+            on(Some("electricity"), &["cof", "electricity"]),
+            Ok("electricity")
+        );
+        assert_eq!(on(Some("electricity"), &["cof"]), Ok("cof"));
+        assert_eq!(on(None, &["cof"]), Ok("cof"));
+        let missing = |name: &str| Err(format!("{name} isn't installed"));
+        assert_eq!(on(Some("cof"), &["electricity"]), missing("cof"));
+        assert_eq!(on(Some("electricity"), &[]), missing("electricity"));
+    }
+
+    /// The states of all runs are read to find it out, and the header is drawn with each key.
+    #[test]
+    fn who_went_on_with_a_run_is_looked_up_only_now_and_then() {
+        let around = tempfile::tempdir().unwrap();
+        let place = around.path().join("questions");
+        let paused = paused_in(&place);
+        let mut folder = QuestionsFolder::at(place.clone());
+        let known = |folder: &QuestionsFolder| folder.went_on.clone().unwrap();
+        let mut header = Header {
+            status: RunStatus::Aborted,
+            run_id: Some("run-1".to_string()),
+            ..crate::screens::tests::base_header()
+        };
+        folder.complete(&mut header);
+        let looked = known(&folder).1;
+        folder.complete(&mut header);
+        assert_eq!((known(&folder).1, &header.went_on_in), (looked, &None));
+
+        let mut next = QuestionsOfRun::new("run-2", Dict::default()).within(place.clone());
+        next.take_over(&paused).unwrap();
+        folder.went_on.as_mut().unwrap().1 -= LOOK_AGAIN;
+        folder.complete(&mut header);
+        assert_eq!(header.went_on_in, Some(names::run_name("run-2")));
+        // That stays so.
+        folder.went_on.as_mut().unwrap().1 -= LOOK_AGAIN;
+        let looked = known(&folder).1;
+        folder.complete(&mut header);
+        assert_eq!(known(&folder).1, looked);
+        // Another run is another question.
+        header.run_id = Some("run-9".to_string());
+        folder.complete(&mut header);
+        assert_eq!(header.went_on_in, None);
     }
 
     #[test]

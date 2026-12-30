@@ -2,9 +2,10 @@
 //! own, as after `osi <document>`.
 
 use super::*;
-use oscilloscope_core::asking_runs::AskingRun;
+use oscilloscope_core::asking_runs::{AskingRun, TakesOver, engine_that_goes_on, takes_over};
+use oscilloscope_core::engine::is_installed;
 
-/// How long an engine may take until its run has begun.
+/// How long an engine may take until its run has begun. One that takes longer is shown all the same.
 const BEGINS_WITHIN: Duration = Duration::from_secs(30);
 
 /// The engine that goes on with a run.
@@ -22,14 +23,11 @@ pub struct GoesOn {
 ///
 /// Why the run hasn't begun. Its answers stay where they are.
 pub fn start(run: &AskingRun) -> Result<GoesOn, String> {
-    let choice = match run.engine.as_deref() {
-        Some("electricity") => EngineChoice::Electricity,
+    let choice = match engine_that_goes_on(run.engine.as_deref(), is_installed)? {
+        "electricity" => EngineChoice::Electricity,
         _ => EngineChoice::Cof,
     };
-    let mut engine = build_engine(choice, &mut None);
-    if engine.caps().missing && choice == EngineChoice::Electricity {
-        engine = build_engine(EngineChoice::Cof, &mut None);
-    }
+    let engine = build_engine(choice, &mut None);
     let run_dir = unique_run_dir();
     let spec = RunSpec {
         orchestration: run.document.clone().unwrap_or_default(),
@@ -45,7 +43,7 @@ pub fn start(run: &AskingRun) -> Result<GoesOn, String> {
     let command = engine.go_on_command(&run.run_id, &spec);
     let spawned = SupervisedChild::spawn(command, &spec.stdout_path(), &spec.stderr_path());
     let begun = match spawned {
-        Ok((mut child, stderr_rx)) => match has_begun(&mut child, &spec) {
+        Ok((mut child, stderr_rx)) => match has_begun(&mut child, &run.run_id, &spec) {
             true => Ok((child, stderr_rx)),
             false => Err(failure_reason_fallback(&run_dir, &RunModel::new())
                 .unwrap_or_else(|| "it gave no reason".to_string())),
@@ -67,19 +65,18 @@ pub fn start(run: &AskingRun) -> Result<GoesOn, String> {
     }
 }
 
-/// False if it has ended before its first step. One that takes long is shown all the same.
-fn has_begun(child: &mut SupervisedChild, spec: &RunSpec) -> bool {
-    let deadline = Instant::now() + BEGINS_WITHIN;
-    let writes = |path: PathBuf| path.metadata().is_ok_and(|file| file.len() > 0);
-    let began = || writes(spec.events_path()) || writes(spec.live_state_path());
-    while Instant::now() < deadline && !began() {
-        if !matches!(child.try_wait(), Ok(None)) {
-            let _ = child.wait();
-            return began();
-        }
-        std::thread::sleep(POLL_INTERVAL);
+/// False if its engine has ended before it had taken the paused run over.
+fn has_begun(child: &mut SupervisedChild, paused: &str, spec: &RunSpec) -> bool {
+    let questions = electricity_ask::folder::questions_dir().ok();
+    let live_state = spec.live_state_path();
+    let has_ended = || !matches!(child.try_wait(), Ok(None));
+    let questions = questions.as_deref();
+    let taken = takes_over(questions, paused, &live_state, BEGINS_WITHIN, has_ended);
+    if taken == TakesOver::No {
+        // Also for what it has printed.
+        let _ = child.wait();
     }
-    true
+    taken != TakesOver::No
 }
 
 /// The Flow of the run, until osi quits. *event_rx* rests, and nothing else has the terminal.
