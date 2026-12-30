@@ -2714,11 +2714,9 @@ pub async fn run_orchestration_with_config(
     let kept_state = (!req.no_ask && keeps_state && questions::within().is_none()).then(|| {
         let (root, grafts) = (Rc::clone(&store.root), Rc::clone(&grafts));
         let (reader, warnings) = (Store::new(), Rc::clone(&kept_warnings));
-        let text = move || {
-            let state = grafts.apply(&reader, reader.saved(&root));
-            out::render_state(&state, false).ok()
-        };
-        Rc::new(KeptState::new(text, move |why| {
+        let state = move || grafts.apply(&reader, reader.saved(&root));
+        let as_text = |state: &Value| out::render_state(state, false).ok();
+        Rc::new(KeptState::new(state, as_text, move |why| {
             warnings.borrow_mut().push(why);
         }))
     });

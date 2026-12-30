@@ -122,8 +122,6 @@ class _Runs:
         return process.returncode, " ".join((err + out).split())
 
     def dies(self, process: subprocess.Popen[str], of: signal.Signals = signal.SIGKILL) -> tuple[int, str]:
-        if of == signal.SIGTERM:
-            time.sleep(0.1)  # A run can be put aside a moment after its question shows (#1250).
         os.kill(process.pid, of)
         return self.end(process)
 

@@ -428,6 +428,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.
+- **An answer that you have given counts,** also if the run dies in the moment in which it takes
+  it. The run that goes on uses it, and doesn't ask you again.
 - **If a question isn't the same any more,** because a step before it ran again, you are asked
   again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.

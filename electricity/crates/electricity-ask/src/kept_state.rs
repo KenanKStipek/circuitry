@@ -6,17 +6,22 @@
 //! and as soon as all of the run waits, so that nothing is done twice. What isn't handed
 //! over for this is named where it changes: a mark that somebody forgets there costs a
 //! little time, and never a step.
+//!
+//! A question that was answered goes with the first state that has the end of its step
+//! ([`Beside::goes_with_its_end`]). So a run that dies in between has one or the other.
 
-use crate::folder::{STATE, put_text, unlink};
+use crate::folder::{STATE, WaitingQuestion, put_text, remove_question, unlink};
+use electricity_value::{Dict, Value};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Whoever starts the run gives the text of its state, and says when it has changed
+/// Whoever starts the run gives its state, and says when it has changed
 /// ([`KeptState::state_changed`]) and when it can be read ([`KeptState::write_what_is_new`]).
 pub struct KeptState {
+    state: Box<dyn Fn() -> Value>,
     /// None for a state that no JSON can have.
-    text: Box<dyn Fn() -> Option<String>>,
+    as_text: fn(&Value) -> Option<String>,
     on_failure: Box<dyn Fn(String)>,
     /// If something has changed that isn't in the file.
     is_new: Cell<bool>,
@@ -24,6 +29,8 @@ pub struct KeptState {
     has_failed: Cell<bool>,
     folder: RefCell<Option<PathBuf>>,
     open_questions: Cell<usize>,
+    /// These have their answers, and the file doesn't have the end of their steps yet.
+    answered: RefCell<Vec<WaitingQuestion>>,
     until_the_end: Cell<bool>,
 }
 
@@ -41,13 +48,22 @@ impl Beside {
     pub(crate) fn is_there(&self) -> bool {
         self.0.is_written.get()
     }
+
+    /// *question* has its answer, and is removed with the first state that has the end of
+    /// its step; at once if none is saved.
+    pub(crate) fn goes_with_its_end(&self, question: WaitingQuestion) {
+        match self.is_there() {
+            true => self.0.answered.borrow_mut().push(question),
+            false => remove_question(&question.folder),
+        }
+    }
 }
 
 impl Drop for Beside {
     fn drop(&mut self) {
         let kept = &self.0;
         kept.open_questions.set(kept.open_questions.get() - 1);
-        if kept.open_questions.get() == 0 && !kept.until_the_end.get() {
+        if !kept.is_needed() {
             kept.remove();
         }
     }
@@ -55,17 +71,20 @@ impl Drop for Beside {
 
 impl KeptState {
     pub fn new(
-        text: impl Fn() -> Option<String> + 'static,
+        state: impl Fn() -> Value + 'static,
+        as_text: fn(&Value) -> Option<String>,
         on_failure: impl Fn(String) + 'static,
     ) -> Self {
         KeptState {
-            text: Box::new(text),
+            state: Box::new(state),
+            as_text,
             on_failure: Box::new(on_failure),
             is_new: Cell::new(true),
             is_written: Cell::new(false),
             has_failed: Cell::new(false),
             folder: RefCell::new(None),
             open_questions: Cell::new(0),
+            answered: RefCell::default(),
             until_the_end: Cell::new(false),
         }
     }
@@ -89,9 +108,32 @@ impl KeptState {
         Beside(Rc::clone(self))
     }
 
+    /// Whether the step that asked *question* has ended, as far as the state says.
+    pub(crate) fn has_the_end_of(&self, question: &WaitingQuestion) -> bool {
+        has_the_end_of(&(self.state)(), question)
+    }
+
+    fn is_needed(&self) -> bool {
+        self.open_questions.get() > 0
+            || self.until_the_end.get()
+            || !self.answered.borrow().is_empty()
+    }
+
+    /// Those that have ended in what was written, or all if there is nothing.
+    fn remove_answered(&self, written: Option<&Value>) {
+        self.answered.borrow_mut().retain(|question| {
+            let stays = written.is_some_and(|state| !has_the_end_of(state, question));
+            if !stays {
+                remove_question(&question.folder);
+            }
+            stays
+        });
+    }
+
     /// The run has ended.
     pub(crate) fn close(&self) {
         self.remove();
+        self.remove_answered(None);
         *self.folder.borrow_mut() = None;
     }
 
@@ -104,12 +146,12 @@ impl KeptState {
 
     /// Between two steps, or while all of them wait: nothing may be writing to the state.
     pub fn write_what_is_new(&self) {
-        let is_wanted = self.open_questions.get() > 0 || self.until_the_end.get();
         let is_there = self.is_written.get() && !self.is_new.get();
-        if !is_wanted || is_there || self.has_failed.get() {
+        if !self.is_needed() || is_there || self.has_failed.get() {
             return;
         }
-        let written = match (&*self.folder.borrow(), (self.text)()) {
+        let state = (self.state)();
+        let written = match (&*self.folder.borrow(), (self.as_text)(&state)) {
             (None, _) => return,
             (Some(_), None) => Err("it has a value that JSON can't have".to_string()),
             (Some(folder), Some(text)) => {
@@ -118,6 +160,10 @@ impl KeptState {
         };
         self.is_new.set(false);
         self.is_written.set(written.is_ok());
+        self.remove_answered(written.is_ok().then_some(&state));
+        if !self.is_needed() {
+            self.remove();
+        }
         if let Err(why) = written {
             // An old one would have a later run do again what is done.
             self.remove();
@@ -130,9 +176,31 @@ impl KeptState {
     }
 }
 
+fn has_the_end_of(state: &Value, question: &WaitingQuestion) -> bool {
+    fn get<'a>(of: &'a Dict, key: &str) -> Option<&'a Value> {
+        of.get(&Value::from(key))
+    }
+    let path = get(&question.data, "path").and_then(Value::as_str);
+    let mut names = path.unwrap_or_default().split('.');
+    let node = names.try_fold(state, |node, name| get(node.as_dict()?, name));
+    let meta = node
+        .and_then(|node| get(node.as_dict()?, "meta"))
+        .and_then(Value::as_dict);
+    let Some(meta) = meta else { return false };
+    let is_set = |key| get(meta, key).is_some_and(|value| !value.is_none());
+    is_set("completed_at")
+        && match get(meta, "question").and_then(Value::as_dict) {
+            // The answer didn't help.
+            None => is_set("error"),
+            // Two branches can have a step at the same path.
+            Some(asked) => get(asked, "id") == get(&question.data, "id"),
+        }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use electricity_json::WriteMode;
 
     #[test]
     fn it_is_there_as_long_as_a_question_is_open_and_written_only_when_it_has_changed() {
@@ -142,11 +210,14 @@ mod tests {
         let written = Rc::new(Cell::new(0));
         let warnings = Rc::new(RefCell::new(Vec::new()));
         let (count, said) = (Rc::clone(&written), Rc::clone(&warnings));
-        let text = move || {
+        let state = move || {
             count.set(count.get() + 1);
-            Some(count.get().to_string())
+            Value::from(count.get())
         };
-        let kept = Rc::new(KeptState::new(text, move |why| said.borrow_mut().push(why)));
+        let as_text = |state: &Value| electricity_json::dumps(state, WriteMode::COMPACT).ok();
+        let kept = Rc::new(KeptState::new(state, as_text, move |why| {
+            said.borrow_mut().push(why)
+        }));
         kept.state_changed();
         kept.write_what_is_new();
         assert_eq!(written.get(), 0);
