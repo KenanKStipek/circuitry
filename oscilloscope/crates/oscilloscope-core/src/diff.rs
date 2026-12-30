@@ -1291,6 +1291,7 @@ impl Differ {
                     if !is_container
                         && prev.is_running()
                         && node.is_running()
+                        && prev.created_at.is_some()
                         && prev.created_at != node.created_at
                     {
                         lines.push(LogLine {
@@ -3035,6 +3036,20 @@ mod tests {
             lines.iter().any(|l| l.text == "↻ prime.flaky retry"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_running_node_that_gets_its_first_created_at_is_not_a_retry() {
+        // cof writes the node of a tool twice when it starts, at first with an empty `meta`.
+        let mut differ = Differ::new();
+        let begun = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "go": {"value": null, "meta": {}}}});
+        differ.diff(&begun, &PlanTree::empty());
+        let runs = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "go": {"value": null, "meta": {"created_at": "t0", "completed_at": null,
+                "provider": "ask"}}}});
+        let lines = differ.diff(&runs, &PlanTree::empty());
+        assert!(lines.is_empty(), "{lines:?}");
     }
 
     #[test]

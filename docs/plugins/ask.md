@@ -4,8 +4,8 @@ An `ask` step puts a question into a run, and its value is the answer. A later
 step can go one way or another by it, as with any other value.
 
 The run shows the question and waits for you. You answer in the terminal in which
-it runs, from another one with `cof answer`, or in Circuitry Studio. If you know the
-answers before, give them when you start the run.
+it runs, from another one with `cof answer`, in `osi` or in Circuitry Studio. If you
+know the answers before, give them when you start the run.
 
 ```yaml
 - type: tool
@@ -353,15 +353,14 @@ your computer is on top of the **Runs** screen, whoever started the run, and you
 in a form.
 
 **In [`osi`](https://github.com/KenanKStipek/circuitry/blob/main/oscilloscope/README.md#when-a-run-waits-for-you),** the runs that wait are
-on top of the list, whoever started them, each with its question, its options and the
-command that answers it. A run that is open in `osi` shows the question on each of its
-screens, and the terminal's bell rings once. You can't answer in `osi` itself yet: use
-`cof answer`.
+on top of the list, whoever started them, each with its question and its options. A run
+that is open in `osi` shows the question on each of its screens, and the terminal's bell
+rings once. `a` opens the same form as in the run's own terminal.
 
 **`countdown`** limits the wait. When the time is over, the defaults are the answer,
 and what you had typed until then isn't used. If they aren't a whole answer, the step
 fails, and its `on_error` counts. The clock stands still for five minutes after each
-key that you press, here, in `cof answer` or in the Studio, and goes on when you put the
+key that you press, here, in `cof answer`, in `osi` or in the Studio, and goes on when you put the
 question off. In plain text, that is after each line. It also stands still while the computer sleeps.
 
 **If you close the terminal** while a question is open, the run goes on without it,
@@ -395,7 +394,8 @@ from a program that you have started and that wants to do harm.
  "answered_at": "2026-12-30T09:12:44.120000+00:00", "from": "terminal", "waited_ms": 42000}
 ```
 
-- **`from`** is `terminal`, `cof answer`, `studio`, `countdown`, `answers`, `stdin` or `default`.
+- **`from`** is `terminal`, `cof answer`, `osi`, `studio`, `countdown`, `answers`, `stdin` or
+  `default`.
 - **`waited_ms`** is how long the run waited for a person. It is 0 if it didn't have to,
   and then there are no `id` and no `asked_at`.
 - **While it waits,** `--live-state` has only `id` and `asked_at` there.

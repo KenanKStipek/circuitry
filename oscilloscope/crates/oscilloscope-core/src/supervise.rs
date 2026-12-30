@@ -305,6 +305,15 @@ impl SignalWatcher {
         self.buffered.extend(new);
         !self.buffered.is_empty()
     }
+
+    /// The same without Ctrl-C, which is for another program that has the terminal: those
+    /// that have arrived count for nothing.
+    pub fn has_one_to_end(&mut self) -> bool {
+        self.has_pending();
+        self.buffered
+            .retain(|event| event.signal != ForwardSignal::Int);
+        !self.buffered.is_empty()
+    }
 }
 
 #[cfg(test)]

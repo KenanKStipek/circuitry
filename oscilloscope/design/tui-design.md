@@ -1033,6 +1033,10 @@ showing its keys and a Key of the symbols, lines and colours it draws. `q` asks 
 and quits at once otherwise. Below 80 columns only the Tape is offered, so osi opens a run on it and its key bar drops
 `0-3`.
 
+**`a` Answer** is first in the key bar of every screen while the run asks something, on Runs while the selected one does. It
+opens the form of the question over the screen, which is dimmed: a box of three quarters of the width, 76 to 120 columns,
+with the run and the step in its frame. All keys are the form's until it closes, and its last line has them.
+
 **Keys the shipped TUI binds that the frames do not show** (`crates/oscilloscope/src/keys.rs`): `j`/`k`,
 `PageUp`/`PageDown`, `Home`/`End`, `g`/`G` keep working as movement aliases on the Tape's own list (`Home`/`g`
 land on `■ Run Started`; also
@@ -1221,6 +1225,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
 | `flow--silent--120x30`, `--80x24` | the same moment as `tape--silent`, the silent call selected; drawn by osi itself, no `.png` |
 | `flow--asks--187x61`, `--120x30`, `--80x24` | the same run at its `ship`, where a question that has been open for 3m12s is in the place of the push. Drawn by osi itself (`OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope asks`), no `.png` |
+| `flow--answer--187x61`, `--120x30`, `--80x24`, `--60x24` | the same moment under the form of its question; at `--60x24` nothing else fits |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |
@@ -1231,6 +1236,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `runs--one-running--187x61` | one run going, opened to its calls, and three finished |
 | `runs--clock--187x61` | the five runs as lanes against time (`t`), with their input per minute |
 | `runs--asks--187x61`, `--120x30`, `--80x24` | a run that waits for a person, one of which only its question is known, two that run and one that has ended; drawn by osi itself like `flow--asks`, no `.png` |
+| `runs--answer--187x61`, `--120x30`, `--80x24`, `--60x24` | the same runs under the form of the first one's question |
 | `runs--asks-clock--187x61` | the same runs against time |
 
 The `tape--*` frames not from `design/fixtures/lanes` show the osi that ships today.
