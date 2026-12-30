@@ -21,6 +21,11 @@ use electricity_value::pycompat::py_strip;
 use std::ops::Range;
 
 const MAX_BOX: i64 = 100;
+/// How many lines a box for a text begins with.
+const FIRST_LINES: usize = 4;
+/// The lines above the form that a long text before it leaves, beside those that the
+/// terminal keeps for the run anyway.
+const LEFT_FREE: i64 = 2;
 const SMALLEST: (i64, i64) = (30, 10);
 const SLIDER: i64 = 12;
 const WEEKDAYS: [&str; 7] = [
@@ -53,6 +58,10 @@ fn count(len: usize) -> i64 {
     i64::try_from(len).unwrap_or(i64::MAX)
 }
 
+/// The lines of a field, and the first and the last of them that have to be seen while
+/// it takes the keys.
+pub(super) type FieldLines = (Vec<Line>, Range<i64>);
+
 #[derive(Default)]
 struct Body {
     lines: Vec<Line>,
@@ -76,12 +85,15 @@ impl DrawnForm<'_> {
         if self.is_by_model {
             drawn.push(vec![dim(" A model wrote this question.")]);
         }
+        let at = self.focus.filter(|_| self.reader.is_none());
+        let fields = at.map_or(Vec::new(), |at| self.fields_of_page(at));
+        let has_more = at.is_some_and(|at| self.more_to_read(at, &fields).is_some());
         let mut foot = vec![rule, self.status(clock)];
-        foot.extend(self.keys());
+        foot.extend(self.keys(has_more));
         let room = high - count(drawn.len()) - count(foot.len()) - 2;
         let body = match &self.reader {
             Some(reader) => self.read(reader),
-            None => self.body(room),
+            None => self.body(room, fields),
         };
         let above = self.scroll(&body, room);
         let below = count(body.lines.len()) - above - room;
@@ -240,10 +252,10 @@ impl DrawnForm<'_> {
         }
     }
 
-    fn keys(&self) -> Vec<Line> {
+    fn keys(&self, has_more: bool) -> Vec<Line> {
         let mut lines = vec![vec![plain(" ")]];
         let mut used = 1;
-        for (key, verb) in self.hints() {
+        for (key, verb) in self.hints(has_more) {
             let each = [span(key, Style::Key), plain(format!(" {verb}"))];
             let needed = width_of(&each);
             if used > 1 && used + 2 + needed > self.size.0 {
@@ -262,8 +274,8 @@ impl DrawnForm<'_> {
         lines
     }
 
-    /// The keys that do something now.
-    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+    /// The keys that do something now. *has_more* if a text isn't shown to its end.
+    fn hints(&self, has_more: bool) -> Vec<(&'static str, &'static str)> {
         let stop = ("ctrl+c", "Stop the Run");
         let later = ("esc", "Later");
         if self.reader.is_some() {
@@ -323,7 +335,7 @@ impl DrawnForm<'_> {
             hints.push(("tab", if is_last { "Next Page" } else { "Next Field" }));
         }
         hints.extend(self.before(Some(at)).map(|_| back));
-        if self.more_to_read(at).is_some() {
+        if has_more {
             hints.push((self.read_key(at), "Read All"));
         }
         hints.extend([later, stop]);
@@ -347,14 +359,29 @@ impl DrawnForm<'_> {
 
     /// The text that isn't shown to its end: that of the option at the cursor, else
     /// that above the form.
-    pub(super) fn more_to_read(&self, at: usize) -> Option<&str> {
-        let is_cut = |text: &str, wide: i64| count(wrapped(text, wide).len()) > self.most_quoted();
+    pub(super) fn more_to_read(&self, at: usize, fields: &[FieldLines]) -> Option<&str> {
+        let needs = |text: &str, wide: i64| count(wrapped(text, wide).len());
         let preview = self.preview(at);
-        let preview = preview.filter(|text| is_cut(text, self.preview_width()));
+        let preview = preview.filter(|text| needs(text, self.preview_width()) > self.most_quoted());
         preview.or_else(|| {
             let details = self.details(at);
-            details.filter(|text| is_cut(text, self.size.0 - 4))
+            details.filter(|text| needs(text, self.size.0 - 4) > self.most_of_details(fields))
         })
+    }
+
+    pub(super) fn fields_of_page(&self, at: usize) -> Vec<FieldLines> {
+        let page = self.on_page(at).into_iter();
+        page.map(|each| self.field_lines(each)).collect()
+    }
+
+    /// All the lines that the rest of the form doesn't need.
+    fn most_of_details(&self, fields: &[FieldLines]) -> i64 {
+        // With the key that shows all of it, as that can take a line of its own.
+        let around = 6 + i64::from(self.is_by_model) + count(self.keys(true).len());
+        let fields: usize = fields.iter().map(|(lines, _)| lines.len() + 1).sum();
+        let needed = count(self.above_details().len() + fields);
+        self.most_quoted()
+            .max(self.size.1 - LEFT_FREE - around - needed)
     }
 
     /// What stands on the first page.
@@ -391,10 +418,10 @@ impl DrawnForm<'_> {
         (self.size.1 / 4).max(3)
     }
 
-    /// *text* with a line at its side, and not all of it if it is long.
-    fn quoted(&self, text: &str, wide: i64, hint: &str, before: &str) -> Vec<Line> {
+    /// *text* with a line at its side, in at most *most* lines.
+    fn quoted(&self, text: &str, wide: i64, most: i64, hint: &str, before: &str) -> Vec<Line> {
         let mut shown = wrapped(text, wide);
-        let (all, most) = (count(shown.len()), self.most_quoted());
+        let all = count(shown.len());
         if all > most {
             shown.truncate((most - 1) as usize);
         }
@@ -408,37 +435,46 @@ impl DrawnForm<'_> {
         lines
     }
 
-    fn body(&self, room: i64) -> Body {
-        let mut body = Body::default();
-        let wide = self.size.0;
+    /// What is wrong, and the title.
+    fn above_details(&self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let mut add = |text: &str, style| {
+            let text = wrapped(text, self.size.0 - 2).into_iter();
+            lines.extend(text.map(|line| vec![span(format!(" {line}"), style)]));
+            lines.push(Vec::new());
+        };
         if let Some(message) = &self.message {
-            let message = wrapped(message, wide - 2).into_iter();
-            let message = message.map(|line| vec![span(format!(" {line}"), Style::Error)]);
-            body.lines.extend(message);
-            body.lines.push(Vec::new());
+            add(message, Style::Error);
         }
+        let page = self.focus.map(|at| self.page_of(at));
+        if page.is_some() && self.shown_pages().first().copied() == page {
+            let is_said =
+                self.is_single && self.fields.first().map(question_of) == Some(&self.title);
+            if !is_said {
+                add(&self.title, Style::Bold);
+            }
+        }
+        lines
+    }
+
+    /// *fields* are those of the page.
+    fn body(&self, room: i64, fields: Vec<FieldLines>) -> Body {
+        let mut body = Body {
+            lines: self.above_details(),
+            seen: 0..0,
+        };
         let Some(at) = self.focus else {
             self.add_review(&mut body);
             return body;
         };
-        if self.shown_pages().first() == Some(&self.page_of(at)) {
-            let is_said =
-                self.is_single && self.fields.first().map(question_of) == Some(&self.title);
-            if !is_said {
-                let title = wrapped(&self.title, wide - 2).into_iter();
-                let title = title.map(|line| vec![span(format!(" {line}"), Style::Bold)]);
-                body.lines.extend(title);
-                body.lines.push(Vec::new());
-            }
-            if let Some(details) = self.details(at) {
-                let hint = self.read_key(at);
-                body.lines
-                    .extend(self.quoted(details, wide - 4, hint, " │ "));
-                body.lines.push(Vec::new());
-            }
+        if let Some(details) = self.details(at) {
+            let (wide, hint) = (self.size.0 - 4, self.read_key(at));
+            let most = self.most_of_details(&fields);
+            let details = self.quoted(details, wide, most, hint, " │ ");
+            body.lines.extend(details);
+            body.lines.push(Vec::new());
         }
         let page = self.on_page(at);
-        let fields: Vec<_> = page.iter().map(|each| self.field_lines(*each)).collect();
         let needed: usize = fields.iter().map(|(lines, _)| lines.len() + 1).sum();
         let has_gaps = count(body.lines.len() + needed) - 1 <= room;
         for (each, (lines, seen)) in page.iter().zip(fields) {
@@ -507,9 +543,7 @@ impl DrawnForm<'_> {
         (self.size.0 - 5).min(MAX_BOX)
     }
 
-    /// The lines of a field, and the first and the last of them that have to be seen
-    /// while it takes the keys.
-    fn field_lines(&self, at: usize) -> (Vec<Line>, Range<i64>) {
+    fn field_lines(&self, at: usize) -> FieldLines {
         let (field, wide) = (&self.fields[at], self.size.0);
         let has_keys = Some(at) == self.focus;
         let is_list = self.is_list(at);
@@ -690,7 +724,9 @@ impl DrawnForm<'_> {
         let wide = self.box_width();
         let found = rows(&draft.text, wide - 2);
         let lines = known_value(&field.lines).and_then(small_int);
-        let high = lines.unwrap_or(3).min((self.size.1 / 3).max(3)) as usize;
+        let most = lines.unwrap_or(3).min((self.size.1 / 3).max(3)) as usize;
+        // One more than there is, so that it is seen that there can be more.
+        let high = most.min(FIRST_LINES.max(found.len() + 1));
         let row = if has_keys {
             row_of(&found, view.caret)
         } else {
@@ -843,7 +879,8 @@ impl DrawnForm<'_> {
             lines.push(vec![dim("   None of them has that in it.")]);
         }
         if let Some(preview) = preview {
-            let quoted = self.quoted(preview, self.preview_width(), self.read_key(at), "│ ");
+            let (wide, hint) = (self.preview_width(), self.read_key(at));
+            let quoted = self.quoted(preview, wide, self.most_quoted(), hint, "│ ");
             if is_beside {
                 for (number, each) in quoted.into_iter().enumerate() {
                     if number == lines.len() {

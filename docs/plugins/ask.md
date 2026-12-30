@@ -256,7 +256,7 @@ The last line always says which keys work where you are:
 | `enter` | Chooses, and goes on to the next question. If there are several pages, it goes from a text, a number or yes and no to the next page. At the end it sends the answer. |
 | `↑` `↓` | Go through a list, and through the lines of a text. |
 | `1` to `9` | Choose an option of a list at once, and go on to the next question. At the last one, `enter` sends the answer. |
-| `space` | Ticks an entry, where several can be chosen. |
+| `space` | Ticks an entry, where several can be chosen. In a long list, you can type a part of the next name right after it. |
 | `alt+↑` `alt+↓` | Move an entry of a list with an order. |
 | `←` `→` | Change a number, yes and no, or the choice in a row of options. |
 | `tab` `shift+tab` | Go to the next field and back. In a path, `tab` completes it. |
@@ -269,7 +269,10 @@ The last line always says which keys work where you are:
 
 - **A form shows all fields of a page.** If the fields are on several pages
   (`page`), you see all your answers at the end, before they are sent.
-- **A text can have any length,** and you can paste one with many lines.
+- **The `details` have all the lines that are free** in the terminal, but for four that
+  stay for the run. `v` shows the rest.
+- **A text can have any length,** and you can paste one with many lines. The box for it
+  begins with four lines and grows with it, up to `lines` or a third of the terminal.
 - **Several questions at the same time** come one after the other, the oldest first.
 - **It isn't time that the run works.** A [limit on its time](../orchestration-reference.md#limits-for-a-whole-run)
   stands still while nothing else works.

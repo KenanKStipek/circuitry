@@ -61,6 +61,14 @@ PREVIEWS = [
     {"value": "b", "label": "Second", "preview": "short"},
     "c",
 ]
+PAGE: dict[str, Any] = {
+    "title": "Page 12",
+    "details": "\n".join(f"Line {number} of the page, which somebody reads before they say what is wrong with it." for number in range(1, 71)),
+    "fields": {
+        "wrong": {"question": "What is wrong with it?", "lines": 20, "required": False},
+        "apply": {"question": "Changes", "type": "array", "options": ["Shorter", "In the present tense"], "required": False},
+    },
+}
 CITIES = ["Zürich", "Genève", "Basel", "Bern", "Lausanne", "Winterthur", "Luzern", "St. Gallen", "Lugano", "Biel"]
 
 
@@ -145,6 +153,14 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
      ["up", *typing("zürx"), "backspace", "up", *typing("ba"), "delete-line", *typing("São Paulo"), "left", "backspace", "enter"]),
     (one(options=CITIES, type="array", order=True, other=True, default=["Lisbon", "Bern"]), (80, 22),
      ["down", *typing("ge"), text(" "), paste("Porto"), "delete-line", "up", *typing("Oslo"), "alt+up", "enter"]),
+    (one(options=CITIES, type="array", other=True), (80, 22),
+     [*typing("gen"), text(" "), *typing("ber"), text(" "), *typing("gen"), text(" "), *typing("ol"), text(" "), "enter"]),
+    *(
+        (PAGE, size, [text("x"), *["newline"] * 3, paste("word " * 60), *["newline"] * 20, "up", "page-down", "end", "esc",
+                      "delete-line", "tab", text("v"), text("v"), {"size": [80, 22]}, "enter"])
+        for size in ((110, 58), (110, 38), (80, 22), (60, 14))
+    ),
+    ({**PAGE, "details": DETAILS}, (110, 58), ["tab", {"not_edited": "No."}, "enter"]),
 ]
 
 

@@ -47,6 +47,11 @@ Line = list[Span]
 #: A list with more options than this is filtered by typing, and shows some of them.
 _MAX_NUMBERED = 8
 _MAX_BOX = 100
+#: How many lines a box for a text begins with.
+_FIRST_LINES = 4
+#: The lines above the form that a long text before it leaves, beside those that the
+#: terminal keeps for the run anyway.
+_LEFT_FREE = 2
 _SMALLEST = (30, 10)
 _SLIDER = 12
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -111,6 +116,9 @@ class _Body:
     #: The first and the last line that have to be seen.
     seen: tuple[int, int] = (0, 0)
 
+
+#: The lines of a field, and the first and the last of them that have to be seen.
+_FieldLines = tuple[list[Line], tuple[int, int]]
 
 _SOMETHING = Did()
 
@@ -296,7 +304,7 @@ class DrawnForm:
         if name != "tab":
             self._views[at].paths = []
         if name == "page-down" or (name == "text" and key.text == "v" and not self._takes_text(at)):
-            text = self._more_to_read(at)
+            text = self._more_to_read(at, self._fields_of_page(at))
             if text is not None:
                 self._reader = _Reader(text)
             return _SOMETHING
@@ -476,7 +484,11 @@ class DrawnForm:
             return True
         if key == Key("text", " ") and several:
             if listed:
-                self._tick(at, listed[view.at] or 0)
+                place = listed[view.at] or 0
+                self._tick(at, place)
+                # The next one is looked for in all of them.
+                view.filter = ""
+                view.at = self._rows(at).index(place)
             return True
         if self._is_filtered(at):
             edited = _edit(view.filter, len(view.filter), key, has_lines=False)
@@ -601,9 +613,12 @@ class DrawnForm:
         head = [rule, self._bar()]
         if self._question["by_model"]:
             head.append([(" A model wrote this question.", "dim")])
-        foot = [rule, self._status(clock), *self._keys()]
+        at = self._focus if self._reader is None else None
+        fields = [] if at is None else self._fields_of_page(at)
+        has_more = at is not None and self._more_to_read(at, fields) is not None
+        foot = [rule, self._status(clock), *self._keys(has_more=has_more)]
         room = high - len(head) - len(foot) - 2
-        body = self._read(self._reader, room) if self._reader is not None else self._body(room)
+        body = self._read(self._reader, room) if self._reader is not None else self._body(room, fields)
         above = self._scroll(body, room)
         below = len(body.lines) - above - room
         shown = body.lines[above : above + room]
@@ -684,9 +699,9 @@ class DrawnForm:
             shown_value(entry, value[entry["name"]]) for entry in self._fields if value[entry["name"]] not in (None, [])
         )
 
-    def _keys(self) -> list[Line]:
+    def _keys(self, *, has_more: bool) -> list[Line]:
         lines: list[Line] = [[(" ", "")]]
-        for key, verb in self._hints():
+        for key, verb in self._hints(has_more=has_more):
             each: Line = [(key, "key"), (f" {verb}", "")]
             before = _width_of(lines[-1])
             if before > 1 and before + 2 + _width_of(each) > self._size[0]:
@@ -695,8 +710,8 @@ class DrawnForm:
             lines[-1] += [("  ", ""), *each] if before > 1 else each
         return lines
 
-    def _hints(self) -> list[tuple[str, str]]:
-        """The keys that do something now."""
+    def _hints(self, *, has_more: bool) -> list[tuple[str, str]]:
+        """The keys that do something now. *has_more* if a text isn't shown to its end."""
         stop = ("ctrl+c", "Stop the Run")
         if self._reader is not None:
             return [("↑↓", "Scroll"), ("space", "Next Part"), ("v", "Back"), stop]
@@ -737,7 +752,7 @@ class DrawnForm:
             hints.append(("tab", "Next Field" if not is_last else "Next Page"))
         if self._before(at) is not None:
             hints.append(("shift+tab", "Back"))
-        if self._more_to_read(at) is not None:
+        if has_more:
             hints.append(("pgdn" if self._takes_text(at) else "v", "Read All"))
         return [*hints, *ends]
 
@@ -747,16 +762,26 @@ class DrawnForm:
         del room
         return _Body([[(" │ ", "dim"), (line, "")] for line in _wrapped_once(reader.text, self._size[0] - 4)])
 
-    def _more_to_read(self, at: int) -> str | None:
+    def _fields_of_page(self, at: int) -> list[_FieldLines]:
+        return [self._field_lines(each) for each in self._on_page(at)]
+
+    def _more_to_read(self, at: int, fields: Sequence[_FieldLines]) -> str | None:
         """The text that isn't shown to its end: that of the option at the cursor, else
         that above the form."""
         preview = self._preview(at)
         if preview is not None and len(_wrapped_once(preview, self._preview_width())) > self._most_quoted():
             return preview
         details = self._details(at)
-        if details is not None and len(_wrapped_once(details, self._size[0] - 4)) > self._most_quoted():
+        if details is not None and len(_wrapped_once(details, self._size[0] - 4)) > self._most_of_details(fields):
             return details
         return None
+
+    def _most_of_details(self, fields: Sequence[_FieldLines]) -> int:
+        """All the lines that the rest of the form doesn't need."""
+        # With the key that shows all of it, as that can take a line of its own.
+        around = 6 + bool(self._question["by_model"]) + len(self._keys(has_more=True))
+        needed = len(self._above_details()) + 1 + sum(len(lines) for lines, _seen in fields) + len(fields) - 1
+        return max(self._most_quoted(), self._size[1] - _LEFT_FREE - around - needed)
 
     def _details(self, at: int) -> str | None:
         """What stands on the first page."""
@@ -785,10 +810,9 @@ class DrawnForm:
     def _most_quoted(self) -> int:
         return max(3, self._size[1] // 4)
 
-    def _quoted(self, text: str, wide: int, hint: str, before: str) -> list[Line]:
-        """*text* with a line at its side, and not all of it if it is long."""
+    def _quoted(self, text: str, wide: int, most: int, hint: str, before: str) -> list[Line]:
+        """*text* with a line at its side, in at most *most* lines."""
         shown = _wrapped_once(text, wide)
-        most = self._most_quoted()
         kept = shown if len(shown) <= most else shown[: most - 1]
         lines: list[Line] = [[(before, "dim"), (line, "")] for line in kept]
         if len(kept) < len(shown):
@@ -796,27 +820,32 @@ class DrawnForm:
             lines.append([(f"{before}⋯ {more}   ", "dim"), (hint, "key"), (" read all", "")])
         return lines
 
-    def _body(self, room: int) -> _Body:
-        body = _Body()
+    def _above_details(self) -> list[Line]:
+        """What is wrong, and the title."""
+        lines: list[Line] = []
         if self._message is not None:
-            for line in wrapped(self._message, self._size[0] - 2):
-                body.lines.append([(f" {line}", "error")])
-            body.lines.append([])
+            lines += [[(f" {line}", "error")] for line in wrapped(self._message, self._size[0] - 2)]
+            lines.append([])
+        if self._focus is not None and self._page_of(self._focus) == self._shown_pages()[0]:
+            is_said = self._form["single"] and self._form["title"] == self._fields[0]["question"]
+            if not is_said:
+                lines += [[(f" {line}", "bold")] for line in wrapped(self._form["title"], self._size[0] - 2)]
+                lines.append([])
+        return lines
+
+    def _body(self, room: int, fields: Sequence[_FieldLines]) -> _Body:
+        """*fields* are those of the page."""
+        body = _Body(self._above_details())
         if self._focus is None:
             self._add_review(body)
             return body
         at = self._focus
-        if self._page_of(at) == self._shown_pages()[0]:
-            is_said = self._form["single"] and self._form["title"] == self._fields[0]["question"]
-            if not is_said:
-                body.lines += [[(f" {line}", "bold")] for line in wrapped(self._form["title"], self._size[0] - 2)]
-                body.lines.append([])
-            details = self._details(at)
-            if details is not None:
-                hint = "pgdn" if self._takes_text(at) else "v"
-                body.lines += [*self._quoted(details, self._size[0] - 4, hint, " │ "), []]
+        details = self._details(at)
+        if details is not None:
+            hint = "pgdn" if self._takes_text(at) else "v"
+            most = self._most_of_details(fields)
+            body.lines += [*self._quoted(details, self._size[0] - 4, most, hint, " │ "), []]
         page = self._on_page(at)
-        fields = [self._field_lines(each) for each in page]
         needed = len(body.lines) + sum(len(lines) for lines, _seen in fields) + len(fields) - 1
         for each, (lines, seen) in zip(page, fields, strict=True):
             if each != page[0] and needed <= room:
@@ -857,7 +886,7 @@ class DrawnForm:
     def _box_width(self) -> int:
         return min(self._size[0] - 5, _MAX_BOX)
 
-    def _field_lines(self, at: int) -> tuple[list[Line], tuple[int, int]]:
+    def _field_lines(self, at: int) -> _FieldLines:
         """The lines of a field, and those that have to be seen while it takes the keys."""
         entry = self._fields[at]
         has_keys = at == self._focus
@@ -970,7 +999,8 @@ class DrawnForm:
         has_keys = at == self._focus
         wide = self._box_width()
         found = _rows_once(draft.text, wide - 2)
-        high = min(entry.get("lines", 3), max(3, self._size[1] // 3))
+        # One more than there is, so that it is seen that there can be more.
+        high = min(entry.get("lines", 3), max(3, self._size[1] // 3), max(_FIRST_LINES, len(found) + 1))
         row = _row_of(found, view.caret) if has_keys else 0
         top = max(0, min(row - high // 2, len(found) - high)) if len(found) > high else 0
         lines: list[Line] = []
@@ -1063,7 +1093,8 @@ class DrawnForm:
         if not listed:
             lines.append([("   None of them has that in it.", "dim")])
         if preview is not None:
-            quoted = self._quoted(preview, self._preview_width(), "pgdn" if self._takes_text(at) else "v", "│ ")
+            hint = "pgdn" if self._takes_text(at) else "v"
+            quoted = self._quoted(preview, self._preview_width(), self._most_quoted(), hint, "│ ")
             if is_beside:
                 for number, each in enumerate(quoted):
                     if number == len(lines):

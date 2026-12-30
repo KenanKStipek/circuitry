@@ -181,6 +181,55 @@ def test_the_filter_of_a_long_list_leaves_an_answer_of_ones_own_alone() -> None:
     assert form.key(Key("enter")) == Did("answer", ["Lisbon", "Porto"])
 
 
+def test_a_tick_in_a_long_list_empties_the_filter() -> None:
+    form = drawn(question="Which?", options=CITIES, type="array")
+    typed(form, "gen ")
+    assert "10 of 10" in screen(form) and "❯ ■ Genève" in screen(form)
+    typed(form, "ber ")
+    assert form.key(Key("enter")) == Did("answer", ["Genève", "Bern"])
+
+
+def page_of_a_book(size: tuple[int, int], *, details: int = 70, lines: int = 20) -> DrawnForm:
+    text = "\n".join(f"line {number}" for number in range(1, details + 1))
+    fields = {"wrong": {"question": "What is wrong?", "lines": lines}, "why": {"options": ["a", "b"]}}
+    return drawn(size, title="Page 12", details=text, fields=fields)
+
+
+def shown_details(form: DrawnForm) -> int:
+    return screen(form).count("│ line ")
+
+
+@pytest.mark.parametrize(("high", "count"), [(58, 37), (38, 17), (22, 4)])
+def test_the_details_have_the_lines_that_the_form_leaves_free(high: int, count: int) -> None:
+    form = page_of_a_book((110, high))
+    assert shown_details(form) == count
+    assert "Read All" in screen(form)
+    if high >= 38:
+        # Two more stay free outside of its size.
+        assert len(form.lines(CLOCK)) == high - 2
+    # Never taller than the text.
+    form = page_of_a_book((110, high), details=3)
+    assert shown_details(form) == 3
+    assert "Read All" not in screen(form)
+
+
+def test_a_box_grows_with_its_text_and_takes_the_lines_from_the_details() -> None:
+    def box(form: DrawnForm) -> int:
+        lines = form.lines(CLOCK)
+        return sum(1 for line in lines if any(style == "field" for _text, style in line))
+
+    form = page_of_a_book((110, 38))
+    looks = [(box(form), shown_details(form), len(form.lines(CLOCK)))]
+    for _ in range(14):
+        form.key(Key("text", "x"))
+        form.key(Key("text", "y"))
+        looks.append((box(form), shown_details(form), len(form.lines(CLOCK))))
+        form.key(Key("newline"))
+    assert [box for box, _details, _all in looks] == [4, 4, 4, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 12, 12]
+    assert {(box + details, high) for box, details, high in looks} == {(21, 36)}
+    assert box(page_of_a_book((110, 38), lines=2)) == 2
+
+
 def test_a_long_text_is_put_into_lines_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """It is drawn again with every key, and with the clock."""
     wrapped_texts = []

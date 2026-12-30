@@ -414,7 +414,8 @@ impl<'a> DrawnForm<'a> {
             self.views[at].paths.clear();
         }
         if *key == Key::PageDown || (is_text(key, "v") && !self.takes_text(at)) {
-            let text = self.more_to_read(at).map(str::to_string);
+            let fields = self.fields_of_page(at);
+            let text = self.more_to_read(at, &fields).map(str::to_string);
             self.reader = text.map(|text| Reader { text, top: 0 });
             return Did::Something;
         }
@@ -640,6 +641,10 @@ impl<'a> DrawnForm<'a> {
         if several && is_text(key, " ") {
             if let Some(place) = listed.get(cursor) {
                 self.tick(at, place.unwrap_or_default());
+                // The next one is looked for in all of them.
+                self.views[at].filter.clear();
+                let row = self.rows(at).iter().position(|row| row == place);
+                self.views[at].at = row.unwrap_or_default();
             }
             return true;
         }

@@ -186,6 +186,37 @@ def test_a_window_can_change_while_somebody_types(start: Start) -> None:  # noqa
     assert looks[0] == looks[1]
 
 
+@pytest.mark.parametrize(
+    ("size", "at_first", "with_text"),
+    [((110, 40), (4, 19), (4, 11)), ((80, 24), (3, 4), (2, 4)), ((60, 16), (2, 0), (2, 0))],
+)
+def test_a_long_text_has_the_lines_that_the_form_leaves_free(
+    start: Start,  # noqa: F811
+    size: tuple[int, int],
+    at_first: tuple[int, int],
+    with_text: tuple[int, int],
+) -> None:
+    """And a box that grows takes them, so the form stays where it is. Each time, how
+    many lines stay above the form, and how many of the text are seen."""
+    details = "\n".join(f"line {number}" for number in range(1, 71))
+    page = ask(title="Page 12", details=details, fields={"wrong": {"question": "What is wrong?", "lines": 20}})
+    looks = []
+    for run in start({"doc.yml": document(page)}, size=size):
+        look = []
+        for typed, (above, count) in (("", at_first), ("x\n" * 15 + "end", with_text)):
+            if typed:
+                run.type(pasted(typed))
+                run.terminal.shows("end")
+            text = run.terminal.shows("What is wrong?" if count else "ctrl+g", "Read All", STOPS)
+            look.append(seen(run))
+            assert text.count("│ line ") == count, text
+            assert next(at for at, line in enumerate(text.splitlines()) if line.startswith("─")) == above, text
+        looks.append(look)
+        run.type(ENTER)
+        assert run.terminal.ends() == 0
+    assert looks[0] == looks[1]
+
+
 def test_a_question_is_put_off_and_keeps_what_was_typed(start: Start) -> None:  # noqa: F811
     looks = []
     for run in start({"doc.yml": document(ask(fields=TWO, countdown="2h"))}, size=SIZE):
