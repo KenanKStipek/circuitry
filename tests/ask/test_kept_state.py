@@ -26,7 +26,9 @@ class Kept:
         self.kept.on_write(self.state)
 
     def finishes(self, name: str) -> None:
-        self.state["prime"][name] = {"value": 1, "meta": {"completed_at": "now"}}
+        number = {"x": 1, "y": 2}.get(name)
+        asked = {"question": {"id": f"run-1/{number}"}} if number else {}
+        self.state["prime"][name] = {"value": 1, "meta": {"completed_at": "now", **asked}}
         self.kept.on_write(self.state)
 
 
@@ -55,12 +57,68 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     run.finishes("b")
     assert list(json.loads(file.read_text())["prime"]) == ["a", "b"]
     first.take()
+    run.finishes("x")
     assert file.exists()
     second.take()
+    run.finishes("y")
     assert not file.exists()
     run.finishes("c")
     assert not file.exists()
     run.run.close()
+
+
+def test_a_question_that_was_answered_goes_with_the_first_state_that_has_the_end_of_its_step(
+    file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Kept()
+    question = run.run.ask({"path": "prime.x"})
+    assert question.send("yes", source="terminal")
+    question.take()
+    put_away = file.parent / ".1"
+
+    def left() -> list[str]:
+        return sorted(path.name for path in put_away.iterdir()) if put_away.exists() else []
+
+    # Whoever has answered sees that it was taken, and nobody else can answer it.
+    assert not question.folder.exists()
+    assert left() == ["answer.json", "question.json"]
+    # The end of another step, and of one at the same path in another branch.
+    run.finishes("a")
+    run.state["prime"]["x"] = {"meta": {"completed_at": "now", "question": {"id": "run-1/2"}}}
+    run.kept.on_write(run.state)
+    assert left() == ["answer.json", "question.json"]
+    seen = []
+    put = module.put
+
+    def puts(folder: Path, name: str, data: Any) -> None:
+        put(folder, name, data)
+        seen.append(left())
+
+    monkeypatch.setattr(module, "put", puts)
+    run.finishes("x")
+    # First the end is saved, and then the question goes.
+    assert seen == [["answer.json", "question.json"]]
+    assert left() == []
+    assert not file.exists()
+    run.run.close()
+
+
+def test_a_question_goes_when_its_step_has_failed_with_the_answer(file: Path) -> None:
+    run = Kept()
+    question = run.run.ask({"path": "prime.x"})
+    question.take()
+    run.state["prime"]["x"] = {"meta": {"completed_at": "now", "error": "it can't be taken"}}
+    run.kept.on_write(run.state)
+    assert not (file.parent / ".1").exists()
+
+
+def test_a_run_that_ends_before_the_end_of_the_step_is_saved_leaves_nothing(file: Path) -> None:
+    run = Kept()
+    question = run.run.ask({"path": "prime.x"})
+    question.send("yes", source="terminal")
+    question.take()
+    run.run.close()
+    assert not file.parent.exists()
 
 
 def test_what_is_handed_over_is_written_but_for_what_is_named(file: Path) -> None:
@@ -102,8 +160,13 @@ def test_a_state_that_cannot_be_written_is_said_once_and_the_old_one_goes(file: 
     def is_full(*_given: Any) -> None:
         raise OSError(28, "No space left on device")
 
+    answered = run.run.ask({"path": "prime.y"})
+    answered.take()
+    assert (file.parent / ".2").exists()
     monkeypatch.setattr(module, "put", is_full)
     run.finishes("a")
+    # Nothing goes on from here any more, so nobody needs its answer.
+    assert not (file.parent / ".2").exists()
     run.finishes("b")
     assert not file.exists()
     [warning] = run.warnings
@@ -111,6 +174,8 @@ def test_a_state_that_cannot_be_written_is_said_once_and_the_old_one_goes(file: 
     monkeypatch.undo()
     # The question is asked all the same.
     assert (question.folder / "question.json").exists()
+    question.take()
+    assert not (file.parent / ".1").exists()
 
 
 def test_a_run_that_nobody_expected_to_ask_says_that_it_will_not_go_on(file: Path) -> None:

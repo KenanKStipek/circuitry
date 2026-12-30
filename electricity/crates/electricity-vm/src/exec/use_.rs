@@ -3240,6 +3240,8 @@ async fn run_isolated_inner(
         true,
     )
     .await;
+    // Only its outputs may stay, so the end of its last step has to be saved before.
+    observer.step_begins();
     observer.clear_graft(&root_path, &child_store.root);
     (child_store, result)
 }

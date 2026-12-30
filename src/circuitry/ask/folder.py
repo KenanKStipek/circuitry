@@ -9,7 +9,9 @@ yet, so that one of several counts. A run is there as long as it holds the lock 
 its folder. Nothing is ever removed that isn't of this format: the folder can be one in
 which the user has other things. While a question is open, the state of the run is there as well
 (:class:`~circuitry.ask.kept_state.KeptState`). So a run that has died can go on
-(:func:`all_runs`): the new one takes the folder over. electricity has a port in
+(:func:`all_runs`): the new one takes the folder over. A question that has its answer is
+put away under a name with a dot, and removed once that state has the end of its step: a
+run that dies in between has the answer still. electricity has a port in
 ``electricity-ask/src/folder.rs``: whatever one of the two writes, the other reads.
 """
 
@@ -25,7 +27,8 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -54,8 +57,12 @@ _FILES_OF_QUESTION = ("question.json", "answer.json", "refused.json", "clock.jso
 _NOT_NEEDED_AFTER_A_RESTART = frozenset({"refused.json", "clock.json", "hold.json"})
 #: The other name under which a file is written.
 _UNFINISHED = re.compile(r"\.[0-9a-f]{16}")
-#: The folder of a question. One with a dot before it has its answer.
+#: The folder of a question.
 _NUMBERED = re.compile(r"[1-9][0-9]*")
+#: One that has its answer, or that nobody asks any more.
+_PUT_AWAY = re.compile(r"\.[1-9][0-9]*")
+#: Of an answer that says that nobody waits for one.
+_OF_THE_RUN = "run"
 #: For so long, whoever has sent an answer may still look what has become of it.
 _IS_READ_WITHIN_S = 60.0
 
@@ -162,18 +169,19 @@ def _remove(folder: Path, names: Sequence[str]) -> None:
         folder.rmdir()
 
 
-def _remove_question(folder: Path) -> None:
+def remove_question(folder: Path) -> None:
     _remove(folder, _FILES_OF_QUESTION)
 
 
-def _take_away(question: Path) -> None:
-    """In one step: nobody puts an answer into a folder that is going."""
-    gone = question.with_name(f".{question.name}")
+def _put_away(question: Path) -> Path:
+    """In one step: nobody sees it any more, or puts an answer into it. Gives the place
+    where it is then."""
+    away = question.with_name(f".{question.name}")
     try:
-        patiently(lambda: question.rename(gone))
+        patiently(lambda: question.rename(away))
     except OSError:
-        gone = question
-    _remove_question(gone)
+        return question
+    return away
 
 
 def _remove_run(folder: Path) -> None:
@@ -182,10 +190,10 @@ def _remove_run(folder: Path) -> None:
     if not _is_folder(folder):
         return
     asked = [child for child in _children(folder) if _NUMBERED.fullmatch(child.name.removeprefix("."))]
-    if any(_may_be_read(question) for question in asked):
+    if any(_may_be_read(question) for question in asked if not _PUT_AWAY.fullmatch(question.name)):
         return
     for question in asked:
-        _remove_question(question)
+        remove_question(question)
     _remove(folder, _FILES_OF_RUN)
 
 
@@ -380,22 +388,48 @@ class QuestionsOfRun:
         except (OSError, FolderError) as exc:
             lock.release()
             raise _why_not_taken(folder, exc) from exc
-        self._folder, self._lock = own, lock
         # Also those that are closed, and only there for whoever has sent an answer.
         numbers = (child.name.removeprefix(".") for child in _children(own))
         self._count = max((int(number) for number in numbers if _NUMBERED.fullmatch(number)), default=0)
-        for question in _questions_in(own, is_paused=True):
-            self._earlier.setdefault(str(question.data.get("path")), question)
+        try:
+            self._earlier = self._left_in(own)
+        except OSError as exc:
+            lock.release()
+            raise unusable(exc, own) from exc
+        self._folder, self._lock = own, lock
         if self._kept is not None:
             self._kept.keep_until_the_end(own)
+
+    def _left_in(self, own: Path) -> dict[str, WaitingQuestion]:
+        """The questions that are asked again when their steps begin, by the paths of these.
+        One that was answered, and whose step has ended, goes: the run before this one has
+        died before it could remove it."""
+        left: dict[str, WaitingQuestion] = {}
+        for question in [*_questions_in(own, is_paused=True), *_answered_in(own)]:
+            path = str(question.data.get("path"))
+            if question.is_answered and self._kept is not None and self._kept.has_the_end_of(question):
+                remove_question(question.folder)
+            elif path not in left:
+                left[path] = _put_back(question)
+        for child in _children(own):
+            if _PUT_AWAY.fullmatch(child.name):
+                remove_question(child)
+        return left
 
     def has_answer(self, path: str, form: Mapping[str, Any]) -> bool:
         """Whether somebody has answered this question while no run was there."""
         earlier = self._earlier.get(path)
         return earlier is not None and earlier.is_answered and earlier.data.get("form") == form
 
-    def ask(self, question: Mapping[str, Any]) -> OpenQuestion:
-        """*question* is what ``question.json`` has, besides its version and id."""
+    def ask(
+        self,
+        question: Mapping[str, Any],
+        *,
+        opening: Callable[[], AbstractContextManager[Callable[[], None]]] = lambda: contextlib.nullcontext(_nothing),
+    ) -> OpenQuestion:
+        """*question* is what ``question.json`` has, besides its version and id. If it
+        outlives a restart, *opening* is around the moment in which others begin to see
+        it, and gives what is called before it goes."""
         question = dict(question)
         with self._making:
             is_counted = False
@@ -403,20 +437,25 @@ class QuestionsOfRun:
                 run = self._folder or self._make()
                 is_kept = self._kept is not None and self._kept.open_question(run)
                 is_counted = True
-                opened = self._ask_again(question)
-                if opened is None:
-                    self._count += 1
-                    folder = run / str(self._count)
-                    _make_folder(folder)
-                    opened = OpenQuestion(folder, f"{self.run_id}/{self._count}", question)
-                    put(folder, "question.json", opened.data)
+                with opening() if is_kept else contextlib.nullcontext(_nothing) as on_closing:
+                    opened = self._ask_again(question) or self._ask_first(run, question)
             except OSError as exc:
                 if self._kept is not None and is_counted:
                     self._kept.close_question()
                 raise unusable(exc, self._folder or questions_dir()) from exc
         opened.outlives_restart = is_kept
+        opened.on_closing = on_closing
         if self._kept is not None:
+            opened.on_answered = self._kept.goes_with_its_end
             opened.on_closed = self._kept.close_question
+        return opened
+
+    def _ask_first(self, run: Path, question: dict[str, Any]) -> OpenQuestion:
+        self._count += 1
+        folder = run / str(self._count)
+        _make_folder(folder)
+        opened = OpenQuestion(folder, f"{self.run_id}/{self._count}", question)
+        put(folder, "question.json", opened.data)
         return opened
 
     def _ask_again(self, question: dict[str, Any]) -> OpenQuestion | None:
@@ -434,7 +473,7 @@ class QuestionsOfRun:
             question["filled_in"] = filled_in
         if not is_the_same:
             # In one step: nobody answers it any more, and no answer to it is one to this.
-            _take_away(folder)
+            remove_question(_put_away(folder))
             return None
         question["asked_at"] = earlier.data.get("asked_at", question["asked_at"])
         left = earlier.remaining_ms()
@@ -481,11 +520,15 @@ class QuestionsOfRun:
         if self._kept is not None:
             self._kept.close()
         for question in self._earlier.values():
-            _remove_question(question.folder)
+            remove_question(question.folder)
         # In this order: whoever has read it removes it, and then looks for the lock.
         if lock is not None:
             lock.release()
         _remove_run(folder)
+
+
+def _nothing() -> None:
+    pass
 
 
 def _make_folder(folder: Path) -> None:
@@ -529,8 +572,10 @@ class OpenQuestion:
         #: Whether the state of the run is beside it.
         self.outlives_restart = False
         #: Called before the question goes, and after it has gone.
-        self.on_closing: Callable[[], None] = lambda: None
-        self.on_closed: Callable[[], None] = lambda: None
+        self.on_closing: Callable[[], None] = _nothing
+        self.on_closed: Callable[[], None] = _nothing
+        #: Removes the question, which has its answer and is put away already.
+        self.on_answered: Callable[[WaitingQuestion], None] = lambda question: remove_question(question.folder)
         self._is_open = True
 
     def is_there(self) -> bool:
@@ -573,10 +618,14 @@ class OpenQuestion:
         _unlink(self.folder / "answer.json")
 
     def take(self) -> None:
-        """The question goes, and with it the answer, which counts."""
+        """The answer counts, and nobody sees the question any more. It is removed when
+        its step has ended (:class:`~circuitry.ask.kept_state.KeptState`)."""
+        self._goes(self.on_answered)
+
+    def _goes(self, remove: Callable[[WaitingQuestion], None]) -> None:
         self.on_closing()
         was_open, self._is_open = self._is_open, False
-        _take_away(self.folder)
+        remove(WaitingQuestion(_put_away(self.folder), self.data))
         if was_open:
             self.on_closed()
 
@@ -587,8 +636,8 @@ class OpenQuestion:
             return
         self.on_closing()
         try:
-            if self.send(None, source="run"):
-                self.take()
+            if self.send(None, source=_OF_THE_RUN):
+                self._goes(lambda question: remove_question(question.folder))
                 return
             sent = self.answer() or Sent(None, "", "")
             self.refuse(sent, [_WAS_CLOSED])
@@ -596,7 +645,7 @@ class OpenQuestion:
             _unlink(self.folder / "question.json")
             self.on_closed()
         except OSError:
-            self.take()
+            self._goes(lambda question: remove_question(question.folder))
 
     def write_clock(self, remaining_ms: int, *, stands: bool) -> None:
         put(self.folder, "clock.json", {"remaining_ms": remaining_ms, "at": timestamp(), "stands": stands})
@@ -678,7 +727,7 @@ def _can_go_on(folder: Path, about: Any) -> bool:
         and "within" not in about
         and os.path.isfile(folder / "state.json")
         # A run that has gone on already mustn't do again what it did since.
-        and ("continues" in about or any(_questions_in(folder)))
+        and ("continues" in about or any(_questions_in(folder)) or any(_answered_in(folder)))
     )
 
 
@@ -686,6 +735,23 @@ def _questions_in(folder: Path, *, is_paused: bool = False) -> list[WaitingQuest
     numbered = (it for it in _children(folder) if _NUMBERED.fullmatch(it.name) and _is_folder(it))
     found = ((it, _read(it / "question.json")) for it in sorted(numbered, key=lambda it: int(it.name)))
     return [WaitingQuestion(it, data, is_paused) for it, data in found if isinstance(data, dict)]
+
+
+def _answered_in(folder: Path) -> Iterator[WaitingQuestion]:
+    """The questions that were put away with their answers, and not removed: the run has
+    died before it had saved the end of their steps, or just then."""
+    for child in _children(folder):
+        if _PUT_AWAY.fullmatch(child.name) and _is_folder(child):
+            data, sent = _read(child / "question.json"), _read(child / "answer.json")
+            if isinstance(data, dict) and isinstance(sent, dict) and sent.get("from") != _OF_THE_RUN:
+                yield WaitingQuestion(child, data, is_paused=True)
+
+
+def _put_back(question: WaitingQuestion) -> WaitingQuestion:
+    folder = question.folder.with_name(question.folder.name.removeprefix("."))
+    if folder != question.folder:
+        patiently(lambda: question.folder.rename(folder))
+    return replace(question, folder=folder)
 
 
 def waiting_runs() -> list[WaitingRun]:
@@ -745,7 +811,7 @@ def forget(run: WaitingRun) -> None:
     _unlink(run.folder / "state.json")
     for child in _children(run.folder):
         if _NUMBERED.fullmatch(child.name.removeprefix(".")):
-            _remove_question(child)
+            remove_question(child)
     lock.release()
     _remove_run(run.folder)
 
@@ -829,7 +895,7 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         refused = _read(question.folder / "refused.json")
         if isinstance(refused, dict) and sent.is_in(refused):
             if not is_open:
-                _remove_question(question.folder)
+                remove_question(question.folder)
                 if not run.is_there():
                     _remove_run(run.folder)
             errors = refused.get("errors")

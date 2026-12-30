@@ -279,16 +279,22 @@ impl People {
         let data: Dict = entries.collect();
         let _is_open = self.run.waiting_for_a_person();
         // Before the question can be seen, and until it has gone.
-        let (state, opened) = {
+        let last_words = self.last_words(path);
+        let (state, mut opened) = {
             let mut folder = self.folder.borrow_mut();
-            (folder.keep_state(), folder.ask(data))
+            let state = folder.keep_state().map_err(|err| err.to_string())?;
+            let opened = if state.as_ref().is_some_and(Beside::is_there) {
+                let ask = || folder.ask(data);
+                let opened = self.run.opening_a_question(last_words, ask);
+                opened.map(|(mut opened, outliving)| {
+                    opened.outliving = Some(outliving);
+                    opened
+                })
+            } else {
+                folder.ask(data)
+            };
+            (state, opened.map_err(|err| err.to_string())?)
         };
-        let state = state.map_err(|err| err.to_string())?;
-        let mut opened = opened.map_err(|err| err.to_string())?;
-        if state.as_ref().is_some_and(Beside::is_there) {
-            let last_words = self.last_words(path);
-            opened.outliving = Some(self.run.can_be_put_aside(last_words));
-        }
         let data = opened.data.clone();
         let asked_at = data.get(&Value::from("asked_at")).cloned();
         let asked_at = asked_at.unwrap_or(Value::None);
@@ -312,7 +318,7 @@ impl People {
             stands: false,
             is_paused: None,
         };
-        if let Some((sent, _)) = look(&mut opened, question, &mut None, &first)? {
+        if let Some((sent, _)) = look(&mut opened, state.as_ref(), question, &mut None, &first)? {
             // From the time when no run was there.
             return Ok(Some(Waited {
                 given: sent.given,
@@ -338,7 +344,9 @@ impl People {
                 stands: countdown.is_some() && opened.is_held(),
                 is_paused: Some(self.paused.is_paused()),
             };
-            if let Some((sent, value)) = look(&mut opened, question, &mut shown, &clock)? {
+            if let Some((sent, value)) =
+                look(&mut opened, state.as_ref(), question, &mut shown, &clock)?
+            {
                 drop(asking);
                 if let Some(shown) = shown {
                     let elsewhere = Some(sent.source.as_str()).filter(|it| *it != "terminal");
@@ -494,6 +502,7 @@ fn turn(shown: &mut OnTerminal<'_>, opened: &OpenQuestion, clock: &Clock) -> Opt
 /// Others are refused.
 fn look(
     opened: &mut OpenQuestion,
+    state: Option<&Beside>,
     question: &Question<'_>,
     shown: &mut Option<OnTerminal<'_>>,
     clock: &Clock,
@@ -503,7 +512,10 @@ fn look(
             Some(why) => vec![why.clone()],
             None => match check_answer(&question.form.data, &sent.given, question.places) {
                 Ok(value) => {
-                    opened.take();
+                    match state {
+                        Some(state) => state.goes_with_its_end(opened.put_away()),
+                        None => opened.take(),
+                    }
                     return Ok(Some((sent, value)));
                 }
                 Err(problems) => problems.iter().map(|it| it.sentence("")).collect(),

@@ -99,7 +99,8 @@ pub trait RunObserver {
         self.write();
     }
 
-    /// The next step is about to begin, and nothing is writing to the store. What the
+    /// The next step is about to begin, or a child run has ended and its own state is
+    /// about to go ([`Self::clear_graft`]), and nothing is writing to the store. What the
     /// steps before it did has to be saved by now, if a later run is to go on from there
     /// and not do it again.
     fn step_begins(&self) {}
