@@ -126,8 +126,11 @@ def _mistakes(tree: Any, kinds: _Kinds) -> Iterator[tuple[str, str]]:
     parts = node.children
     if rule in _ARITHMETIC:
         of_both = {_kind(parts[0].children[0], kinds), _kind(parts[1], kinds)}
-        # With a text it is an error already.
-        if "boolean" in of_both and "string" not in of_both:
+        # A text and true or false are an error already with `+`, `-` and `/`.
+        # `*` gives the text once or not at all. `%` works for some texts, such as
+        # `'%d' % true`, which only a run tells.
+        repeats = str(parts[0].data) == "multiplication_mul"
+        if "boolean" in of_both and (repeats or "string" not in of_both):
             yield "deprecated", COUNTS_WITH_BOOL
     elif rule == "relation" and str(parts[0].data) in ("relation_eq", "relation_ne"):
         both = (parts[0].children[0], parts[1])

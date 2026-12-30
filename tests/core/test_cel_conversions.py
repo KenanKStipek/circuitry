@@ -41,6 +41,8 @@ _OLD_WAYS = [
     ("state.input.b + state.input.b", 2, "aren't numbers"),
     ("state.input.b / 2", 0.5, "aren't numbers"),
     ("state.input.b % 2", 1, "aren't numbers"),
+    ("'a' * state.input.b", "a", "aren't numbers"),
+    ("'%d' % state.input.b", "1", "aren't numbers"),
     ("state.input.mixed.map(x, x * 2)", [2, 4], "aren't numbers"),
     ("state.input.s.exists(x, x == 'a')", True, "exists() goes through its letters"),
     ("state.input.s.exists_one(x, x == 'a')", True, "exists_one() goes through its letters"),
@@ -183,6 +185,81 @@ def test_the_largest_numbers_are_none(number: str) -> None:
     validate_cel_syntax("'99999999999999999999' == 'a'", effect_path="p")
 
 
+# --- the text of true and false, which was Python's
+
+
+def _changed(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "no longer 'True'" in r.getMessage()]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    ("expr", "result"),
+    [
+        ("string(state.input.b) == 'True'", False),
+        ("string(state.input.b) == 'False'", False),
+        ("'True' != string(state.input.b)", True),
+        ("string(state.input.b) in ['yes', 'True']", False),
+        ("'True' in [true, false].map(x, string(x))", False),
+        ("string(string(1 == 1)) == state.input.python", False),
+        ("(state.input.b ? string(state.input.b) : '') == 'True'", False),
+    ],
+)
+def test_a_comparison_with_the_text_of_python_warns(
+    expr: str, result: bool, strict: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    state = {"input": {**_STATE["input"], "python": "True"}}
+    assert evaluate_cel(expr, state, strict=strict, where="here") is result
+    (warning,) = _changed(caplog)
+    assert warning.startswith("here: ")
+    assert expr in warning
+    assert _later(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "state.input.python == 'True'",
+        "string(state.input.python) == 'True'",
+        "state.input.python in ['True']",
+        "string(state.input.b) == 'true'",
+        "string(state.input.b) == string(1 == 2)",
+        "string(state.input.b) in ['true', 'false']",
+        "string(state.input.b) in {'a': 1}",
+        # Compares, but not the text of a true.
+        "string(state.input.b).contains('T') || state.input.python == 'True'",
+        "state.input.python != 'True' || string(state.input.b).contains('T')",
+        # Right with any release and either value.
+        "string(state.input.b) == 'true' || string(state.input.b) == 'True'",
+        "string(state.input.b) in ['true', 'True']",
+    ],
+)
+def test_no_other_comparison_does(expr: str, caplog: pytest.LogCaptureFixture) -> None:
+    evaluate_cel(expr, {"input": {**_STATE["input"], "python": "True"}})
+    assert [r.getMessage() for r in caplog.records] == []
+
+
+def test_the_text_of_true_is_still_a_text() -> None:
+    assert evaluate_cel("type(string(state.input.b)) == string", _STATE) is True
+
+
+def test_the_comparison_warns_where_it_ends_in_an_error_now(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with pytest.raises(CelEvaluationError, match="index out of range"):
+        evaluate_cel_value("string(state.input.b) == 'True' ? 1 : [1][5]", _STATE)
+    assert len(_changed(caplog)) == 1
+
+
+def test_one_warning_does_not_hide_the_other(caplog: pytest.LogCaptureFixture) -> None:
+    """The first pass meets one of them, and the second one the other."""
+    expr = "state.input.n == 0 ? int(state.input.b) == 1 : string(state.input.b) == 'True'"
+    with cel_warnings_of_a_run():
+        for n in (0, 1, 0, 1):
+            evaluate_cel(expr, {"input": {"n": n, "b": True}}, where="here")
+    assert (len(_later(caplog)), len(_changed(caplog))) == (1, 1)
+
+
 # --- in a whole run
 
 
@@ -242,13 +319,55 @@ effects:
     ]
 
 
+def test_a_run_names_each_place_that_compares_with_the_text_of_python(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    document = """
+name: d
+effects:
+  - type: loop
+    name: outer
+    each: {in: input.items, as: x}
+    body:
+      - type: tool
+        name: sum
+        provider: cel
+        params: {expr: "string(state.x > 0) == 'True'", strict: true}
+        expect: "string(value) != 'True'"
+      - type: if
+        name: gate
+        if: {mode: cel, expr: "string(state.x > 0) in ['True']", strict: true}
+        then: []
+  - type: loop
+    name: again
+    max_iterations: 3
+    while: {mode: cel, expr: "string(state.iter.count < 3) != 'True'"}
+    body: [{type: tool, name: one, provider: cel, params: {expr: "1"}}]
+  - type: tool
+    name: form
+    provider: ask
+    params:
+      fields:
+        agree: {type: boolean, default: true}
+        why: {when: "string(agree) == 'True'", default: because}
+"""
+    _run(tmp_path, document, initial_state={"input": {"items": [1, 2, 3]}})
+    assert [w.split(": the expression")[0] for w in _changed(caplog)] == [
+        "tool 'prime.outer.sum'",
+        "expect of tool 'prime.outer.sum'",
+        "if 'prime.outer.gate'",
+        "while of loop 'prime.again'",
+        "'when' of field 'why' of tool 'prime.form'",
+    ]
+
+
 def test_two_branches_at_the_same_moment_say_it_once(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both have looked, and neither has said it yet."""
     both_looked = threading.Barrier(2, timeout=20)
 
-    def looked(where: str, expr: str) -> bool:
+    def looked(warning: object) -> bool:
         both_looked.wait()
         return False
 
@@ -291,6 +410,8 @@ def _condition(expr: str) -> dict[str, Any]:
         ("(state.input.n > 1) + (state.input.n > 2) == 2", "aren't numbers"),
         ("2 * !state.prime.x.value == 2", "aren't numbers"),
         ("has(state.input.n) * 1 == 1", "aren't numbers"),
+        ("'a' * true == 'a'", "aren't numbers"),
+        ("state.input.b * state.input.s == 'a'", "aren't numbers"),
         ("(state.input.n == 1 ? true : state.input.b) % 2 == 0", "aren't numbers"),
         ("[1, 2].exists(x, (x > 1) * 2 == 2)", "aren't numbers"),
         ("state.input.s.exists(c, c == 'a')", "exists() goes through its letters"),
@@ -316,6 +437,9 @@ def test_the_check_warns_where_the_expression_shows_it(expr: str, why: str) -> N
         "state.input.any.exists(x, x == 'a')",
         "state.input.b == 1",
         "state.input.b + 'a' == 'a'",
+        "'a' - state.input.b == 'a'",
+        "state.input.b / state.input.s == 'a'",
+        "'a' % state.input.b == 'a'",
         "(state.input.b ? 1 : 0) * 2 == 2",
         "[1].exists(state, state.input.b * 2 == 2)",
         "int('12') == 12",

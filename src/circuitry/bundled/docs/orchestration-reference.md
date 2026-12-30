@@ -3310,8 +3310,8 @@ for the exact messages.
 <a id="cel-conversions"></a>
 #### What is a number, what is a text
 
-`string()`, `int()`, `uint()` and `double()` turn one into the other, and
-`cof` and electricity write the same:
+`string()`, `int()`, `uint()` and `double()` turn one into the other. For these
+values `cof` and electricity give the same:
 
 | You write | You get |
 |-----------|---------|
@@ -3337,8 +3337,12 @@ CEL has no answer to them, and in electricity they are an error now:
 They still give the same result, with a warning. A run says it once for each
 expression, however many passes a loop has, and names the step. `cof check` says
 it before, where the expression shows it: with a literal, a comparison, or an
-input that is declared as `boolean` or `string`. It also warns about
-`string(state.input.b) == 'True'`, which is never true.
+input that is declared as `boolean` or `string`.
+
+**`string(state.input.b) == 'True'` is never true.** It was in earlier releases
+of `cof`, so a document that compares with `'True'` or `'False'` can take another
+way now. A run warns about it, and so does `cof check` where the expression
+shows it.
 
 #### CEL scoping: what `state.<key>` may name, at each nesting level
 

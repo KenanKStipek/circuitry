@@ -753,11 +753,20 @@ def _mark_unset(
 
 @dataclass
 class _OldWays:
-    """What one evaluation does with an expression that CEL has no answer to."""
+    """What one evaluation does with an expression that CEL has no answer to, and
+    what it has seen of that."""
 
     #: Whether it is an error already, to see what a later release will give.
-    refuse: bool
+    refuse: bool = False
     reasons: list[str] = field(default_factory=list)
+    #: Whether ``string()`` gives ``True`` and ``False``, to see what an earlier
+    #: release gave.
+    python_texts: bool = False
+    #: Whether ``string()`` takes true for false, to see what the expression
+    #: gives for the other one.
+    flipped: bool = False
+    #: Whether what ``string()`` made of true or false met ``'True'`` or ``'False'``.
+    met_python_text: bool = False
 
 
 _old_ways: ContextVar[_OldWays | None] = ContextVar("cel_old_ways", default=None)
@@ -802,10 +811,24 @@ def later_error(expr: str, reason: str) -> str:
     return f"the expression {expr!r} relies on something that will be an error in a later release: {reason}."
 
 
+def changed_text(expr: str) -> str:
+    """The warning for *expr*, which an earlier release may have answered
+    in another way."""
+    return (
+        f"the expression {expr!r} compares with 'True' or 'False': string() gives 'true' and "
+        "'false' now, as CEL does, and no longer 'True' and 'False'. Compare with 'true' or "
+        "'false', or use the value itself."
+    )
+
+
+#: The step, the expression, and which of the two warnings.
+_Warning = tuple[str, str, Callable[..., str]]
+
+
 @dataclass
 class _Said:
     lock: threading.Lock = field(default_factory=threading.Lock)
-    expressions: set[tuple[str, str]] = field(default_factory=set)
+    warnings: set[_Warning] = field(default_factory=set)
 
 
 _said: ContextVar[_Said | None] = ContextVar("cel_warnings_said", default=None)
@@ -814,7 +837,8 @@ _said: ContextVar[_Said | None] = ContextVar("cel_warnings_said", default=None)
 @contextmanager
 def cel_warnings_of_a_run() -> Iterator[None]:
     """Around a run, which says of an expression only once that it will be an
-    error, in all of its threads and however often it is evaluated."""
+    error, and once that it has changed, in all of its threads and however often
+    it is evaluated."""
     token = _said.set(_Said())
     try:
         yield
@@ -822,19 +846,20 @@ def cel_warnings_of_a_run() -> Iterator[None]:
         _said.reset(token)
 
 
-def _was_said(where: str, expr: str) -> bool:
+def _was_said(warning: _Warning) -> bool:
     said = _said.get()
-    return said is not None and (where, expr) in said.expressions
+    return said is not None and warning in said.warnings
 
 
-def _say(where: str, expr: str, reason: str) -> None:
+def _say(warning: _Warning, *reason: str) -> None:
     said = _said.get()
     if said is not None:
         with said.lock:
-            if (where, expr) in said.expressions:
+            if warning in said.warnings:
                 return
-            said.expressions.add((where, expr))
-    logger.warning("%s%s", f"{where}: " if where else "", later_error(expr, reason))
+            said.warnings.add(warning)
+    where, expr, sentence = warning
+    logger.warning("%s%s", f"{where}: " if where else "", sentence(expr, *reason))
 
 
 def _outcome(
@@ -851,6 +876,11 @@ def _outcome(
         _old_ways.reset(token)
 
 
+def _shown(outcome: Any) -> str:
+    """*outcome* as a text, to compare it with another one."""
+    return _error_text(outcome) if isinstance(outcome, CELEvalError) else repr(outcome)
+
+
 def _evaluate(
     expr: str,
     compiled: _Compiled,
@@ -865,15 +895,32 @@ def _evaluate(
     what CEL doesn't have, gets a warning that begins with *where*; none if that
     is ``None``. What doesn't change the result, such as the side of an ``||``
     that doesn't decide, is no reason for one.
+
+    So does one that an earlier release answered in another way, because it
+    compares the text of true or false with Python's. It is looked at for both of
+    them: ``string(x) == 'False'`` is wrong while *x* is true, too, and what
+    compares with ``'true'`` as well as with ``'True'`` is right.
     """
-    old = _OldWays(refuse=False)
+    old = _OldWays()
     outcome = _outcome(compiled, bindings, marks, old)
     works = not isinstance(outcome, Exception) or isinstance(outcome, _UnsetRead)
-    if old.reasons and works and where is not None and not _was_said(where, expr):
-        later = _outcome(compiled, bindings, marks, _OldWays(refuse=True))
-        if repr(later) != repr(outcome):
-            reason = later.reason if isinstance(later, _Refused) else old.reasons[0]
-            _say(where, expr, reason)
+    warning: _Warning
+    if old.reasons and works and where is not None:
+        warning = (where, expr, later_error)
+        if not _was_said(warning):
+            later = _outcome(compiled, bindings, marks, _OldWays(refuse=True))
+            if _shown(later) != _shown(outcome):
+                _say(warning, later.reason if isinstance(later, _Refused) else old.reasons[0])
+    if old.met_python_text and where is not None:
+        warning = (where, expr, changed_text)
+        if not _was_said(warning) and any(
+            _shown(_outcome(compiled, bindings, marks, _OldWays(flipped=flipped)))
+            != _shown(
+                _outcome(compiled, bindings, marks, _OldWays(flipped=flipped, python_texts=True))
+            )
+            for flipped in (False, True)
+        ):
+            _say(warning)
     if isinstance(outcome, Exception):
         raise outcome
     return outcome
@@ -1390,8 +1437,31 @@ def _numeric(value: Any) -> bool:
     return isinstance(value, _NUMERIC) and not isinstance(value, celtypes.BoolType)
 
 
+_TEXTS_OF_PYTHON = ("True", "False")
+
+
+def _look_for_python_text(one: Any, other: Any) -> None:
+    """Notes that one of two compared values is ``string()``'s text of true or
+    false, and the other one Python's."""
+    for text, met in ((one, other), (other, one)):
+        if _is_text_of_bool(text) and isinstance(met, str) and met in _TEXTS_OF_PYTHON:
+            old = _old_ways.get()
+            if old is not None:
+                old.met_python_text = True
+
+
+def _in(item: Any, container: Any) -> Any:
+    """``in``, which compares *item* with each value of a list or key of a map."""
+    may_meet = isinstance(item, str) and (item in _TEXTS_OF_PYTHON or _is_text_of_bool(item))
+    if may_meet and isinstance(container, (list, Mapping)):
+        for each in container:
+            _look_for_python_text(item, each)
+    return base_functions["_in_"](item, container)
+
+
 def _spec_eq(left: Any, right: Any) -> Any:
     """``==`` per the CEL spec: cross-numeric compares, other cross-type is false."""
+    _look_for_python_text(left, right)
     if isinstance(left, CELEvalError) or isinstance(right, CELEvalError):
         return _BASE_EQ(left, right)
     try:
@@ -1404,6 +1474,7 @@ def _spec_eq(left: Any, right: Any) -> Any:
 
 def _spec_ne(left: Any, right: Any) -> Any:
     """``!=`` per the CEL spec — the negation of :func:`_spec_eq`."""
+    _look_for_python_text(left, right)
     if isinstance(left, CELEvalError) or isinstance(right, CELEvalError):
         return _BASE_NE(left, right)
     try:
@@ -1481,8 +1552,10 @@ def has_space_or_underscore(text: str) -> bool:
 def _to_text(source: Any, *args: Any) -> Any:
     """``string()``: of true, false and numbers as CEL writes them. Python has
     a text for everything, such as ``None``, and CEL hasn't."""
+    if _is_text_of_bool(source):
+        return source
     if isinstance(source, _BOOL):
-        return celtypes.StringType("true" if source else "false")
+        return _text_of_bool(bool(source))
     if isinstance(source, float):
         return celtypes.StringType(_double_text(float(source)))
     if source is None or isinstance(source, celtypes.NullType):
@@ -1502,6 +1575,19 @@ def _to_text(source: Any, *args: Any) -> Any:
             "type(x) == int"
         )
     return celtypes.StringType(source, *args)
+
+
+def _text_of_bool(value: bool) -> celtypes.StringType:
+    old = _old_ways.get() or _OldWays()
+    python_text = str(value != old.flipped)
+    text = celtypes.StringType(python_text if old.python_texts else python_text.lower())
+    # Not a class of its own, which `type(string(x)) == string` would see.
+    vars(text)["of_bool"] = True
+    return text
+
+
+def _is_text_of_bool(value: Any) -> bool:
+    return isinstance(value, celtypes.StringType) and "of_bool" in vars(value)
 
 
 def _double_text(number: float) -> str:
@@ -1533,6 +1619,7 @@ def _double_text(number: float) -> str:
 _FUNCTIONS: dict[str, Any] = {
     "_==_": _spec_eq,
     "_!=_": _spec_ne,
+    "_in_": _in,
     "_+_": _arithmetic(operator.add),
     "_-_": _arithmetic(operator.sub),
     "_*_": _arithmetic(operator.mul),
