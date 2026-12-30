@@ -411,8 +411,8 @@ export type BeforeRun_Deserialize = {
 	must_fetch: boolean,
 	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
 	asks: string[],
-	/**  Why electricity can't run it. */
-	unsupported: string[],
+	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
+	unsupported: OnlyInCof[],
 	inputs: Input_Deserialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -445,8 +445,8 @@ export type BeforeRun_Serialize = {
 	must_fetch: boolean,
 	/**  What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask. */
 	asks: string[],
-	/**  Why electricity can't run it. */
-	unsupported: string[],
+	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
+	unsupported: OnlyInCof[],
 	inputs: Input_Serialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -798,6 +798,8 @@ export type EngineInfo_Deserialize = {
 	version?: string | null,
 	/**  The Studio can run documents with it. */
 	new_enough: boolean,
+	/**  It can also try a step, or go on from one. */
+	starts_from_a_step: boolean,
 	/**  Where it is, with `~` for the home folder. */
 	place: string,
 };
@@ -807,6 +809,8 @@ export type EngineInfo_Serialize = {
 	version: string | null,
 	/**  The Studio can run documents with it. */
 	new_enough: boolean,
+	/**  It can also try a step, or go on from one. */
+	starts_from_a_step: boolean,
 	/**  Where it is, with `~` for the home folder. */
 	place: string,
 };
@@ -1452,6 +1456,18 @@ export type OlderElectricity_Serialize = {
 	version: string | null,
 	/**  The version that comes with the Studio. */
 	ours: string,
+};
+
+/**  A tool, an adapter, a setting or a format of a document that `cof` has and electricity hasn't. */
+export type OnlyInCof = {
+	kind: UnsupportedKind,
+	/**  `pdf_extract`, or `runtime.persistence` */
+	name: string,
+	/**
+	 *  The steps that have it, with the names that the Flow has for them. Empty if the document
+	 *  itself has it.
+	 */
+	steps: string[],
 };
 
 /**  A file that is open in the page, as it was read or written last. */

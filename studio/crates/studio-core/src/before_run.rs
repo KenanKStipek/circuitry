@@ -23,7 +23,7 @@ use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::document::Input;
+use crate::document::{Input, Inspection, Step, Unsupported, UnsupportedKind};
 use crate::engine::write_private;
 use crate::library_consent::{LibraryDocument, file_name, run_place};
 use crate::models::NamedModel;
@@ -77,6 +77,64 @@ pub struct FromLibrary {
     pub place: String,
 }
 
+/// A tool, an adapter, a setting or a format of a document that `cof` has and electricity hasn't.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct OnlyInCof {
+    pub kind: UnsupportedKind,
+    /// `pdf_extract`, or `runtime.persistence`
+    pub name: String,
+    /// The steps that have it, with the names that the Flow has for them. Empty if the document
+    /// itself has it.
+    pub steps: Vec<String>,
+}
+
+impl OnlyInCof {
+    /// Each one once, however many steps have it.
+    pub fn all_in(inspection: &Inspection) -> Vec<Self> {
+        let mut all: Vec<Self> = Vec::new();
+        for Unsupported {
+            kind,
+            name,
+            document_path,
+            ..
+        } in &inspection.unsupported
+        {
+            let known = all
+                .iter()
+                .position(|it| (it.kind, &it.name) == (*kind, name));
+            let known = known.unwrap_or_else(|| {
+                all.push(OnlyInCof {
+                    kind: *kind,
+                    name: name.clone(),
+                    steps: Vec::new(),
+                });
+                all.len() - 1
+            });
+            let step = innermost(&inspection.outline.steps, document_path).map(name_of);
+            let steps = &mut all[known].steps;
+            steps.extend(step.filter(|step| !steps.contains(step)));
+        }
+        all
+    }
+}
+
+/// The step that has what is at *place*, `effects[1].then[0].provider`.
+fn innermost<'a>(steps: &'a [Step], place: &str) -> Option<&'a Step> {
+    let has_it = |step: &&Step| {
+        let rest = place.strip_prefix(step.document_path.as_str());
+        rest.is_some_and(|rest| rest.starts_with('.'))
+    };
+    let step = steps.iter().find(has_it)?;
+    innermost(&step.steps, place).or(Some(step))
+}
+
+/// A step without a name is called what it is, as in the drawing.
+fn name_of(step: &Step) -> String {
+    let name = step.name.as_ref().map(|name| &name.text);
+    let name = name.filter(|name| !name.is_empty());
+    name.unwrap_or(&step.kind).clone()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct BeforeRun {
     pub needs: Vec<Need>,
@@ -98,8 +156,8 @@ pub struct BeforeRun {
     pub must_fetch: bool,
     /// What nobody has said yes to yet, for `RunOptions::allow`. Empty when there is nothing to ask.
     pub asks: Vec<String>,
-    /// Why electricity can't run it.
-    pub unsupported: Vec<String>,
+    /// Why electricity can't run it, in the order of the document. Empty if it can.
+    pub unsupported: Vec<OnlyInCof>,
     pub inputs: Vec<Input>,
     /// What the inputs were the last time, but for keys and passwords.
     pub last: BTreeMap<String, String>,
