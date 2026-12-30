@@ -1115,6 +1115,16 @@ still reads from glyphs and modifiers, never colour alone.
   So does one whose answer the run hasn't looked at within ten seconds (`Outcome::Waits`): it is closed and
   put off, as the run may still refuse the answer. If another answer is in the way (`Outcome::Another`) and
   the question is still open, the form stays. It goes with the question.
+- **A run that has died while a question was open** has `ProcessState::Paused`: neither events nor state
+  can say that, only the folder (`asking_runs::QuestionsFolder::is_paused`, which is asked once the
+  process has gone). `RunStatus::Paused` counts as going, so that the steps to come stay to come, and what
+  was cut off is `Pending`, as it begins again. Why a run can't go on is found by loading its document, so
+  it is kept for ten seconds; `answering::Answering` asks again before it opens the form. The answer is
+  left (`folder::leave_answer`), the status line says that the run is started, and once that is drawn
+  `going_on::start` starts `<engine> run --resume <id>` in a new run folder. It waits until the engine has
+  taken the paused run over (`asking_runs::takes_over`). That it writes events or state doesn't say so: it
+  does that before, and ends if somebody else was faster. Then osi stays where it is and says why.
+  `going_on::show` is `osi <document>` from there on.
 - **Keys while it is open.** All go to the form but Ctrl-C, which osi handles as always, before anything
   else. `events::EventReader` splits Alt with a key into `esc` and the key, except for a form. Bracketed
   paste is on only while a form is open. What is typed before the next question opens is dropped.

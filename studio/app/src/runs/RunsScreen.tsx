@@ -1,5 +1,5 @@
 import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
-import type { Questions, RunLine } from "../core/core";
+import type { AnsweredRun, QuestionLine, RunLine } from "../core/core";
 import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
@@ -13,9 +13,11 @@ import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
 import { timeText } from "./clock";
 import { RUN_STATUS } from "./status";
+import { lineOfAnswered } from "./watching";
 
 const GROUPS = [
   { group: "running", name: "Running" },
+  { group: "paused", name: "Paused" },
   { group: "finished", name: "Finished" },
   { group: "earlier", name: "Earlier" },
 ] as const;
@@ -24,7 +26,8 @@ const GROUPS = [
 export function RunsScreen() {
   const studio = useStudio();
   const { watching, answering } = studio;
-  const hasLines = () => watching.list()?.lines.length || answering.questions().length > 0 || answering.trouble() !== null;
+  const isWaiting = () => answering.questions().length + answering.answered().length > 0;
+  const hasLines = () => watching.list()?.lines.length || isWaiting() || answering.trouble() !== null;
   createEffect(studio.questionHere, (id) => answering.show(id));
   return (
     <Show when={hasLines()} fallback={<EmptyScreen tab="runs" />}>
@@ -130,7 +133,11 @@ function RunsPane() {
   const { watching, answering } = studio;
   let listbox!: HTMLDivElement;
   const lines = createMemo(() => watching.list()?.lines ?? []);
-  const ids = createMemo(() => [...answering.questions(), ...lines()].map(({ id }) => id));
+  const ids = createMemo(() => [
+    ...answering.questions().map(({ id }) => id),
+    ...answering.answered().map(lineOfAnswered),
+    ...lines().map(({ id }) => id),
+  ]);
   const move = (by: number) => {
     const next = ids()[Math.min(Math.max(ids().indexOf(watching.line() ?? "") + by, 0), ids().length - 1)];
     if (next === undefined) return;
@@ -164,11 +171,14 @@ function RunsPane() {
           event.preventDefault();
         }}
       >
-        <Show when={answering.questions().length > 0}>
+        <Show when={answering.questions().length + answering.answered().length > 0}>
           <div role="group" aria-label="Waiting for You">
             <h3 class="sub">Waiting for You</h3>
             <For each={answering.questions()} keyed={(question) => question.id}>
               {(question) => <Question question={question()} />}
+            </For>
+            <For each={answering.answered()} keyed={lineOfAnswered}>
+              {(run) => <Answered run={run()} />}
             </For>
           </div>
         </Show>
@@ -196,6 +206,8 @@ function RunsPane() {
 export function lastWords(line: RunLine): string {
   if (line.failed_in) return `failed in ${visible(line.failed_in)}`;
   if (line.status === "waits") return "waits for you";
+  if (line.status === "paused") return "paused, not running";
+  if (line.went_on_in !== null) return `went on in ${visible(line.went_on_in)}`;
   if (line.questions > 0) return `with ${line.questions} question${line.questions === 1 ? "" : "s"}`;
   if (line.group === "running") return line.eta ? `ETA ${line.eta}` : line.status === "stopping" ? "stopping" : "";
   const how = line.status === "ended" ? "ok" : RUN_STATUS[line.status].word.toLowerCase();
@@ -203,13 +215,14 @@ export function lastWords(line: RunLine): string {
 }
 
 /** What a run asks, and since when. A click goes to where it is answered. */
-function Question(props: { question: Questions["questions"][number] }) {
+function Question(props: { question: QuestionLine }) {
   const studio = useStudio();
   const { watching } = studio;
   const isSelected = () => watching.line() === props.question.id;
   /** What happens if nobody answers. */
   const end = () => {
-    const { countdown } = props.question;
+    const { countdown, paused } = props.question;
+    if (paused) return paused.cannot_go_on === null ? "paused, not running" : "can’t go on";
     if (!countdown?.ends_at) return "";
     const left = waitText(Date.parse(countdown.ends_at) - watching.clock());
     return `${countdown.fails ? "fails" : "defaults"} in ${left}`;
@@ -232,7 +245,40 @@ function Question(props: { question: Questions["questions"][number] }) {
         <span>{props.question.run_name}</span>
         <span>{props.question.document}</span>
         <span class="run-number">{waitText(watching.clock() - Date.parse(props.question.asked_at))}</span>
-        <span class="run-end">{end()}</span>
+        <span class="run-end" title={visible(props.question.paused?.cannot_go_on ?? "")}>
+          {end()}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** A paused run that has all its answers. Nothing is asked: it only has to be started. */
+function Answered(props: { run: AnsweredRun }) {
+  const { watching, answering } = useStudio();
+  const id = () => lineOfAnswered(props.run);
+  const isSelected = () => watching.line() === id();
+  const cannot = () => props.run.paused.cannot_go_on;
+  return (
+    <div
+      id={optionId(id())}
+      class={["run", "is-waiting", { selected: isSelected() }]}
+      role="option"
+      aria-selected={isSelected() ? "true" : "false"}
+      onClick={() => watching.selectLine(id())}
+      onDblClick={() => answering.goOn(props.run)}
+    >
+      <div class="run-line is-question">
+        <span class="run-sign" aria-hidden="true">
+          ?
+        </span>
+        <span class="run-name">Answered, and Not Started Yet</span>
+        <span>{props.run.run_name}</span>
+        <span>{props.run.document}</span>
+        <span class="run-number" />
+        <span class="run-end" title={visible(cannot() ?? "")}>
+          {cannot() === null ? "paused, not running" : "can’t go on"}
+        </span>
       </div>
     </div>
   );
@@ -244,6 +290,11 @@ function Line(props: { line: RunLine }) {
   const line = () => props.line;
   const isSelected = () => watching.line() === line().id;
   const status = () => RUN_STATUS[line().status];
+  /** How long it took, takes by now, or usually takes. While the run isn't there nothing counts. */
+  const phaseTime = ({ status, started, time, usual }: RunLine["phases"][number]) => {
+    if (status !== "running") return time ?? usual;
+    return line().status === "paused" ? null : timeText(watching.since(line().started) - (started ?? 0));
+  };
   return (
     <div
       id={optionId(line().id)}
@@ -263,7 +314,9 @@ function Line(props: { line: RunLine }) {
         <span class="run-model" title={visible(line().model ?? "")}>
           <Quoted text={shortName(line().model ?? "")} />
         </span>
-        <span class="run-number">{line().time ?? timeText(watching.since(line().started))}</span>
+        <span class="run-number">
+          {line().time ?? (line().status === "paused" ? "—" : timeText(watching.since(line().started)))}
+        </span>
         <span class="run-number">{line().tokens}</span>
         <span class="run-number run-cost">{line().cost ?? "—"}</span>
         <span class="run-number run-effects">{line().effects}</span>
@@ -271,7 +324,7 @@ function Line(props: { line: RunLine }) {
           {lastWords(line())}
         </span>
       </div>
-      <Show when={line().group === "running" && line().phases.length > 0}>
+      <Show when={["running", "paused"].includes(line().group) && line().phases.length > 0}>
         <ol class="run-phases">
           <For each={line().phases} keyed={(phase) => phase.id}>
             {(phase) => (
@@ -281,11 +334,7 @@ function Line(props: { line: RunLine }) {
                     {SIGNS[phase().status]}
                   </span>{" "}
                   {phase().name}
-                  <small>
-                    {phase().status === "running"
-                      ? timeText(watching.since(line().started) - (phase().started ?? 0))
-                      : (phase().time ?? phase().usual)}
-                  </small>
+                  <small>{phaseTime(phase())}</small>
                 </div>
               </li>
             )}

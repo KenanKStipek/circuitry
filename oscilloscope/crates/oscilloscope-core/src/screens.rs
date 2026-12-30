@@ -162,9 +162,15 @@ pub fn header_line(
     let running = header.status.is_going();
     let icon_text = crate::icon::header_trace_text(icon_frame, running, animate);
 
+    let went_on = header.went_on_in.as_ref();
+    let went_on = went_on.map(|other| format!("went on in {other}"));
     let (status_text, status_role) = match header.status {
+        RunStatus::Aborted if went_on.is_some() => {
+            (went_on.as_deref().unwrap_or_default(), HeaderRole::Status)
+        }
         RunStatus::Running => ("running", HeaderRole::Status),
         RunStatus::Waits => ("waits", HeaderRole::Status),
+        RunStatus::Paused => ("paused, not running", HeaderRole::Status),
         RunStatus::Ok => ("ok", HeaderRole::Status),
         RunStatus::Failed => ("failed", HeaderRole::Status),
         RunStatus::Cancelled => ("cancelled", HeaderRole::Status),
@@ -178,7 +184,7 @@ pub fn header_line(
     // Issue #649: the whole-run ETA from history, once there are
     // enough runs, in place of the innermost loop's own.
     // Nobody knows when a person answers.
-    let eta_text = if !waits.open.is_empty() {
+    let eta_text = if header.is_for_a_person() {
         let run_id = header.run_id.as_deref();
         run_id.map(crate::questions::answer_command)
     } else if let Some(hhmmss) = header
@@ -2495,7 +2501,7 @@ pub(crate) fn build_run_head(
         return TapeHead::Starting;
     }
     match header.status {
-        RunStatus::Running | RunStatus::Waits => TapeHead::Normal,
+        RunStatus::Running | RunStatus::Waits | RunStatus::Paused => TapeHead::Normal,
         RunStatus::Failed => {
             // The deepest failed leaf, not the root (`prime`
             // itself reads `Failed` too, by the same chain-
@@ -3529,7 +3535,7 @@ pub fn build_flow(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Issue #865: a prompt row's preview line keeps 120 characters
@@ -3897,11 +3903,13 @@ mod tests {
         FixedOffset::east_opt(0).unwrap()
     }
 
-    fn base_header() -> crate::render::Header {
+    pub(crate) fn base_header() -> crate::render::Header {
         crate::render::Header {
             document: "feature-0417.yml".to_string(),
             description: None,
             change_notice: None,
+            goes_on_with: None,
+            went_on_in: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,

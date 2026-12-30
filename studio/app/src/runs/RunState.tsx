@@ -22,7 +22,13 @@ export function RunState(props: { run: RunView["run"] }) {
     const { time, started, paused } = props.run;
     if (time !== null) return time;
     const since = watching.since(started);
-    return props.run.status === "waits" && paused?.since != null ? waitText(since - paused.since) : timeText(since);
+    const waits = props.run.status === "waits" || props.run.status === "paused";
+    return waits && paused?.since != null ? waitText(since - paused.since) : timeText(since);
+  };
+  /** The run that was put aside and that this one goes on with, or the one that has gone on with this one. */
+  const otherRun = () => {
+    const { goes_on_with, went_on_in } = props.run;
+    return went_on_in !== null ? `in ${went_on_in}` : goes_on_with !== null ? `goes on with ${goes_on_with}` : null;
   };
   return (
     <>
@@ -45,7 +51,15 @@ export function RunState(props: { run: RunView["run"] }) {
           </Show>
         </>
       </Show>
-      <Show when={props.run.from ? null : props.run.engine}>
+      <Show when={props.run.from ? null : otherRun()}>
+        {(words) => (
+          <>
+            <span class="faint">·</span>
+            <span class="run-from">{words()}</span>
+          </>
+        )}
+      </Show>
+      <Show when={props.run.from || otherRun() ? null : props.run.engine}>
         {(engine) => (
           <>
             <span class="faint">·</span>
@@ -73,7 +87,7 @@ export function QuestionsButton() {
     // There they are on top of the list.
     if (studio.screen() === "runs") return false;
     const run = ["flow", "store"].includes(studio.screen()) ? watching.run()?.run : undefined;
-    return all().length > (run?.status === "waits" ? run.questions : 0);
+    return all().length > (run?.status === "waits" || run?.status === "paused" ? run.questions : 0);
   };
   const isOne = () => all().length === 1;
   const words = () => (isOne() ? "Waits for You" : "Questions Wait for You");
@@ -106,10 +120,12 @@ export function RunCounts() {
     });
     const all = [
       of("waits", "waits"),
+      of("paused", "paused"),
       of("running", "starting", "running", "stopping"),
       of("ended", "ended"),
       of("failed", "failed", "lost"),
       of("stopped", "stopped"),
+      of("went_on", "went_on"),
     ];
     return all.filter(({ count }) => count > 0);
   };

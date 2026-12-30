@@ -35,6 +35,8 @@ pub struct RunSlot {
     pub last_state: Option<serde_json::Value>,
     history: history_io::HistoryHandle,
     transcripts: keys::RunningTranscripts,
+    /// It isn't there, and goes on with an answer.
+    is_paused: bool,
     /// The end its registry entry records.
     end: Option<RunEnd>,
     end_seen: Option<Instant>,
@@ -95,6 +97,7 @@ impl RunSlot {
             last_state: None,
             history: history_of(&run, history_dir),
             transcripts: Default::default(),
+            is_paused: false,
             end,
             end_seen: None,
             unregistered_end: false,
@@ -251,6 +254,8 @@ impl RunSlot {
             || state.is_some_and(oscilloscope_core::model::run_ended);
         let process = if ended {
             oscilloscope_core::model::ProcessState::exited(false)
+        } else if self.is_paused {
+            oscilloscope_core::model::ProcessState::Paused
         } else {
             oscilloscope_core::model::ProcessState::Running
         };
@@ -435,7 +440,7 @@ impl Runs {
             shown: None,
             screen: RunsScreen::default(),
             built: Instant::now(),
-            asking: QuestionsFolder::of_the_user(),
+            asking: crate::registry_io::questions_of_the_user(),
             asked: Vec::new(),
             called: Called::new(&now_rfc3339()),
         }
@@ -459,7 +464,13 @@ impl Runs {
         self.tick();
         self.asking.look();
         let asking = self.asking.runs.iter();
-        let writes = |run: &&AskingRun| run.live_state.is_some() || run.events.is_some();
+        // A restart takes away what a run has written in a folder for temporary files.
+        let is_there = |run: &AskingRun, file: &Option<PathBuf>| {
+            let mut file = file.iter();
+            file.any(|file| !run.is_paused || file.is_file())
+        };
+        let writes =
+            |run: &&AskingRun| is_there(run, &run.live_state) || is_there(run, &run.events);
         let asking: Vec<&AskingRun> = asking.filter(writes).collect();
         self.asked.retain(|run| {
             let asks = asking.iter().any(|asking| asking.run_id == run.run_id);
@@ -522,6 +533,10 @@ impl Runs {
             self.built = Instant::now();
         }
         for slot in &mut self.slots {
+            let asks = self.asking.runs.iter().find(|run| slot.is_of(run));
+            let is_paused = asks.is_some_and(|run| run.is_paused);
+            slot.changed |= is_paused != slot.is_paused;
+            slot.is_paused = is_paused;
             if slot.changed || slot.block.is_none() || all && !slot.settled {
                 slot.build_block(now, &self.records);
             }
@@ -560,7 +575,7 @@ impl Runs {
                 let mut block = slot.block.clone()?;
                 let asking = self.asking.runs.iter().find(|run| slot.is_of(run));
                 if let Some(run) = asking {
-                    block.header.waits.read_from(&run.questions);
+                    block.header.waits.read_from(run);
                 }
                 Some(RunBlock {
                     name,
@@ -629,6 +644,13 @@ impl Runs {
         self.refresh(now);
     }
 
+    /// Removes a paused run with its questions. What there is to say of it.
+    fn forget(&mut self, run_id: &str, now: &str) -> Option<String> {
+        let forgotten = self.asking.forget(run_id);
+        self.refresh(now);
+        forgotten.err()
+    }
+
     /// The run at `cursor`, or why it can't be opened.
     fn at(&self, cursor: usize) -> Result<OpenRun, Option<String>> {
         let current = self.screen.running.iter().chain(&self.screen.finished);
@@ -670,6 +692,8 @@ enum OpenRun {
 enum RunsAction {
     Quit(u8),
     Open(OpenRun),
+    /// A paused run has its answer, and osi has started it.
+    GoOn(Box<going_on::GoesOn>),
 }
 
 /// Bare `osi` on a TTY without `--log`: Runs, and from it any run,
@@ -702,6 +726,15 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         };
         let outcome = match action {
             RunsAction::Quit(code) => break (ExitCode::from(code), Vec::new()),
+            RunsAction::GoOn(run) => {
+                let mut handed_back = handed_back;
+                handed_back.rest();
+                drop(guard);
+                for slot in &runs.slots {
+                    print_warnings(slot.history.finish_writing());
+                }
+                return going_on::show(*run, handed_back, no_animation, theme_name, no_history);
+            }
             RunsAction::Open(OpenRun::Current(run)) => attach_discovered_run(
                 &run,
                 no_animation,
@@ -722,6 +755,13 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         };
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),
+            WatchOutcome::GoesOn(run, handed_back, new_theme) => {
+                drop(guard);
+                for slot in &runs.slots {
+                    print_warnings(slot.history.finish_writing());
+                }
+                return going_on::show(*run, handed_back, no_animation, new_theme, no_history);
+            }
             WatchOutcome::BackToRuns(handed_back, new_theme) => {
                 // The opened run has called for its own.
                 runs.asking.look();
@@ -797,6 +837,20 @@ fn run_runs_leg(
             state.note = Some(said);
             // Its run may ask no more.
             last_refresh = None;
+        }
+        if let Some(run) = answering.goes_on() {
+            match going_on::start(&run) {
+                Ok(run) => break RunsAction::GoOn(Box::new(run)),
+                Err(why) => {
+                    state.note = Some(format!("the run didn't start: {why}"));
+                    runs.refresh(&now_rfc3339());
+                    // Somebody else was faster: that is the run to look at.
+                    if let Some(other) = runs.asking.who_went_on_with(&run.run_id) {
+                        state.key = Some(other);
+                    }
+                    needs_draw = true;
+                }
+            }
         }
         if needs_draw && last_draw.is_none_or(|t| t.elapsed() >= REDRAW_INTERVAL) {
             let now = now_rfc3339();
@@ -876,7 +930,18 @@ fn run_runs_leg(
                         let run_id = run.map(|run| run.key.as_str());
                         answering.open(run_id, CtrlC::LeavesOsi);
                     }
+                    keys::RunsKeyOutcome::Forget(run) => {
+                        state.note = runs.forget(&run, &now_rfc3339());
+                    }
                     keys::RunsKeyOutcome::Dismiss => {
+                        let run = runs.screen.running.get(state.cursor);
+                        let paused = run.filter(|run| run.state == runs::RunState::Paused);
+                        if let Some(run) = paused {
+                            state.key = Some(run.key.clone());
+                            state.forgets = Some(run.key.clone());
+                            continue;
+                        }
+
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),

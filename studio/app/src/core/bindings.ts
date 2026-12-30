@@ -172,6 +172,13 @@ export const commands = {
 	/** Why a question isn't open any more. */
 	whatBecameOf: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Became>("what_became_of", { id }, options),
 	/**
+	 * Starts the paused run that the engine calls `run_id` again, which has its answers. Answers with the
+	 * new run's id once that has begun.
+	 */
+	goOnWith: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("go_on_with", { runId }, options),
+	/** Removes a paused run with its questions. Nobody goes on with it any more. */
+	forgetRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_run", { runId }, options),
+	/**
 	 * Asks for a file or a folder as an answer to a question, with the system's own dialog. Answers with
 	 * its path from the folder that the run works in, and with nothing when the person changed their
 	 * mind.
@@ -244,27 +251,35 @@ export type AnswerSent = AnswerSent_Serialize | AnswerSent_Deserialize;
 export type AnswerSent_Deserialize = 
 /**  The run goes on with it. */
 "taken" | 
+/**  The run was paused, and goes on as this one, which the Studio has started. */
+({ goes_on: string }) & { not_started?: never; too_late?: never; wrong?: never } | 
+/**  The run was paused and doesn't start, for this reason. The answer is kept. */
+({ not_started: string }) & { goes_on?: never; too_late?: never; wrong?: never } | 
 /**  It isn't an answer yet: the run hasn't seen it, or has refused it. */
-({ wrong: LookedAt_Deserialize }) & { too_late?: never } | 
+({ wrong: LookedAt_Deserialize }) & { goes_on?: never; not_started?: never; too_late?: never } | 
 /**  It is there, and the run hasn't looked at it yet. */
 "waits" | 
 /**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
 "another_waits" | 
 /**  The question was closed before. */
-({ too_late: Became }) & { wrong?: never };
+({ too_late: Became }) & { goes_on?: never; not_started?: never; wrong?: never };
 
 /**  What became of an answer that was sent. */
 export type AnswerSent_Serialize = 
 /**  The run goes on with it. */
 "taken" | 
+/**  The run was paused, and goes on as this one, which the Studio has started. */
+({ goes_on: string }) & { not_started?: never; too_late?: never; wrong?: never } | 
+/**  The run was paused and doesn't start, for this reason. The answer is kept. */
+({ not_started: string }) & { goes_on?: never; too_late?: never; wrong?: never } | 
 /**  It isn't an answer yet: the run hasn't seen it, or has refused it. */
-({ wrong: LookedAt_Serialize }) & { too_late?: never } | 
+({ wrong: LookedAt_Serialize }) & { goes_on?: never; not_started?: never; too_late?: never } | 
 /**  It is there, and the run hasn't looked at it yet. */
 "waits" | 
 /**  It isn't sent: an earlier one is there, and the run hasn't looked at that yet. */
 "another_waits" | 
 /**  The question was closed before. */
-({ too_late: Became }) & { wrong?: never };
+({ too_late: Became }) & { goes_on?: never; not_started?: never; wrong?: never };
 
 export type Answer_Deserialize = {
 	/**  The pass it was asked in or after. */
@@ -296,6 +311,29 @@ export type Answer_Serialize = {
 	followed: string,
 	/**  What would have followed another answer. */
 	otherwise: string,
+};
+
+/**  A paused run that only has to be started: it was answered, and then it didn't start. */
+export type AnsweredRun = AnsweredRun_Serialize | AnsweredRun_Deserialize;
+
+/**  A paused run that only has to be started: it was answered, and then it didn't start. */
+export type AnsweredRun_Deserialize = {
+	/**  What it is opened by. None if nothing but its questions was known of it. */
+	run?: string | null,
+	run_name: string,
+	/**  The file name of its document. */
+	document: string,
+	paused: PausedRun_Deserialize,
+};
+
+/**  A paused run that only has to be started: it was answered, and then it didn't start. */
+export type AnsweredRun_Serialize = {
+	/**  What it is opened by. None if nothing but its questions was known of it. */
+	run: string | null,
+	run_name: string,
+	/**  The file name of its document. */
+	document: string,
+	paused: PausedRun_Serialize,
 };
 
 export type AppInfo = {
@@ -1672,6 +1710,25 @@ export type PathAdvice_Serialize = {
 /**  The time in which a question was open and nothing else ran. */
 export type Paused = Paused_Serialize | Paused_Deserialize;
 
+/**  A run that was put aside while it waited for a person, by a restart of the computer for example. */
+export type PausedRun = PausedRun_Serialize | PausedRun_Deserialize;
+
+/**  A run that was put aside while it waited for a person, by a restart of the computer for example. */
+export type PausedRun_Deserialize = {
+	/**  The engine's id of it. */
+	run_id: string,
+	/**  Why it can't go on, whoever answers. */
+	cannot_go_on?: string | null,
+};
+
+/**  A run that was put aside while it waited for a person, by a restart of the computer for example. */
+export type PausedRun_Serialize = {
+	/**  The engine's id of it. */
+	run_id: string,
+	/**  Why it can't go on, whoever answers. */
+	cannot_go_on: string | null,
+};
+
 /**  The time in which a question was open and nothing else ran. */
 export type Paused_Deserialize = {
 	/**  Milliseconds that are over. */
@@ -1853,6 +1910,8 @@ export type QuestionLine_Deserialize = {
 	/**  A model wrote it. */
 	by_model: boolean,
 	countdown?: CountdownLine_Deserialize | null,
+	/**  Its run isn't there any more: the answer starts it again. */
+	paused?: PausedRun_Deserialize | null,
 };
 
 export type QuestionLine_Serialize = {
@@ -1871,6 +1930,8 @@ export type QuestionLine_Serialize = {
 	/**  A model wrote it. */
 	by_model: boolean,
 	countdown: CountdownLine_Serialize | null,
+	/**  Its run isn't there any more: the answer starts it again. */
+	paused: PausedRun_Serialize | null,
 };
 
 /**  Every question that is open, the oldest first. */
@@ -1879,6 +1940,8 @@ export type Questions = Questions_Serialize | Questions_Deserialize;
 /**  Every question that is open, the oldest first. */
 export type Questions_Deserialize = {
 	questions: QuestionLine_Deserialize[],
+	/**  The runs that aren't there any more and have all their answers. */
+	answered: AnsweredRun_Deserialize[],
 	/**  Why the folder of the questions can't be read. */
 	trouble?: string | null,
 };
@@ -1886,6 +1949,8 @@ export type Questions_Deserialize = {
 /**  Every question that is open, the oldest first. */
 export type Questions_Serialize = {
 	questions: QuestionLine_Serialize[],
+	/**  The runs that aren't there any more and have all their answers. */
+	answered: AnsweredRun_Serialize[],
 	/**  Why the folder of the questions can't be read. */
 	trouble: string | null,
 };
@@ -2043,6 +2108,8 @@ export type RunDocument_Serialize = {
 };
 
 export type RunGroup = "running" | 
+/**  It isn't there any more, and goes on with an answer. */
+"paused" | 
 /**  Ended, and nobody has dismissed it in osi. */
 "finished" | 
 /**  From the history. */
@@ -2073,6 +2140,10 @@ export type RunHead_Deserialize = {
 	totals: Totals_Deserialize,
 	/**  The earlier run that it goes on in. */
 	from?: CameFrom_Deserialize | null,
+	/**  `misty-spruce`: the run that was put aside while it waited, and that this one goes on with. */
+	goes_on_with?: string | null,
+	/**  The run that has gone on with this one. */
+	went_on_in?: string | null,
 	/**  How many questions to a person are open. */
 	questions: number,
 	paused?: Paused_Deserialize | null,
@@ -2100,6 +2171,10 @@ export type RunHead_Serialize = {
 	totals: Totals_Serialize,
 	/**  The earlier run that it goes on in. */
 	from: CameFrom_Serialize | null,
+	/**  `misty-spruce`: the run that was put aside while it waited, and that this one goes on with. */
+	goes_on_with: string | null,
+	/**  The run that has gone on with this one. */
+	went_on_in: string | null,
 	/**  How many questions to a person are open. */
 	questions: number,
 	paused: Paused_Serialize | null,
@@ -2151,6 +2226,8 @@ export type RunLine_Deserialize = {
 	can_stop: boolean,
 	/**  How many questions to a person are open. */
 	questions: number,
+	/**  The name of the run that has gone on with this one. */
+	went_on_in?: string | null,
 };
 
 export type RunLine_Serialize = {
@@ -2191,6 +2268,8 @@ export type RunLine_Serialize = {
 	can_stop: boolean,
 	/**  How many questions to a person are open. */
 	questions: number,
+	/**  The name of the run that has gone on with this one. */
+	went_on_in: string | null,
 };
 
 export type RunList = RunList_Serialize | RunList_Deserialize;
@@ -2234,8 +2313,8 @@ export type RunListTotals_Serialize = {
 export type RunList_Deserialize = {
 	totals: RunListTotals_Deserialize,
 	/**
-	 *  The ones that go first, the one started first at the top. Then the others, the latest end
-	 *  first.
+	 *  The ones that go first, the one started first at the top, and the paused ones in the same way.
+	 *  Then the others, the latest end first.
 	 */
 	lines: RunLine_Deserialize[],
 };
@@ -2243,8 +2322,8 @@ export type RunList_Deserialize = {
 export type RunList_Serialize = {
 	totals: RunListTotals_Serialize,
 	/**
-	 *  The ones that go first, the one started first at the top. Then the others, the latest end
-	 *  first.
+	 *  The ones that go first, the one started first at the top, and the paused ones in the same way.
+	 *  Then the others, the latest end first.
 	 */
 	lines: RunLine_Serialize[],
 };
@@ -2347,10 +2426,14 @@ export type RunStatus =
 "starting" | "running" | 
 /**  A question to a person is open, and nothing else runs. */
 "waits" | 
+/**  It isn't there any more, and goes on with an answer. */
+"paused" | 
 /**  Asked to stop: `finally:` runs. */
 "stopping" | "ended" | "failed" | "stopped" | 
 /**  The engine is gone, and nobody asked it to stop. */
-"lost";
+"lost" | 
+/**  It was paused, and another run has gone on with it. */
+"went_on";
 
 export type RunView = RunView_Serialize | RunView_Deserialize;
 

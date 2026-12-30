@@ -35,8 +35,8 @@ const EARLIER: usize = 300;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 pub struct RunList {
     pub totals: RunListTotals,
-    /// The ones that go first, the one started first at the top. Then the others, the latest end
-    /// first.
+    /// The ones that go first, the one started first at the top, and the paused ones in the same way.
+    /// Then the others, the latest end first.
     pub lines: Vec<RunLine>,
 }
 
@@ -94,12 +94,16 @@ pub struct RunLine {
     pub can_stop: bool,
     /// How many questions to a person are open.
     pub questions: u32,
+    /// The name of the run that has gone on with this one.
+    pub went_on_in: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum RunGroup {
     Running,
+    /// It isn't there any more, and goes on with an answer.
+    Paused,
     /// Ended, and nobody has dismissed it in osi.
     Finished,
     /// From the history.
@@ -146,6 +150,8 @@ struct Entry {
     line: RunLine,
     label: Option<String>,
     run_id: Option<String>,
+    /// The engine's id of the run that has gone on with this one.
+    went_on_in: Option<String>,
     document: Option<String>,
     ended_at: Option<String>,
     tokens: u64,
@@ -187,9 +193,10 @@ impl Moment<'_> {
                 })
                 .collect(),
             id: head.id,
-            group: match head.status.is_going() {
-                true => RunGroup::Running,
-                false => RunGroup::Finished,
+            group: match head.status {
+                RunStatus::Paused => RunGroup::Paused,
+                status if status.is_going() => RunGroup::Running,
+                _ => RunGroup::Finished,
             },
             name: String::new(),
             document: String::new(),
@@ -207,6 +214,7 @@ impl Moment<'_> {
             can_open: true,
             can_stop: false,
             questions: head.questions,
+            went_on_in: head.went_on_in,
         }
     }
 }
@@ -248,6 +256,13 @@ impl Listing {
     /// The run has ended, and more is known of its end now than when it was read.
     pub fn read_again(&mut self, id: &str) {
         self.over.remove(id);
+    }
+
+    /// Another run writes to the files of this one, and is in its place.
+    pub fn has_another(&mut self, id: &str) {
+        self.over.remove(id);
+        self.going.retain(|run| run.source.id != id);
+        self.looked = None;
     }
 
     /// Looks for the runs and reads them when it is time, and gives the whole list if it did.
@@ -347,7 +362,10 @@ impl Listing {
             }
         }
         for run in asking {
-            let is_it = |source: &Source| source.pid == run.pid || source.run_id == run.run_id;
+            let is_it = |source: &Source| {
+                let has_its_process = run.pid.is_some() && source.pid == run.pid;
+                has_its_process || source.run_id == run.run_id || source.id == run.id
+            };
             if !found.iter().any(is_it) {
                 found.push(run.clone());
             }
@@ -446,10 +464,11 @@ impl Listing {
         let instant = |at: &Option<String>| at.as_deref().and_then(parse_instant);
         let (mut running, mut finished): (Vec<_>, Vec<_>) = entries
             .into_iter()
-            .partition(|entry| entry.line.group == RunGroup::Running);
+            .partition(|entry| matches!(entry.line.group, RunGroup::Running | RunGroup::Paused));
         running.sort_by_key(|run| {
             let started = instant(&run.line.started);
-            (started.is_none(), started)
+            let is_paused = run.line.group == RunGroup::Paused;
+            (is_paused, started.is_none(), started)
         });
         finished.sort_by_key(|run| std::cmp::Reverse(instant(&run.ended_at)));
         running.extend(finished);
@@ -483,6 +502,16 @@ impl Listing {
         earlier.retain(|run| ids.insert(run.line.id.clone()));
         name(&mut lately);
         name(&mut earlier);
+        // As it is called here.
+        let named = lately.iter().chain(&earlier);
+        let named = named.filter_map(|run| Some((run.run_id.clone()?, run.line.name.clone())));
+        let named: HashMap<String, String> = named.collect();
+        for run in &mut lately {
+            let other = run.went_on_in.as_ref().and_then(|id| named.get(id));
+            if let Some(other) = other {
+                run.line.went_on_in = Some(other.clone());
+            }
+        }
         let entries = lately.into_iter().chain(earlier);
         RunList {
             totals,
@@ -519,7 +548,8 @@ fn name(entries: &mut [Entry]) {
 fn entry_of(run: &mut Watched, zone: &dyn ClockZone, now: &str) -> Entry {
     let known = run.known(Some(String::new()));
     let (label, run_id) = (run.label(), run.run_id().map(str::to_string));
-    let can_stop = run.source.note.is_some() && run.status.is_going();
+    let is_there = run.status.is_going() && run.status != RunStatus::Paused;
+    let can_stop = run.source.note.is_some() && is_there;
     let can_open = run.source.note.is_some() || has_files(&run.reader.files);
     let asks = run
         .source
@@ -540,12 +570,15 @@ fn entry_of(run: &mut Watched, zone: &dyn ClockZone, now: &str) -> Entry {
         },
         label,
         run_id,
+        went_on_in: known.went_on_in.clone(),
         document: None,
         ended_at,
     };
     let mut entry = entry;
     if let Some(asks) = asks {
-        entry.line.status = RunStatus::Waits;
+        if run.status != RunStatus::Paused {
+            entry.line.status = RunStatus::Waits;
+        }
         entry.line.questions = asks;
     }
     let document = run.reader.files.document.as_ref();
@@ -604,9 +637,11 @@ fn without_files(
             can_open: note.is_some(),
             can_stop: false,
             questions: 0,
+            went_on_in: None,
         },
         label: source.files.label,
         run_id: source.run_id,
+        went_on_in: None,
         document: document.map(|path| path.to_string_lossy().into_owned()),
         ended_at,
         tokens: 0,
@@ -643,9 +678,11 @@ fn of_record(record: &HistoryRecord, places: &Places, zone: &dyn ClockZone, now:
             can_open: folder.is_some_and(Path::is_dir),
             can_stop: false,
             questions: 0,
+            went_on_in: None,
         },
         label: record.label.clone(),
         run_id: Some(record.run_id.clone()),
+        went_on_in: None,
         document: Some(record.document.clone()),
         ended_at: Some(record.ended_at.clone()),
         tokens,

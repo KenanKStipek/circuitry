@@ -1,10 +1,12 @@
 import { createContext, createSignal, flush, useContext, type Accessor } from "solid-js";
 import type {
+  AnsweredRun,
   AppInfo,
   Core,
   GoOnWith,
   NamedModel,
   OpenedFolder,
+  PausedRun,
   RecentDocument,
   RunInput,
   RunModel,
@@ -23,8 +25,8 @@ import { visible } from "./kit/quoted";
 import { createModels } from "./models/models";
 import { wordsOf } from "./kit/words-of";
 import type { StoreControls } from "./store/ValuesPane";
-import { isGoing } from "./runs/on-document";
-import { createWatching } from "./runs/watching";
+import { isOver } from "./runs/on-document";
+import { createWatching, lineOfAnswered } from "./runs/watching";
 import { createTrying } from "./trying/trying";
 import { lastOf } from "./write/last-run";
 import { allSteps } from "./write/steps";
@@ -54,6 +56,9 @@ export type Leaving = { files: string[]; theme: string | null; go: () => void };
 /** The runs and the tries that go while the app quits, and why they couldn't be stopped, if that was tried. */
 export type LeavingRuns = { runs: string[]; tries: string[]; problem: string | null };
 
+/** A paused run. `answered` is there if it only has to be started. */
+export type PausedHere = { runId: string; name: string; answered: AnsweredRun | null };
+
 export type StudioStart = { core: Core; themes: Themes; settings: Settings; info: AppInfo; systemDark: Accessor<boolean> };
 
 /** What is on screen, and what a person can do to it. */
@@ -82,7 +87,13 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     saving = saving.then(() => core.saveSettings(next)).catch(failed);
   };
 
-  const answering = createAnswering({ core, failed, say: (text) => toast(text), taken: () => leaveForm() });
+  const answering = createAnswering({
+    core,
+    failed,
+    say: (text) => toast(text),
+    taken: () => leaveForm(),
+    goesOn: (run) => void openNew(run, null),
+  });
   const watching = createWatching({
     core,
     failed,
@@ -112,6 +123,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const asks = () =>
     leaving() !== null ||
     leavingRuns() !== null ||
+    answering.forgetting() !== null ||
     differenceOpen() ||
     own.asked() !== null ||
     watching.asked() !== null ||
@@ -164,7 +176,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const documentToRun = () => {
     if (screen() === "write") return writing.documentPath();
     const isRunShown = screen() === "flow" || screen() === "store";
-    return isRunShown && !isGoing(watching.run()?.run.status) ? (watching.document()?.file ?? null) : null;
+    return isRunShown && isOver(watching.run()?.run.status) ? (watching.document()?.file ?? null) : null;
   };
   const openRun = async (id: string) => {
     if (await watching.open(id)) showTab("flow");
@@ -210,6 +222,18 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     if (answering.opened()?.id !== id) return;
     comesToAnswer = false;
     answering.enter();
+  };
+
+  /** The paused run that is selected here, or open. */
+  const pausedHere = (): PausedHere | null => {
+    const id = screen() === "runs" ? watching.line() : screen() === "flow" ? (watching.run()?.run.id ?? null) : null;
+    if (id === null) return null;
+    const isIt = ({ paused, run }: { paused: PausedRun | null; run: string | null }) =>
+      paused !== null && (run === id || paused.run_id === id);
+    const answered = answering.answered().find((run) => isIt(run) || lineOfAnswered(run) === id) ?? null;
+    if (answered) return { runId: answered.paused.run_id, name: answered.run_name, answered };
+    const asks = answering.questions().find((line) => isIt(line) || (line.paused !== null && line.id === id));
+    return asks ? { runId: asks.paused!.run_id, name: asks.run_name, answered: null } : null;
   };
 
   /** The settings were opened from the view for trying a step, and lead back to it. */
@@ -337,6 +361,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     /** The form of the step that is written, to be tried. */
     previewing,
     questionHere,
+    pausedHere,
     /** Goes to where a question can be answered: the step in its run, or the line on the Runs screen. */
     goToQuestion: (id: string) => leaveTheme(() => void goToQuestion(id)),
     /** The question that has waited longest, or the next one if that one is here already. */

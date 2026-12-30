@@ -221,6 +221,18 @@ After the answer, the step shows it, with where it was given and how long the ru
 
 **In Write,** the pane **Step** shows the form of the `ask` step under the cursor, as the run will show it, and its mistakes. You can try its fields; nothing is sent. Where it has a template, only the run knows what that gives.
 
+### After a restart
+
+If the computer restarts while a run waits for you, or the run's engine is gone for another reason, nothing is lost. The run is **Paused**: it isn't running, and it stays in the list with its question under **Waiting for You**.
+
+- **Your answer starts it again.** The form says so before you type. The Studio shows the new run on the Flow, and what was done isn't done again. Nothing starts by itself, whatever you open or look at.
+- **The earlier run** then says which one it went on in, and the new one says which run it goes on with.
+- **If it can't go on,** the Studio says why instead of showing the form, for example because its document has changed since.
+- **If it doesn't start,** for example because a key is missing, your answer is kept. The run is still under **Waiting for You**, and `g`, or **▶ Go On** on the Flow, tries again without asking you again.
+- **`x`, Forget This Run…,** removes the run with its question. What it would have tidied up at its end isn't done then.
+
+It is the same for a run that you started in `osi` or in a terminal, and a run of the Studio can go on there too. [How it works](plugins/ask.md#after-a-restart) has the details.
+
 ## Trying one step, and going on from it
 
 A step that didn't do what you want can be tried again without the rest of the document. Both keys below act on the step that is selected, and `⌘` is `Ctrl` on Windows and Linux.

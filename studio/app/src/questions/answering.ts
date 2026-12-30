@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { Became, Core, OpenedQuestion, Questions, RunStatus } from "../core/core";
+import type { AnsweredRun, Became, Core, OpenedQuestion, Questions, RunStatus } from "../core/core";
 import { wordsOf } from "../kit/words-of";
 import { createFormState, type FormState } from "./form-state";
 
@@ -37,6 +37,7 @@ const ENDINGS: Partial<Record<RunStatus, string>> = {
   stopped: "The run was stopped",
   failed: "The run has failed",
   lost: "The run isn’t there any more",
+  went_on: "Somebody else has gone on with the run",
 };
 
 /** From here, as the core says it. */
@@ -70,13 +71,15 @@ export type AnsweringStart = {
   say: (text: string) => void;
   /** Hears that the run has taken an answer from here, while its form is still on the page. */
   taken?: () => void;
+  /** Hears that a paused run goes on as this one, which the Studio has started. */
+  goesOn?: (run: string) => void;
 };
 
 /**
  * The questions that runs ask on this computer, and the form of the one that is on the page. What somebody has
  * written into a form stays here, also while another one is shown.
  */
-export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
+export function createAnswering({ core, failed, say, taken, goesOn }: AnsweringStart) {
   let lines: QuestionLine[] = [];
   let wanted: string | null = null;
   const kept = new Map<string, Kept>();
@@ -84,6 +87,12 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
   const done = new Set<string>();
 
   const [questions, setQuestions] = createSignal<QuestionLine[]>([]);
+  /** The paused runs that have all their answers, and only have to be started. */
+  const [answered, setAnswered] = createSignal<AnsweredRun[]>([]);
+  /** The paused run that somebody wants to be gone, by the engine's id, with its name. */
+  const [forgetting, setForgetting] = createSignal<{ runId: string; name: string } | null>(null);
+  /** The one that is being started again, by the engine's id. */
+  const [starting, setStarting] = createSignal<string | null>(null);
   const [trouble, setTrouble] = createSignal<string | null>(null);
   const [opened, setOpened] = createSignal<Answering | null>(null);
   /** Why the wanted question can't be shown. */
@@ -160,6 +169,7 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
     lines = all.questions.filter(({ id }) => !done.has(id));
     for (const id of done) if (!all.questions.some((line) => line.id === id)) done.delete(id);
     setQuestions(lines);
+    setAnswered(all.answered);
     setTrouble(all.trouble);
     for (const one of kept.values()) {
       const line = lines.find(({ id }) => id === one.id);
@@ -215,24 +225,28 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
       const late = typeof answer === "object" ? answer.too_late : undefined;
       // The run can have taken the one that waited.
       const isFirst = late !== undefined && one.waiting === draftOf(one) && isFromHere(late);
-      if (answer === "taken" || isFirst) {
+      const next = typeof answer === "object" ? answer.goes_on : undefined;
+      const why = typeof answer === "object" ? answer.not_started : undefined;
+      if (answer === "taken" || isFirst || next !== undefined || why !== undefined) {
         done.add(one.id);
         lines = lines.filter(({ id }) => id !== one.id);
         setQuestions(lines);
         taken?.();
         forget(one.id);
+        if (next !== undefined) goesOn?.(next);
+        if (why !== undefined) failed(new Error(`Your answer is kept, but the run hasn’t started: ${why}`));
       } else if (answer === "waits" || answer === "another_waits") {
         if (answer === "waits") one.waiting = sent;
         one.setSent(answer === "waits" || one.waiting === sent ? "waits" : "another");
         // It can still be changed, and what is changed is looked at and kept.
         one.state.stop(false);
         if (!isThere(one.id)) goes(one);
-      } else {
+      } else if (typeof answer === "object") {
         one.setSent("no");
         if (answer.too_late !== undefined) one.setGone(isChanged(one, answer.too_late) ? "earlier" : answer.too_late);
         else {
           one.state.stop(false);
-          one.state.refused(answer.wrong);
+          one.state.refused(answer.wrong!);
         }
       }
     } catch (error) {
@@ -247,6 +261,28 @@ export function createAnswering({ core, failed, say, taken }: AnsweringStart) {
     hear,
     /** Every question that is open, the oldest first. */
     questions,
+    answered,
+    /** Starts a paused run again that has all its answers. */
+    async goOn({ paused }: AnsweredRun) {
+      if (starting() !== null) return;
+      setStarting(paused.run_id);
+      try {
+        goesOn?.(await core.goOnWith(paused.run_id));
+      } catch (error) {
+        failed(error);
+      } finally {
+        setStarting(null);
+      }
+    },
+    starting,
+    forgetting,
+    askToForget: (runId: string, name: string) => setForgetting({ runId, name }),
+    dontForget: () => setForgetting(null),
+    async forgetRun() {
+      const run = forgetting();
+      setForgetting(null);
+      if (run) await core.forgetRun(run.runId).catch(failed);
+    },
     /** Why the questions of this computer can't be read. */
     trouble,
     /** The question whose form is shown. */

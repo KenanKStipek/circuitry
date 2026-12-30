@@ -199,7 +199,7 @@ so another `osi` process -- or a script -- can find it.
   `state.live.json` in the current directory or one level of
   subdirectories -- and prints one plain line per run (document, name,
   config, engine, pid, run directory; for a run that waits for an answer also
-  `waits` and the command that answers it), then exits 0. On a TTY with no `--log`, it
+  `waits`, or `paused` if it isn't there any more, and the command that answers it), then exits 0. On a TTY with no `--log`, it
   opens Runs instead (below).
 - **`OSI_PROCESS_SCAN=0`:** list only the registry, skipping the `ps`
   scan and the current-directory source entirely -- for tests and a
@@ -233,7 +233,8 @@ osi knows of on one screen, also when only one is going or none is.
 
 Keys: `↑↓`/`j k`/`Home End`/`g G` select a run, `enter` opens it on its
 Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `a` answers
-what the selected run asks ([how](#answer-with-a)). `x`
+what the selected run asks ([how](#answer-with-a)). On a run that is
+[paused](#a-run-that-isnt-there-any-more), `x` asks whether to forget it; else it
 dismisses the selected finished run and `X` all of them; a dismissed run is
 an earlier one from then on. `t` shows the runs on one clock and `t` again
 the blocks. `T` cycles the colour theme, `?` shows Runs' Help, with the symbols of the blocks or of the clock. `q` quits at once: the runs go on. A
@@ -307,6 +308,32 @@ is for the form, so `q`, `?` and the digits are text there. What you paste comes
 You can also answer in the terminal of the run, with `cof answer` or in Circuitry Studio. The
 first answer counts. osi keeps nothing of what you type, neither in its log nor in its history;
 the answer that you send is saved with the run.
+
+### A run that isn't there any more
+
+If the computer restarts while a question is open, or the engine is killed, the run is
+[paused](../docs/plugins/ask.md#after-a-restart), not over. On Runs it stands with those that
+wait, as `? paused, not running`, with how long ago it asked. `osi watch <run_dir>` says
+`? Paused, Not Running` instead of `✗ Aborted`, `--log` ends with
+`■ run paused, not running  ·  cof answer 1a2b3c4d`, and `--glance` says `paused, not running`. What
+was cut off beside the question is shown as still to come: it begins again.
+
+- **`a` opens the form, and your answer starts the run again,** with the engine that it had, or with
+  `cof` if electricity isn't installed. osi then shows its Flow. From then on the run is osi's own,
+  as after `osi <document>`: `q` asks whether to cancel it, and Ctrl-C stops it. The last line of the
+  form says so before you answer. Until then osi starts nothing: looking at the list or at the form
+  doesn't let a run go on.
+- **If it can't go on,** because its document has changed or has gone, or no engine for it is on the
+  `PATH`, the status line says why, and `a` opens no form.
+- **If it doesn't start,** the status line says why, and your answer stays. `a` (`Go On`) tries again
+  and doesn't ask again.
+- **If somebody else was faster,** osi says so, and Runs selects the run that has gone on with it. Only
+  one goes on with a run.
+- **The two know each other.** `osi watch` of the earlier run says `Went On in amber-falcon`, the
+  name of the run that has gone on with it, and the pane of the new one's start has the earlier
+  one's name at `Goes On With`.
+- **`x` on Runs forgets it,** once you have confirmed that with `y`: its questions, their answers and
+  what it has done go. What its `finally:` would do isn't done then.
 
 **Waiting isn't work.** The time in which a question was open and nothing else ran isn't in the
 run's time, nor in that of its phases and steps, and not in what is usual. While a question is open, there is

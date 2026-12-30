@@ -25,13 +25,15 @@ pub enum RunState {
     Running,
     /// A question to a person is open, and nothing else goes on.
     Waits,
+    /// It isn't there any more, and goes on with an answer.
+    Paused,
     Ended,
     Failed,
 }
 
 impl RunState {
     pub fn is_going(self) -> bool {
-        matches!(self, RunState::Running | RunState::Waits)
+        matches!(self, RunState::Running | RunState::Waits | RunState::Paused)
     }
 }
 
@@ -74,7 +76,7 @@ pub struct RunBlock {
 impl RunBlock {
     /// Whatever else goes on in it.
     pub fn asks(&self) -> bool {
-        !self.header.waits.open.is_empty()
+        self.header.is_for_a_person()
     }
 }
 
@@ -96,7 +98,11 @@ pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
     )
     .header;
     header.run_id = Some(run.run_id.clone());
-    header.status = RunStatus::Waits;
+    header.status = match run.is_paused {
+        true => RunStatus::Paused,
+        false => RunStatus::Waits,
+    };
+    header.waits.cannot_go_on.clone_from(&run.cannot_go_on);
     let open = run.questions.iter().map(|question| {
         let asked_at = question.asked_at.clone().unwrap_or_default();
         Unanswered {
@@ -117,7 +123,10 @@ pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
         key: run.run_id.clone(),
         name,
         document,
-        state: RunState::Waits,
+        state: match run.is_paused {
+            true => RunState::Paused,
+            false => RunState::Waits,
+        },
         header,
         started_at: run.started_at.clone(),
         ended_at: None,
@@ -166,6 +175,8 @@ pub fn build_block(
         (RunStatus::Ok, _) => RunState::Ended,
         (RunStatus::Running, None) => RunState::Running,
         (RunStatus::Waits, None) => RunState::Waits,
+        // Its process has gone, and an entry can say so.
+        (RunStatus::Paused, _) => RunState::Paused,
         (RunStatus::Running | RunStatus::Waits, Some(end)) if end.ok => RunState::Ended,
         _ => RunState::Failed,
     };

@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type {
+  AnsweredRun,
   BeforeRun,
   Core,
   EarlierLine,
@@ -27,6 +28,9 @@ import { isGoing, loopOf, placeOfWork, questionAt, type Place } from "./on-docum
 
 /** How often a clock on the page moves while a run goes. */
 export const TICK_MS = 100;
+
+/** What the line of a paused run is called that has all its answers, on the Runs screen. */
+export const lineOfAnswered = ({ paused }: AnsweredRun) => `go-on/${paused.run_id}`;
 
 /** What is told to a screen reader: not every pass of a step, and never a token. */
 const TOLD = ["decision", "loop", "plan", "failed", "handled", "warning", "report", "end"];
@@ -253,7 +257,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     if (news.try) heardTry?.(news);
     else if (news.questions) {
       hasHeardQuestions = true;
-      waiting = news.questions.questions.map(({ id }) => id);
+      waiting = [...news.questions.questions.map(({ id }) => id), ...news.questions.answered.map(lineOfAnswered)];
       heardQuestions?.(news.questions);
       keepLine();
     } else if (news.runs || news.runs_change) {

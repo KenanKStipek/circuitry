@@ -15,7 +15,7 @@ export type Command = {
   keys?: string;
   /** The one screen it belongs to. Without it, it's everywhere. */
   screen?: Screen;
-  /** The command everywhere else whose keys it has on its own screen. */
+  /** The command whose keys it has: one of everywhere else, or one of its own screen that can't be done at the same time. */
   insteadOf?: string;
   /** Where it is in the native menu, if it's there. */
   menu?: MenuPlace;
@@ -157,6 +157,26 @@ export const COMMANDS: Command[] = [
     when: ({ watching }) => watching.list()?.lines.find(({ id }) => id === watching.line())?.group === "finished",
     run: ({ watching }) => void watching.dismiss(watching.line()!),
   },
+  {
+    id: "runs.goOn",
+    name: "Go On with the Run",
+    keys: "g",
+    screen: "runs",
+    keyLine: "always",
+    waitsForRelease: true,
+    when: (studio) => Boolean(studio.pausedHere()?.answered),
+    run: (studio) => void studio.answering.goOn(studio.pausedHere()!.answered!),
+  },
+  ...(["runs", "flow"] as const).map((screen): Command => ({
+    id: `${screen}.forget`,
+    ...(screen === "runs" ? { insteadOf: "runs.dismiss" } : {}),
+    name: "Forget This Run…",
+    keys: "x",
+    screen,
+    keyLine: "always",
+    when: (studio) => studio.pausedHere() !== null,
+    run: (studio) => studio.answering.askToForget(studio.pausedHere()!.runId, studio.pausedHere()!.name),
+  })),
   { id: "runs.files", name: "Open a Run’s Files…", menu: "file", run: (studio) => void studio.openRunFiles() },
   {
     id: "flow.in",
