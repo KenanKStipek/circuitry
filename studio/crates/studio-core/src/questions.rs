@@ -5,19 +5,20 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use electricity_ask::folder::{self, Clock, WaitingQuestion, WaitingRun};
+use electricity_ask::folder::{self, Clock, FolderError, WaitingQuestion, WaitingRun};
 use electricity_ask::{PlaceKind, default_answer};
 use electricity_value::Value;
-use oscilloscope_core::asking_runs::{AskingRun, OpenQuestion, text};
+use oscilloscope_core::asking_runs::{AskingRun, OpenQuestion, text, why_not_of};
 use oscilloscope_core::diff::parse_instant;
+use oscilloscope_core::registry::{self, RealLiveness, RegistryEntry};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::answer_form::{self, FieldDraft, Form, LookedAt};
-use crate::engine::write_private;
+use crate::engine::{self, EngineName, write_private};
 use crate::places::Places;
 use crate::run_folder::{RunFolder, own_name};
-use crate::run_reader::RunFiles;
+use crate::run_reader::{Computer, RunFiles};
 use crate::run_view::RunStatus;
 use crate::run_watch::Source;
 
@@ -30,6 +31,8 @@ pub const FROM: &str = "studio";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 pub struct Questions {
     pub questions: Vec<QuestionLine>,
+    /// The runs that aren't there any more and have all their answers.
+    pub answered: Vec<AnsweredRun>,
     /// Why the folder of the questions can't be read.
     pub trouble: Option<String>,
 }
@@ -51,6 +54,28 @@ pub struct QuestionLine {
     /// A model wrote it.
     pub by_model: bool,
     pub countdown: Option<CountdownLine>,
+    /// Its run isn't there any more: the answer starts it again.
+    pub paused: Option<PausedRun>,
+}
+
+/// A run that was put aside while it waited for a person, by a restart of the computer for example.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct PausedRun {
+    /// The engine's id of it.
+    pub run_id: String,
+    /// Why it can't go on, whoever answers.
+    pub cannot_go_on: Option<String>,
+}
+
+/// A paused run that only has to be started: it was answered, and then it didn't start.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct AnsweredRun {
+    /// What it is opened by. None if nothing but its questions was known of it.
+    pub run: Option<String>,
+    pub run_name: String,
+    /// The file name of its document.
+    pub document: String,
+    pub paused: PausedRun,
 }
 
 /// The time after which the defaults count, or the step fails.
@@ -82,6 +107,10 @@ pub struct OpenedQuestion {
 pub enum AnswerSent {
     /// The run goes on with it.
     Taken,
+    /// The run was paused, and goes on as this one, which the Studio has started.
+    GoesOn(String),
+    /// The run was paused and doesn't start, for this reason. The answer is kept.
+    NotStarted(String),
     /// It isn't an answer yet: the run hasn't seen it, or has refused it.
     Wrong(LookedAt),
     /// It is there, and the run hasn't looked at it yet.
@@ -122,6 +151,66 @@ fn form_of(question: &WaitingQuestion) -> Value {
     form.cloned().unwrap_or(Value::None)
 }
 
+/// How long it counts what was found out about the document of a paused run.
+const LOAD_AGAIN: Duration = Duration::from_secs(10);
+
+/// The user's run *run_id*, if it isn't there and can go on.
+pub(crate) fn paused_run(places: &Places, run_id: &str) -> Option<WaitingRun> {
+    let runs = folder::look_at_all_runs_in(&places.questions).ok()?;
+    let mut paused = runs.into_iter().filter(|run| run.is_paused);
+    paused.find(|run| text(&run.data, "run_id").as_deref() == Some(run_id))
+}
+
+/// The engine's id of the run that goes on with *run_id*, or has: as long as it goes it says so beside
+/// its questions, and in its state for good.
+pub(crate) fn who_went_on_with(places: &Places, run_id: &str) -> Option<String> {
+    let there = folder::went_on_in(&places.questions, run_id);
+    if let Some(there) = there {
+        return text(&there, "run_id");
+    }
+    let mut runs = registry::read_entries(&places.registry, &RealLiveness);
+    runs.extend(registry::read_finished_entries(&places.registry));
+    let is_it = |run: &RegistryEntry| {
+        let state = std::fs::read(&run.live_state).ok()?;
+        let state: serde_json::Value = serde_json::from_slice(&state).ok()?;
+        let continues = state.pointer("/runtime/last_run/continues")?;
+        (continues == run_id).then_some(())
+    };
+    let run = runs.into_iter().find(|run| is_it(run).is_some())?;
+    Some(run.run_id)
+}
+
+/// The engine that goes on with *run*: the one that it had, or `cof` without electricity. It is only
+/// looked whether it is there. *chosen* is the electricity of the settings.
+pub(crate) fn engine_for(
+    run: &WaitingRun,
+    computer: &Computer,
+    chosen: Option<&Path>,
+) -> Result<EngineName, String> {
+    let is_there = |name: EngineName| {
+        let chosen = chosen.filter(|_| name == EngineName::Electricity);
+        let home = &computer.places.home;
+        chosen.is_some_and(engine::is_program)
+            || engine::program(name.as_str(), &computer.environment, home).is_some()
+    };
+    let had = match text(&run.data, "engine").as_deref() {
+        Some("electricity") => EngineName::Electricity,
+        _ => EngineName::Cof,
+    };
+    let mut names = [had, EngineName::Cof].into_iter();
+    let found = names.find(|name| is_there(*name));
+    found.ok_or_else(|| format!("{} isn't installed", had.as_str()))
+}
+
+/// Why a paused *run* can't go on, as far as that shows without starting it.
+pub(crate) fn why_not(
+    run: &WaitingRun,
+    computer: &Computer,
+    chosen: Option<&Path>,
+) -> Option<String> {
+    why_not_of(run).or_else(|| engine_for(run, computer, chosen).err())
+}
+
 /// Where the run works: a path in an answer starts there.
 pub(crate) fn works_in(run: &WaitingRun) -> PathBuf {
     text(&run.data, "cwd")
@@ -151,6 +240,7 @@ fn source_of(run: &AskingRun, places: &Places) -> Source {
         pid: run.pid.and_then(|pid| pid.try_into().ok()),
         started_at: run.started_at.clone(),
         asks: run.questions.len() as u32,
+        is_paused: run.is_paused,
         ..Source::default()
     }
 }
@@ -169,7 +259,7 @@ fn line_of(
     run: &AskingRun,
     asked: &OpenQuestion,
     question: &WaitingQuestion,
-    source: &Source,
+    opened_by: Option<String>,
     home: &Path,
 ) -> QuestionLine {
     // As the run itself finds it out when the time is over.
@@ -177,17 +267,30 @@ fn line_of(
         let places = AnswerPlaces::new(run.works_in.clone(), home);
         default_answer(&form_of(question), Some(&places)).is_err()
     };
-    let is_known = source.note.is_some() || crate::run_list::has_files(&source.files);
     QuestionLine {
         id: asked.id.clone(),
-        run: is_known.then(|| source.id.clone()),
+        run: opened_by,
         run_name: run.name(),
         document: asked.document.clone(),
         step: asked.step.clone(),
         title: asked.title.clone(),
         asked_at: asked.asked_at.clone().unwrap_or_default(),
         by_model: asked.by_model,
-        countdown: question.clock().map(|clock| countdown(clock, fails())),
+        countdown: question.clock().map(|clock| {
+            // Nobody counts while the run isn't there.
+            let stands = clock.stands || run.is_paused;
+            countdown(Clock { stands, ..clock }, fails())
+        }),
+        paused: run.is_paused.then(|| PausedRun::of(run)),
+    }
+}
+
+impl PausedRun {
+    fn of(run: &AskingRun) -> Self {
+        PausedRun {
+            run_id: run.run_id.clone(),
+            cannot_go_on: run.cannot_go_on.clone(),
+        }
     }
 }
 
@@ -269,7 +372,7 @@ impl Found {
 
     /// Keeps what somebody writes, and lets the countdown stand.
     pub fn write(&self, draft: &[FieldDraft]) -> Result<LookedAt, String> {
-        if self.question.clock().is_some() {
+        if self.question.clock().is_some() && !self.run.is_paused {
             folder::hold(&self.question.folder, FROM);
         }
         let kept = KeptDraft {
@@ -282,7 +385,9 @@ impl Found {
     }
 
     pub fn let_go(&self) {
-        folder::let_go(&self.question.folder);
+        if !self.run.is_paused {
+            folder::let_go(&self.question.folder);
+        }
     }
 
     /// The errors of the run, each at its field.
@@ -327,8 +432,19 @@ pub(crate) struct Asking {
     runs: Vec<WaitingRun>,
     /// Of every run that has asked something, by the engine's id of it.
     sources: HashMap<String, Source>,
+    /// Why each paused run can't go on, and when that was looked up: its document is loaded for it.
+    why_not: HashMap<String, (Instant, Option<String>)>,
     /// What the page has.
     pub sent: Questions,
+}
+
+/// The runs that wait, each with the questions that are open.
+fn runs_that_wait(places: &Places) -> Result<Vec<WaitingRun>, FolderError> {
+    let mut runs = folder::all_runs_in(&places.questions)?;
+    for run in runs.iter_mut().filter(|run| run.is_paused) {
+        run.questions.retain(|question| !question.is_answered());
+    }
+    Ok(runs)
 }
 
 impl Asking {
@@ -343,14 +459,16 @@ impl Asking {
         self.looked = None;
     }
 
-    /// What is new since the last time, when it is time to look.
-    pub fn tick(&mut self, places: &Places) -> Option<Questions> {
+    /// What is new since the last time, when it is time to look. *chosen* is the electricity of the
+    /// settings.
+    pub fn tick(&mut self, computer: &Computer, chosen: Option<&Path>) -> Option<Questions> {
         if !self.rests().is_zero() {
             return None;
         }
+        let places = &computer.places;
         let is_first = self.looked.is_none() && self.sources.is_empty();
         self.looked = Some(Instant::now());
-        let trouble = match folder::waiting_runs_in(&places.questions) {
+        let trouble = match runs_that_wait(places) {
             Ok(runs) => {
                 self.runs = runs;
                 None
@@ -360,19 +478,45 @@ impl Asking {
                 Some(error.to_string())
             }
         };
+        let mut why_not = std::mem::take(&mut self.why_not);
         let mut questions = Vec::new();
+        let mut answered = Vec::new();
         for waiting in &self.runs {
-            let run = AskingRun::of(waiting);
+            let mut run = AskingRun::of(waiting);
+            if run.is_paused {
+                let known = why_not.remove(&run.run_id);
+                let known = known.filter(|(at, _)| at.elapsed() < LOAD_AGAIN);
+                let look = || (Instant::now(), self::why_not(waiting, computer, chosen));
+                let known = known.unwrap_or_else(look);
+                run.cannot_go_on.clone_from(&known.1);
+                self.why_not.insert(run.run_id.clone(), known);
+            }
             let source = source_of(&run, places);
+            let is_known = source.note.is_some() || crate::run_list::has_files(&source.files);
+            let opened_by = is_known.then(|| source.id.clone());
             let both = run.questions.iter().zip(&waiting.questions);
-            questions.extend(
-                both.map(|(asked, question)| line_of(&run, asked, question, &source, &places.home)),
-            );
+            questions.extend(both.map(|(asked, question)| {
+                line_of(&run, asked, question, opened_by.clone(), &places.home)
+            }));
+            if run.is_paused && run.questions.is_empty() {
+                let document = run.document.as_deref().and_then(Path::file_name);
+                let document = document.unwrap_or_default().to_string_lossy();
+                answered.push(AnsweredRun {
+                    run: opened_by,
+                    run_name: run.name(),
+                    document: document.into_owned(),
+                    paused: PausedRun::of(&run),
+                });
+            }
             self.sources.insert(run.run_id, source);
         }
         // The same moment is written in one way by both engines, but anybody can write it.
         questions.sort_by_key(|line| parse_instant(&line.asked_at));
-        let now = Questions { questions, trouble };
+        let now = Questions {
+            questions,
+            answered,
+            trouble,
+        };
         let is_new = now != self.sent;
         if (is_new || is_first) && now.trouble.is_none() {
             self.delete_drafts_of_nothing(places);
@@ -385,7 +529,7 @@ impl Asking {
 
     /// Looks for a question that wasn't there at the last look.
     pub fn find_anew(&mut self, id: &str, places: &Places) -> Option<Found> {
-        self.runs = folder::waiting_runs_in(&places.questions).ok()?;
+        self.runs = runs_that_wait(places).ok()?;
         self.looked = None;
         self.find(id, places)
     }

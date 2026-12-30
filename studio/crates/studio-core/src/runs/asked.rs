@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{self, Outcome};
+use electricity_value::Value;
+use oscilloscope_core::asking_runs::text;
 use oscilloscope_core::observe::now_rfc3339;
 use oscilloscope_core::questions::answered_from;
 
@@ -50,7 +52,12 @@ impl Runs {
 
     /// The question with its form, and what somebody has begun to write into it.
     pub fn question(&self, id: &str) -> Result<OpenedQuestion, String> {
-        self.found(id)?.opened()
+        let found = self.found(id)?;
+        if found.run.is_paused {
+            // Before anybody types.
+            self.why_not(&found.run)?;
+        }
+        found.opened()
     }
 
     /// Keeps what somebody writes, holds the countdown for as long as they do, and says what is
@@ -74,6 +81,9 @@ impl Runs {
         let (looked, answer) = found.look_at(draft);
         if !looked.problems.is_empty() {
             return Ok(AnswerSent::Wrong(looked));
+        }
+        if found.run.is_paused {
+            return self.answer_paused(id, &found, answer);
         }
         let deadline = Instant::now() + LOOKS_WITHIN;
         let mut another = None;
@@ -109,6 +119,29 @@ impl Runs {
             }),
             Outcome::Gone => AnswerSent::TooLate(self.what_became_of(id)),
             Outcome::Waits => AnswerSent::Waits,
+        })
+    }
+
+    /// The answer stays beside the question of a run that isn't there, and the run is started again.
+    fn answer_paused(&self, id: &str, found: &Found, answer: Value) -> Result<AnswerSent, String> {
+        self.why_not(&found.run)?;
+        let sent = folder::leave_answer(&found.question, answer, FROM);
+        match sent.map_err(|error| error.to_string())? {
+            Outcome::Another => {
+                let from = found.question.answered_from();
+                let became = from.map(|from| became(&from));
+                let became = became.unwrap_or_else(|| self.what_became_of(id));
+                return Ok(AnswerSent::TooLate(became));
+            }
+            Outcome::Gone => return Ok(AnswerSent::TooLate(self.what_became_of(id))),
+            _ => found.forget_the_draft(),
+        }
+        let run_id = text(&found.run.data, "run_id").unwrap_or_default();
+        let started = self.go_on_with(&run_id);
+        self.look_at_questions();
+        Ok(match started {
+            Ok(run) => AnswerSent::GoesOn(run),
+            Err(why) => AnswerSent::NotStarted(why),
         })
     }
 

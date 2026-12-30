@@ -3,7 +3,7 @@
 use electricity_ask::folder::{
     OpenQuestion, Outcome, QuestionsOfRun, WaitingRun, all_runs_in, forget, goes_on_already, hold,
     leave_answer, let_go, look_at_all_runs_in, look_at_runs_in, questions_dir_of, send,
-    waiting_runs_in,
+    waiting_runs_in, went_on_in,
 };
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
@@ -732,6 +732,8 @@ fn the_run_that_goes_on_has_the_folder_and_its_questions() {
     assert_eq!(there.folder, questions.join("run-1"));
     assert_eq!(text_in(&there.data, "run_id"), "run-1");
     assert_eq!(text_in(&there.data, "continues"), "dead");
+    assert_eq!(went_on_in(&questions, "dead"), Some(there.data));
+    assert_eq!(went_on_in(&questions, "run-1"), None);
     assert!(!before.folder.exists());
     assert!(run.has_answer("prime.b", &form(None)));
     assert!(!run.has_answer("prime.b", &form(Some("Another"))));
@@ -782,6 +784,7 @@ fn a_run_that_died_while_it_took_the_folder_over_has_lost_nothing() {
     // Its `run.json` was there already, and the folder didn't have its new name yet.
     let about = r#"{"v": 1, "run_id": "run-1", "continues": "dead"}"#;
     written(&before.folder, &[("run.json", about)]);
+    assert_eq!(went_on_in(&questions, "dead"), None);
     let mut runs = all_runs_in(&questions).unwrap();
     let still = runs.remove(0);
     assert_eq!((still.is_paused, still.questions.len()), (true, 2));

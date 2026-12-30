@@ -28,7 +28,8 @@ impl Attention {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
-        count(&window, questions.questions.len());
+        let waiting = questions.questions.len() + questions.answered.len();
+        count(&window, waiting);
         if is_new && !window.is_focused().unwrap_or(true) {
             // The icon jumps once on macOS, and the taskbar's button is marked elsewhere.
             let _ = window.request_user_attention(Some(UserAttentionType::Informational));
@@ -77,9 +78,11 @@ mod tests {
             asked_at: String::new(),
             by_model: false,
             countdown: None,
+            paused: None,
         };
         Questions {
             questions: ids.iter().map(line).collect(),
+            answered: Vec::new(),
             trouble: None,
         }
     }

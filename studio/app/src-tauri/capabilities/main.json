@@ -73,6 +73,8 @@
     "allow-put-off",
     "allow-answer",
     "allow-what-became-of",
+    "allow-go-on-with",
+    "allow-forget-run",
     "allow-choose-path",
     "allow-preview-form",
     "core:event:allow-listen",

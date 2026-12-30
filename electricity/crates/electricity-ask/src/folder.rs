@@ -1031,6 +1031,18 @@ pub fn look_at_all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError
     runs_in(parent, |_| {})
 }
 
+/// What the run has said of itself that goes on with the run *run_id*, or has begun to:
+/// its `run.json`, as long as it is there.
+pub fn went_on_in(parent: &Path, run_id: &str) -> Option<Dict> {
+    let old = Value::from(run_id);
+    children(parent).into_iter().find_map(|folder| {
+        let about = is_folder(&folder).then(|| read(&folder.join("run.json")).file())??;
+        let is_it = get(&about, "continues") == Some(&old)
+            && get(&about, "run_id") == Some(&Value::from(name_of(&folder)));
+        is_it.then_some(about)
+    })
+}
+
 /// As [`waiting_runs_in`], for whoever only shows them: nothing is removed.
 ///
 /// # Errors

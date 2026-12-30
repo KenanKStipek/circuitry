@@ -66,11 +66,16 @@ impl Desk {
     fn open(&self) -> Page {
         let home = &self.places.home;
         let mut environment = Environment::default();
+        let path = std::env::var_os("PATH").unwrap();
+        let cof = program("STUDIO_TEST_COF");
+        let cof = cof.iter().filter_map(|cof| cof.parent());
+        let folders = cof.map(PathBuf::from).chain(std::env::split_paths(&path));
+        let path = std::env::join_paths(folders).unwrap();
         for (name, value) in [
             ("HOME", home.as_os_str()),
             ("USERPROFILE", home.as_os_str()),
             ("OSI_PROCESS_SCAN", "0".as_ref()),
-            ("PATH", &std::env::var_os("PATH").unwrap()),
+            ("PATH", &path),
         ] {
             environment.0.insert(name.into(), value.into());
         }
@@ -598,4 +603,412 @@ fn a_problem_of_a_form_is_said_with_its_field() {
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].field, Some(1));
     assert_eq!(said[0].message, "needs an answer");
+}
+
+/// A run that was killed while it asked through *form*. Its document isn't there.
+fn put_aside(desk: &Desk, form: &str) -> (QuestionsOfRun, OpenQuestion) {
+    let mut about = dict(
+        r#"{"document": "notes.yml", "engine": "cof", "label": "Notes",
+		"arguments": {"orchestration": "notes.yml"}}"#,
+    );
+    let works_in = desk.places.home.to_string_lossy();
+    about.insert("cwd".into(), Value::from(&*works_in));
+    let mut run = QuestionsOfRun::new(RUN, about).within(desk.places.questions.clone());
+    let opened = run.ask(desk.question(form)).unwrap();
+    let folder = desk.places.questions.join(RUN);
+    std::fs::write(folder.join("state.json"), "{}").unwrap();
+    // Nobody holds the lock of one that was killed.
+    std::fs::remove_file(folder.join("lock")).unwrap();
+    (run, opened)
+}
+
+#[test]
+fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is_forgotten() {
+    let desk = Desk::new();
+    let (_run, opened) = put_aside(&desk, FORM);
+    opened.write_clock(60_000, false).unwrap();
+    let mut page = desk.open();
+    page.runs.show_list(true);
+    let line = page.wait_for_a_question();
+    let paused = line.paused.clone().unwrap();
+    assert_eq!(paused.run_id, RUN);
+    let why = paused.cannot_go_on.unwrap();
+    assert!(why.starts_with("Its document has gone"), "{why}");
+    // Nobody counts while the run isn't there.
+    let countdown = line.countdown.clone().unwrap();
+    assert_eq!((countdown.ends_at, countdown.left), (None, 60));
+    page.wait("its run", |page| page.line().is_some());
+    let listed = page.line().unwrap();
+    assert_eq!(
+        (listed.status, listed.group, listed.questions),
+        (RunStatus::Paused, RunGroup::Paused, 1)
+    );
+    assert!(!listed.can_open && !listed.can_stop);
+    let said = page.runs.question(&line.id).unwrap_err();
+    assert_eq!(said, format!("This run can't go on: {why}"));
+    let draft = [chosen(0), typed("")];
+    assert_eq!(page.runs.answer(&line.id, &draft), Err(said));
+    assert!(opened.answer().is_none() && !opened.is_held());
+    page.runs.forget(RUN).unwrap();
+    page.wait_for_no_question();
+    page.wait("the run is gone", |page| page.line().is_none());
+    assert!(!desk.places.questions.join(RUN).exists());
+    assert!(page.runs.forget(RUN).is_err());
+}
+
+#[cfg(unix)]
+mod after_a_restart {
+    use std::path::Path;
+
+    use super::*;
+    use electricity_ask::folder::{WaitingRun, look_at_all_runs_in};
+    use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, RunSpec};
+    use oscilloscope_core::registry::{self, RegistryEntry};
+    use studio_core::engine::EngineName;
+
+    /// Every step that has run is a line in `steps.txt`.
+    fn ship(desk: &Desk) -> PathBuf {
+        let project = desk.places.home.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let note = |name: &str, text: &str| {
+            format!(
+                "  - {{type: tool, name: {name}, provider: shell, params: {{command: sh, \
+                 allowed_commands: [sh], args: [-c, 'echo {text} >> steps.txt']}}}}\n"
+            )
+        };
+        let text = format!(
+            "effects:\n{}  - {{type: tool, name: go, provider: ask, \
+             params: {{question: Ship it?, options: [now, later]}}}}\n{}",
+            note("first", "one"),
+            note("last", "{{prime.go.value}}")
+        );
+        let document = project.join("ship.yml");
+        std::fs::write(&document, text).unwrap();
+        document
+    }
+
+    fn steps(document: &Path) -> String {
+        std::fs::read_to_string(document.with_file_name("steps.txt")).unwrap()
+    }
+
+    fn engines() -> impl Iterator<Item = (EngineName, PathBuf)> {
+        let electricity = program("STUDIO_TEST_ELECTRICITY");
+        let electricity = electricity.map(|path| (EngineName::Electricity, path));
+        let cof = program("STUDIO_TEST_COF").map(|path| (EngineName::Cof, path));
+        electricity.into_iter().chain(cof)
+    }
+
+    fn asking(desk: &Desk) -> WaitingRun {
+        wait_for("a run that asks", || {
+            look_at_all_runs_in(&desk.places.questions).unwrap().pop()
+        })
+    }
+
+    fn end(run: &WaitingRun, signal: i32) {
+        let pid = run.data.get(&Value::from("pid")).unwrap();
+        let pid: i32 = pid.as_int().unwrap().to_string().parse().unwrap();
+        // SAFETY: it takes no pointer, and the engine is one that this test has started.
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    }
+
+    fn start(page: &Page, document: &Path, engine: EngineName) -> String {
+        let options = RunOptions {
+            allow: page.runs.before_run(document, None).unwrap().asks,
+            engine: Some(engine),
+            ..RunOptions::default()
+        };
+        page.runs.start(document, None, &[], &options).unwrap()
+    }
+
+    impl Page {
+        fn status_of(&self, run: &str) -> Option<RunStatus> {
+            let line = self.list.lines.iter().find(|line| line.id == run);
+            line.map(|line| line.status)
+        }
+
+        fn wait_for_a_paused_question(&mut self) -> QuestionLine {
+            self.wait("a question of a paused run", |page| {
+                let mut lines = page.questions.questions.iter();
+                lines.any(|line| line.paused.is_some())
+            });
+            self.questions.questions[0].clone()
+        }
+    }
+
+    #[test]
+    fn an_answer_starts_the_run_again_and_each_step_has_run_once() {
+        for (engine, _) in engines() {
+            for signal in [libc::SIGKILL, libc::SIGTERM] {
+                let desk = Desk::new();
+                let document = ship(&desk);
+                let mut page = desk.open();
+                let run = start(&page, &document, engine);
+                page.runs.open(&run).unwrap();
+                page.wait_for_a_question();
+                end(&asking(&desk), signal);
+                page.wait("it is paused", |page| {
+                    page.status() == Some(RunStatus::Paused)
+                });
+                page.wait_for_a_paused_question();
+                assert!(page.runs.going().is_empty());
+
+                // The computer has started again, and the Studio with it.
+                drop(page);
+                let mut page = desk.open();
+                page.runs.show_list(true);
+                let line = page.wait_for_a_paused_question();
+                assert_eq!(line.run.as_ref(), Some(&run));
+                assert_eq!(line.paused.as_ref().unwrap().cannot_go_on, None);
+                page.wait("its line", |page| page.status_of(&run).is_some());
+                let listed = page.line().unwrap().clone();
+                assert_eq!(
+                    (listed.status, listed.group),
+                    (RunStatus::Paused, RunGroup::Paused)
+                );
+                assert!(listed.can_open && !listed.can_stop);
+                page.runs.open(&run).unwrap();
+                page.wait("its view", |page| page.status() == Some(RunStatus::Paused));
+                assert!(page.runs.document(&run).unwrap().is_some());
+                assert_eq!(steps(&document), "one\n", "nobody has answered yet");
+
+                page.runs.question(&line.id).unwrap();
+                let sent = page.runs.answer(&line.id, &[chosen(1)]).unwrap();
+                let AnswerSent::GoesOn(next) = sent else {
+                    panic!("{engine:?}: {sent:?}");
+                };
+                assert_ne!(next, run);
+                page.wait_for_no_question();
+                page.wait("the earlier one went on", |page| {
+                    page.status() == Some(RunStatus::WentOn)
+                });
+                page.wait("the end of the new one", |page| {
+                    page.status_of(&next) == Some(RunStatus::Ended)
+                        && page.status_of(&run) == Some(RunStatus::WentOn)
+                });
+                assert_eq!(steps(&document), "one\nlater\n", "{engine:?}, {signal}");
+                let lines = page.list.lines.clone();
+                let of = |id: &str| lines.iter().find(|line| line.id == id).unwrap();
+                assert_eq!(of(&run).went_on_in.as_ref(), Some(&of(&next).name));
+                page.runs.open(&next).unwrap();
+                page.wait("its view", |page| {
+                    let view = page.view.as_ref();
+                    view.is_some_and(|view| view.run.id == next)
+                });
+                let view = &page.view.as_ref().unwrap().run;
+                assert_eq!(view.goes_on_with.as_ref(), Some(&of(&run).name));
+            }
+        }
+    }
+
+    #[test]
+    fn the_answer_is_kept_if_the_run_does_not_start() {
+        let Some((engine, _)) = engines().next() else {
+            return;
+        };
+        let desk = Desk::new();
+        let document = ship(&desk);
+        let mut page = desk.open();
+        let run = start(&page, &document, engine);
+        page.wait_for_a_question();
+        let there = asking(&desk);
+        end(&there, libc::SIGKILL);
+        let line = page.wait_for_a_paused_question();
+        // The engine finds out itself that this isn't a state.
+        let state = there.folder.join("state.json");
+        let before = std::fs::read(&state).unwrap();
+        std::fs::write(&state, "[]").unwrap();
+        let sent = page.runs.answer(&line.id, &[chosen(0)]).unwrap();
+        let AnswerSent::NotStarted(why) = sent else {
+            panic!("{sent:?}");
+        };
+        assert!(why.contains("isn't") || why.contains("is not"), "{why}");
+        page.wait("it only has to go on", |page| {
+            !page.questions.answered.is_empty()
+        });
+        assert!(page.questions.questions.is_empty());
+        let answered = page.questions.answered[0].clone();
+        assert_eq!(answered.run.as_ref(), Some(&run));
+        // Nothing is left of what didn't start.
+        let runs = std::fs::read_dir(desk.places.studio_state.join("runs"));
+        assert_eq!(runs.unwrap().count(), 1);
+        std::fs::write(&state, before).unwrap();
+        let run_id = &answered.paused.run_id;
+        let both = std::thread::scope(|scope| {
+            let twice = [0, 1].map(|_| scope.spawn(|| page.runs.go_on_with(run_id)));
+            twice.map(|run| run.join().unwrap())
+        });
+        let (Some(next), Some(why)) = (
+            both.iter().find_map(|run| run.as_ref().ok()),
+            both.iter().find_map(|run| run.as_ref().err()),
+        ) else {
+            panic!("{both:?}");
+        };
+        assert!(why.contains("goes on with this run already"), "{why}");
+        page.runs.open(next).unwrap();
+        page.wait("its end", |page| page.status() == Some(RunStatus::Ended));
+        assert_eq!(steps(&document), "one\nnow\n");
+    }
+
+    /// As `cof answer` does it, with the arguments that the run had.
+    #[test]
+    fn a_run_that_goes_on_in_a_terminal_in_the_same_files_stays_in_its_place() {
+        for (engine, path) in engines() {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.runs.show_list(true);
+            page.runs.open(&run).unwrap();
+            page.wait_for_a_question();
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            page.wait_for_a_paused_question();
+            let answer = there.questions[0].folder.join("answer.json");
+            let sent =
+                r#"{"v": 1, "answer": "now", "from": "terminal", "at": "2026-12-29T10:00:00Z"}"#;
+            std::fs::write(answer, sent).unwrap();
+            let run_id = there.folder.file_name().unwrap();
+            let mut command = Command::new(&path);
+            command
+                .args(["run".as_ref(), "--resume".as_ref(), run_id])
+                .env("HOME", &desk.places.home)
+                .env("CIRCUITRY_QUESTIONS_DIR", &desk.places.questions)
+                .env_remove("OPENAI_API_KEY")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let mut again = Started(command.spawn().unwrap());
+            assert!(wait_for("its end", || again.0.try_wait().unwrap()).success());
+            page.wait("its end", |page| {
+                page.status() == Some(RunStatus::Ended)
+                    && page.status_of(&run) == Some(RunStatus::Ended)
+            });
+            assert_eq!(steps(&document), "one\nnow\n");
+            assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
+        }
+    }
+
+    /// osi starts a run and goes on with one with the commands of its own engines.
+    #[test]
+    fn a_run_goes_on_from_osi_to_the_studio_and_the_other_way_round() {
+        for (engine, path) in engines() {
+            for signal in [libc::SIGKILL, libc::SIGTERM] {
+                let desk = Desk::new();
+                let document = ship(&desk);
+                let osi = Osi::new(&desk, engine, &path, &document);
+                let mut started = Started(osi.start(|engine, spec| engine.command(spec).unwrap()));
+                let mut page = desk.open();
+                page.runs.show_list(true);
+                page.wait_for_a_question();
+                end(&asking(&desk), signal);
+                started.0.wait().unwrap();
+                let line = page.wait_for_a_paused_question();
+                let osis = line.run.clone().unwrap();
+                page.wait("its line", |page| {
+                    page.status_of(&osis) == Some(RunStatus::Paused)
+                });
+                let sent = page.runs.answer(&line.id, &[chosen(1)]).unwrap();
+                let AnswerSent::GoesOn(next) = sent else {
+                    panic!("{engine:?}: {sent:?}");
+                };
+                page.wait("its end", |page| {
+                    page.status_of(&next) == Some(RunStatus::Ended)
+                        && page.status_of(&osis).is_none()
+                });
+                assert_eq!(steps(&document), "one\nlater\n", "{engine:?}, {signal}");
+
+                std::fs::remove_file(document.with_file_name("steps.txt")).unwrap();
+                let run = start(&page, &document, engine);
+                page.wait_for_a_question();
+                let there = asking(&desk);
+                end(&there, signal);
+                let line = page.wait_for_a_paused_question();
+                assert_eq!(line.run.as_ref(), Some(&run));
+                let left = electricity_ask::folder::leave_answer(
+                    &there.questions[0],
+                    Value::from("now"),
+                    "osi",
+                );
+                assert_eq!(left, Ok(electricity_ask::folder::Outcome::Waits));
+                let run_id = there.folder.file_name().unwrap().to_string_lossy();
+                let mut next =
+                    Started(osi.start(|engine, spec| engine.go_on_command(&run_id, spec)));
+                assert!(wait_for("its end", || next.0.try_wait().unwrap()).success());
+                page.wait("it went on", |page| {
+                    page.status_of(&run) == Some(RunStatus::WentOn)
+                });
+                let mut lines = page.list.lines.iter();
+                let line = lines.find(|line| line.id == run).unwrap();
+                assert!(line.went_on_in.is_some());
+                assert_eq!(steps(&document), "one\nnow\n", "{engine:?}, {signal}");
+            }
+        }
+    }
+
+    struct Osi<'a> {
+        desk: &'a Desk,
+        engine: Box<dyn Engine>,
+        document: &'a Path,
+    }
+
+    impl<'a> Osi<'a> {
+        fn new(desk: &'a Desk, engine: EngineName, path: &Path, document: &'a Path) -> Self {
+            let binary = path.to_string_lossy();
+            let engine: Box<dyn Engine> = match engine {
+                EngineName::Electricity => Box::new(ElectricityEngine::detect(binary, None)),
+                EngineName::Cof => Box::new(CofEngine::detect(binary, None)),
+            };
+            Osi {
+                desk,
+                engine,
+                document,
+            }
+        }
+
+        fn start(&self, command: impl FnOnce(&dyn Engine, &RunSpec) -> Command) -> Child {
+            std::fs::write(self.document.with_file_name("config.json"), "{}").unwrap();
+            let spec = RunSpec {
+                orchestration: self.document.to_path_buf(),
+                config: Some(self.document.with_file_name("config.json")),
+                sets: Vec::new(),
+                run_dir: tempfile::tempdir_in(self.desk.folder.path())
+                    .unwrap()
+                    .keep(),
+                label: None,
+                profile: None,
+                state: None,
+            };
+            let mut command = command(&*self.engine, &spec);
+            command
+                .current_dir(self.document.parent().unwrap())
+                .env("HOME", &self.desk.places.home)
+                .env("CIRCUITRY_QUESTIONS_DIR", &self.desk.places.questions)
+                .env_remove("OPENAI_API_KEY")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let child = command.spawn().unwrap();
+            let text = |path: PathBuf| path.to_string_lossy().into_owned();
+            let run_id = || {
+                let events = std::fs::read_to_string(spec.events_path()).ok()?;
+                let first: serde_json::Value = serde_json::from_str(events.lines().next()?).ok()?;
+                Some(first["run_id"].as_str()?.to_string())
+            };
+            let entry = RegistryEntry {
+                run_id: wait_for("its id", run_id),
+                orchestration: text(self.document.to_path_buf()),
+                config: None,
+                engine: self.engine.name().to_string(),
+                pid: child.id(),
+                launcher: "osi".to_string(),
+                run_dir: text(spec.run_dir.clone()),
+                events: text(spec.events_path()),
+                live_state: text(spec.live_state_path()),
+                started_at: timestamp(chrono::Utc::now()),
+                end: None,
+            };
+            registry::write_entry(&self.desk.places.registry, &entry).unwrap();
+            child
+        }
+    }
 }

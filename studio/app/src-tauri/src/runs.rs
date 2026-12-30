@@ -530,6 +530,27 @@ pub fn what_became_of(app: AppHandle, runs: State<'_, StudioRuns>, id: String) -
     runs.get(&app).what_became_of(&id)
 }
 
+/// Starts the paused run that the engine calls `run_id` again, which has its answers. Answers with the
+/// new run's id once that has begun.
+#[tauri::command(async)]
+pub fn go_on_with(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run_id: String,
+) -> Result<String, String> {
+    runs.get(&app).go_on_with(&run_id)
+}
+
+/// Removes a paused run with its questions. Nobody goes on with it any more.
+#[tauri::command(async)]
+pub fn forget_run(
+    app: AppHandle,
+    runs: State<'_, StudioRuns>,
+    run_id: String,
+) -> Result<(), String> {
+    runs.get(&app).forget(&run_id)
+}
+
 /// Asks for a file or a folder as an answer to a question, with the system's own dialog. Answers with
 /// its path from the folder that the run works in, and with nothing when the person changed their
 /// mind.

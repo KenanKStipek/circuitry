@@ -378,6 +378,7 @@ impl Player {
                 error: None,
                 started: None,
                 ended: None,
+                went_on_in: None,
             },
         }
     }

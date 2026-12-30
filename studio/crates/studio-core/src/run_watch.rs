@@ -11,12 +11,20 @@ use oscilloscope_core::model::{self, EndedOutcome};
 use oscilloscope_core::registry::{Liveness, PidLiveness, RealLiveness, RunEnd};
 use oscilloscope_core::{names, system};
 
+use crate::places::Places;
+use crate::questions;
 use crate::run_folder::{self, Note, RunFolder};
 use crate::run_reader::{Computer, RunFiles, RunReader};
 use crate::run_view::{Known, Moment, RunStatus};
 
 /// How long an answer about somebody else's process holds: it takes a `ps`.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
+
+/// How often it is looked whether a run is still paused.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+/// How long it is waited for what becomes of a run that was paused until now: whoever goes on with it
+/// has taken it, and says so in a moment.
+const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
 /// A run without a process that is known goes on while its state is written.
 const WRITTEN_LATELY: Duration = Duration::from_secs(60);
@@ -37,6 +45,8 @@ pub struct Source {
     pub note: Option<Note>,
     /// How many questions its folder says are open, for a run that was found by them.
     pub asks: u32,
+    /// Its folder says that it isn't there, and can go on.
+    pub is_paused: bool,
 }
 
 impl Source {
@@ -49,13 +59,49 @@ impl Source {
             started_at: Some(run.note.started_at.clone()),
             end: None,
             note: Some(run.note.clone()),
-            asks: 0,
+            ..Source::default()
         }
     }
 
     /// It has written no files that anybody knows of.
     pub fn is_known_by_its_questions(&self) -> bool {
-        self.asks > 0 && !crate::run_list::has_files(&self.files)
+        (self.asks > 0 || self.is_paused) && !crate::run_list::has_files(&self.files)
+    }
+}
+
+/// Whether a run whose engine is gone was put aside with a question open, and what became of it then.
+#[derive(Default)]
+pub struct PutAside {
+    looked: Option<Instant>,
+    /// When it was last seen so.
+    seen: Option<Instant>,
+    /// The engine's id of the run that has gone on with it.
+    pub went_on_in: Option<String>,
+}
+
+impl PutAside {
+    /// It was put aside, whatever has become of it.
+    pub fn was_seen(&self) -> bool {
+        self.seen.is_some()
+    }
+
+    /// Whether the run waits to go on, or somebody goes on with it just now.
+    pub fn is_paused(&mut self, places: &Places, run_id: &str) -> bool {
+        if self.went_on_in.is_some() {
+            return false;
+        }
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
+            self.looked = Some(Instant::now());
+            if questions::paused_run(places, run_id).is_some() {
+                self.seen = Some(Instant::now());
+                return true;
+            }
+            if self.seen.is_some() {
+                self.went_on_in = questions::who_went_on_with(places, run_id);
+            }
+        }
+        let is_new = |seen: Instant| seen.elapsed() < GOES_ON_WITHIN;
+        self.went_on_in.is_none() && self.seen.is_some_and(is_new)
     }
 }
 
@@ -124,6 +170,8 @@ pub struct Watched {
     pub status: RunStatus,
     /// Why it failed, as the engine printed it: a run that never began has no other place for it.
     error: Option<String>,
+    computer: Arc<Computer>,
+    put_aside: PutAside,
 }
 
 impl Watched {
@@ -133,6 +181,8 @@ impl Watched {
             process: None,
             status: RunStatus::Starting,
             error: None,
+            computer: Arc::clone(computer),
+            put_aside: PutAside::default(),
             source,
         }
     }
@@ -172,7 +222,8 @@ impl Watched {
 
     fn is_somebody_elses_there(&mut self) -> bool {
         let note = self.source.note.as_ref();
-        if self.source.end.is_some() || note.is_some_and(|note| note.ended_at.is_some()) {
+        let has_ended = self.source.end.is_some() || note.is_some_and(|it| it.ended_at.is_some());
+        if has_ended || self.source.is_paused {
             return false;
         }
         if self.source.is_known_by_its_questions() {
@@ -190,7 +241,42 @@ impl Watched {
         }
     }
 
-    fn status_now(&self, is_there: bool) -> RunStatus {
+    /// Whether it goes on as soon as somebody answers, for a run whose engine is gone.
+    fn is_paused(&mut self) -> bool {
+        // Only a run that was there until now can be so.
+        let note = self.source.note.as_ref();
+        if self.source.end.is_some() || note.is_some_and(|note| note.ended_at.is_some()) {
+            return false;
+        }
+        let run_id = self.run_id().map(str::to_string);
+        let places = &self.computer.places;
+        run_id.is_some_and(|run_id| self.put_aside.is_paused(places, &run_id))
+    }
+
+    /// The engine's id of the run that has gone on with this one.
+    fn went_on_in(&self) -> Option<&String> {
+        let note = self.source.note.as_ref();
+        let noted = note.and_then(|note| note.went_on_in.as_ref());
+        noted.or(self.put_aside.went_on_in.as_ref())
+    }
+
+    fn status_now(&mut self, is_there: bool) -> RunStatus {
+        let status = self.status_of_files(is_there);
+        // A run that was asked to stop isn't meant to go on.
+        if is_there || !matches!(status, RunStatus::Lost | RunStatus::Failed) {
+            return status;
+        }
+        if self.reader.has_ended() {
+            return status;
+        }
+        match self.is_paused() {
+            true => RunStatus::Paused,
+            false if self.went_on_in().is_some() => RunStatus::WentOn,
+            false => status,
+        }
+    }
+
+    fn status_of_files(&self, is_there: bool) -> RunStatus {
         let note = self.source.note.as_ref();
         let stop_asked = note.is_some_and(|note| note.stop_asked);
         let model = &self.reader.model;
@@ -233,6 +319,7 @@ impl Watched {
             error: self.error.clone(),
             started: self.source.started_at.clone(),
             ended: ended.or_else(|| note?.ended_at.clone()),
+            went_on_in: self.went_on_in().cloned(),
         }
     }
 
