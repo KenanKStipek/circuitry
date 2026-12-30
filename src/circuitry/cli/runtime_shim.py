@@ -1512,7 +1512,7 @@ def run(req: RunRequest) -> RunResult:
             # compile, preflight — plus the same lint warnings; stop here
             # instead of building the adapter or dispatching any effect
             # (#302).
-            from ..core.lint import lint_orchestration
+            from ..core.lint import lint_orchestration, prompt_file_warnings
             from ..core.prompt_compose import tree_sibling_warnings
 
             warnings.extend(lint_orchestration(orch))
@@ -1525,6 +1525,14 @@ def run(req: RunRequest) -> RunResult:
                     confinement_root=_confinement_root,
                     file_cache=file_cache,
                     declared=root_def.prompts,
+                )
+            )
+            warnings.extend(
+                prompt_file_warnings(
+                    orch,
+                    document_dir=_document_dir,
+                    confinement_root=_confinement_root,
+                    file_cache=file_cache,
                 )
             )
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
@@ -2471,7 +2479,7 @@ def _validate(
     try:
         orch = load_orchestration_file(document, file_cache=file_cache)
 
-        from ..core.lint import lint_orchestration
+        from ..core.lint import lint_orchestration, prompt_file_warnings
         lint_warnings = [
             *config_warnings,
             *lint_orchestration(orch),
@@ -2559,6 +2567,12 @@ def _validate(
             confinement_root=_confinement_root,
             file_cache=file_cache,
             declared=root_def.prompts,
+        )
+        lint_warnings += prompt_file_warnings(
+            orch,
+            document_dir=_document_dir,
+            confinement_root=_confinement_root,
+            file_cache=file_cache,
         )
         # After the compiler, as some tools have sentences of their own there.
         param_findings = tool_param_findings(orch)

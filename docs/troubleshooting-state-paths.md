@@ -80,6 +80,15 @@ steps reads that step. If the document around it has a step of that name too, a
 warning of the run says that the child's counts: rename one of them. See
 [The tags of an `inline:` child](orchestration-reference.md#the-tags-of-an-inline-child).
 
+## A Template Has a Page of JSON in It
+
+`{{prime.draft}}` is the whole step, with its times and what it cost:
+`{"value": "Hello", "meta": {"created_at": ...`. The text is `{{prime.draft.value}}`.
+In a prompt the model reads all of it, and as the times are others in each run, no
+answer comes from a cache. In a shell command the quotes and braces become a part of
+the command. `cof check` says it: `` `{{prime.draft}}` is the whole step, with its times
+and cost. Its text is `{{prime.draft.value}}`. ``
+
 ## A Template Rendered Empty Inside a Loop
 
 Nothing fails: the effect runs, the adapter returns something, and the run is

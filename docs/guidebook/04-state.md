@@ -242,7 +242,7 @@ CEL expression at 'prime.effects[0]': 'prime' is a state
 namespace: in CEL, write 'state.prime'.
 ```
 
-**`.value` is missing.** `{{prime.facts}}` is the whole entry, with everything in `meta`, as a page of JSON. The model will read it, and may even find the answer in it.
+**`.value` is missing.** `{{prime.facts}}` is the whole entry, with everything in `meta`, as a page of JSON. The model will read it, and may even find the answer in it. `cof check` warns you, and says what to write.
 
 **A group is read like a step.** `{{prime.drafts.value}}` is `true`. The texts are one level further in.
 

@@ -1,0 +1,244 @@
+name "whole steps" 2:7-2:18
+yield draft 4:25-4:30 [effects[0]] 4:5-4:50
+    state prime.draft
+    field type 4:6-4:10 = 4:12-4:17
+    field name 4:19-4:23 = 4:25-4:30
+    field template 4:32-4:40 = 4:42-4:49
+yield row 5:25-5:28 [effects[1]] 5:5-5:49
+    state prime.row
+    field type 5:6-5:10 = 5:12-5:17
+    field name 5:19-5:23 = 5:25-5:28
+    field template 5:30-5:38 = 5:40-5:48
+yield w_full 6:25-6:31 [effects[2]] 6:5-6:63
+    state prime.w_full
+    field type 6:6-6:10 = 6:12-6:17
+    field name 6:19-6:23 = 6:25-6:31
+    field template 6:33-6:41 = 6:43-6:62
+    reads prime.draft 6:47-6:58 in effects[2].template -> effects[0]
+yield w_short 7:25-7:32 [effects[3]] 7:5-7:58
+    state prime.w_short
+    field type 7:6-7:10 = 7:12-7:17
+    field name 7:19-7:23 = 7:25-7:32
+    field template 7:34-7:42 = 7:44-7:57
+    reads draft 7:48-7:53 in effects[3].template -> effects[0]
+yield w_raw 8:25-8:30 [effects[4]] 8:5-8:58
+    state prime.w_raw
+    field type 8:6-8:10 = 8:12-8:17
+    field name 8:19-8:23 = 8:25-8:30
+    field template 8:32-8:40 = 8:42-8:57
+    reads draft 8:47-8:52 in effects[4].template -> effects[0]
+yield w_and 9:25-9:30 [effects[5]] 9:5-9:65
+    state prime.w_and
+    field type 9:6-9:10 = 9:12-9:17
+    field name 9:19-9:23 = 9:25-9:30
+    field template 9:32-9:40 = 9:42-9:64
+    reads prime.draft 9:48-9:59 in effects[5].template -> effects[0]
+yield n_value 10:25-10:32 [effects[6]] 10:5-10:91
+    state prime.n_value
+    field type 10:6-10:10 = 10:12-10:17
+    field name 10:19-10:23 = 10:25-10:32
+    field template 10:34-10:42 = 10:44-10:90
+    reads draft.value 10:48-10:59 in effects[6].template -> effects[0]
+    reads prime.draft.meta.error 10:64-10:86 in effects[6].template -> effects[0]
+yield n_section 11:25-11:34 [effects[7]] 11:5-11:113
+    state prime.n_section
+    field type 11:6-11:10 = 11:12-11:17
+    field name 11:19-11:23 = 11:25-11:34
+    field template 11:36-11:44 = 11:46-11:112
+    reads draft 11:51-11:56 in effects[7].template -> effects[0]
+    reads prime.draft 11:80-11:91 in effects[7].template -> effects[0]
+yield n_quoted 12:25-12:33 [effects[8]] 12:5-12:97
+    state prime.n_quoted
+    field type 12:6-12:10 = 12:12-12:17
+    field name 12:19-12:23 = 12:25-12:33
+    field template 12:35-12:43 = 12:45-12:96
+yield n_later 13:25-13:32 [effects[9]] 13:5-13:80
+    state prime.n_later
+    field type 13:6-13:10 = 13:12-13:17
+    field name 13:19-13:23 = 13:25-13:32
+    field template 13:34-13:42 = 13:44-13:79
+    reads last_one 13:48-13:56 in effects[9].template -> effects[20]
+    reads prime.last_one 13:61-13:75 in effects[9].template -> effects[20]
+dynamic g 15:11-15:12 [effects[10]] 14:5-20:75
+    state prime.g
+    field type 14:5-14:9 = 14:11-14:18
+    field name 15:5-15:9 = 15:11-15:12
+    field effects 16:5-16:12 = 17:7-20:75
+    Effects
+      yield a 17:29-17:30 [effects[10].effects[0]] 17:9-17:46
+          state prime.g.a
+          field type 17:10-17:14 = 17:16-17:21
+          field name 17:23-17:27 = 17:29-17:30
+          field template 17:32-17:40 = 17:42-17:45
+    Effects
+      yield w_in_group 18:29-18:39 [effects[10].effects[1]] 18:9-18:61
+          state prime.g.w_in_group
+          field type 18:10-18:14 = 18:16-18:21
+          field name 18:23-18:27 = 18:29-18:39
+          field template 18:41-18:49 = 18:51-18:60
+          reads a 18:55-18:56 in effects[10].effects[1].template -> effects[10].effects[0]
+    Effects
+      yield w_group_path 19:29-19:41 [effects[10].effects[2]] 19:9-19:65
+          state prime.g.w_group_path
+          field type 19:10-19:14 = 19:16-19:21
+          field name 19:23-19:27 = 19:29-19:41
+          field template 19:43-19:51 = 19:53-19:64
+          reads g.a 19:57-19:60 in effects[10].effects[2].template -> effects[10].effects[0]
+    Effects
+      yield n_not_from_the_top 20:29-20:47 [effects[10].effects[3]] 20:9-20:75
+          state prime.g.n_not_from_the_top
+          field type 20:10-20:14 = 20:16-20:21
+          field name 20:23-20:27 = 20:29-20:47
+          field template 20:49-20:57 = 20:59-20:74
+          reads prime.a 20:63-20:70 in effects[10].effects[3].template -> -
+yield w_after_group 21:25-21:38 [effects[11]] 21:5-21:68
+    state prime.w_after_group
+    field type 21:6-21:10 = 21:12-21:17
+    field name 21:19-21:23 = 21:25-21:38
+    field template 21:40-21:48 = 21:50-21:67
+    reads prime.g.a 21:54-21:63 in effects[11].template -> effects[10].effects[0]
+yield n_after_group 22:25-22:38 [effects[12]] 22:5-22:60
+    state prime.n_after_group
+    field type 22:6-22:10 = 22:12-22:17
+    field name 22:19-22:23 = 22:25-22:38
+    field template 22:40-22:48 = 22:50-22:59
+if - [effects[13]] 23:5-29:46
+    field type 23:5-23:9 = 23:11-23:13
+    field if 24:5-24:7 = 24:9-24:34
+    field then 25:5-25:9 = 26:7-27:62
+    field else 28:5-28:9 = 29:7-29:46
+    if cel "true" 24:27-24:33
+    Then
+      yield x 26:29-26:30 [effects[13].then[0]] 26:9-26:46
+          state prime.x
+          field type 26:10-26:14 = 26:16-26:21
+          field name 26:23-26:27 = 26:29-26:30
+          field template 26:32-26:40 = 26:42-26:45
+    Then
+      yield w_in_branch 27:29-27:40 [effects[13].then[1]] 27:9-27:62
+          state prime.w_in_branch
+          field type 27:10-27:14 = 27:16-27:21
+          field name 27:23-27:27 = 27:29-27:40
+          field template 27:42-27:50 = 27:52-27:61
+          reads x 27:56-27:57 in effects[13].then[1].template -> effects[13].then[0]
+    Else
+      yield x 29:29-29:30 [effects[13].else[0]] 29:9-29:46
+          state prime.x
+          field type 29:10-29:14 = 29:16-29:21
+          field name 29:23-29:27 = 29:29-29:30
+          field template 29:32-29:40 = 29:42-29:45
+yield w_after_branches 30:25-30:41 [effects[14]] 30:5-30:69
+    state prime.w_after_branches
+    field type 30:6-30:10 = 30:12-30:17
+    field name 30:19-30:23 = 30:25-30:41
+    field template 30:43-30:51 = 30:53-30:68
+    reads prime.x 30:57-30:64 in effects[14].template -> effects[13].then[0]
+loop l 32:11-32:12 [effects[15]] 31:5-38:89
+    state prime.l
+    field type 31:5-31:9 = 31:11-31:15
+    field name 32:5-32:9 = 32:11-32:12
+    field each 33:5-33:9 = 33:11-33:37
+    field body 34:5-34:9 = 35:7-38:89
+    reads input.items 33:16-33:27 in effects[15].each.in -> -
+    Body
+      yield s 35:29-35:30 [effects[15].body[0]] 35:9-35:46
+          state prime.l.iter_<N>.s
+          field type 35:10-35:14 = 35:16-35:21
+          field name 35:23-35:27 = 35:29-35:30
+          field template 35:32-35:40 = 35:42-35:45
+    Body
+      yield n_item 36:29-36:35 [effects[15].body[1]] 36:9-36:74
+          state prime.l.iter_<N>.n_item
+          field type 36:10-36:14 = 36:16-36:21
+          field name 36:23-36:27 = 36:29-36:35
+          field template 36:37-36:45 = 36:47-36:73
+          reads row 36:51-36:54 in effects[15].body[1].template -> effects[15]
+          reads iter.index 36:59-36:69 in effects[15].body[1].template -> effects[15]
+    Body
+      yield w_in_loop 37:29-37:38 [effects[15].body[2]] 37:9-37:60
+          state prime.l.iter_<N>.w_in_loop
+          field type 37:10-37:14 = 37:16-37:21
+          field name 37:23-37:27 = 37:29-37:38
+          field template 37:40-37:48 = 37:50-37:59
+          reads s 37:54-37:55 in effects[15].body[2].template -> effects[15].body[0]
+    Body
+      yield w_pass_before 38:29-38:42 [effects[15].body[3]] 38:9-38:89
+          state prime.l.iter_<N>.w_pass_before
+          field type 38:10-38:14 = 38:16-38:21
+          field name 38:23-38:27 = 38:29-38:42
+          field template 38:44-38:52 = 38:54-38:88
+          reads prime.l.prev.w_pass_before 38:58-38:84 in effects[15].body[3].template -> effects[15].body[3]
+yield w_last 39:25-39:31 [effects[16]] 39:5-39:66
+    state prime.w_last
+    field type 39:6-39:10 = 39:12-39:17
+    field name 39:19-39:23 = 39:25-39:31
+    field template 39:33-39:41 = 39:43-39:65
+    reads prime.l.last.s 39:47-39:61 in effects[16].template -> effects[15].body[0]
+yield w_pass 40:25-40:31 [effects[17]] 40:5-40:62
+    state prime.w_pass
+    field type 40:6-40:10 = 40:12-40:17
+    field name 40:19-40:23 = 40:25-40:31
+    field template 40:33-40:41 = 40:43-40:61
+    reads l.iter_0.s 40:47-40:57 in effects[17].template -> effects[15].body[0]
+yield w_step_called_row 41:25-41:42 [effects[18]] 41:5-41:66
+    state prime.w_step_called_row
+    field type 41:6-41:10 = 41:12-41:17
+    field name 41:19-41:23 = 41:25-41:42
+    field template 41:44-41:52 = 41:54-41:65
+    reads row 41:58-41:61 in effects[18].template -> effects[1]
+dynamic t 43:11-43:12 [effects[19]] 42:5-47:61
+    state prime.t
+    field type 42:5-42:9 = 42:11-42:18
+    field name 43:5-43:9 = 43:11-43:12
+    field flow 44:5-44:9 = 44:11-44:15
+    field effects 45:5-45:12 = 46:7-47:61
+    Effects
+      yield b 46:29-46:30 [effects[19].effects[0]] 46:9-46:46
+          state prime.t.b
+          field type 46:10-46:14 = 46:16-46:21
+          field name 46:23-46:27 = 46:29-46:30
+          field template 46:32-46:40 = 46:42-46:45
+    Effects
+      yield n_neighbor 47:29-47:39 [effects[19].effects[1]] 47:9-47:61
+          state prime.t.n_neighbor
+          field type 47:10-47:14 = 47:16-47:21
+          field name 47:23-47:27 = 47:29-47:39
+          field template 47:41-47:49 = 47:51-47:60
+          reads b 47:55-47:56 in effects[19].effects[1].template -> effects[19].effects[0]
+yield last_one 48:25-48:33 [effects[20]] 48:5-48:63
+    state prime.last_one
+    field type 48:6-48:10 = 48:12-48:17
+    field name 48:19-48:23 = 48:25-48:33
+    field template 48:35-48:43 = 48:45-48:62
+    reads t.b.value 48:49-48:58 in effects[20].template -> effects[19].effects[0]
+undeclared input items - 33:16-33:27
+Warning WholeStep [effects[2].template] 6:43-6:62 effects[2]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
+  fix 6:47-6:58 "prime.draft.value"
+Warning WholeStep [effects[3].template] 7:44-7:57 effects[3]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.
+  fix 7:48-7:53 "draft.value"
+Warning WholeStep [effects[4].template] 8:42-8:57 effects[4]: `{{{draft}}}` is the whole step, with its times and cost. Its text is `{{{draft.value}}}`.
+  fix 8:47-8:52 "draft.value"
+Warning WholeStep [effects[5].template] 9:42-9:64 effects[5]: `{{&prime.draft}}` is the whole step, with its times and cost. Its text is `{{&prime.draft.value}}`.
+  fix 9:48-9:59 "prime.draft.value"
+Warning UnknownStatePath [effects[9].template] 13:44-13:79 effects[9]: 'prime.last_one' has no value yet in this run — 'last_one' runs after this step.
+Warning WholeStep [effects[10].effects[1].template] 18:51-18:60 effects[10].effects[1]: `{{a}}` is the whole step, with its times and cost. Its text is `{{a.value}}`.
+  fix 18:55-18:56 "a.value"
+Warning WholeStep [effects[10].effects[2].template] 19:53-19:64 effects[10].effects[2]: `{{g.a}}` is the whole step, with its times and cost. Its text is `{{g.a.value}}`.
+  fix 19:57-19:60 "g.a.value"
+Warning UnknownStatePath [effects[10].effects[3]] 20:9-20:75 effects[10].effects[3]: 'prime.a' has no value here — 'a' is a step in 'g', and that is part of its path. From here it is 'prime.g.a'.
+Warning WholeStep [effects[11].template] 21:50-21:67 effects[11]: `{{prime.g.a}}` is the whole step, with its times and cost. Its text is `{{prime.g.a.value}}`.
+  fix 21:54-21:63 "prime.g.a.value"
+Warning WholeStep [effects[13].then[1].template] 27:52-27:61 effects[13].then[1]: `{{x}}` is the whole step, with its times and cost. Its text is `{{x.value}}`.
+  fix 27:56-27:57 "x.value"
+Warning WholeStep [effects[14].template] 30:53-30:68 effects[14]: `{{prime.x}}` is the whole step, with its times and cost. Its text is `{{prime.x.value}}`.
+  fix 30:57-30:64 "prime.x.value"
+Warning WholeStep [effects[15].body[2].template] 37:50-37:59 effects[15].body[2]: `{{s}}` is the whole step, with its times and cost. Its text is `{{s.value}}`.
+  fix 37:54-37:55 "s.value"
+Warning WholeStep [effects[15].body[3].template] 38:54-38:88 effects[15].body[3]: `{{prime.l.prev.w_pass_before}}` is the whole step, with its times and cost. Its text is `{{prime.l.prev.w_pass_before.value}}`.
+  fix 38:58-38:84 "prime.l.prev.w_pass_before.value"
+Warning WholeStep [effects[16].template] 39:43-39:65 effects[16]: `{{prime.l.last.s}}` is the whole step, with its times and cost. Its text is `{{prime.l.last.s.value}}`.
+  fix 39:47-39:61 "prime.l.last.s.value"
+Warning WholeStep [effects[17].template] 40:43-40:61 effects[17]: `{{l.iter_0.s}}` is the whole step, with its times and cost. Its text is `{{l.iter_0.s.value}}`.
+  fix 40:47-40:57 "l.iter_0.s.value"
+Warning WholeStep [effects[18].template] 41:54-41:65 effects[18]: `{{row}}` is the whole step, with its times and cost. Its text is `{{row.value}}`.
+  fix 41:58-41:61 "row.value"

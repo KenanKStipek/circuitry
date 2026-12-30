@@ -3,13 +3,14 @@
 //! [`StatePaths`] knows every named step of a document and where it is, and
 //! follows a path from where it is written. A name that it doesn't know, or
 //! that two steps have, gets no warning. A name that nothing in the document
-//! can have written is looked for only where a text is rendered ([`reads`]),
-//! never in the words around a tag.
+//! can have written, and one that puts a whole step into a text (#1231), are
+//! looked for only where a text is rendered ([`reads`]), never in the words
+//! around a tag.
 
 use crate::compile::params::{param_reference, reference_path_only};
 use crate::compose::{
-    all_effect_names, flow_or_strategy, inline_as_written, is_tree_flow, partial_references,
-    tree_container_label,
+    all_effect_names, effect_is_text_producing, flow_or_strategy, inline_as_written, is_tree_flow,
+    partial_references, tree_container_label,
 };
 use crate::finding::{Code, Correction, Finding};
 use crate::state_ns::{
@@ -67,6 +68,10 @@ struct Step {
     container: Option<usize>,
     is_loop: bool,
     is_tree: bool,
+    /// What its `.value` is called; empty if there is none that would help.
+    value: &'static str,
+    /// What a loop calls its item and its passes.
+    binds: BTreeSet<String>,
     /// The scope that its own path leads to.
     steps: usize,
 }
@@ -78,9 +83,22 @@ struct Place {
     /// Where `prime.<name>` is looked up: the outermost first.
     scopes: Vec<usize>,
     loops: Vec<usize>,
+    /// Where a `<name>` without `prime.` is looked up: also in the groups around.
+    short: Vec<usize>,
     container: Option<usize>,
     /// In a `reflector`, whose steps read its own node.
     in_reflector: bool,
+}
+
+impl Place {
+    /// Where every step of the document can have run.
+    fn at_the_top() -> Self {
+        Place {
+            scopes: vec![0],
+            short: vec![0],
+            ..Place::default()
+        }
+    }
 }
 
 /// `core/path_lint.py::_Read`: a path that a rendered text reads.
@@ -94,6 +112,18 @@ struct Read {
     can_fix: bool,
     /// In a section whose items can have names of their own.
     in_items: bool,
+    /// The braces of a tag that puts the value there into the text.
+    braces: Option<(&'static str, &'static str)>,
+}
+
+impl Read {
+    /// The path of its field, in the step or the declared prompt at *where_*.
+    fn place(&self, where_: &str) -> String {
+        match self.at.as_str() {
+            "" => where_.to_string(),
+            at => format!("{where_}.{at}"),
+        }
+    }
 }
 
 /// `core/path_lint.py::_OwnNames`: the names that a step brings to its own
@@ -130,6 +160,8 @@ pub(crate) struct StatePaths {
     step_names: BTreeSet<String>,
     /// What a loop binds, or a step is called.
     bound: BTreeSet<String>,
+    /// What a loop binds, or a prompt gets as its own input.
+    brought: BTreeSet<String>,
     /// A step without a name writes its own steps where nothing tells.
     writes_unknown_names: bool,
     /// Whether a run starts with what the one before it wrote.
@@ -154,13 +186,11 @@ impl StatePaths {
             declared,
             bound: step_names.clone(),
             step_names,
+            brought: BTreeSet::new(),
             writes_unknown_names: false,
             keeps_state: keeps_state(document),
         };
-        let at_the_top = Place {
-            scopes: vec![0],
-            ..Place::default()
-        };
+        let at_the_top = Place::at_the_top();
         let tree = is_tree(document).then(|| tree_container_label(None, None, "dynamic"));
         let finally = document.as_dict().and_then(|dict| get(dict, "finally"));
         paths.add(effects, "effects", tree, &at_the_top, &[0]);
@@ -205,10 +235,20 @@ impl StatePaths {
             if matches!(kind.as_str(), "reflector" | "use") && !named {
                 self.writes_unknown_names = true;
             }
+            let mut binds = BTreeSet::new();
+            if kind == "loop" {
+                binds.extend(["iter", "_loop_index"].map(String::from));
+            }
             if let Some(each) = get(dict, "each").and_then(Value::as_dict) {
-                let bound = get(each, "as").filter(|name| is_truthy(name));
-                let bound = bound.map_or_else(|| "item".to_string(), Value::py_str);
-                self.bound.insert(bound);
+                let item = get(each, "as").filter(|name| is_truthy(name));
+                binds.insert(item.map_or_else(|| "item".to_string(), Value::py_str));
+            }
+            self.bound.extend(binds.iter().cloned());
+            self.brought.extend(binds.iter().cloned());
+            if kind != "use" {
+                let given = get(dict, "inputs").and_then(Value::as_dict);
+                let names = given.into_iter().flat_map(Dict::keys);
+                self.brought.extend(names.map(Value::py_str));
             }
             let own_steps = self.new_scope(Scope::new());
             let step = self.steps.len();
@@ -220,6 +260,8 @@ impl StatePaths {
                 container: around.container,
                 is_loop: kind == "loop",
                 is_tree: is_tree(effect),
+                value: value_word(effect, dict, &kind),
+                binds,
                 steps: own_steps,
             });
             if named && !targets.is_empty() {
@@ -231,6 +273,7 @@ impl StatePaths {
             }
 
             let mut within = place.clone();
+            within.short.push(own_steps);
             within.in_reflector |= kind == "reflector";
             let mut inner = vec![own_steps];
             let mut tree = None;
@@ -304,8 +347,9 @@ impl StatePaths {
                 }
             }
         }
-        let reads = reads(effect, &self.scalars);
-        found.extend(self.gaps(&reads, where_, Some(place), &own_names(effect)));
+        let (reads, own) = (reads(effect, &self.scalars), own_names(effect));
+        found.extend(self.gaps(&reads, where_, Some(place), &own));
+        found.extend(self.whole_steps(&reads, where_, place, &own, None));
         found
     }
 
@@ -313,7 +357,160 @@ impl StatePaths {
     /// declared prompt, which any step can use.
     pub(crate) fn prompt_warnings(&self, text: &str, where_: &str) -> Vec<Finding> {
         let reads = reads_in(text, "", &self.scalars);
-        self.gaps(&reads, where_, None, &OwnNames::default())
+        let mut found = self.gaps(&reads, where_, None, &OwnNames::default());
+        let own = self.of_any_step();
+        found.extend(self.whole_steps(&reads, where_, &Place::at_the_top(), &own, None));
+        found
+    }
+
+    /// `core/path_lint.py::StatePaths.file_warnings`: the whole steps in the
+    /// *text* of the *file* that *effect* takes the field *at* from, or a
+    /// declared prompt, for which it is `None`.
+    pub(crate) fn file_warnings(
+        &self,
+        effect: Option<&Dict>,
+        where_: &str,
+        at: &str,
+        file: &str,
+        text: &str,
+    ) -> Vec<Finding> {
+        let reads = reads_in(text, at, &self.scalars);
+        let (top, any);
+        let (place, own) = match effect {
+            Some(effect) => {
+                let Some(place) = self.places.get(where_) else {
+                    return Vec::new();
+                };
+                any = own_names(effect);
+                (place, &any)
+            }
+            None => {
+                (top, any) = (Place::at_the_top(), self.of_any_step());
+                (&top, &any)
+            }
+        };
+        self.whole_steps(&reads, where_, place, own, Some(file))
+    }
+
+    /// `core/path_lint.py::StatePaths._of_any_step`: what any of the steps that
+    /// a declared prompt is used in can bring.
+    fn of_any_step(&self) -> OwnNames {
+        OwnNames {
+            bound: self.brought.clone(),
+            ..OwnNames::default()
+        }
+    }
+
+    /// `core/path_lint.py::StatePaths._whole_steps`: what to say about each of
+    /// *reads* that puts a whole step into a text.
+    fn whole_steps(
+        &self,
+        reads: &[Read],
+        where_: &str,
+        place: &Place,
+        own: &OwnNames,
+        file: Option<&str>,
+    ) -> Vec<Finding> {
+        let mut found = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for read in reads {
+            let path = read.path.as_str();
+            let Some((opening, closing)) = read.braces.filter(|_| !seen.contains(path)) else {
+                continue;
+            };
+            let Some(word) = self.whole_step(read, place, own) else {
+                continue;
+            };
+            seen.insert(path);
+            let in_file = file.map_or_else(String::new, |file| format!(" in '{file}'"));
+            let message = format!(
+                "{where_}: `{opening}{path}{closing}`{in_file} is the whole step, with its times \
+                 and cost. Its {word} is `{opening}{path}.value{closing}`."
+            );
+            let mut finding = Finding::at(read.place(where_), Code::WholeStep, message);
+            let is_same =
+                |other: &&Read| other.at == read.at && other.path == path && other.braces.is_some();
+            if read.can_fix && file.is_none() && reads.iter().filter(is_same).count() == 1 {
+                let fix = Correction::Rewrite(read.range.clone(), format!("{path}.value"));
+                finding = finding.with_fix(fix);
+            }
+            found.push(finding);
+        }
+        found
+    }
+
+    /// `core/path_lint.py::StatePaths._whole_step`: what to call the value of
+    /// the step that *read* names as a whole at *place*. `None` if it doesn't,
+    /// or if nothing of the step is there yet.
+    fn whole_step(&self, read: &Read, place: &Place, own: &OwnNames) -> Option<&'static str> {
+        let mut names: Vec<&str> = read.path.split('.').collect();
+        let root = names[0];
+        let in_child = read.at == "inline";
+        if place.in_reflector || own.bound.contains(root) || (in_child && own.unknown_child) {
+            return None;
+        }
+        let short_place;
+        let mut place = place;
+        if root == "prime" && names.len() > 1 {
+            names.remove(0);
+            if self.bound.contains("prime") || (in_child && own.steps.contains(names[0])) {
+                return None;
+            }
+        } else {
+            // Such a name can also be an input, what a loop around or a prompt
+            // brings, a key of the item of a section, or a name of a child.
+            let is_bound = |index: &usize| self.steps[*index].binds.contains(root);
+            if in_child
+                || read.in_items
+                || self.declared.contains(root)
+                || place.loops.iter().any(is_bound)
+            {
+                return None;
+            }
+            short_place = Place {
+                scopes: place.short.clone(),
+                ..place.clone()
+            };
+            place = &short_place;
+        }
+        if self.follow(names.clone(), None, place).is_some() {
+            return None;
+        }
+        let mut scopes = place.scopes.iter().rev().map(|scope| &self.scopes[*scope]);
+        let mut scope = scopes.find(|scope| scope.contains_key(names[0]))?;
+        let mut in_a_pass = false;
+        let mut names = names.into_iter().peekable();
+        while let Some(name) = names.next() {
+            let steps = scope.get(name)?;
+            let mut each = steps.iter().map(|index| &self.steps[*index]);
+            if !in_a_pass && each.clone().any(|step| self.runs_later(place, step)) {
+                return None;
+            }
+            if names.peek().is_none() {
+                let is_there = |step: &Step| in_a_pass || self.can_be_read(place, step);
+                if !each
+                    .clone()
+                    .all(|step| is_there(step) && !step.value.is_empty())
+                {
+                    return None;
+                }
+                let word = each.next()?.value;
+                return Some(if each.all(|step| step.value == word) {
+                    word
+                } else {
+                    "value"
+                });
+            }
+            let step = &self.steps[self.the_one(steps, place)?];
+            scope = &self.scopes[step.steps];
+            if step.is_loop {
+                if !is_pass(names.next()?) {
+                    return None;
+                }
+                in_a_pass = true;
+            }
+        }
+        None
     }
 
     /// `core/path_lint.py::StatePaths._gaps`: what to say about *reads* that
@@ -357,12 +554,8 @@ impl StatePaths {
             }
             let wrong = if root == "state" { &read.path } else { &name };
             let end = read.range.start + wrong.len();
-            let at = match read.at.as_str() {
-                "" => where_.to_string(),
-                at => format!("{where_}.{at}"),
-            };
-            let mut finding =
-                Finding::at(at, Code::UnknownStatePath, format!("{where_}: {message}"));
+            let message = format!("{where_}: {message}");
+            let mut finding = Finding::at(read.place(where_), Code::UnknownStatePath, message);
             finding.fix = instead
                 .filter(|_| read.can_fix && is_only(&name, read, reads))
                 .map(|instead| Correction::Rewrite(read.range.start..end, instead));
@@ -459,17 +652,21 @@ impl StatePaths {
     fn readable(&self, place: &Place) -> BTreeSet<String> {
         let scopes = place.scopes.iter().flat_map(|scope| &self.scopes[*scope]);
         let can_be_read = |steps: &[usize]| {
-            self.the_one(steps, place).is_some_and(|index| {
-                let step = &self.steps[index];
-                step.position != place.position
-                    && !self.runs_later(place, step)
-                    && self.tree_between(place, step).is_none()
-            })
+            self.the_one(steps, place)
+                .is_some_and(|index| self.can_be_read(place, &self.steps[index]))
         };
         scopes
             .filter(|(_, steps)| can_be_read(steps))
             .map(|(name, _)| name.clone())
             .collect()
+    }
+
+    /// `core/path_lint.py::StatePaths._can_be_read`: whether *step* has run
+    /// when the one at *place* reads it.
+    fn can_be_read(&self, place: &Place, step: &Step) -> bool {
+        step.position != place.position
+            && !self.runs_later(place, step)
+            && self.tree_between(place, step).is_none()
     }
 
     /// `core/path_lint.py::StatePaths._runs_later`: whether *step* stands
@@ -651,6 +848,19 @@ fn own_names(effect: &Dict) -> OwnNames {
     }
 }
 
+/// `core/path_lint.py::_value_word`: what the `.value` of a step is called. A
+/// group, a loop, a reflector and a `use` without `outputs` have their steps
+/// instead, and get no word.
+fn value_word(effect: &Value, dict: &Dict, kind: &str) -> &'static str {
+    let has_outputs = || get(dict, "outputs").is_some_and(|outputs| outputs.as_dict().is_some());
+    match kind {
+        "yield" | "prompt" if effect_is_text_producing(kind, effect) => "text",
+        "prompt" | "tool" | "report" => "value",
+        "use" if has_outputs() => "value",
+        _ => "",
+    }
+}
+
 /// `core/path_lint.py::_keeps_state`.
 fn keeps_state(document: &Value) -> bool {
     document
@@ -710,6 +920,13 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
     );
     add(get(effect, "label"), "label");
     add(get(effect, "timeout_ms"), "timeout_ms");
+    if let Some(Value::List(assets)) = get(effect, "assets") {
+        for (index, asset) in assets.iter().enumerate() {
+            let source = asset.as_dict().and_then(|asset| get(asset, "ref"));
+            let source = source.filter(|source| source.as_str().is_some());
+            add(source, &format!("assets[{index}].ref"));
+        }
+    }
     if kind == "report" {
         add(get(effect, "message"), "message");
         add(get(effect, "data"), "data");
@@ -754,6 +971,7 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
                 at,
                 can_fix: true,
                 in_items: false,
+                braces: None,
             });
         } else {
             found.extend(reads_in(&text, &at, scalars));
@@ -805,12 +1023,18 @@ fn reads_in(text: &str, at: &str, scalars: &BTreeSet<String>) -> Vec<Read> {
             continue;
         }
         let opens = matches!(sign, "#" | "^");
+        let braces = match sign {
+            _ if tag[0].starts_with("{{{") => ("{{{", "}}}"),
+            "&" => ("{{&", "}}"),
+            _ => ("{{", "}}"),
+        };
         found.push(Read {
             path: path.as_str().to_string(),
             at: at.to_string(),
             range: path.range(),
             can_fix: plain == text && !opens,
             in_items: sections.contains(&true),
+            braces: (!opens).then_some(braces),
         });
         if opens {
             sections.push(sign == "#" && !scalars.contains(path.as_str()));

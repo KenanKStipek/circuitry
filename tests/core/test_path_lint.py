@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -11,13 +12,16 @@ import pytest
 import yaml
 from state_path_documents import document
 
+from circuitry.cli.runtime_shim import validate
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.lint import lint_orchestration
 from circuitry.core.store import Store
 
 ROOT = Path(__file__).resolve().parents[2]
-EVERY_KIND = ROOT / "electricity/crates/electricity-compiler/tests/inspect/documents/state-paths.yml"
+DOCUMENTS = ROOT / "electricity/crates/electricity-compiler/tests/inspect/documents"
+EVERY_KIND = DOCUMENTS / "state-paths.yml"
+WHOLE_STEPS = DOCUMENTS / "whole-steps.yml"
 
 
 class _NoAdapter:
@@ -354,4 +358,147 @@ def test_each_name_is_said_once_for_a_step() -> None:
     orch = {"effects": [{"type": "yield", "name": "a", "template": text}]}
     assert lint_orchestration(orch) == [
         "effects[0]: 'prime.nope' has no value — no step has this name."
+    ]
+
+
+def _reader(name: str, text: str) -> dict[str, Any]:
+    return {"type": "yield", "name": name, "template": f"[{text}]"}
+
+
+def _whole_step_readers(orch: dict[str, Any]) -> set[str]:
+    """The names of the steps that ``cof check`` says take a whole step."""
+    return {_at(orch, warning.path)["name"] for warning in _whole_steps(orch)}
+
+
+def _whole_steps(orch: dict[str, Any]) -> list[Any]:
+    return [warning for warning in lint_orchestration(orch) if warning.code == "whole-step"]
+
+
+def _at(orch: dict[str, Any], path: str) -> dict[str, Any]:
+    node: Any = orch
+    for name, index in re.findall(r"(\w+)\[(\d+)\]", path):
+        node = node[name][int(index)]
+    return node
+
+
+def _values(prime: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    for name, node in prime.items():
+        if isinstance(node, dict) and name not in ("value", "meta"):
+            if isinstance(node.get("value"), str):
+                yield name, node["value"]
+            yield from _values(node)
+
+
+def test_a_whole_step_in_a_text_is_named_exactly_where_it_is_one() -> None:
+    orch = yaml.safe_load(WHOLE_STEPS.read_text())
+    values = list(_values(_run(orch)))
+    whole = {name for name, value in values if '"meta"' in value}
+    names = {name for name, _ in values}
+    assert whole == {name for name in names if name.startswith("w_")}
+    assert _whole_step_readers(orch) == whole
+
+
+def test_a_whole_step_says_what_to_write_instead() -> None:
+    orch = yaml.safe_load(
+        """
+        effects:
+          - {type: yield, name: draft, template: "Hello"}
+          - {type: tool, name: count, provider: json, params: {mode: parse, input: "{}"}}
+          - {type: yield, name: post, template: "Post: {{draft}}, {{{ prime.count }}} {{draft}}"}
+        """
+    )
+    assert lint_orchestration(orch) == [
+        "effects[2]: `{{draft}}` is the whole step, with its times and cost. "
+        "Its text is `{{draft.value}}`.",
+        "effects[2]: `{{{prime.count}}}` is the whole step, with its times and cost. "
+        "Its value is `{{{prime.count.value}}}`.",
+    ]
+
+
+WHOLE = "'{{prime.draft}}'"
+
+
+@pytest.mark.parametrize(
+    ("step", "at"),
+    [
+        (f"{{type: prompt, template: {WHOLE}}}", "template"),
+        (f"{{type: prompt, messages: [{{role: user, content: {WHOLE}}}]}}", "messages[0].content"),
+        (f"{{type: prompt, template: x, assets: [{{kind: image, ref: {WHOLE}}}]}}", "assets[0].ref"),
+        (f"{{type: tool, provider: json, params: {{input: x}}, expect: {{mode: model, template: {WHOLE}}}}}", "expect.template"),
+        (f"{{type: yield, template: x, label: {WHOLE}}}", "label"),
+        (f"{{type: tool, provider: shell, params: {{command: echo, args: [{WHOLE}]}}}}", "params.args[0]"),
+        (f"{{type: tool, provider: json, params_json: {WHOLE}}}", "params_json"),
+        (f"{{type: use, path: child.yml, inputs: {{x: {WHOLE}}}}}", "inputs.x"),
+        (f"{{type: use, inline: 'effects: [{{type: yield, name: a, template: {WHOLE.strip(chr(39))}}}]'}}", "inline"),
+        (f"{{type: report, message: {WHOLE}}}", "message"),
+        (f"{{type: report, message: x, data: {{a: [{WHOLE}]}}}}", "data.a[0]"),
+        (f"{{type: if, if: {{mode: model, template: {WHOLE}}}, then: []}}", "if.template"),
+        (f"{{type: loop, while: {{mode: model, template: {WHOLE}}}, body: []}}", "while.template"),
+    ],
+)
+def test_a_whole_step_in_each_field_that_takes_a_template(step: str, at: str) -> None:
+    draft = {"type": "yield", "name": "draft", "template": "Hello"}
+    (warning,) = lint_orchestration({"effects": [draft, {"name": "reads", **yaml.safe_load(step)}]})
+    assert (warning.code, warning.path, warning.at) == ("whole-step", "effects[1]", at)
+    assert warning.fix.text == "prime.draft.value"
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # The name is an input, too, or one of the prompt's own.
+        ("interface: {inputs: {draft: {type: string}}}\n"
+        "effects: [{type: yield, name: draft, template: x}, {type: yield, name: a, template: '{{draft}}'}]"),
+        ("effects: [{type: yield, name: draft, template: x}, "
+        "{type: prompt, name: a, inputs: {draft: x}, template: '{{draft}}'}]"),
+        # An entry of the section around can have it.
+        ("effects: [{type: yield, name: draft, template: x}, "
+        "{type: yield, name: a, template: '{{#input.rows}}{{draft}}{{/input.rows}}'}]"),
+        # A reference can mean the whole step, and an expression isn't a text.
+        ("effects: [{type: yield, name: draft, template: x}, {type: tool, name: a, provider: json, "
+        "params: {mode: stringify, input: {from: prime.draft}}}, "
+        "{type: if, if: {mode: cel, expr: 'has(state.prime.draft)'}, then: []}]"),
+        # What has its steps and no value of its own.
+        ("effects: [{type: dynamic, name: g, effects: [{type: yield, name: x, template: x}]}, "
+        "{type: loop, name: l, each: {in: input.rows}, body: [{type: yield, name: y, template: x}]}, "
+        "{type: use, name: u, path: child.yml}, "
+        "{type: yield, name: a, template: '{{prime.g}} {{l}} {{l.last}} {{l.collected}} {{prime.u}}'}]"),
+        # The names of an `inline:` child are its own.
+        ("effects: [{type: yield, name: draft, template: x}, {type: use, name: u, inline: "
+        "\"effects: [{type: yield, name: draft, template: y}, {type: yield, name: b, template: '{{prime.draft}} {{draft}}'}]\"}]"),
+        # The steps of a reflector read its own node.
+        ("effects: [{type: yield, name: draft, template: x}, {type: reflector, name: r, "
+        "prime_template: '{{draft}}', effects: [{type: prompt, name: plan, template: '{{draft}}'}]}]"),
+        # In a declared prompt, a name that one of the steps can bring.
+        ("prompts: {ask: '{{item}} {{given}}'}\neffects: [{type: yield, name: item, template: x}, "
+        "{type: yield, name: given, template: x}, {type: loop, name: l, each: {in: input.rows}, body: "
+        "[{type: prompt, name: p, inputs: {given: x}, template: '{{> ask}}'}]}]"),
+    ],
+)
+def test_what_is_no_whole_step_or_need_not_be_one(document: str) -> None:
+    assert _whole_steps(yaml.safe_load(document)) == []
+
+
+def test_a_whole_step_in_a_declared_prompt_and_in_the_file_of_one(tmp_path: Path) -> None:
+    (tmp_path / "ask.md").write_text("About {{draft}}\n", encoding="utf-8")
+    path = tmp_path / "doc.yml"
+    path.write_text(
+        """
+prompts: {intro: "On {{prime.draft}}", filed: {file: ask.md}}
+effects:
+  - {type: yield, name: draft, template: "Hello"}
+  - {type: yield, name: a, template: {file: ask.md}}
+  - {type: prompt, name: b, messages: [{role: user, content: {file: ask.md}}]}
+  - {type: yield, name: c, template: "{{> intro}} {{> filed}}"}
+""",
+        encoding="utf-8",
+    )
+    report = validate(path, skip_preflight=True)
+    says = "is the whole step, with its times and cost. Its text is"
+    in_file = f"`{{{{draft}}}}` in 'ask.md' {says} `{{{{draft.value}}}}`."
+    assert [(p["document_path"], p["message"], p["fix"] and p["fix"]["text"]) for p in report["problems"]] == [
+        ("prompts.intro", f"prompts.intro: `{{{{prime.draft}}}}` {says} `{{{{prime.draft.value}}}}`.", "prime.draft.value"),
+        ("effects[1].template", f"effects[1]: {in_file}", None),
+        ("effects[2].messages[0].content", f"effects[2]: {in_file}", None),
+        ("prompts.filed", f"prompts.filed: {in_file}", None),
     ]
