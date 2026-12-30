@@ -21,6 +21,7 @@ use std::panic;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
 #[cfg(not(test))]
 use crossterm::terminal::LeaveAlternateScreen;
@@ -29,13 +30,25 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 static ENTERED: AtomicBool = AtomicBool::new(false);
+/// Whether the terminal marks what is pasted.
+static TAKES_PASTES: AtomicBool = AtomicBool::new(false);
+
+/// A paste comes as one from now on, and not as single keys, or no longer.
+pub fn take_pastes(takes: bool) {
+    let has_changed = TAKES_PASTES.swap(takes, Ordering::SeqCst) != takes;
+    if has_changed && is_entered() && !cfg!(test) {
+        let _ = match takes {
+            true => execute!(io::stdout(), EnableBracketedPaste),
+            false => execute!(io::stdout(), DisableBracketedPaste),
+        };
+    }
+}
 
 /// Whether a `TerminalGuard` is currently entered — exposed so a test
 /// can prove `enter`/`restore` toggle it correctly without a real
 /// terminal (the pseudo-terminal end-to-end test is what proves raw
 /// mode and the alternate screen themselves are actually restored on
 /// a real tty, after a panic or a forwarded signal).
-#[allow(dead_code)] // exercised by this module's own unit test only
 pub fn is_entered() -> bool {
     ENTERED.load(Ordering::SeqCst)
 }
@@ -48,6 +61,7 @@ pub fn is_entered() -> bool {
 /// all, which is exactly what a test exercising this function with no
 /// real terminal, and no prior `enter()`, would otherwise do.
 pub fn restore() {
+    take_pastes(false);
     if ENTERED.swap(false, Ordering::SeqCst) {
         #[cfg(not(test))]
         {
@@ -86,37 +100,42 @@ pub struct TerminalGuard;
 
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        // Issue #883: a key typed before osi ever ran can still be
-        // sitting in the input queue the line discipline was
-        // buffering in canonical (cooked) mode -- switching to raw
-        // mode doesn't discard it, so osi's own first read of stdin
-        // would otherwise act on a keystroke meant for whatever ran
-        // before it, only once a *second* real key arrives. `tcflush`
-        // with `TCIFLUSH` drops exactly that: data received but not yet
-        // read, input side only, never anything still queued to be
-        // written. A failed flush is not fatal -- osi carries on
-        // the way it always has, same as a failed `disable_raw_mode`
-        // or `execute!` elsewhere in this function never aborts the
-        // run on its own.
-        unsafe {
-            let _ = libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
-        }
-        // Raw mode is already on at this point — if
-        // entering the alternate screen fails, it must come back off
-        // again before returning `Err`, or the caller's own fallback
-        // (a plain wait, or the plain supervise loop) runs with the
-        // terminal left half in raw mode and `ENTERED` still false
-        // (nothing would ever call `restore()` for a guard that was
-        // never actually constructed).
-        if let Err(err) = execute!(io::stdout(), EnterAlternateScreen) {
-            let _ = disable_raw_mode();
-            return Err(err);
-        }
-        ENTERED.store(true, Ordering::SeqCst);
+        enter_terminal()?;
         install_panic_hook();
         Ok(TerminalGuard)
     }
+}
+
+fn enter_terminal() -> io::Result<()> {
+    enable_raw_mode()?;
+    // Issue #883: a key typed before osi ever ran can still be
+    // sitting in the input queue the line discipline was
+    // buffering in canonical (cooked) mode -- switching to raw
+    // mode doesn't discard it, so osi's own first read of stdin
+    // would otherwise act on a keystroke meant for whatever ran
+    // before it, only once a *second* real key arrives. `tcflush`
+    // with `TCIFLUSH` drops exactly that: data received but not yet
+    // read, input side only, never anything still queued to be
+    // written. A failed flush is not fatal -- osi carries on
+    // the way it always has, same as a failed `disable_raw_mode`
+    // or `execute!` elsewhere in this function never aborts the
+    // run on its own.
+    unsafe {
+        let _ = libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+    }
+    // Raw mode is already on at this point — if
+    // entering the alternate screen fails, it must come back off
+    // again before returning `Err`, or the caller's own fallback
+    // (a plain wait, or the plain supervise loop) runs with the
+    // terminal left half in raw mode and `ENTERED` still false
+    // (nothing would ever call `restore()` for a guard that was
+    // never actually constructed).
+    if let Err(err) = execute!(io::stdout(), EnterAlternateScreen) {
+        let _ = disable_raw_mode();
+        return Err(err);
+    }
+    ENTERED.store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 /// `CSI ? 2026 h`/`l`, the synchronized-update mode (DEC private mode
@@ -242,6 +261,19 @@ impl<W: Write> FullScreenTerminal<W> {
     pub fn ring(&mut self) -> io::Result<()> {
         self.pending.borrow_mut().write_all(b"\x07")?;
         self.hand_off()
+    }
+
+    /// Gives the terminal to another program, as it was before osi had it.
+    pub fn lend(&mut self) {
+        let _ = self.terminal.show_cursor();
+        let _ = self.hand_off();
+        restore();
+    }
+
+    /// osi has the terminal again. The next frame draws everything.
+    pub fn take_back(&mut self) -> io::Result<()> {
+        enter_terminal()?;
+        self.clear()
     }
 
     pub fn size(&self) -> io::Result<ratatui::layout::Size> {

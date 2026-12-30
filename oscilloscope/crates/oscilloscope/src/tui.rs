@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::keys::{App, Dialog, Pane};
+use crate::keys::{App, Dialog, Notice, Pane};
 use crate::theme::Theme;
 
 /// Everything a draw function needs to style a cell: the active
@@ -485,8 +485,12 @@ pub(crate) fn question_spans(
     }
     let command = header.run_id.as_deref().map(questions::answer_command);
     let command = command.map_or(String::new(), |command| format!(" · {command}"));
-    let room = (width as usize).saturating_sub(" ?  asks ".len() + display_width(&command));
-    if display_width(&place) + display_width(&ago) > room {
+    // The key bar has the key that answers it here.
+    let needed = display_width(&place) + display_width(&ago);
+    let room = (width as usize).saturating_sub(" ?  asks ".len());
+    let command = Some(command).filter(|it| needed + display_width(it) <= room);
+    let command = command.unwrap_or_default();
+    if needed > room {
         ago.clear();
     }
     let text = Style::default().fg(ctx.theme.text);
@@ -504,16 +508,17 @@ pub(crate) fn question_spans(
 /// A run osi couldn't compile a plan for says so on the status line
 /// of every screen (issue #933, DESIGN.md §6.3h), in place of
 /// whatever that line would otherwise read.
-fn draw_plan_notice_status_line(frame: &mut Frame, area: Rect, notice: &str, ctx: &DrawCtx) {
+fn draw_notice_status_line(frame: &mut Frame, area: Rect, notice: Notice, ctx: &DrawCtx) {
+    let (text, color) = match notice {
+        Notice::Said(text) => (text, ctx.theme.text),
+        Notice::Warning(text) => (text, ctx.theme.warning),
+    };
     let text = oscilloscope_core::names::truncate_display_width(
-        &format!(" ▸ {notice}"),
+        &format!(" ▸ {text}"),
         area.width as usize,
     );
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            text,
-            Style::default().fg(ctx.theme.warning),
-        ))),
+        Paragraph::new(Line::from(Span::styled(text, Style::default().fg(color)))),
         area,
     );
 }
@@ -532,12 +537,12 @@ fn draw_tape_status_line(
     header: &oscilloscope_core::render::Header,
     narrow: bool,
     dialog_open: bool,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -633,6 +638,19 @@ pub(crate) fn draw_finished_step_line(
         Span::styled(format!("{tokens}{age}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The key bar of a run's screen: with the key for its question, first, as long as one is open.
+fn draw_run_key_bar(
+    frame: &mut Frame,
+    area: Rect,
+    items: &[(&str, &str)],
+    header: &oscilloscope_core::render::Header,
+    ctx: &DrawCtx,
+) {
+    let answer = (!header.waits.open.is_empty()).then_some(("a", "Answer"));
+    let items: Vec<(&str, &str)> = answer.into_iter().chain(items.iter().copied()).collect();
+    draw_key_bar(frame, area, &items, ctx);
 }
 
 /// A key bar line (§3.2), shared by every screen: `items` in
@@ -749,10 +767,11 @@ fn fullscreen_help_lines(ctx: &DrawCtx, offers_screens: bool, width: u16) -> Vec
     if offers_screens {
         rows.push(("0 1 2 3", "Tape Signal Flow Store", "?", "this help"));
         rows.push(quit);
-        rows.push(("T", "colour theme", "", ""));
+        rows.push(("T", "colour theme", "a", "answer what the run asks"));
     } else {
         rows.push(("T", "colour theme", "?", "this help"));
         rows.push(quit);
+        rows.push(ANSWER_HELP);
     }
     let mut lines: Vec<Line<'static>> = rows
         .iter()
@@ -4761,7 +4780,7 @@ fn draw_tape(
             ),
         )
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     if app.tape_fullscreen_step && screen.selected.is_some() {
@@ -4876,7 +4895,7 @@ fn draw_signal(
     );
     if app.tape_fullscreen_step && screen.open_step.is_some() {
         let keys = fullscreen_step_key_bar_items(true);
-        draw_key_bar(frame, sections[3], &keys, ctx);
+        draw_run_key_bar(frame, sections[3], &keys, header, ctx);
         draw_focused_step_detail(
             frame,
             sections[1],
@@ -4890,7 +4909,7 @@ fn draw_signal(
     }
     draw_signal_pane(frame, sections[1], full_area, screen, header, app, ctx);
     let keys = signal_key_bar_items(&app.signal_enter, app.signal_view.on_calls);
-    draw_key_bar(frame, sections[3], &keys, ctx);
+    draw_run_key_bar(frame, sections[3], &keys, header, ctx);
 }
 
 /// The chart and the ledger, with the Totals row at the bottom.
@@ -5022,12 +5041,12 @@ fn draw_signal_status_line(
     area: Rect,
     screen: &oscilloscope_core::spending_screen::SpendingScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -6221,6 +6240,9 @@ fn draw_paged_help(
     frame.render_widget(paragraph, content_area);
 }
 
+/// In the Keys of every screen of a run.
+const ANSWER_HELP: (&str, &str, &str, &str) = ("a", "answer what the run asks", "", "");
+
 /// §4's own Tape keys, plus the globals every key bar shares
 /// (`f`/`m`, folded into the `T` row since the overlay's own close
 /// row already covers `esc`) -- never the close row itself, added
@@ -6238,7 +6260,7 @@ fn tape_help_keys_rows(
         ("", "")
     };
     let rows = [
-        ("↑ ↓", "select a row", "j k", "same as ↑ ↓"),
+        ("↑ ↓", "select a row, or j k", ANSWER_HELP.0, ANSWER_HELP.1),
         ("PgUp PgDn", "move a page", "Home End", "first · last row"),
         ("g G", "same as Home · End", screens_keys, screens),
         ("enter", "open the step", "tab", "focus the detail pane"),
@@ -6431,6 +6453,7 @@ fn signal_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<L
             "follow the running phase",
         ),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
+        ANSWER_HELP,
     ];
     const QUIT_ROWS: &[(&str, &str, &str, &str)] = &[
         ("esc", "close · back", "q", "quit · confirms if running"),
@@ -6565,6 +6588,7 @@ fn flow_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Lin
         ("enter", "go in · open full-screen", "esc", "go out · close"),
         ("[ ]", "previous · next pass", "f", "follow Now"),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
+        ANSWER_HELP,
     ];
     let quit_row: (&str, &str, &str, &str) = if is_watch {
         ("q", "quit at once", "c", "inert · launched only")
@@ -6673,7 +6697,12 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
 /// The keys of the Store's Help: its own, then those of every screen.
 fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     let mut rows: Vec<(&str, &str, &str, &str)> = vec![
-        ("↑ ↓", "select a value", "enter", "open a group or step"),
+        (
+            "↑ ↓",
+            "select a value, or j k",
+            "enter",
+            "open a group or step",
+        ),
         (
             "tab",
             "into the value, back",
@@ -6682,7 +6711,7 @@ fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Li
         ),
         ("y", "copy the reference", "/", "search keys and values"),
         ("PgUp PgDn", "move a page", "esc", "end the search"),
-        ("j k", "same as ↑ ↓", "esc", "out of the value"),
+        (ANSWER_HELP.0, ANSWER_HELP.1, "esc", "out of the value"),
         ("Home End", "first / last row", "g G", "same as Home/End"),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
     ];
@@ -6806,7 +6835,7 @@ fn draw_store_status_line(
         return;
     }
     if let Some(notice) = app.status_notice(!header.waits.open.is_empty()) {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -6864,7 +6893,7 @@ fn draw_store(
     } else {
         store_key_bar_items(wide, is_going, app.store_value_scroll.is_some())
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     if step_open {
@@ -8133,12 +8162,12 @@ fn draw_flow_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -8486,7 +8515,7 @@ fn draw_flow(
         );
         flow_key_bar_items(full_area.width, !app.follow || run_ended, app.flow_timeline)
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     // §5: the Story pane needs 100 columns and 30 rows both -- the
@@ -13515,13 +13544,22 @@ mod tape_frame_goldens {
         )
     }
 
-    /// The lines that say what an `asks` frame shows.
-    fn asks_frame_head(screen: &str) -> String {
+    /// The lines that say what a frame of a run that asks shows, with the form or without it.
+    fn asks_frame_head(name: &str) -> String {
+        let (screen, state) = name.split_once("--").unwrap();
+        let (state, title, form) = match state.starts_with("answer") {
+            true => (
+                "answer",
+                "the form of its question",
+                ". `a` has opened its form",
+            ),
+            false => ("asks", "a run that waits for a person", ""),
+        };
         format!(
-            "#! title: osi — {screen} · a run that waits for a person\n\
-             #! state: asks\n\
+            "#! title: osi — {screen} · {title}\n\
+             #! state: {state}\n\
              #! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a \
-             question that has been open for 3m12s is in the place of the push\n\
+             question that has been open for 3m12s is in the place of the push{form}\n\
              #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo \
              test -p oscilloscope asks writes it\n"
         )
@@ -14995,6 +15033,16 @@ mod tape_frame_goldens {
     }
 
     fn assert_runs_frame_in(name: &str, screen: &RunsScreen, state: &RunsState) {
+        assert_runs_frame_under(name, screen, state, |_, _| {});
+    }
+
+    /// The same with what *over* draws over it.
+    fn assert_runs_frame_under(
+        name: &str,
+        screen: &RunsScreen,
+        state: &RunsState,
+        mut over: impl FnMut(&mut Frame, &Theme),
+    ) {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -15007,11 +15055,14 @@ mod tape_frame_goldens {
         let backend = TestBackend::new(size.0.parse().unwrap(), size.1.parse().unwrap());
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|f| crate::runs_screen::draw_runs(f, screen, state, true, RUNS_NOW, &ctx))
+            .draw(|f| {
+                crate::runs_screen::draw_runs(f, screen, state, true, RUNS_NOW, &ctx);
+                over(f, &theme);
+            })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        if name.contains("asks") {
-            update_frame(name, &asks_frame_head("runs"), buffer, &theme);
+        if name.contains("asks") || name.contains("answer") {
+            update_frame(name, &asks_frame_head(name), buffer, &theme);
         }
         let mock = parse_mock(name, &theme);
         let (last_row, edge) = (mock.height - 1, mock.width - 1);
@@ -15064,6 +15115,42 @@ mod tape_frame_goldens {
     fn runs_five_80x24_matches_the_frame() {
         let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
         assert_runs_frame("runs--five--80x24", &screen);
+    }
+
+    #[test]
+    fn runs_with_more_than_999_steps_keep_their_columns_apart() {
+        let rows = |done, planned, width| -> Vec<String> {
+            let mut blocks = five_runs();
+            for run in &mut blocks {
+                run.header.cost = None;
+                run.header.effects_done = done;
+                run.header.effects_planned_full = Some(planned);
+            }
+            let screen = RunsScreen::new(blocks, Vec::new());
+            let text = draw_runs_text(&screen, &RunsState::default(), true, width, 40);
+            let is_head = |row: &&str| {
+                let names = ["Order status", "Delivery windows", "Cart totals"];
+                row.contains(" RUN ") || names.iter().any(|name| row.contains(name))
+            };
+            text.lines().filter(is_head).map(String::from).collect()
+        };
+        for width in [110, 187] {
+            let rows = rows(1433, 1457, width);
+            let end = |row: &str, text: &str| {
+                let at = row
+                    .find(text)
+                    .unwrap_or_else(|| panic!("no {text:?} in {row:?}"));
+                row[..at].chars().count() + text.chars().count()
+            };
+            let column = end(&rows[0], " EFFECTS");
+            assert!(rows.len() > 3, "{rows:#?}");
+            for row in &rows[1..4] {
+                assert_eq!(end(row, "— 1433/1457    ETA "), column + 8, "{rows:#?}");
+            }
+        }
+        // Without the column, nothing moves.
+        assert_eq!(rows(1433, 1457, 80), rows(14, 57, 80));
+        assert!(rows(14, 57, 80).len() >= 3);
     }
 
     /// One run going, its lanes and calls opened, and three finished:
@@ -15123,9 +15210,10 @@ mod tape_frame_goldens {
         RunsScreen::new(blocks, lanes_earlier_runs(&[]))
     }
 
-    /// The line loses the time first, and then the end of the place.
+    /// The line loses the command first, as the key bar has the key, then the time, and then
+    /// the end of the place.
     #[test]
-    fn the_line_of_a_question_keeps_what_to_type_at_every_width() {
+    fn the_line_of_a_question_keeps_who_asks_at_every_width() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -15141,11 +15229,11 @@ mod tape_frame_goldens {
         };
         let whole = " ? Delivery windows · ship › open_pr asks · 3m12s ago · cof answer 363ec50a";
         assert_eq!(line(&rendered.header, 80), whole);
-        let short = " ? Delivery windows · ship › open_pr asks · cof answer 363ec50a";
+        let short = " ? Delivery windows · ship › open_pr asks · 3m12s ago";
         assert_eq!(line(&rendered.header, 70), short);
-        let cut = line(&rendered.header, 50);
-        assert!(Line::from(cut.as_str()).width() <= 50, "{cut}");
-        assert!(cut.contains("Delivery") && cut.ends_with(" asks · cof answer 363ec50a"));
+        let cut = line(&rendered.header, 36);
+        assert!(Line::from(cut.as_str()).width() <= 36, "{cut}");
+        assert!(cut.contains("Delivery") && cut.ends_with(" asks"), "{cut}");
         let open = &mut rendered.header.waits.open;
         open.push(open[0].clone());
         let two = line(&rendered.header, 90);
@@ -15159,7 +15247,7 @@ mod tape_frame_goldens {
         app.plan_notice = Some("no plan".to_string());
         assert_eq!(app.status_notice(true), None);
         app.warn("careful");
-        assert_eq!(app.status_notice(true), Some("careful"));
+        assert_eq!(app.status_notice(true), Some(Notice::Warning("careful")));
     }
 
     #[test]
@@ -15467,6 +15555,74 @@ mod tape_frame_goldens {
         for size in ["187x61", "120x30", "80x24"] {
             let name = format!("flow--asks--{size}");
             assert_lanes_frame(&name, ("asks", None));
+        }
+    }
+
+    /// The question of [`lanes_run_that_asks`] with all that somebody has to know, and one more
+    /// field; and what holds its run.
+    fn answering(
+        ctrl_c: crate::answering::CtrlC,
+    ) -> (
+        crate::answering::Answering,
+        (tempfile::TempDir, electricity_ask::folder::QuestionsOfRun),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("questions");
+        let text = |json: serde_json::Value| electricity_json::loads(&json.to_string()).unwrap();
+        let dict = |json| text(json).as_dict().unwrap().clone();
+        let run_id = "363ec50a-bc26-4c13-9e1d-fabdbc7380fd";
+        let about = serde_json::json!({"document": "change.yml", "label": "Delivery windows"});
+        let run = electricity_ask::folder::QuestionsOfRun::new(run_id, dict(about));
+        let mut run = run.within(place.clone());
+        let options = serde_json::json!([
+            {"value": "open", "label": "Open It",
+             "description": "Two pull requests, one for each repository. Your name is on them."},
+            {"value": "change", "label": "Change Something",
+             "description": "The agent goes back to the build with what you write."},
+            {"value": "stop", "label": "Stop Here",
+             "description": "The branches stay, and nothing is opened."}
+        ]);
+        let asked = serde_json::json!({
+            "path": ASKING_STEP, "asked_at": ANSWERED_AT.0, "document": "change.yml",
+            "form": {
+                "title": "Open a pull request with this change?",
+                "details": "Let customers choose the hour of a delivery (orders, storefront)\n\n\
+                    12 files, +348 -61 · 214 tests pass · coverage 86%\n\
+                    An order for 14:00-16:00 arrives with that window.",
+                "single": false,
+                "fields": [
+                    {"name": "what", "question": "Open It?", "type": "string",
+                     "options": options, "other": true, "required": true},
+                    {"name": "reviewers", "question": "Reviewers", "type": "string",
+                     "required": false}
+                ]
+            }
+        });
+        std::mem::forget(run.ask(dict(asked)).unwrap());
+        let mut answering = crate::answering::Answering::within(Some(place));
+        answering.open(Some(run_id), ctrl_c);
+        assert!(answering.is_open());
+        (answering, (dir, run))
+    }
+
+    /// When the question of [`answering`] was asked, and when it is looked at.
+    const ANSWERED_AT: (&str, &str) = ("2026-12-22T01:46:26Z", "2026-12-22T01:49:38Z");
+
+    #[test]
+    fn the_form_of_a_question_that_asks_matches_the_frames() {
+        use crate::answering::CtrlC;
+        let now = ANSWERED_AT.1.parse().unwrap();
+        for size in ["187x61", "120x30", "80x24", "60x24"] {
+            let (mut form, _run) = answering(CtrlC::StopsTheRun);
+            let name = format!("flow--answer--{size}");
+            assert_lanes_frame_under(&name, ("asks", None), |frame, theme| {
+                form.draw_at(frame, Some(true), now, theme);
+            });
+            let (mut form, _run) = answering(CtrlC::LeavesOsi);
+            let (name, state) = (format!("runs--answer--{size}"), RunsState::default());
+            assert_runs_frame_under(&name, &runs_that_ask(), &state, |frame, theme| {
+                form.draw_at(frame, Some(true), now, theme);
+            });
         }
     }
 
@@ -16475,7 +16631,16 @@ mod tape_frame_goldens {
     }
 
     /// Compares the whole screen with a frame.
-    fn assert_lanes_frame(name: &str, (which, selected): (&str, Option<&str>)) {
+    fn assert_lanes_frame(name: &str, of: (&str, Option<&str>)) {
+        assert_lanes_frame_under(name, of, |_, _| {});
+    }
+
+    /// The same with what *over* draws over it.
+    fn assert_lanes_frame_under(
+        name: &str,
+        (which, selected): (&str, Option<&str>),
+        mut over: impl FnMut(&mut Frame, &Theme),
+    ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let size = name
@@ -16511,13 +16676,14 @@ mod tape_frame_goldens {
                     Some(&screen),
                     None,
                     None,
-                )
+                );
+                over(f, &theme);
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
         match which {
             "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
-            "asks" => update_frame(name, &asks_frame_head("flow"), buffer, &theme),
+            "asks" => update_frame(name, &asks_frame_head(name), buffer, &theme),
             _ => {}
         }
         let mock = parse_mock(name, &theme);
@@ -18461,7 +18627,7 @@ effects:
                 "expected §4's own Tape keys:\n{merged}"
             );
             assert!(
-                merged.contains("same as ↑ ↓")
+                merged.contains("select a row, or j k")
                     && merged.contains("filter rows")
                     && merged.contains("errors only"),
                 "expected the movement aliases and /-e, settling issue #684's own frame-locked blank rows:\n{merged}"
@@ -18578,7 +18744,7 @@ effects:
             "expected §4's own Tape keys:\n{keys_page}"
         );
         assert!(
-            keys_page.contains("same as ↑ ↓")
+            keys_page.contains("select a row, or j k")
                 && keys_page.contains("filter rows")
                 && keys_page.contains("errors only"),
             "expected the movement aliases and /-e, settling issue #684's own frame-locked blank rows:\n{keys_page}"
@@ -19146,7 +19312,7 @@ effects:
         );
         const TAPE_PHRASES: &[&str] = &[
             "select a row",
-            "same as ↑ ↓",
+            "answer what the run asks",
             "move a page",
             "first · last row",
             "same as Home · End",
@@ -19229,6 +19395,7 @@ effects:
             "cof 0.1.0",
         );
         const SIGNAL_PHRASES: &[&str] = &[
+            "answer what the run asks",
             "select a phase or a lane",
             "fold a phase · open a step",
             "follow the running phase",
@@ -19305,6 +19472,7 @@ effects:
             "cof 0.1.0",
         );
         const FLOW_PHRASES: &[&str] = &[
+            "answer what the run asks",
             "scroll · select a phase",
             "select a lane or call",
             "go in · open full-screen",
@@ -19385,7 +19553,7 @@ effects:
             "copy the reference",
             "out of the value",
             "open a group or step",
-            "same as ↑ ↓",
+            "answer what the run asks",
             "move a page",
             "first / last row",
             "same as Home/End",

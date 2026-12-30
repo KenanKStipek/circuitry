@@ -901,7 +901,7 @@ TUI loop (osi's own error, the engine exiting, a confirmed quit), and a
 panic hook installed alongside it restores the terminal before the
 default panic handler's own message would otherwise print into it.
 crossterm's own blocking `event::read()` loop, on its own thread
-(`spawn_event_reader`), only ever starts once `TerminalGuard::enter`
+(`EventReader::spawn`), only ever starts once `TerminalGuard::enter`
 has returned on a path that owns the whole terminal lifecycle itself
 (a plain `osi watch`, or Runs) --
 spawning it any earlier risks that thread's own first read racing
@@ -1106,6 +1106,20 @@ still reads from glyphs and modifiers, never colour alone.
   the question, for at most as long as it holds an `end`. Without events, the state has the question at
   once, but not that a model wrote it: the folder is asked first there, too. The line of the step's end says how it was
   answered, and never the answer.
+- **`a`.** `answering::Answering` puts an `electricity_ask::DrawnForm` over whatever screen is drawn, and the
+  answer goes through `electricity_ask::folder::send`. osi decides nothing about fields, options or
+  checks: it gives the form a size, the keys (`key_of`) and, while an answer is on its way, no more
+  keys; and it draws its lines (`Line`, `Style`) in the roles of the theme. One `Answering` lives as long
+  as osi does, above Runs and the run that is opened from it, so a form that was put off keeps its text.
+  So does one whose answer the run hasn't looked at within ten seconds (`Outcome::Waits`): it is closed and
+  put off, as the run may still refuse the answer. If another answer is in the way (`Outcome::Another`) and
+  the question is still open, the form stays. It goes with the question.
+- **Keys while it is open.** All go to the form but Ctrl-C, which osi handles as always, before anything
+  else. `events::EventReader` splits Alt with a key into `esc` and the key, except for a form. Bracketed
+  paste is on only while a form is open. What is typed before the next question opens is dropped.
+- **An editor (`ctrl+g`)** gets the whole terminal: the reader thread rests, or it would take the editor's keys,
+  the screen is left, and afterwards everything is drawn anew. Ctrl-C is the editor's then. osi's loop
+  waits for its end; a SIGTERM or SIGHUP ends the editor first.
 
 ### 6.3a Screens and `--glance` (issue #626)
 
@@ -2550,7 +2564,7 @@ again only when its newest file has changed
 *One terminal.* Toggling raw mode and the alternate screen off and on
 again within one process left a real terminal's write side returning an
 I/O error for the rest of the process. `run_runs` therefore holds one
-`TerminalGuard`, and one event-reader thread (`spawn_event_reader`),
+`TerminalGuard`, and one event-reader thread (`EventReader::spawn`),
 for Runs and every run opened from it.
 `run_tui_watch` takes a `manage_terminal` flag: `true` is `osi watch`'s
 own, self-contained lifecycle; `false`, for a run opened from here,
@@ -3266,7 +3280,7 @@ compiles with its own `-e` entries, as §5 describes.
 **A plan osi can't compile** (a document that doesn't parse, an input the run never had) is
 said on the status line, the row above the key bar, on every screen: `▸ couldn't compile a plan
 (<reason>); running from observations only`, in the theme's warning colour, cut with `⋯` to the
-line's width (`tui::draw_plan_notice_status_line`, `App::plan_notice`). It takes the place of
+line's width (`tui::draw_notice_status_line`, `App::plan_notice`). It takes the place of
 whatever that line would otherwise read -- the newest finished step, or the run's Starting or
 Ended summary -- for as long as osi shows the run. The status line, rather than the header or
 the Story, because it is the one row every screen shares that already carries news about the

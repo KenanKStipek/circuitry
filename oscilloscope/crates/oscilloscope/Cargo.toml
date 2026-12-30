@@ -56,6 +56,9 @@ chrono = "0.4"
 # at all.
 libc = "0.2"
 
+# The form of a question, and the folder in which runs ask.
+electricity-ask = { path = "../../../electricity/crates/electricity-ask" }
+
 [dev-dependencies]
 tempfile = "3"
 insta = "1"
@@ -66,6 +69,6 @@ indexmap = "2"
 # Only for the TUI's own golden tests, which build a small plan by
 # hand the same way oscilloscope-core's own plan.rs tests do: no new
 # code path exercises these two outside `#[cfg(test)]`.
-electricity-ask = { path = "../../../electricity/crates/electricity-ask" }
 electricity-bytecode = { path = "../../../electricity/crates/electricity-bytecode" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
+electricity-json = { path = "../../../electricity/crates/electricity-json" }

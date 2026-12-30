@@ -149,6 +149,7 @@ class DrawnForm:
                 self._pages.append([])
             self._pages[-1].append(at)
         self._has_review = len(self._pages) > 1
+        self._ctrl_c = "Stop the Run"
         #: The fields whose mistakes are shown, and the pages that were gone through.
         self._judged: set[int] = set()
         self._gone_through: set[int] = set()
@@ -163,6 +164,10 @@ class DrawnForm:
 
     def resize(self, size: tuple[int, int]) -> None:
         self._size = size
+
+    def ctrl_c_does(self, verb: str) -> None:
+        """What ``ctrl+c`` is said to do, if it doesn't stop the run."""
+        self._ctrl_c = verb
 
     def text_to_edit(self) -> str:
         """What ``ctrl+g`` opens in an editor."""
@@ -712,7 +717,7 @@ class DrawnForm:
 
     def _hints(self, *, has_more: bool) -> list[tuple[str, str]]:
         """The keys that do something now. *has_more* if a text isn't shown to its end."""
-        stop = ("ctrl+c", "Stop the Run")
+        stop = ("ctrl+c", self._ctrl_c)
         if self._reader is not None:
             return [("↑↓", "Scroll"), ("space", "Next Part"), ("v", "Back"), stop]
         ends = [("esc", "Later"), stop]

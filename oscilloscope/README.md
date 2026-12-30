@@ -230,7 +230,8 @@ osi knows of on one screen, also when only one is going or none is.
 - **With no runs at all:** where osi looked and three ways to start one.
 
 Keys: `↑↓`/`j k`/`Home End`/`g G` select a run, `enter` opens it on its
-Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `x`
+Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `a` answers
+what the selected run asks ([how](#answer-with-a)). `x`
 dismisses the selected finished run and `X` all of them; a dismissed run is
 an earlier one from then on. `t` shows the runs on one clock and `t` again
 the blocks. `T` cycles the colour theme, `?` shows Runs' Help, with the symbols of the blocks or of the clock. `q` quits at once: the runs go on. A
@@ -264,11 +265,12 @@ long as nothing else in there runs. A run in which only a question is open is
 `● Running`, and the question is shown all the same.
 
 - **Runs** has every run on this computer that waits on top, whoever started it: with the
-  step, the question, its first options and the command that answers it. The first line of the
-  screen counts them. A run that was started without `--live-state` and `--events` is there as
-  well, with what is known about it; there is nothing to open, and `enter` says so.
-- **In a run,** the status line of every screen has the oldest open question and the command
-  (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
+  step, the question, its first options and, where there is room, the command that answers it. The
+  first line of the screen counts them. A run that was started without `--live-state` and `--events` is there as
+  well, with what is known about it; there is nothing to open, and `enter` says so. You can
+  answer it all the same.
+- **In a run,** the status line of every screen has the oldest open question and, where there is
+  room, the command (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
   options. While osi follows, it selects the step that asks, on every screen and before anything
   that works: with several open, the one that has waited longest. What you select yourself stays.
   Once there is an answer, the pane says where it came from and after how long:
@@ -279,8 +281,30 @@ long as nothing else in there runs. A run in which only a question is open is
   command, `--glance` reads `waits 3m12s` with it, and bare `osi` in a script puts `waits` and
   the command at the end of the run's line. What was answered is never in the log.
 
-You answer in the terminal of the run, with `cof answer` or in Circuitry Studio. osi can't
-take an answer yet.
+### Answer with `a`
+
+`a` opens the form of the question over any screen: on Runs that of the selected run, else that
+of the run on the screen. It is [the same form](../docs/plugins/ask.md#when-the-run-waits-for-you)
+as in the terminal of the run, and its last line says which keys work. While it is open, every key
+is for the form, so `q`, `?` and the digits are text there. What you paste comes as one text, and
+`ctrl+g` opens the text of a field with several lines in your editor (`VISUAL` or `EDITOR`).
+
+- **`esc`** puts the question off. What you have filled in is there again with the next `a`, as
+  long as osi is open. A countdown stands still while you type, and goes on after `esc`.
+- **With several open questions** the frame says which one it is (`1 of 2`). After an answer the
+  next one opens. With `esc` and `a` you also get to the next without an answer.
+- **If the run doesn't take the answer,** the form stays, with the reason. If somebody answers
+  somewhere else first, it closes, and the status line says where.
+- **If the run hasn't looked at the answer after ten seconds,** because it is paused, for example,
+  the form closes, and the status line says so. The run looks at it once it goes on. If it refuses it
+  then, the question stays open, and what you have filled in is there again with `a`. As long as an
+  answer waits like this, no other one is sent.
+- **Ctrl-C** does what it does without the form: it stops a run that osi has started, and else it
+  leaves osi. The last line of the form says which.
+
+You can also answer in the terminal of the run, with `cof answer` or in Circuitry Studio. The
+first answer counts. osi keeps nothing of what you type, neither in its log nor in its history;
+the answer that you send is saved with the run.
 
 **Waiting isn't work.** The time in which a question was open and nothing else ran isn't in the
 run's time, nor in that of its phases and steps, and not in what is usual. While a question is open, there is
@@ -289,7 +313,7 @@ it waited, and beside it is how long. The clock of Runs is the time of day, so t
 a dotted line.
 
 osi finds the questions in the folder of [`cof answer`](../docs/plugins/ask.md#who-can-answer),
-and only reads it. If others can open that folder, Runs says which `chmod` helps.
+and puts yours there. If others can open that folder, Runs says which `chmod` helps.
 
 ## The terminal UI
 
@@ -597,6 +621,7 @@ run share the last row.
 | `n` / `End` | go back to now, and follow the running phase |
 | `+` / `-` | zoom the chart in and out |
 | `f` | follow the running phase again (on by default) |
+| `a` | answer what the run asks |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 
@@ -728,6 +753,7 @@ exactly its own keys and the globals every key bar shares.
 | `esc` | one level back out; from the run's own level, back to Runs when the run was opened there |
 | `[` / `]` | the previous / next pass of a sequential loop |
 | `f` | follow the run again, at its own level (on by default) |
+| `a` | answer what the run asks |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 | `c` | cancel, with a confirm (the same as a confirmed `q`) |
@@ -840,6 +866,7 @@ text, in any case, in the groups they are in, and `esc` ends the search.
 | `y` | copy the reference to the terminal's clipboard |
 | `/` | search keys and values: type the text, then `⏎`; an empty text or `esc` ends the search |
 | `f` | follow the newest value, or stop following |
+| `a` | answer what the run asks |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 | `c` | cancel, with a confirm (the same as a confirmed `q`) |

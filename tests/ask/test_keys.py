@@ -120,6 +120,14 @@ def test_a_screen_that_is_over_takes_and_draws_nothing() -> None:
         found[3] &= ~termios.PENDIN
         return found
 
+    def everything() -> bytes:
+        """What was written until now. Linux gives it in parts, and later."""
+        os.write(theirs, b"|")
+        seen = b""
+        while not seen.endswith(b"|"):
+            seen += os.read(ours, 65536)
+        return seen[:-1]
+
     ours, theirs = pty.openpty()
     try:
         before = settings()
@@ -128,14 +136,12 @@ def test_a_screen_that_is_over_takes_and_draws_nothing() -> None:
         assert settings() != before
         screen.put_back_at_the_end()
         assert settings() == before
-        os.read(ours, 65536)
-        os.set_blocking(ours, False)
+        assert everything()
         screen.take()
         screen.draw(["a form"], is_whole=True)
         screen.write("more")
         assert settings() == before
-        with pytest.raises(BlockingIOError):
-            os.read(ours, 65536)
+        assert everything() == b""
     finally:
         os.close(ours)
         os.close(theirs)
