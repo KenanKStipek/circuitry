@@ -12,6 +12,7 @@ import { TopBar } from "./frame/TopBar";
 import { createPressSwitch } from "./kit/press";
 import { Tabs, TabsPanel } from "./kit/tabs";
 import { toast, Toasts } from "./kit/toast";
+import { ForgetRunDialog } from "./questions/ForgetRunDialog";
 import { LeaveRunsDialog } from "./runs/LeaveRunsDialog";
 import { RunDialog } from "./runs/RunDialog";
 import { RunsScreen } from "./runs/RunsScreen";
@@ -248,6 +249,7 @@ export function App(props: AppProps) {
       <Difference />
       <LeaveDialog />
       <LeaveRunsDialog />
+      <ForgetRunDialog />
       <RunDialog />
       <TryDialogs />
       <ElectricityDialogs />

@@ -27,7 +27,7 @@ async function begin(core: Partial<Core> = {}) {
   } as Core;
   const answering = createAnswering({ core: asks, failed, say });
   const hear = async (lines = open.map(({ line }) => line)) => {
-    const all: Questions = { questions: lines, trouble: null };
+    const all: Questions = { questions: lines, answered: [], trouble: null };
     answering.hear(all);
     await settled();
   };

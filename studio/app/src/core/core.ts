@@ -139,6 +139,9 @@ export type LastRun = LastRun_Serialize;
 /** The questions to a person that wait on this computer, the oldest first. */
 export type Questions = Questions_Serialize;
 export type QuestionLine = QuestionLine_Serialize;
+/** A run that isn't there any more: an answer starts it again. */
+export type PausedRun = NonNullable<QuestionLine["paused"]>;
+/** One that has all its answers, and only has to be started. */
 export type AnsweredRun = Questions["answered"][number];
 /** The form of a question, as it is shown. */
 export type Form = Form_Serialize;

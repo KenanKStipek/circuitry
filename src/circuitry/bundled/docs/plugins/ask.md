@@ -406,6 +406,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   the command that goes on as `goes_on_with`.
 - **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
   the run again, which is then `osi`'s own. `x` forgets it.
+- **Circuitry Studio** lists such a run under Waiting for You, and as `Paused` among the runs. Your
+  answer starts it again, as a run of the Studio.
 - **`cof run --resume <run>`** does the same without `cof answer`, with the id of the run or
   the beginning of it, and so does `electricity run --resume <run>`. It needs no document
   and no inputs: the run has both. Options that say how it is shown and saved count, as

@@ -106,7 +106,9 @@ export const tauriCore: Core = {
   },
   answer: (id, draft) => commands.answer(id, draft),
   goOnWith: (runId) => commands.goOnWith(runId),
-  forgetRun: async (runId) => void (await commands.forgetRun(runId)),
+  async forgetRun(runId) {
+    await commands.forgetRun(runId);
+  },
   whatBecameOf: (id) => commands.whatBecameOf(id),
   choosePath: (question, folder) => commands.choosePath(question, folder),
   previewForm: (path, text, step, draft) => commands.previewForm(path, text, step, draft),
