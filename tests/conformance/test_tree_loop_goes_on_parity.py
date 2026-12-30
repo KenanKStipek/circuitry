@@ -115,7 +115,7 @@ def test_the_finished_passes_are_kept_and_the_failed_one_goes_on_inside(two: _Tw
     ids=["one replaced", "one more", "two fewer", "the first one gone", "none"],
 )
 def test_a_pass_whose_item_is_another_one_now_runs_again(two: _Two, items: list[str], runs_again: list[str]) -> None:
-    state = two.fails(_loop(*_AB, more="collect: a, "), items=["0", "1", "2", "3"], in_="b-1")
+    state = two.fails(_loop(*_AB, more="collect: a, label: 'of {{files}}', "), items=["0", "1", "2", "3"], in_="b-1")
     state["input"]["items"] = items
     log, prime = two.goes_on(state)
     assert sorted(log) == runs_again
@@ -125,8 +125,9 @@ def test_a_pass_whose_item_is_another_one_now_runs_again(two: _Two, items: list[
         assert [name for name in loop if name.startswith("iter_")] == [f"iter_{i}" for i in range(len(items))]
         assert loop["meta"]["finished_passes"] == list(range(len(items)))
         assert len(loop["meta"]["item_digests"]) == len(items)
+        assert loop["meta"]["pass_labels"] == [f"of {item}" for item in items]
     else:
-        assert "finished_passes" not in loop["meta"] and "item_digests" not in loop["meta"]
+        assert not {"finished_passes", "item_digests", "pass_labels"} & {*loop["meta"]}
 
 
 def test_both_engines_know_every_item_again(two: _Two) -> None:
