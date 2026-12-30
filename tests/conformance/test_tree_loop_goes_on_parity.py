@@ -14,6 +14,7 @@ import pytest
 
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
 from .test_paused_run_parity import _Runs, runs  # noqa: F401
+from .test_tree_loop_random import _without_times
 
 pytestmark = pytest.mark.parametrize("engines", [("cof", "electricity"), ("electricity", "cof")], ids="-".join)
 
@@ -128,6 +129,24 @@ def test_a_pass_whose_item_is_another_one_now_runs_again(two: _Two, items: list[
         assert loop["meta"]["pass_labels"] == [f"of {item}" for item in items]
     else:
         assert not {"finished_passes", "item_digests", "pass_labels"} & {*loop["meta"]}
+        assert {*loop} == {"value", "meta", "collected"}
+
+
+@pytest.mark.parametrize("items", [[], None], ids=["an empty list", "no list"])
+def test_without_items_the_loop_is_as_after_a_run_in_one_go(two: _Two, items: list[str] | None) -> None:
+    """A later step that reads ``prime.files.last`` doesn't get the value of an item that is gone."""
+    loop = _loop(*_AB, more="collect: a, label: 'of {{files}}', on_error: continue, ")
+    state = two.fails(loop, _step("last"), items=["0", "1", "2"], in_="last")
+    assert "iter_0" in state["prime"]["files"] and "last" in state["prime"]["files"]
+    _is_killed_in(state["prime"]["files"])
+    state["input"]["items"] = items
+    log, prime = two.goes_on(state)
+    assert log == ["last"]
+    (two.runs.work / "given.json").write_text(json.dumps({"input": state["input"]}))
+    run = two.runs.start(two.engines[1], "doc.yml", "--state", "given.json", "--out", str(two.out))
+    code, said = two.runs.end(run)
+    assert code == 0, said
+    assert _without_times(prime) == _without_times(json.loads(two.out.read_text())["prime"])
 
 
 def test_both_engines_know_every_item_again(two: _Two) -> None:
@@ -222,6 +241,36 @@ def test_until_a_step_in_the_passes_and_then_resume(two: _Two) -> None:
     )
     assert state["prime"]["files"]["meta"]["finished_passes"] == [0]
     assert two.goes_on(state)[0] == ["b-1", "last"]
+
+
+_USED = "{type: use, name: it, path: child.yml, inputs: {items: {from: input.items}}}"
+_IN_A_PASS = _loop(_loop(*_AB, of="outer.parts"), name="outer", flow="chain")
+
+
+@pytest.mark.parametrize(
+    ("document", "path", "items", "others"),
+    [
+        (_loop(*_AB), "prime.files.iter_1", ["0", "1"], ["0", "new"]),
+        (_USED, "prime.it.files.iter_1", ["0", "1"], None),
+        (_IN_A_PASS, "prime.outer.iter_0.files.iter_1", [{"parts": ["0", "1"]}], [{"parts": ["0", "new"]}]),
+    ],
+    ids=["a loop", "in a used document", "in a pass"],
+)
+def test_resume_until_a_step_in_a_pass(
+    two: _Two, document: str, path: str, items: list[Any], others: list[Any] | None
+) -> None:
+    """It is refused if the pass is kept, and not if another item is there now."""
+    (two.runs.work / "child.yml").write_text(f"effects:\n  - {_loop(*_AB)}\n")
+    head = "runtime: {state: {record_children: true}}\n"
+    state = two.fails(document, _step("last"), items=items, in_="b-1", head=head)
+    (two.runs.work / "saved.json").write_text(json.dumps(state))
+    until = ("--resume", "x", "--until", f"{path}.a")
+    code, said = two.runs.end(two.runs.start(two.engines[1], "doc.yml", "--state", "saved.json", *until))
+    assert code != 0
+    assert "--resume doesn't run it again" in " ".join(said.split())
+    if others is not None:
+        log, _ = two.goes_on(state, *until, "-e", f"items={json.dumps(others)}")
+        assert log == ["a-new"]
 
 
 def test_from_a_step_in_a_pass_and_then_resume(two: _Two) -> None:

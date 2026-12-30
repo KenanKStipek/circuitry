@@ -19,7 +19,7 @@ const DIGITS: usize = 16;
 
 /// What is saved of the *item* of a pass: it can be long, or secret. `None` if it can't be
 /// written as JSON. Then its pass isn't known again.
-fn item_digest(item: &Value) -> Value {
+pub(crate) fn item_digest(item: &Value) -> Value {
     match super::use_::canonical_json_digest(item) {
         Ok(digest) => Value::from(&digest[..DIGITS]),
         Err(_) => Value::None,

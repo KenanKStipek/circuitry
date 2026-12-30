@@ -189,7 +189,12 @@ pub(crate) fn prepare(
         return Ok(prepared);
     }
     let state = Rc::new(store.snapshot(&store.root));
-    let load = child_loader(runtime_config, orchestration_dir, program, state);
+    let load = child_loader(
+        runtime_config,
+        orchestration_dir,
+        program,
+        Rc::clone(&state),
+    );
     if steps.starts_at_a_step() {
         let prime = store
             .child(&store.root, &root_key)
@@ -224,7 +229,7 @@ pub(crate) fn prepare(
                 prime: &prime,
                 cursor: &prepared.cursor,
             },
-            (false, true) => Start::Saved(&prime),
+            (false, true) => Start::Saved(&state),
             (false, false) => Start::Anew,
         };
         if let Some(problem) = until_error(&program.root, until, &start, load.as_ref()) {

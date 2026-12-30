@@ -8,8 +8,9 @@ they begin and when they end. Then two things have to be so:
   after the step had begun yet.
 * The state at the end is that of a run in one go.
 
-``python -m tests.conformance.test_tree_loop_random <electricity> <first seed> <how many>``
-runs more of them.
+``python -m tests.conformance.test_tree_loop_random <electricity> <first seed> <how many>
+<share of cof>`` runs more of them. The share of the runs that are on ``cof``, which is slower
+to start, goes from 0 to 1.
 """
 
 from __future__ import annotations

@@ -89,6 +89,22 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def collection_at(path: str, ctx: Mapping[str, Any]) -> tuple[list[Any], str | None]:
+    """The list at an ``each``'s *path* in *ctx*, or an empty one and why there is none."""
+    current: Any = ctx
+    for part in path.split("."):
+        if not part:
+            continue
+        if not isinstance(current, Mapping):
+            return [], f"path {path!r} hit non-dict at segment {part!r}"
+        current = current.get(part)
+        if current is None:
+            return [], f"path {path!r} resolved to None at segment {part!r}"
+    if isinstance(current, list):
+        return current, None
+    return [], f"path {path!r} resolved to {type(current).__name__} instead of list"
+
+
 def _forget_passes_after(node: dict[str, Any], last: int) -> None:
     """Drop the passes after *last* that an earlier run left in *node*: a
     ``--resume`` would go on in the next one."""
@@ -624,6 +640,7 @@ class LoopRuntime:
                     meta.pop("progress", None)  # No pass runs.
                     if not collection and has_finished_passes(meta):
                         # The loop is over, and has none of the passes that an earlier run left.
+                        TreePasses(child_store, []).go_on()
                         for field in (*TREE_PASS_FIELDS, "pass_labels"):
                             meta.pop(field, None)
 
@@ -1627,31 +1644,10 @@ class LoopRuntime:
         if not self.defn.each_def:
             return [], None
 
-        path = self.defn.each_def.in_path
-
-        # Navigate the path
-        current: Any = ctx
-        for part in path.split("."):
-            if not part:
-                continue
-            if isinstance(current, dict):
-                current = current.get(part)
-            else:
-                error = f"path {path!r} hit non-dict at segment {part!r}"
-                logger.warning("Loop collection %s; running zero iterations", error)
-                return [], error
-            if current is None:
-                error = f"path {path!r} resolved to None at segment {part!r}"
-                logger.warning("Loop collection %s; running zero iterations", error)
-                return [], error
-
-        if isinstance(current, list):
-            return current, None
-        error = (
-            f"path {path!r} resolved to {type(current).__name__} instead of list"
-        )
-        logger.warning("Loop collection %s; running zero iterations", error)
-        return [], error
+        collection, error = collection_at(self.defn.each_def.in_path, ctx)
+        if error is not None:
+            logger.warning("Loop collection %s; running zero iterations", error)
+        return collection, error
 
     def _bounds_text(self, items: int) -> str | None:
         """What is wrong with a collection of so many *items*, or None."""

@@ -11,14 +11,15 @@ use crate::Level;
 use crate::exec::dynamic::{names_of_ops, region_ops};
 use crate::exec::is_truthy;
 use crate::exec::reflector::{plan_ended, plan_use_op};
+use crate::exec::tree_passes::item_digest;
 use crate::frame::same_entry;
 use crate::totals::effect_totals_fields;
 use crate::writes::{self, NodeBefore, Own, TakenBack, drop_bad_writes, is_parallel};
 use electricity_bytecode::{
-    LeafKind, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
+    LeafKind, LoopSpec, NodeKind, OnError, Op, ReflectorOp, Region, ResumeMode, UseOp,
 };
 use electricity_value::{Dict, IntValue, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -1912,7 +1913,7 @@ impl<'a> LibraryRefs<'a> {
 pub enum Start<'a> {
     /// Its first step.
     Anew,
-    /// `--resume`: the steps as they were saved.
+    /// `--resume`: the whole state, with the steps as they were saved.
     Saved(&'a Value),
     /// `--from` or `--set` at this step.
     At {
@@ -1951,13 +1952,22 @@ pub fn until_error(root: &Op, path: &str, start: &Start<'_>, load: &ChildLoader)
             "The run starts at {from_path}, so this step is reused and doesn't run."
         ));
     }
-    if let (None, Start::Saved(Value::Dict(prime))) = (&problem, start) {
+    let saved = match start {
+        Start::Saved(state) => state.as_dict(),
+        _ => None,
+    };
+    let prime = saved.and_then(|state| get_dict(state, root_name));
+    if let (None, Some(state), Some(prime)) = (&problem, saved, prime) {
         let list = SavedList {
             holder: prime,
             nodes: prime,
             prefix: String::new(),
         };
-        if resume_keeps(effects, &list, &steps, load, is_tree(region)) {
+        let scope = Scope {
+            names: by_name(state).collect(),
+            prime: HashMap::new(),
+        };
+        if resume_keeps(effects, &list, &steps, load, &scope, is_tree(region)) {
             problem = Some(
                 "This step is finished in the saved state, and --resume doesn't run it again. \
                  Use --from to say where the run begins."
@@ -1975,15 +1985,55 @@ struct SavedList<'a> {
     prefix: String,
 }
 
+/// What a loop can read, to find the list of its `each`.
+#[derive(Clone, Default)]
+struct Scope<'a> {
+    names: HashMap<&'a str, &'a Value>,
+    /// What is in `prime`.
+    prime: HashMap<&'a str, &'a Value>,
+}
+
+impl<'a> Scope<'a> {
+    /// `core/scope.py::scope_ctx`.
+    fn with(&self, nodes: &'a Dict) -> Self {
+        let mut scope = self.clone();
+        scope.names.extend(by_name(nodes));
+        scope.prime.extend(by_name(nodes));
+        scope
+    }
+
+    /// `core/loop.py::collection_at`. Empty if there is no list.
+    fn collection_at(&self, path: &str) -> &'a [Value] {
+        let mut parts = path.split('.').filter(|part| !part.is_empty());
+        let first = match parts.next() {
+            Some("prime") => parts.next().and_then(|name| self.prime.get(name)),
+            Some(name) => self.names.get(name),
+            None => None,
+        };
+        let inside = |value: &'a Value, name| get(value.as_dict()?, name);
+        match first.and_then(|first| parts.try_fold(*first, inside)) {
+            Some(Value::List(items)) => items,
+            _ => &[],
+        }
+    }
+}
+
+fn by_name(dict: &Dict) -> impl Iterator<Item = (&str, &Value)> {
+    let with_name = |(name, value)| Some((Value::as_str(name)?, value));
+    dict.iter().filter_map(with_name)
+}
+
 /// Whether an ordinary `--resume` reuses the step: it and all that comes before
-/// it finished.
+/// it finished. *scope* is what is around the *effects* to read.
 fn resume_keeps(
     effects: &[Op],
     list: &SavedList<'_>,
     steps: &[&str],
     load: &ChildLoader,
+    scope: &Scope<'_>,
     tree: bool,
 ) -> bool {
+    let scope = scope.with(list.nodes);
     let holds = |effect: &Op| names(effect).contains(steps[0]);
     let mut kept = false;
     for (index, effect) in effects.iter().enumerate() {
@@ -1997,7 +2047,7 @@ fn resume_keeps(
             kept |= holds(effect);
         } else if holds(effect) {
             return saved.is_some_and(|meta| {
-                resume_keeps_inside(effect, meta, list, &record_key, steps, load)
+                resume_keeps_inside(effect, meta, list, &record_key, steps, load, &scope)
             });
         } else if !is_report {
             // What comes after it runs again, also another step of that name.
@@ -2015,6 +2065,7 @@ fn resume_keeps_inside(
     record_key: &str,
     steps: &[&str],
     load: &ChildLoader,
+    scope: &Scope<'_>,
 ) -> bool {
     let (node, rest) = match &effect.name {
         Some(name) => (get_dict(list.nodes, name), &steps[1..]),
@@ -2044,9 +2095,9 @@ fn resume_keeps_inside(
                 }),
             };
             let effects = reached(branch(region, then), meta);
-            list.is_some_and(|list| resume_keeps(effects, &list, rest, load, false))
+            list.is_some_and(|list| resume_keeps(effects, &list, rest, load, scope, false))
         }
-        NodeKind::Control(Region::Loop { body, .. }) => {
+        NodeKind::Control(Region::Loop { body, spec, .. }) => {
             let (Some(node), Some(n)) = (node, pass_number(rest[0])) else {
                 return false;
             };
@@ -2062,14 +2113,28 @@ fn resume_keeps_inside(
             let Some(pass) = get_dict(node, rest[0]).filter(|_| rest.len() > 1) else {
                 return false;
             };
-            let is_missing = match (tree, get(meta, "item_digests")) {
-                (false, _) => (0..n).any(|i| !finished.contains(&i)),
-                (true, Some(Value::List(digests))) => {
-                    digests.get(n as usize).and_then(Value::as_str).is_none()
-                }
-                (true, _) => true,
+            let mut scope = scope.clone();
+            let mut item = None;
+            if let LoopSpec::Each {
+                in_path, as_name, ..
+            } = spec
+            {
+                item = scope.collection_at(in_path).get(n as usize);
+                scope.names.remove(as_name.as_str());
+                scope
+                    .names
+                    .extend(item.map(|item| (as_name.as_str(), item)));
+            }
+            let is_kept = match (tree, get(meta, "item_digests")) {
+                (false, _) => (0..n).all(|i| finished.contains(&i)),
+                // Another item at its place now, and the pass runs again.
+                (true, Some(Value::List(digests))) => digests
+                    .get(n as usize)
+                    .filter(|digest| digest.as_str().is_some())
+                    .is_some_and(|digest| Some(digest) == item.map(item_digest).as_ref()),
+                (true, _) => false,
             };
-            if is_missing {
+            if !is_kept {
                 return false;
             }
             let list = SavedList {
@@ -2077,12 +2142,14 @@ fn resume_keeps_inside(
                 nodes: pass,
                 prefix: format!("{}.", rest[0]),
             };
-            finished.contains(&n) || resume_keeps(region_ops(body), &list, &rest[1..], load, false)
+            finished.contains(&n)
+                || resume_keeps(region_ops(body), &list, &rest[1..], load, &scope, false)
         }
         NodeKind::Control(region) => {
             effect.resume_mode != ResumeMode::Restart
                 && own(String::new()).is_some_and(|list| {
-                    resume_keeps(group_effects(region), &list, rest, load, is_tree(region))
+                    let tree = is_tree(region);
+                    resume_keeps(group_effects(region), &list, rest, load, scope, tree)
                 })
         }
         NodeKind::Leaf(leaf) => {
@@ -2102,7 +2169,18 @@ fn resume_keeps_inside(
             own(String::new()).is_some_and(|list| {
                 let region = group_region(&child.root);
                 let load = child.load.as_ref();
-                resume_keeps(group_effects(region), &list, rest, load, is_tree(region))
+                let mut scope = Scope::default();
+                scope
+                    .names
+                    .extend(get(meta, "inputs").map(|inputs| ("input", inputs)));
+                resume_keeps(
+                    group_effects(region),
+                    &list,
+                    rest,
+                    load,
+                    &scope,
+                    is_tree(region),
+                )
             })
         }
     }

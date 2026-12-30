@@ -35,7 +35,7 @@ from .conditional import ConditionalDefinition
 from .disabled import DISABLED_META_KEY, is_enabled
 from .dynamic import DynamicDefinition, region_effect_names
 from .library_ref import same_entry
-from .loop import PASS_KEY, LoopDefinition
+from .loop import PASS_KEY, LoopDefinition, collection_at
 from .reflector import ReflectorDefinition, plan_ended
 from .report import ReportDefinition
 from .resume import (
@@ -55,7 +55,8 @@ from .resume import (
     writes_of,
     written_again,
 )
-from .tree_passes import begun_passes, finished_passes, has_finished_passes
+from .scope import scope_ctx
+from .tree_passes import begun_passes, finished_passes, has_finished_passes, item_digest
 from .use import UseDefinition
 
 __all__ = [
@@ -1413,7 +1414,14 @@ def until_error(
         and resume
         and isinstance(prime, dict)
         and _resume_keeps(
-            root.effects, prime, prime, "", steps[1:], load_child, tree=root.flow == "tree"
+            root.effects,
+            prime,
+            prime,
+            "",
+            steps[1:],
+            load_child,
+            scope=state,
+            tree=root.flow == "tree",
         )
     ):
         problem = (
@@ -1437,10 +1445,12 @@ def _resume_keeps(
     steps: Sequence[str],
     load: ChildLoader,
     *,
+    scope: Mapping[str, Any],
     tree: bool = False,
 ) -> bool:
     """Whether an ordinary ``--resume`` reuses the step: it and all that comes
-    before it finished."""
+    before it finished. *scope* is what is around the *effects* to read."""
+    scope = scope_ctx(dict(scope), dict(nodes))
     kept = False
     for index, effect in enumerate(effects):
         key = f"{prefix}{index}"
@@ -1452,7 +1462,7 @@ def _resume_keeps(
             kept = kept or holds
         elif holds:
             return _resume_keeps_inside(
-                effect, saved, nodes, holder, key, steps, load
+                effect, saved, nodes, holder, key, steps, load, scope
             )
         elif not isinstance(effect, ReportDefinition):
             # What comes after it runs again, also another step of that name.
@@ -1470,6 +1480,7 @@ def _resume_keeps_inside(
     key: str,
     steps: Sequence[str],
     load: ChildLoader,
+    scope: Mapping[str, Any],
 ) -> bool:
     meta = saved.get("meta") if isinstance(saved, dict) else None
     if not isinstance(meta, dict):
@@ -1484,11 +1495,20 @@ def _resume_keeps_inside(
             return False
         effects = _got_to(_branch(effect, branch), meta)
         if named:
-            return _resume_keeps(effects, saved, saved, f"{branch}.", rest, load)
-        return _resume_keeps(effects, nodes, holder, f"{key}.{branch}.", rest, load)
+            return _resume_keeps(effects, saved, saved, f"{branch}.", rest, load, scope=scope)
+        return _resume_keeps(
+            effects, nodes, holder, f"{key}.{branch}.", rest, load, scope=scope
+        )
     if isinstance(effect, DynamicDefinition):
         return _resume_keeps(
-            effect.effects, saved, saved, "", rest, load, tree=effect.flow == "tree"
+            effect.effects,
+            saved,
+            saved,
+            "",
+            rest,
+            load,
+            scope=scope,
+            tree=effect.flow == "tree",
         )
     if isinstance(effect, LoopDefinition):
         match = PASS_KEY.match(rest[0])
@@ -1497,15 +1517,22 @@ def _resume_keeps_inside(
         n = int(match.group(1))
         finished = _numbers(meta.get("completed_passes"))
         body = saved.get(rest[0])
+        each = effect.each_def
+        items = collection_at(each.in_path, scope)[0][n : n + 1] if each else []
         if is_parallel(effect):
             finished = sorted(finished_passes(meta))
-            missing = {n} - begun_passes(meta)
+            # Another item at its place now, and the pass runs again.
+            is_kept = n in begun_passes(meta) and [meta["item_digests"][n]] == [
+                item_digest(item) for item in items
+            ]
         else:
-            missing = {*range(n)} - {*finished}
-        if not isinstance(body, dict) or missing:
+            is_kept = {*range(n)} <= {*finished}
+        if not isinstance(body, dict) or not is_kept:
             return False
+        if each:
+            scope = {**scope, each.as_name: items[0] if items else None}
         return n in finished or _resume_keeps(
-            effect.body, body, saved, f"{rest[0]}.", rest[1:], load
+            effect.body, body, saved, f"{rest[0]}.", rest[1:], load, scope=scope
         )
     if isinstance(effect, UseDefinition):
         child = load(effect, saved)
@@ -1513,7 +1540,14 @@ def _resume_keeps_inside(
             return False
         tree = child.root.flow == "tree"
         return _resume_keeps(
-            child.root.effects, saved, saved, "", rest, child.load, tree=tree
+            child.root.effects,
+            saved,
+            saved,
+            "",
+            rest,
+            child.load,
+            scope={"input": meta.get("inputs")},
+            tree=tree,
         )
     return False
 

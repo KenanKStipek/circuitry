@@ -921,6 +921,7 @@ async fn run_loop_body<'a>(
                 super::pop_leaf(meta, "progress");
                 if too_many.is_none() && super::tree_passes::has_finished_passes(store, meta) {
                     // The loop is over, and has none of the passes that an earlier run left.
+                    TreePasses::go_on(store, write_parent, meta, &[]);
                     super::tree_passes::forget(meta);
                     super::pop_leaf(meta, "pass_labels");
                 }
