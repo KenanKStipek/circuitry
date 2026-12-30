@@ -380,6 +380,19 @@ pub(crate) fn execute_dynamic<'a>(
             Ok(()) | Err(VmError::Stopped) if was_set_before_finally => Err(VmError::Cancelled),
             result => result,
         };
+        let forget_shared_names = |ended_by: Option<&VmError>| {
+            let is_stop = matches!(
+                ended_by,
+                Some(VmError::Cancelled | VmError::ChildChanged(_))
+            );
+            if let (true, Region::Parallel { branches, .. }) = (is_stop, body) {
+                if share_a_name(branches) {
+                    super::unnamed::forget_effects(store, &dyn_node, branches, 0, &records);
+                    observer.write();
+                }
+            }
+        };
+        forget_shared_names(body_result.as_ref().err());
         let finally_result = match finally {
             Some(Region::Block { ops, .. }) => {
                 // Connected to no other token, so no signal cuts it short. A
@@ -443,6 +456,7 @@ pub(crate) fn execute_dynamic<'a>(
             Some(Ok(())) => None,
         };
 
+        forget_shared_names(finally_exc.as_ref());
         if stopped && finally_exc.is_none() {
             // `--until`: unfinished and without an error, so that `--resume` goes on
             // from here.
@@ -1030,7 +1044,6 @@ fn execute_tree<'a>(
         // failure -- every in-flight branch has already drained above,
         // so there is nothing left to lose by keeping whatever every
         // branch (refused or not) already wrote.
-        super::noted::sort_writers(store, dyn_node);
         super::noted::sort(store, dyn_node);
         store.merge(dyn_node, branches).map_err(store_err)?;
         // `core/dynamic.py`'s own tree-flow merge loop ends with one
@@ -1056,6 +1069,14 @@ fn execute_tree<'a>(
         }
         Ok(())
     })
+}
+
+/// `core/dynamic.py::DynamicRuntime._forget_shared_names`: whether two branches have a step
+/// of one name. After a stop, such a tree begins again as a whole: its node has only one of
+/// the two, so it keeps nothing of its branches.
+fn share_a_name(branches: &[Op]) -> bool {
+    let named: usize = branches.iter().map(|op| op_effect_names(op).len()).sum();
+    named > names_of_ops(branches).len()
 }
 
 /// Whether what is saved under *name* is surely of the branch with that name.

@@ -53,7 +53,6 @@ from .resume import (
     own_node,
     saved_unnamed_record,
     sort_notes,
-    sort_writers,
     start_writes,
 )
 from .scope import enter_container
@@ -635,7 +634,6 @@ class DynamicRuntime:
                     def bring_together() -> None:
                         """What the branches wrote goes to the group's node, in their order."""
                         with child_store._lock:
-                            sort_writers(child_store.record_node)
                             sort_notes(child_store.record_node)
                             for isolated in isolated_stores:
                                 child_store.state.update(isolated.state)
@@ -917,6 +915,7 @@ class DynamicRuntime:
             stopped = body_exc if isinstance(body_exc, RunStopped) else None
             if stopped is not None:
                 body_exc = None
+            self._forget_shared_names(body_exc, child_store)
             finally_exc: BaseException | None = None
             if self.defn.finally_effects:
                 # Read before `finally:` starts (#796): a real signal handler
@@ -982,6 +981,7 @@ class DynamicRuntime:
                         # interrupt uses.
                         finally_exc = RunCancelledBySignal()
 
+            self._forget_shared_names(finally_exc, child_store)
             if stopped is not None and finally_exc is None:
                 # `--until`: unfinished and without an error, so that `--resume`
                 # goes on from here.
@@ -1234,6 +1234,16 @@ class DynamicRuntime:
     def _is_only_branch_with(self, name: str) -> bool:
         """Whether what is saved under *name* is surely of the branch with that name."""
         return sum(name in region_effect_names([effect]) for effect in self.defn.effects) == 1
+
+    def _forget_shared_names(self, ended_by: BaseException | None, store: Store) -> None:
+        """After a stop, a tree in which two branches have a step of one name begins again as
+        a whole: its node has only one of the two, so *store* keeps nothing of the branches."""
+        is_stop = ended_by is not None and not isinstance(ended_by, Exception)
+        if not is_stop or self.defn.flow != "tree":
+            return
+        names = [name for effect in self.defn.effects for name in region_effect_names([effect])]
+        if len(names) > len(set(names)):
+            forget_effects(self.defn.effects, 0, store=store)
 
     def _goes_on_without_a_name(self, effect: EffectDef, saved: Any) -> bool:
         """Whether a resumed run goes on in the branch *effect*, which has no name: in an

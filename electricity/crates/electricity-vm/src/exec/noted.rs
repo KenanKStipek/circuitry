@@ -131,11 +131,6 @@ pub(crate) fn sort(store: &Store, node: &NodeRef) {
     });
 }
 
-/// [`writes::sort_writers`], of the `meta.writes` of *node*, whose branches come together.
-pub(crate) fn sort_writers(store: &Store, node: &NodeRef) {
-    with_writes(store, node, writes::sort_writers);
-}
-
 /// What an earlier run left of a step.
 pub(crate) enum SavedStep {
     Nothing,
@@ -248,10 +243,8 @@ pub(crate) fn note(store: &Store, parent: &NodeRef, name: &str, place: &RecordPl
         .find_map(|nodes| store.child(nodes, &key(name)).ok().flatten())
         .map(|node| store.saved(&node));
     let loop_n = loop_n(store, &place.node);
-    let in_branch = !place.before.is_empty();
     with_writes(store, &place.node, |writes| {
-        let noted = &place.noted;
-        writes::note(writes, noted, &place.key, name, there, in_branch, &loop_n);
+        writes::note(writes, &place.noted, &place.key, name, there, &loop_n);
     });
 }
 

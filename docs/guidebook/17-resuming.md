@@ -68,7 +68,7 @@ A step is done if it has ended without an error. `--resume` goes through the doc
 
 The first run had taken 18 seconds, the second one took 40. It began with the plan.
 
-Why does everything after it run, even if some of it was done? Because the later steps may have read the result of the earlier one, and that is about to be a new one. In a group with `flow: tree` it is different. Its steps don't read each other, so each is looked at for itself, and only those that aren't done run again. If you stop such a group while two of its steps run, those two start from their beginning, and the ones that were done stay done.
+Why does everything after it run, even if some of it was done? Because the later steps may have read the result of the earlier one, and that is about to be a new one. In a group with `flow: tree` it is different. Its steps don't read each other, so each is looked at for itself, and only those that aren't done run again. If you stop such a group while two of its steps run, those two start from their beginning, and the ones that were done stay done, unless two branches have a step of the same name. Then the whole group begins again.
 
 **A loop goes on with its first unfinished pass,** as you have seen. For that it needs a name. In a loop with `flow: tree`, the passes end in any order, and several can be stopped at once. The loop notes which ones have finished, keeps those, and goes on in the others. A pass belongs to its item: if the list has another one at that place now, the pass runs again.
 

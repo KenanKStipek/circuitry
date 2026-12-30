@@ -979,7 +979,8 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   the container fix the next bullet states; exit code is `130`/`143` either way (§6.9). **A tree
   merges its branches after a signal, too** (#1238), in the order of the document and once every
   branch that had started has returned: a finished one whole, one that was cut off as a chain
-  would be. A branch that never started has no node. A named tree-flow `each` does the same with
+  would be. A branch that never started has no node. If two branches have a step of one name, the
+  tree keeps nothing of its branches and begins again. A named tree-flow `each` does the same with
   its passes (#1221); one without a name merges nothing and begins again;
 - **an interrupted `dynamic`, named `loop`, named `if` or `use` must not look finished to
   `--resume`.** A named `dynamic` catches the

@@ -4247,6 +4247,10 @@ there whole, and one that was stopped has its finished steps. The step that was
 stopped in it has a `meta.created_at` and no `meta.completed_at`, and a branch
 that never started isn't there. The `dynamic` itself has the stop as its
 `meta.error`, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume).
+If two of its branches have a step of the same name, it keeps nothing of its
+branches and begins again as a whole, because the state has only one of the
+two. That counts for steps in an `if` or a loop without a name, too, also in
+the part of an `if` that didn't run.
 A **named** `loop` with `flow: tree` keeps what its passes did in the same
 way. One without a name begins again as a whole. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
@@ -4405,7 +4409,8 @@ run then starts at the first step of the group, and a warning says so:
   second pass of a loop without a name around it. A branch begins with nothing in it, so
   the state doesn't say what each of them had found;
 - a `flow: tree` group in which more than one branch has a step of the same name. The state
-  has only one of the two.
+  has only one of the two. After Ctrl-C or SIGTERM, `--resume` starts such a group again as a
+  whole, too.
 
 The step that you name has to be in the group all the same. `--set` in such a group is an
 error, since its value would be lost.

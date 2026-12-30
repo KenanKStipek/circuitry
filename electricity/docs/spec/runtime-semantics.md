@@ -2055,7 +2055,10 @@ the document, once each one that had started has returned: `core/dynamic.py`'s `
 `exec/dynamic.rs`. So its node is that of a chain that was stopped: a finished branch whole, a
 cut-off leaf with `created_at` and `completed_at: null`, nothing of a branch that never started,
 and the interrupt text as its own `meta.error`. The merge comes before its `finally:`, which reads
-what the branches did.
+what the branches did. If two branches have a step of one name (in an unnamed `if` or loop, too,
+and whether or not it ran), the group has only one of the two nodes. Then nothing of its branches
+is kept, nor what `meta.unnamed` and `meta.writes` have of them, and the group begins again as a
+whole (`_forget_shared_names`, `share_a_name`). So it is, too, if the signal comes in its `finally:`.
 
 A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
 keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass
@@ -2163,12 +2166,6 @@ loop that can write a node more than once has
   (`n`, `to`]. (For a step of an unnamed `flow: tree` loop, the `n` of the loop's record
   counts, since the loop starts again as a whole. When a `finally:` begins, the step that it writes over counts, too: a run can
   start from that one.) No `before` at all: nothing was there before the step.
-  A step in a branch of a `flow: tree` group also keeps the versions of other branches, which
-  are those without a `node` whose `by` is a place, but not `finally`.
-- When the branches of a `flow: tree` group come together (`sort_writers`, #1238), the `by`
-  of an entry and of the versions of other branches that directly follow it are put in order, the
-  last branch of the document first. `n`, `to` and `node` stay as they are. The merge keeps the
-  node of the last branch, whichever began its step last, so `by` has to name that one.
 - `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
   name has ended, and its version says how, if it is there; one at a later place hasn't
   begun. A resumed run only goes into a container if the node is its own.
