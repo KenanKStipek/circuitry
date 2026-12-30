@@ -1254,6 +1254,10 @@ fn in_loop(
             labels.truncate(n as usize);
         }
         meta.insert(key("completed_passes"), number_list(&of_keep(&ok)));
+        if let Some(Value::List(_)) = get(meta, "finished_passes") {
+            let finished = of_keep(&numbers(get(meta, "finished_passes")));
+            meta.insert(key("finished_passes"), number_list(&finished));
+        }
         let failed = of_keep(&failed);
         if failed.is_empty() {
             remove(meta, "failed_passes");
@@ -2043,15 +2047,29 @@ fn resume_keeps_inside(
             list.is_some_and(|list| resume_keeps(effects, &list, rest, load, false))
         }
         NodeKind::Control(Region::Loop { body, .. }) => {
-            let tree = is_parallel(effect);
-            let (Some(node), Some(n), false) = (node, pass_number(rest[0]), tree) else {
+            let (Some(node), Some(n)) = (node, pass_number(rest[0])) else {
                 return false;
             };
-            let finished = numbers(get(meta, "completed_passes"));
+            let tree = is_parallel(effect);
+            let finished = numbers(get(
+                meta,
+                if tree {
+                    "finished_passes"
+                } else {
+                    "completed_passes"
+                },
+            ));
             let Some(pass) = get_dict(node, rest[0]).filter(|_| rest.len() > 1) else {
                 return false;
             };
-            if (0..n).any(|i| !finished.contains(&i)) {
+            let is_missing = match (tree, get(meta, "item_digests")) {
+                (false, _) => (0..n).any(|i| !finished.contains(&i)),
+                (true, Some(Value::List(digests))) => {
+                    digests.get(n as usize).and_then(Value::as_str).is_none()
+                }
+                (true, _) => true,
+            };
+            if is_missing {
                 return false;
             }
             let list = SavedList {

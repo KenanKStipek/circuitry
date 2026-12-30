@@ -149,15 +149,16 @@ fn forget_in(node: &mut Value, since: &str) -> bool {
         .or(time("created_at"))
         .is_some_and(|time| time < since);
     let is_of_this_run = !meta.is_empty() && !is_older;
-    let passes = meta.get(&Value::from("completed_passes"));
-    let passes: Vec<String> = match passes {
-        Some(Value::List(numbers)) => numbers
-            .iter()
-            .filter_map(Value::as_int)
-            .map(|number| format!("iter_{number}"))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let passes: Vec<String> = ["completed_passes", "finished_passes"]
+        .iter()
+        .filter_map(|field| match meta.get(&Value::from(*field)) {
+            Some(Value::List(numbers)) => Some(numbers),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(Value::as_int)
+        .map(|number| format!("iter_{number}"))
+        .collect();
     if is_older {
         node.shift_remove(&Value::from("meta"));
     }

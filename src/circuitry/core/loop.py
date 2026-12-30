@@ -622,6 +622,10 @@ class LoopRuntime:
                     not collection or self._bounds_text(len(collection)) is not None
                 ):
                     meta.pop("progress", None)  # No pass runs.
+                    if not collection and has_finished_passes(meta):
+                        # The loop is over, and has none of the passes that an earlier run left.
+                        for field in (*TREE_PASS_FIELDS, "pass_labels"):
+                            meta.pop(field, None)
 
                 if each_error is not None:
                     # An unresolved path is not an exhausted collection: the

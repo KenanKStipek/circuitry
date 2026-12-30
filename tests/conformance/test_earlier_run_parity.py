@@ -65,7 +65,7 @@ FIELDS: dict[str, set[str]] = {
     "loop": {
         *_ENDS, *_NOTES, *_TOKENS, *_ANSWER, "labels", "min_iterations", "max_iterations",
         "each_in_path", "each_as", "each_in_error", "progress", "completed_passes",
-        "failed_passes", "pass_labels",
+        "failed_passes", "finished_passes", "item_digests", "pass_labels",
     },
 }
 
@@ -76,6 +76,8 @@ _HELD: dict[str, Any] = {
     "completed_at": "2001-01-01T00:00:01+00:00",
     "completed_passes": [7],
     "failed_passes": [7],
+    "finished_passes": [7],
+    "item_digests": [EARLIER],
     "pass_labels": [EARLIER],
     "iterations": [{"iteration": 7, "error": EARLIER}],
     "writes": {EARLIER: [{"by": "7", "n": 7}]},
@@ -265,7 +267,13 @@ STAYS: dict[tuple[str, str], dict[str, str]] = {
     ("conditional", "--resume"): {"unnamed": "without an answer", "branch": "without an answer"},
     # The run goes on after the steps that they tell about.
     ("dynamic", "--resume"): {"unnamed": ""},
-    ("loop", "--resume"): {"unnamed": ""},
+    ("loop", "--resume"): {
+        "unnamed": "",
+        # The next `--resume` still keeps those passes, if the loop runs then.
+        "finished_passes": "with too long a list, tree",
+        "item_digests": "with too long a list, tree",
+        "pass_labels": "with too long a list, tree",
+    },
 }
 
 
