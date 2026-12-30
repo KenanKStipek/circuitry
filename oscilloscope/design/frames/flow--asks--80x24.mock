@@ -24,8 +24,8 @@
 {border.focus}│ {/}{fg.default bold}Totals {/}{fg.default}↑1.9M ↓11.8k · {/}{fg.default bold}1.9 Mt  +0% {/}{fg.muted}Usual  ETA {/}{fg.faint}—  {/}{fg.muted}Cost {/}{fg.default}≥$1.91                  {/}{border.focus}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
 {border.default}╭─ {/}{fg.default bold}ship › open_pr · Selected {/}{border.default}──────────────────────────────────────────────────╮{/}
-{border.default}│ ship › open_pr                                                               │{/}
 {border.default}│ {/}{fg.default}Open a pull request with this change?                                        {/}{border.default}│{/}
+{border.default}│ {/}{fg.default}1 Open It   2 Change Something   3 Stop Here                                 {/}{border.default}│{/}
 {border.default}╰──────────────────────────────────────────────────────────────────────────────╯{/}
 {accent.secondary bold} ? {/}{fg.default}ship › open_pr asks {/}{fg.faint}· 3m12s ago {/}{fg.default}· cof answer 363ec50a                        {/}
 {accent.primary bold on:statusbar.bg} ←→ {/}{fg.default on:statusbar.bg}Scroll  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}In  {/}{accent.primary bold on:statusbar.bg}esc {/}{fg.default on:statusbar.bg}Out  {/}{accent.primary bold on:statusbar.bg}[/] {/}{fg.default on:statusbar.bg}Pass  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Timeline  ⋯ {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

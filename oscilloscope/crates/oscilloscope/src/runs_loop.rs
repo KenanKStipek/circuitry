@@ -232,9 +232,8 @@ impl RunSlot {
     }
 
     fn is_of(&self, asking: &AskingRun) -> bool {
-        let own = &self.run;
-        let is_its_file = own.live_state.is_some() && own.live_state == asking.live_state;
-        is_its_file || asking.is(self.run_id(), own.pid)
+        let live_state = self.run.live_state.as_deref();
+        asking.is(self.run_id(), self.run.pid, live_state)
     }
 
     fn label(&self) -> Option<&str> {
@@ -1204,6 +1203,36 @@ mod tests {
         assert_eq!(runs.slots[0].run.live_state.as_ref(), Some(&live_state));
         runs.list(Vec::new(), NOW);
         assert!(runs.screen.keys().is_empty() && runs.asked.is_empty());
+    }
+
+    /// The registry still has a run that has ended, and a later one writes to its file.
+    #[test]
+    fn a_run_that_asks_is_not_hidden_behind_an_earlier_one_with_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let ended_at = "2026-01-01T00:50:00Z";
+        write_finished_entry(&dir.path().join("runs"), "earlier-1", ended_at);
+        let entry = registry::read_finished_entries(&dir.path().join("runs")).remove(0);
+        let entry = RegistryEntry {
+            live_state: live_state.to_string_lossy().into_owned(),
+            ..entry
+        };
+        registry::write_entry(&dir.path().join("runs"), &entry).unwrap();
+        let _question = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        let mut runs = runs_in(dir.path());
+        // The earlier run is there before the later one asks, and beside it.
+        for _ in 0..3 {
+            runs.list(Vec::new(), NOW);
+            runs.read_finished();
+            runs.tick();
+            runs.build(NOW, true);
+            let waits = &runs.screen.running;
+            assert_eq!((waits.len(), waits[0].key.as_str()), (1, "watched-1"));
+            assert_eq!(waits[0].state, runs::RunState::Waits);
+            assert!(!waits[0].is_only_asking);
+        }
+        assert_eq!(runs.screen.finished[0].key, "earlier-1");
+        assert!(!runs.screen.finished[0].asks());
     }
 
     /// Two runs of other programs wait for an answer: one writes its live state, and

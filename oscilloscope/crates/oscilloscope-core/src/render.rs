@@ -382,6 +382,11 @@ impl Waits {
         self.open.iter().find(|open| open.path == path)
     }
 
+    /// The step that has waited longest: what following selects before anything that works.
+    pub fn oldest(&self) -> Option<&str> {
+        self.open.first().map(|open| open.path.as_str())
+    }
+
     /// What the folder of questions says of them: more than the state does.
     pub fn read_from(&mut self, asked: &[OpenQuestion]) {
         for open in &mut self.open {

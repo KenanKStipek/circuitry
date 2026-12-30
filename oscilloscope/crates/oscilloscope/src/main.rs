@@ -2493,6 +2493,15 @@ fn build_store_screen_if_active(
     ))
 }
 
+/// Notes what following selects now, and selects it while osi follows.
+fn follow_the_run(app: &mut App, render_state: &oscilloscope_core::render::RenderState) {
+    let waits = &render_state.header.waits;
+    app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, waits, app);
+    if app.follow && app.tape_followed_row.is_some() {
+        app.select_tree_path_keeping_details(app.tape_followed_row.clone());
+    }
+}
+
 /// Screen 2's own model (issue #635), built only while it's actually
 /// on display -- the same performance rule `build_tape_if_active`/
 /// `build_store_screen_if_active` already follow.
@@ -2568,9 +2577,12 @@ fn build_flow_screen_if_active(
             // step that happens to be running in some other pass.
             None
         } else {
-            // Following selects the first running pass or call below
-            // the rule, else whichever step is running.
-            oscilloscope_core::track::followed_row(&track)
+            // Following selects the step that waits for a person, else
+            // the first running pass or call below the rule, else
+            // whichever step is running.
+            let asks = render_state.header.waits.oldest();
+            asks.filter(|_| following_live)
+                .or_else(|| oscilloscope_core::track::followed_row(&track, None))
                 .or_else(|| {
                     oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
                 })
@@ -2614,7 +2626,8 @@ fn build_flow_screen_if_active(
     );
     screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
-        oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
+        let asks = render_state.header.waits.oldest();
+        oscilloscope_core::track::followed_row(&screen.track, asks).map(str::to_string)
     } else {
         None
     };
@@ -3344,12 +3357,7 @@ fn run_tui(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
-            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
-            if app.follow {
-                if let Some(target) = app.tape_followed_row.clone() {
-                    app.select_tree_path_keeping_details(Some(target));
-                }
-            }
+            follow_the_run(&mut app, &render_state);
             app.reconcile_folding(&render_state.rows);
             app.flow_rows = render_state.unfolded_rows.clone();
             // Issue #704 rule 1: moves the Tape's own selection to
@@ -5437,12 +5445,7 @@ fn run_tui_watch(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
-            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
-            if app.follow {
-                if let Some(target) = app.tape_followed_row.clone() {
-                    app.select_tree_path_keeping_details(Some(target));
-                }
-            }
+            follow_the_run(&mut app, &render_state);
             app.reconcile_folding(&render_state.rows);
             app.flow_rows = render_state.unfolded_rows.clone();
             app.tape_select_run_end_once(

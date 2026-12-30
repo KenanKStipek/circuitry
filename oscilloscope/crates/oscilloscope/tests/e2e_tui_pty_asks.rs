@@ -27,7 +27,19 @@ fn dict(entries: &[(&str, &str)]) -> Dict {
 
 /// A run that asks, as long as what this gives back is kept.
 fn ask(home: &TestHome, run_id: &str, question: &str) -> (OpenQuestion, QuestionsOfRun) {
-    let about = dict(&[("document", "ship.yml"), ("cwd", "work")]);
+    ask_with_files(home, run_id, question, &dict(&[]))
+}
+
+/// The same for a run that was told in its *arguments* to write its events and its state.
+fn ask_with_files(
+    home: &TestHome,
+    run_id: &str,
+    question: &str,
+    arguments: &Dict,
+) -> (OpenQuestion, QuestionsOfRun) {
+    let mut about = dict(&[("document", "ship.yml"), ("cwd", "work")]);
+    let arguments = Value::Dict(arguments.clone());
+    about.insert(Value::from("arguments"), arguments);
     let mut run = QuestionsOfRun::new(run_id, about).within(home.path().join("questions"));
     let field = Value::Dict(dict(&[("question", question)]));
     let mut form = Dict::default();
@@ -89,6 +101,65 @@ fn a_new_question_rings_the_bell_once_and_an_old_one_does_not() {
     // osi has taken nothing away.
     let questions = home.path().join("questions");
     assert_eq!(names_in(&questions), ["0ld00000-run", "4ew00000-run"]);
+}
+
+/// Somebody opens a run that already only waits: its last step before the question is long over.
+#[test]
+fn enter_on_runs_opens_a_run_that_only_waits_on_its_question() {
+    let home = TestHome::new();
+    let run_dir = tempfile::tempdir().unwrap();
+    let run_id = "5ee00000-run";
+    let begun = timestamp(chrono::Utc::now());
+    let events = run_dir.path().join("events.jsonl");
+    let live_state = run_dir.path().join("state.live.json");
+    let line = |event: serde_json::Value| {
+        let mut line = event;
+        line["v"] = 1.into();
+        line["ts"] = begun.as_str().into();
+        format!("{line}\n")
+    };
+    let step = "prime.ship.go";
+    let pid = std::process::id();
+    let lines = [
+        serde_json::json!({"ev": "run_start", "run_id": run_id, "engine": "cof", "pid": pid}),
+        serde_json::json!({"ev": "start", "id": 1, "path": "prime.draft"}),
+        serde_json::json!({"ev": "end", "id": 1, "path": "prime.draft", "ok": true, "ms": 1}),
+        serde_json::json!({"ev": "start", "id": 2, "path": "prime.ship"}),
+        serde_json::json!({"ev": "start", "id": 3, "path": step}),
+        serde_json::json!({"ev": "ask", "id": 3, "path": step}),
+    ];
+    std::fs::write(&events, lines.map(line).concat()).unwrap();
+    let meta = |end: Option<&str>| serde_json::json!({"created_at": begun, "completed_at": end, "provider": "shell"});
+    let mut asking = meta(None);
+    asking["provider"] = "ask".into();
+    asking["params_rendered"] = serde_json::json!({"question": "Publish this?"});
+    asking["question"] = serde_json::json!({"id": format!("{run_id}/1"), "asked_at": begun});
+    let state = serde_json::json!({
+        "runtime": {"last_run": {"run_id": run_id, "started_at": begun}},
+        "prime": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+            "draft": {"value": "", "meta": meta(Some(&begun))},
+            "ship": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+                "go": {"value": null, "meta": asking}}}
+    });
+    std::fs::write(&live_state, state.to_string()).unwrap();
+    let arguments = dict(&[
+        ("events", events.to_str().unwrap()),
+        ("live_state", live_state.to_str().unwrap()),
+    ]);
+    let _question = ask_with_files(&home, run_id, "Publish this?", &arguments);
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    wait_for(&captured, &["? 1 Waits for You", "Publish this?"]);
+    send_bytes(&mut master, b"\r");
+    let pane = ["go · Selected", "Publish this?", "cof answer 5ee00000"];
+    wait_for(&captured, &[&["FLOW"][..], &pane].concat());
+    send_bytes(&mut master, b"0");
+    wait_for(&captured, &[&["TAPE"][..], &pane].concat());
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
 }
 
 #[test]

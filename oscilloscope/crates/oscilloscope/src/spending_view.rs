@@ -20,7 +20,7 @@ use oscilloscope_core::spending::{
 };
 use oscilloscope_core::spending_chart::{ChartSize, ChartView, Window, ZOOM_STEPS};
 use oscilloscope_core::spending_screen::{Fold, LedgerLine, SpendingScreen, axis_tick_step_s};
-use oscilloscope_core::track::{Doing, going_text};
+use oscilloscope_core::track::{Doing, OpenRow, going_text};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -105,6 +105,14 @@ pub struct Styles {
 }
 
 impl Styles {
+    /// Of something that goes on: at work, or waiting for a person.
+    fn live(&self, status: StatusKind) -> Style {
+        match status {
+            StatusKind::Asks => self.secondary,
+            _ => self.accent,
+        }
+    }
+
     pub fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
         let fg = |color| Style::default().fg(color);
         Styles {
@@ -907,13 +915,18 @@ impl<'a> Ledger<'a> {
     ) {
         match line {
             LedgerLine::Phase(phase) => self.draw_phase(canvas, y, &spending.phases[*phase]),
-            LedgerLine::Under(joint, ..) => {
+            LedgerLine::Under(joint, phase, _) => {
                 let Some(row) = spending.row_of(line) else {
                     return;
                 };
                 let x = canvas.put(4, y, joint, self.styles.border);
                 let is_step = display_width(joint) > 3;
                 self.draw_below(canvas, x, y, row, is_step);
+                let doing = spending.phases[*phase].doing.as_ref();
+                if let Some(doing) = doing.filter(|doing| doing.path == row.path) {
+                    // Over its `1 asks`, which is shorter.
+                    self.draw_doing(canvas, y, doing);
+                }
             }
             LedgerLine::Doing(phase) => {
                 let Some(row) = &spending.phases[*phase].doing else {
@@ -921,21 +934,10 @@ impl<'a> Ledger<'a> {
                 };
                 let styles = self.styles;
                 let x = canvas.put(4, y, "╚═ ", styles.border);
-                let style = match row.status {
-                    StatusKind::Asks => styles.secondary,
-                    _ => styles.accent,
-                };
+                let style = styles.live(row.status);
                 let glyph = tape_glyph(RowKind::Unknown, row.status);
                 canvas.put(x, y, &format!("{glyph} {}", row.name), style);
-                if let Doing::Call(kind, parts) = &row.doing {
-                    let mut x = canvas.put(self.calls_x, y, kind, style);
-                    for part in parts {
-                        x = canvas.put(x, y, " · ", styles.dim);
-                        let is_turn = part.starts_with("turn ");
-                        let style = if is_turn { styles.accent } else { styles.text };
-                        x = canvas.put(x, y, part, style);
-                    }
-                }
+                self.draw_doing(canvas, y, row);
             }
             LedgerLine::Folded(fold, count) => {
                 let text = match fold {
@@ -954,6 +956,20 @@ impl<'a> Ledger<'a> {
             } else {
                 canvas.put_selected_ground(y, self.styles);
             }
+        }
+    }
+
+    fn draw_doing(&self, canvas: &mut Canvas<'_>, y: u16, row: &OpenRow) {
+        let styles = self.styles;
+        let Doing::Call(kind, parts) = &row.doing else {
+            return;
+        };
+        let mut x = canvas.put(self.calls_x, y, kind, styles.live(row.status));
+        for part in parts {
+            x = canvas.put(x, y, " · ", styles.dim);
+            let is_turn = part.starts_with("turn ");
+            let style = if is_turn { styles.accent } else { styles.text };
+            x = canvas.put(x, y, part, style);
         }
     }
 
@@ -1021,7 +1037,7 @@ impl<'a> Ledger<'a> {
         let how = RowStyles {
             glyph: tape_glyph_style(RowKind::Unknown, row.status, self.theme),
             name: if is_running && !is_step {
-                styles.accent
+                styles.live(row.status)
             } else {
                 styles.text
             },
@@ -1051,7 +1067,7 @@ impl<'a> Ledger<'a> {
         let how = RowStyles {
             glyph: tape_glyph_style(RowKind::Unknown, row.status, self.theme),
             name: if is_running {
-                styles.accent
+                styles.live(row.status)
             } else {
                 styles.text
             },

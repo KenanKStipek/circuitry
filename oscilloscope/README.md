@@ -269,7 +269,9 @@ long as nothing else in there runs. A run in which only a question is open is
   well, with what is known about it; there is nothing to open, and `enter` says so.
 - **In a run,** the status line of every screen has the oldest open question and the command
   (`? ship › open_pr asks · 3m12s ago · cof answer 1a2b3c4d`), and the step's pane has the
-  options. Once there is an answer, the pane says where it came from and after how long:
+  options. While osi follows, it selects the step that asks, on every screen and before anything
+  that works: with several open, the one that has waited longest. What you select yourself stays.
+  Once there is an answer, the pane says where it came from and after how long:
   `with cof answer after 3m12s`.
 - **When a model wrote the question,** osi says so and names the document.
 - **The terminal's bell** rings once for each question that comes while osi is open.
@@ -704,7 +706,8 @@ Sizes:
    place until the terminal is wide enough again.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
-selects the first running pass or call below the rule. `←`/`→` scroll the rows
+selects the first running pass or call below the rule, or a step that waits
+for your answer. `←`/`→` scroll the rows
 below the rule sideways, turning follow off; with follow off, or once
 the run has ended, they select a phase instead, `■ Start` included.
 `↑`/`↓`/`j`/`k` select a row below the rule, a lane or a call, turning
@@ -811,7 +814,8 @@ took, its type and size, the reference a document uses for it
 (`{{prime.build.repos.iter_0.plan_files.value}}`) and the whole value,
 JSON indented. Under 100 columns it is below the list, with only its
 name, its reference and the value. While osi follows, it is always the
-newest value.
+newest value, or the step that waits for your answer, with its question
+in the place of the value.
 
 The list ends with Files and Calls Out. Files has each file an agent
 wrote or edited in this run, with its last write and the step that made

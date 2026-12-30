@@ -13,7 +13,7 @@ use crate::model::{NodeMeta, RunModel, StatusKind, StepInterval};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
 use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
-use crate::questions::{OwnTime, Wait};
+use crate::questions::{OwnTime, Wait, is_in};
 use crate::render::{Header, Row, RowKind, row_kind_for};
 use crate::spending_chart::Window;
 use crate::track::{OpenRow, is_live};
@@ -268,7 +268,7 @@ pub struct LedgerPhase {
     pub span_s: Option<(f64, f64)>,
     pub usual: Option<PhaseUsual>,
     pub row: LedgerRow,
-    /// What its only call is doing, while that runs.
+    /// What its only call is doing, while that runs, or the question that is open in it.
     pub doing: Option<OpenRow>,
 }
 
@@ -1026,7 +1026,10 @@ impl SpendingSource<'_> {
                     PhaseStage::Ended => PhaseState::Ended,
                 };
                 let children = self.rows_under(&path, under, false, &statuses);
+                let asks = header.waits.oldest();
+                let asks = asks.filter(|asks| is_in(asks, &path));
                 let doing = only_call(under)
+                    .or(asks.map(str::to_string))
                     .filter(|_| state == PhaseState::Running)
                     .and_then(|call| crate::track::running_call_row(&call, self.rail_ctx()));
                 LedgerPhase {

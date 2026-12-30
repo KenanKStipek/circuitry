@@ -724,7 +724,8 @@ way, a loop pass that holds a named report alongside one real step
 still folds exactly as if the report weren't there at all.
 
 Follow is **on when the TUI starts**: the selection tracks the running
-effect (`App::follow_target`), and stays put when nothing is running. A
+effect (`App::follow_target`), or a step that waits for a person first
+(§6.3i), and stays put when there is neither. A
 move by hand turns follow off, and `f` toggles it.
 
 **What's in flight** (`render::TokenBar`, `build_token_bar`,
@@ -1082,7 +1083,8 @@ still reads from glyphs and modifiers, never colour alone.
   for Runs, and for one open run only while the state or the events say that it asks. Without the
   folder, the text comes from `meta.params_rendered`. All of it goes through
   `electricity_ask::one_line`, since a model can have written it.
-- **Runs** matches these runs with those it knows by run id, or by pid as long as the id isn't known.
+- **Runs** matches these runs with those it knows by run id, or by pid and live-state path as long as
+  the id isn't known: an earlier run can have written to the same path.
   A run that is known only by its process gets its id and its files from the folder
   (`complete_found`), after the answer too: off Linux, a process doesn't tell where the relative path
   of its `--live-state` starts. One that writes files is watched like any other. For one without, `runs::asking_block` makes the
@@ -1093,6 +1095,11 @@ still reads from glyphs and modifiers, never colour alone.
   the phase. A history line has no new field: `wall_s`, `busy_s` and the offsets just are without the
   wait, so an older osi reads it too. There is no ETA while a question is open. After the answer it is worked
   out again, with what the running phases have waited: `RunModel::revision` changes with that.
+- **Following.** What following selects is the step of the oldest open question (`Waits::oldest`), on
+  the Tape (`App::follow_target`), the Flow, the Signal and the Store alike, whatever works beside it;
+  without a question, what it always was. On the Flow the pane has the step itself, and the row that
+  is followed is the one that holds it (`track::followed_row`). The Signal has the question in
+  the step's row, or in one of its own below the phase, and the Store where the value will be.
 - **The bell.** `asking_runs::Called` knows which questions have rung it, and since when somebody
   looks: one that was asked before doesn't ring.
 - **`--log`.** An `ask` event has no text. `Differ` holds its line until the folder or the state has
@@ -1902,8 +1909,9 @@ agents among them share a row per step.
 
 **Keys.** `↑↓` and `j`/`k` select a row of the ledger and stop
 following; `f` follows again. While following, and until something is
-selected, the selection is the running phase, or, once the run has
-ended, the phase that used the most. It is the selection every screen
+selected, the selection is the row of a step that waits for a person
+(§6.3i), else the running phase, or, once the run has ended, the phase
+that used the most. It is the selection every screen
 shares (`App::selected_path`): a step selected elsewhere selects the
 innermost row over it. `enter` (`spending_view::Enter`) folds or opens
 a phase, from its own row or a lane's, and opens the step full-screen
@@ -2091,7 +2099,8 @@ breaks at a dot. A failed step's entry has its error, and refers to
 expression `state.input["a.b"]`, since a template splits a name at its
 dots; the line under it says so.
 
-**Keys.** While osi follows, the cursor is on the newest value, or on
+**Keys.** While osi follows, the cursor is on the newest value (or a
+step that waits for a person, §6.3i), or on
 the folded group that holds it; `f` turns following on and off. `↑↓`
 and their aliases move from where the cursor is, over every row but a
 loop's `+ 4 running` (`App::handle_store_key`), and turn it off.

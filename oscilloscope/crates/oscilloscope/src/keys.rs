@@ -5,7 +5,7 @@
 //! directly, with no real terminal involved.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use oscilloscope_core::render::{FullValueField, Row, StateRow};
+use oscilloscope_core::render::{FullValueField, Row, StateRow, Waits};
 use oscilloscope_core::screens::Screen;
 use std::collections::HashMap;
 
@@ -1617,30 +1617,38 @@ impl App {
         }
     }
 
-    /// `f`'s own target (§6.3): the innermost row osi considers
-    /// "happening right now" — a strict `Running` leaf over a
+    /// `f`'s own target (§6.3): the step that has waited longest for a
+    /// person, or the row it is folded into; else the innermost row osi
+    /// considers "happening right now" — a strict `Running` leaf over a
     /// `LikelyRunning`/`RunningOrQueued` guess, and the deepest path
     /// among ties, since a nested running effect is more specific
     /// than its enclosing container. `None` when nothing is running
     /// at all (a pending or finished run) — the caller leaves the
     /// selection exactly where it was then.
-    pub fn follow_target(rows: &[Row]) -> Option<&str> {
+    pub fn follow_target<'a>(rows: &'a [Row], waits: &Waits) -> Option<&'a str> {
         use oscilloscope_core::model::StatusKind;
 
-        rows.iter()
-            .filter(|r| matches!(r.status.kind, StatusKind::Running))
-            .max_by_key(|r| r.depth)
-            .or_else(|| {
-                rows.iter()
-                    .filter(|r| {
-                        matches!(
-                            r.status.kind,
-                            StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                        )
-                    })
-                    .max_by_key(|r| r.depth)
-            })
-            .map(|r| r.path.as_str())
+        let holds_question = |r: &&Row| {
+            let asks = waits.oldest();
+            asks.is_some_and(|asks| oscilloscope_core::questions::is_in(asks, &r.path))
+        };
+        let asks = rows.iter().filter(holds_question).max_by_key(|r| r.depth);
+        asks.or_else(|| {
+            rows.iter()
+                .filter(|r| matches!(r.status.kind, StatusKind::Running))
+                .max_by_key(|r| r.depth)
+        })
+        .or_else(|| {
+            rows.iter()
+                .filter(|r| {
+                    matches!(
+                        r.status.kind,
+                        StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+                    )
+                })
+                .max_by_key(|r| r.depth)
+        })
+        .map(|r| r.path.as_str())
     }
 
     /// [`Self::follow_target`], mapped onto the nearest drawn
@@ -1649,9 +1657,13 @@ impl App {
     /// land on a row `visible_rows` still draws, or nothing is
     /// highlighted and the next `j`/`k` jumps to the top instead of
     /// moving from where the run actually is. `None` only when
-    /// `follow_target` itself is (nothing running), same as before.
-    pub fn follow_target_or_nearest_visible(rows: &[Row], app: &App) -> Option<String> {
-        let target = Self::follow_target(rows)?;
+    /// `follow_target` itself is (nothing running, no question open).
+    pub fn follow_target_or_nearest_visible(
+        rows: &[Row],
+        waits: &Waits,
+        app: &App,
+    ) -> Option<String> {
+        let target = Self::follow_target(rows, waits)?;
         // A container has no row on the Tape: the phase it is in does.
         let is_leaf = |path: &str| rows.iter().any(|r| r.path == path && r.kind.is_leaf());
         if app.screen == oscilloscope_core::screens::Screen::Tape && !is_leaf(target) {
@@ -2229,13 +2241,16 @@ mod tests {
             row("prime.fan.inner", 2, StatusKind::Running),
             row("prime.fan.done", 2, StatusKind::Done),
         ];
-        assert_eq!(App::follow_target(&rows), Some("prime.fan.inner"));
+        assert_eq!(
+            App::follow_target(&rows, &Waits::default()),
+            Some("prime.fan.inner")
+        );
     }
 
     #[test]
     fn follow_target_is_none_when_nothing_is_running() {
         let rows = [row("prime.a", 1, StatusKind::Done)];
-        assert_eq!(App::follow_target(&rows), None);
+        assert_eq!(App::follow_target(&rows, &Waits::default()), None);
     }
 
     /// Issue #643's second follow-up: `follow_target`'s own pick
@@ -2251,7 +2266,7 @@ mod tests {
         let mut app = App::new(false);
         app.collapsed.insert("prime.fan".to_string());
         assert_eq!(
-            App::follow_target_or_nearest_visible(&rows, &app),
+            App::follow_target_or_nearest_visible(&rows, &Waits::default(), &app),
             Some("prime.fan".to_string())
         );
     }
@@ -2271,7 +2286,7 @@ mod tests {
         let mut app = App::new(false);
         app.filter = Some("sibling".to_string());
         assert_eq!(
-            App::follow_target_or_nearest_visible(&rows, &app),
+            App::follow_target_or_nearest_visible(&rows, &Waits::default(), &app),
             Some("prime.fan".to_string())
         );
     }
@@ -2286,7 +2301,7 @@ mod tests {
         ];
         let app = App::new(false);
         assert_eq!(
-            App::follow_target_or_nearest_visible(&rows, &app),
+            App::follow_target_or_nearest_visible(&rows, &Waits::default(), &app),
             Some("prime.fan.inner".to_string())
         );
     }

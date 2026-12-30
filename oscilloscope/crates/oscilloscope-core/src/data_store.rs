@@ -6,6 +6,7 @@ use crate::diff::parse_instant;
 use crate::format::{format_bytes, format_tokens};
 use crate::model::{NodeMeta, StatusKind};
 use crate::plan::normalize_pass_segments;
+use crate::questions::SelectedQuestion;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
 use crate::track::{Doing, TrackCtx, is_live, pass_index};
@@ -125,8 +126,8 @@ pub type FileCalls = BTreeMap<String, Vec<FileCall>>;
 /// What the user has chosen on the Store.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StoreView<'a> {
-    /// The entry the cursor is on, unless `follow` keeps it on the
-    /// newest value.
+    /// The entry the cursor is on, unless `follow` keeps it on the step
+    /// that waits for a person, or else on the newest value.
     pub selected: Option<&'a str>,
     pub follow: bool,
     pub by_hand: Option<&'a GroupsByHand>,
@@ -1218,6 +1219,13 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
                 "is running"
             };
             out.holds = format!("nothing yet: the step {what}");
+            let header = ctx.header;
+            let question = node.and_then(|node| {
+                SelectedQuestion::new(path, node.meta, &header.waits, header.run_id.as_deref())
+            });
+            if let Some(question) = question {
+                out.body = Body::Text(question.sentences().join("\n"));
+            }
         }
         EntryKind::Group => {
             out.written = sum.written;
@@ -1729,7 +1737,11 @@ pub fn build_data_store(
             None => nearest_outward(path, |p| find(&entries, p).is_some()),
         }
     });
-    let chosen = chosen.map(str::to_string).or_else(newest);
+    let asks = || {
+        let asks = header.waits.oldest()?;
+        nearest_outward(asks, |p| find(&entries, p).is_some())
+    };
+    let chosen = chosen.or_else(asks).map(str::to_string).or_else(newest);
     let nothing_by_hand = GroupsByHand::new();
     let by_hand = view.by_hand.unwrap_or(&nothing_by_hand);
     // The row of a merged group, when it is the one selected.

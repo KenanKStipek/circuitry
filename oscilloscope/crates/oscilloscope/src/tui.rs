@@ -7806,7 +7806,13 @@ fn flow_selected_step_lines(
         lines.extend(wait_lines(wait, content_width, ctx.theme));
     }
     if let FocusDetail::Question(question) = &step.detail {
-        lines.extend(wait_lines(&question.sentences(), content_width, ctx.theme));
+        let question = wait_lines(&question.sentences(), content_width, ctx.theme);
+        // The pane's title says which step it is, too.
+        let is_short = max_lines.is_some_and(|max| max < lines.len() + question.len());
+        if is_short && step.status.kind == StatusKind::Asks {
+            lines.clear();
+        }
+        lines.extend(question);
     }
 
     let asked = match &step.detail {
@@ -14451,7 +14457,7 @@ mod tape_frame_goldens {
     fn flow_down_on_the_timeline_goes_on_from_the_followed_lane() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let (rendered, screen, now) = build_lanes_flow_screen("check", None);
-        let lane = oscilloscope_core::track::followed_row(&screen.track).unwrap();
+        let lane = oscilloscope_core::track::followed_row(&screen.track, None).unwrap();
         let mut app = App::new(false);
         app.flow_timeline = true;
         app.flow_followed_row = Some(lane.to_string());
@@ -15201,6 +15207,261 @@ mod tape_frame_goldens {
         assert_runs_frame_in("runs--asks-clock--187x61", &runs_that_ask(), &state);
     }
 
+    /// A step works beside one that asks, in an earlier branch of the document, and a
+    /// second question is newer.
+    fn work_beside_two_questions() -> LanesMoment {
+        let asks = |at: &str, id: &str, question: &str| {
+            serde_json::json!({"value": null, "meta": {
+                "created_at": at, "completed_at": null, "provider": "ask",
+                "params_rendered": {"question": question, "options": ["now", "later"]},
+                "question": {"id": id, "asked_at": at}
+            }})
+        };
+        let begun = "2026-12-22T10:00:00.000000+00:00";
+        let state = serde_json::json!({
+            "runtime": {"last_run": {"run_id": "363ec50a-bc26", "started_at": begun}},
+            "prime": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+                "both": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+                    "work": {"value": null, "meta": {
+                        "created_at": begun, "completed_at": null, "provider": "shell"
+                    }},
+                    "tell": asks("2026-12-22T10:00:02.000000+00:00", "r/2", "Tell them?"),
+                    "go": asks("2026-12-22T10:00:01.000000+00:00", "r/1", "Publish this?")
+                }
+            }
+        });
+        moment_of(state, "2026-12-22T10:00:05.000Z")
+    }
+
+    /// *state* as it is *now*, in a run without a plan and events.
+    fn moment_of(state: serde_json::Value, now: &str) -> LanesMoment {
+        let now = now.to_string();
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build_folded(
+            "ship.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            &now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story: Vec::new(),
+            now,
+            dir: Default::default(),
+        }
+    }
+
+    /// The *screen* of an osi that has just been opened on *moment*, as the event loop builds
+    /// it, or with *selected* chosen by hand.
+    fn draw_opened(
+        moment: &LanesMoment,
+        screen: oscilloscope_core::screens::Screen,
+        (width, height): (u16, u16),
+        selected: Option<&str>,
+    ) -> (App, TestBackend) {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            ..
+        } = moment;
+        let state = Some(state);
+        let mut app = App::new(false);
+        app.screen = screen;
+        app.follow = selected.is_none();
+        app.selected_path = Some(selected.unwrap_or("prime").to_string());
+        crate::follow_the_run(&mut app, rendered);
+        let tape = crate::build_tape_if_active(&mut app, rendered, plan, model, state, now);
+        let store =
+            crate::build_store_screen_if_active(&mut app, rendered, plan, model, state, now);
+        let flow =
+            crate::build_flow_screen_if_active(&mut app, rendered, plan, model, state, story, now);
+        let signal =
+            crate::build_signal_screen_if_active(&mut app, rendered, plan, model, state, now);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    tape.as_ref(),
+                    store.as_ref(),
+                    flow.as_ref(),
+                    signal.as_ref(),
+                    None,
+                )
+            })
+            .unwrap();
+        (app, terminal.backend().clone())
+    }
+
+    /// Whether only a question is open, or another branch works beside it: what a person has
+    /// come for is selected at once, and what they select themselves stays.
+    fn assert_opens_on_the_question(
+        screen: oscilloscope_core::screens::Screen,
+        shows: impl Fn((u16, u16), &App, &str, &oscilloscope_core::asking_runs::OpenQuestion, &str),
+    ) {
+        let alone = (lanes_moment("asks"), ASKING_STEP);
+        let beside = (work_beside_two_questions(), "prime.both.go");
+        for size in [(120, 30), (80, 24)] {
+            for (moment, step) in [&alone, &beside] {
+                let (app, drawn) = draw_opened(moment, screen, size, None);
+                let text = drawn.to_string();
+                assert!(app.follow);
+                let name = step.rsplit('.').next().unwrap();
+                let form = moment.rendered.header.waits.open[0].form.as_ref();
+                shows(size, &app, name, form.unwrap(), &text);
+            }
+            let (moment, _) = &beside;
+            let (app, _) = draw_opened(moment, screen, size, Some("prime.both.work"));
+            assert_eq!(app.selected_path.as_deref(), Some("prime.both.work"));
+            assert!(!app.follow);
+        }
+    }
+
+    /// The rows of *text* that have *what*.
+    #[track_caller]
+    fn row_with<'a>(text: &'a str, what: &str) -> &'a str {
+        let row = text.lines().find(|row| row.contains(what));
+        row.unwrap_or_else(|| panic!("{what:?} isn't in:\n{text}"))
+    }
+
+    #[test]
+    fn the_flow_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Flow;
+        assert_opens_on_the_question(screen, |_, app, name, form, text| {
+            row_with(text, &format!("{name} · Selected"));
+            let (_, pane) = text.split_once(" · Selected").unwrap();
+            row_with(pane, &form.says());
+            row_with(pane, &form.choices().unwrap());
+            row_with(pane, "cof answer 363ec50a");
+            let row = app.flow_followed_row.as_deref().unwrap();
+            assert!(row.ends_with(name), "{row}");
+        });
+    }
+
+    #[test]
+    fn the_tape_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Tape;
+        assert_opens_on_the_question(screen, |(width, _), app, name, form, text| {
+            let selected = app.selected_path.as_deref().unwrap();
+            assert!(selected.ends_with(name), "{selected}");
+            row_with(text, &format!("? {name}"));
+            // Below 100 columns the Tape has no pane beside it: `enter` opens the step.
+            if width >= 100 {
+                row_with(text, &format!("{name} · Selected"));
+                let says = form.says();
+                let first_words = says.split(' ').take(4).collect::<Vec<_>>().join(" ");
+                row_with(text, &format!("Asks  {first_words}"));
+                row_with(text, "Options  1 ");
+                row_with(text, "Answer  cof answer 363ec50a");
+            }
+        });
+    }
+
+    #[test]
+    fn the_signal_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        assert_opens_on_the_question(screen, |_, _, name, _, text| {
+            let selected = row_with(text, "❯");
+            // A step without tokens has a row below its phase only to ask, unless it runs
+            // beside others.
+            if name == "open_pr" {
+                assert!(selected.contains("? ship"), "{text}");
+                assert!(row_with(text, "╚═ ? open_pr").contains("asks · Open a"));
+            } else {
+                assert!(selected.contains("? go"), "{text}");
+                assert!(selected.contains("asks · Publi"), "{text}");
+                assert_eq!(text.matches("? go ").count(), 1, "{text}");
+            }
+        });
+    }
+
+    /// The Signal's rows stop at the lanes, and the question is in one of them.
+    #[test]
+    fn a_question_in_a_lane_has_a_row_of_its_own_on_the_signal() {
+        let mut state = work_beside_two_questions().state;
+        let both = state["prime"]["both"].as_object_mut().unwrap();
+        both.remove("tell");
+        let steps = ["go", "work"].map(|name| (name, both.remove(name).unwrap()));
+        let [first, last] = steps.map(
+            |(name, step)| serde_json::json!({"value": null, "meta": both["meta"], name: step}),
+        );
+        both.insert("iter_0".to_string(), last);
+        both.insert("iter_1".to_string(), first);
+        both["meta"]["mode"] = "each".into();
+        let moment = moment_of(state, "2026-12-22T10:00:05.000Z");
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        for size in [(120, 30), (80, 24)] {
+            let text = draw_opened(&moment, screen, size, None).1.to_string();
+            assert!(row_with(&text, "❯").contains("╠═ ? pass 2"), "{text}");
+            assert!(row_with(&text, "╚═ ").contains("? go"), "{text}");
+            assert!(row_with(&text, "╚═ ").contains("asks · Publi"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_store_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Store;
+        assert_opens_on_the_question(screen, |_, _, name, form, text| {
+            assert!(row_with(text, "❯").contains(&format!("? {name}")), "{text}");
+            row_with(text, &form.says());
+            row_with(text, &form.choices().unwrap());
+            row_with(text, "waits for you ");
+        });
+    }
+
+    #[test]
+    fn a_name_that_asks_has_one_colour_with_its_sign_on_the_signal() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        let draw = |moment| draw_opened(&moment, screen, (120, 30), None).1;
+        let alone = draw(lanes_moment("asks"));
+        let beside = draw(work_beside_two_questions());
+        for (name, drawn) in [("? ship", &alone), ("? open_pr", &alone), ("? go", &beside)] {
+            let buffer = drawn.buffer();
+            let at = (0..30).find_map(|y| {
+                let row: Vec<&str> = (0..120).map(|x| buffer[(x, y)].symbol()).collect();
+                let row = row.concat();
+                let (before, _) = row.split_once(&format!("{name}  "))?;
+                Some((before.chars().count() as u16, y))
+            });
+            let (x, y) = at.unwrap_or_else(|| panic!("{name} isn't there"));
+            for x in [x, x + 2] {
+                assert_eq!(buffer[(x, y)].fg, theme.accent_secondary, "{name}");
+            }
+        }
+    }
+
     #[test]
     fn flow_asks_matches_the_frames() {
         for size in ["187x61", "120x30", "80x24"] {
@@ -15461,7 +15722,8 @@ mod tape_frame_goldens {
             Some(std::rc::Rc::new(view))
         });
         let selected = selected
-            .or_else(|| oscilloscope_core::track::followed_row(&track))
+            .or(rendered.header.waits.oldest())
+            .or_else(|| oscilloscope_core::track::followed_row(&track, None))
             .map(str::to_string);
         let mut flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
@@ -15515,7 +15777,9 @@ mod tape_frame_goldens {
         let flat = model.flatten_run_state(&state);
         let ended = rendered.header.run_end_ts.is_some();
         let selected = selected
-            .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
+            .or_else(|| {
+                App::follow_target(&rendered.rows, &rendered.header.waits).filter(|_| !ended)
+            })
             .map(str::to_string);
         let selected = selected.as_deref();
         let mut screen = oscilloscope_core::screens::build_tape(

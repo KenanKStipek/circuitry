@@ -10,6 +10,7 @@ use crate::model::{
     subtree_span,
 };
 use crate::phase::PhaseUsual;
+use crate::questions::is_in;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
 use crate::silence::ModelWait;
@@ -1202,9 +1203,14 @@ fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<St
     out
 }
 
-/// What following selects: the first running pass or call below the
+/// The row following is on: the one that is or holds the step *asks*,
+/// which waits for a person, else the first running pass or call below the
 /// rule, however deep it lies, else the first running row.
-pub fn followed_row(track: &Track) -> Option<&str> {
+pub fn followed_row<'a>(track: &'a Track, asks: Option<&str>) -> Option<&'a str> {
+    fn holding<'a>(rows: &'a [OpenRow], path: &str) -> Option<&'a OpenRow> {
+        let row = rows.iter().find(|r| is_in(path, &r.path))?;
+        holding(&row.children, path).or(Some(row))
+    }
     fn work(rows: &[OpenRow]) -> Option<&OpenRow> {
         rows.iter().filter(|r| is_live(r.status)).find_map(|r| {
             if r.kind == RowKind::Pass || matches!(r.doing, Doing::Call(..)) {
@@ -1215,8 +1221,8 @@ pub fn followed_row(track: &Track) -> Option<&str> {
         })
     }
     let rows = || track.opened.iter().map(|o| o.rows.as_slice());
-    rows()
-        .find_map(work)
+    asks.and_then(|asks| rows().find_map(|rows| holding(rows, asks)))
+        .or_else(|| rows().find_map(work))
         .or_else(|| rows().flatten().find(|r| is_live(r.status)))
         .map(|r| r.path.as_str())
 }
@@ -2016,7 +2022,7 @@ effects:
                 }],
                 ..Track::default()
             };
-            followed_row(&track).map(str::to_string)
+            followed_row(&track, None).map(str::to_string)
         };
         let lane = |name: &str, kind: RowKind, status: StatusKind, children: Vec<OpenRow>| {
             let mut lane = row(name, status, Doing::Steps(Vec::new()), children);
@@ -2044,6 +2050,30 @@ effects:
             lane_of("x", 2, 1, 0).children,
         );
         assert_eq!(follow(vec![branch]).as_deref(), Some("r1"));
+        // A question goes first, in the row that holds it, and the oldest is given.
+        let track = Track {
+            opened: vec![Opened {
+                phase: "p".to_string(),
+                name: "p".to_string(),
+                section: None,
+                running_calls: 0,
+                asking_calls: 0,
+                rows: vec![lane(
+                    "p.x",
+                    RowKind::Loop,
+                    running,
+                    vec![
+                        lane("p.x.iter_0", RowKind::Pass, running, Vec::new()),
+                        lane("p.x.iter_1", RowKind::Pass, running, Vec::new()),
+                    ],
+                )],
+            }],
+            ..Track::default()
+        };
+        assert_eq!(followed_row(&track, None), Some("p.x.iter_0"));
+        let asks = Some("p.x.iter_1.go");
+        assert_eq!(followed_row(&track, asks), Some("p.x.iter_1"));
+        assert_eq!(followed_row(&track, Some("p.y")), Some("p.x.iter_0"));
         let empty = lane("setup", RowKind::Use, running, Vec::new());
         assert_eq!(follow(vec![empty]).as_deref(), Some("setup"));
     }
@@ -2222,7 +2252,7 @@ effects:
             assert_eq!(opened.running_calls, 1);
             let names: Vec<&str> = opened.rows.iter().map(|r| r.name.as_str()).collect();
             assert_eq!(names, calls);
-            assert_eq!(followed_row(&track), Some("prime.files.iter_1.save"));
+            assert_eq!(followed_row(&track, None), Some("prime.files.iter_1.save"));
         }
     }
 

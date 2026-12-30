@@ -92,12 +92,12 @@ impl AskingRun {
         }
     }
 
-    /// Whether it is the run that these say.
-    pub fn is(&self, run_id: Option<&str>, pid: Option<u32>) -> bool {
-        match run_id {
-            Some(run_id) => run_id == self.run_id,
-            None => pid.is_some() && pid.map(i64::from) == self.pid,
-        }
+    /// Whether it is the run that these say. Its process and its file tell only while the run id
+    /// isn't known: an earlier run can have written to the same file.
+    pub fn is(&self, run_id: Option<&str>, pid: Option<u32>, live_state: Option<&Path>) -> bool {
+        let is_its_process = pid.is_some() && pid.map(i64::from) == self.pid;
+        let is_its_file = live_state.is_some() && live_state == self.live_state.as_deref();
+        run_id.map_or(is_its_process || is_its_file, |id| id == self.run_id)
     }
 
     /// As the runs are that are found in another way.
@@ -122,8 +122,8 @@ impl AskingRun {
 
     /// Whether *found* is this run.
     pub fn is_found(&self, found: &DiscoveredRun) -> bool {
-        found.live_state.is_some() && found.live_state == self.live_state
-            || self.is(found.run_id.as_deref(), found.pid)
+        let (run_id, live_state) = (found.run_id.as_deref(), found.live_state.as_deref());
+        self.is(run_id, found.pid, live_state)
     }
 
     /// What the run is called everywhere.
@@ -452,6 +452,22 @@ mod tests {
         // Answered, and asked again at the same place.
         assert!(!called.has_new([]));
         assert!(called.has_new([("r", "prime.b", after)]));
+    }
+
+    #[test]
+    fn a_file_or_a_process_tells_a_run_only_while_its_id_is_not_known() {
+        let live_state = Path::new("out/state.live.json");
+        let run = AskingRun {
+            run_id: "later".to_string(),
+            pid: Some(7),
+            live_state: Some(live_state.to_path_buf()),
+            ..Default::default()
+        };
+        let file = Some(live_state);
+        assert!(run.is(None, None, file) && run.is(None, Some(7), None));
+        assert!(run.is(Some("later"), Some(8), None));
+        assert!(!run.is(Some("earlier"), Some(7), file));
+        assert!(!run.is(None, None, None));
     }
 
     #[test]
