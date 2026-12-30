@@ -957,6 +957,15 @@ class LoopRuntime:
                                     # settle point a listener still needs to
                                     # see (#237).
                                     store.fire_branch_settled(self.defn.name)
+                            # Every future is already done by the time the loop
+                            # above ends, so this only reaps finished worker
+                            # threads. It is one region with the merge: the loop
+                            # has noted which passes have finished, and a signal
+                            # in between would leave the notes without what the
+                            # passes did.
+                            with deferred_signal_region():
+                                executor.shutdown(wait=True)
+                                bring_together()
                         except BaseException:
                             # Cancellation (SIGINT/SIGTERM): a pass the
                             # pool has not yet dequeued must never start
@@ -1004,17 +1013,6 @@ class LoopRuntime:
                                     # What the passes did is what a `--resume` keeps.
                                     bring_together()
                             raise
-                        else:
-                            # No cancellation: every future is already done
-                            # by the time the loop above over
-                            # ``as_completed_promptly`` ends (it only ends
-                            # once every one of them has been drained), so
-                            # this just reaps already-finished worker
-                            # threads — unlike the exceptional path above,
-                            # never a wait on a still-running one.
-                            executor.shutdown(wait=True)
-
-                    bring_together()
 
                     # Fire on_write once after merge
                     if store.on_write:

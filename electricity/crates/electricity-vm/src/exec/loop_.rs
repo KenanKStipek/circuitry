@@ -1914,11 +1914,13 @@ async fn run_each_tree<'a>(
     // its own), same as a named loop's own child path is already correct
     // as `effect_path` stands. No `is_named` branch needed here at all.
     let dispatch_path = frame.effect_path(&op.path);
-    observer.dispatch(
-        &dispatch_path,
-        running as usize,
-        effective_concurrency as usize,
-    );
+    if running > 0 {
+        observer.dispatch(
+            &dispatch_path,
+            running as usize,
+            effective_concurrency as usize,
+        );
+    }
 
     if total == 0 {
         if full_total > 0 {
