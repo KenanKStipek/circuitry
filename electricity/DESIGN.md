@@ -1873,7 +1873,9 @@ regardless of which underlying crate is used:
   result turns out to be one of those marks does it become `False` (with a warning naming the
   path); any other result, including the expression's own other errors, stands. `has(...)` always
   exempts the one path it names; `strict: true` on the definition turns a *deciding* unresolved
-  read back into a raised error, never a guarded or short-circuited one.
+  read back into a raised error, never a guarded or short-circuited one. A path that is compared
+  with the word `null` and isn't there is replaced by `null` before all of this
+  (`paths::answer_null`, #1198), in `expect:` and in a field's `when` too.
 - **Undeclared references** (#658): an identifier, function or method `cel` cannot resolve
   (`ExecutionError::UndeclaredReference`) is one line, lowercase, naming it
   (`"undeclared reference to '<name>'"`) — never `cel`'s own capitalized `Display`. A direct call

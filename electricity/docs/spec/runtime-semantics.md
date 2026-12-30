@@ -874,9 +874,15 @@ live:
   side: `state.x == 1 || true` is `True`; when both sides are unset, the
   warning names the right-hand path.
 - `all`/`exists` let a deciding element win over elements that errored.
+- A path compared with the literal `null` (`state.x.y == null`, `null != state.x['y']`)
+  is replaced by `null` before evaluating when its leading dotted part is missing or
+  leads to `null`, so the comparison has an answer, without a warning and under
+  `strict` too (#1198, `_marks_of_null_questions`). Not inside `has()`, not for a
+  macro's own variable, and not for a path that goes on after a scalar, which stays an
+  unset read. The same holds for the names that `expect:` and an `ask` field's `when` have.
 - `strict: true` on the `if`/`while`/loop definition turns a *deciding*
   unresolved read back into a raised `CelEvaluationError` instead of a
-  silent `False` (confirmed: `strict=True` on `state.input.missing == null`
+  silent `False` (confirmed: `strict=True` on `state.input.missing == 1`
   raises `"... reads unset state path 'state.input.missing' and is marked
   strict."`); a guarded or short-circuited unset read never raises, strict
   or not.

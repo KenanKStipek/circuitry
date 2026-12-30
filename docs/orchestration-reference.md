@@ -1719,7 +1719,8 @@ set a literal.
 - **An unset path.** Without `strict`, an unguarded `state.` read that is
   unset and decides the result makes the value `null` and logs a warning
   naming the path, as an `if` does; `has()`, `?:`, `&&`/`||` and `all`/`exists`
-  guard a read the way CEL defines those constructs.
+  guard a read the way CEL defines those constructs. `== null` and `!= null`
+  [have an answer](#cel-null).
 - **Literal params.** `cof check` parses `expr` and checks the names it reads
   like any other CEL in the document, so the params are never
   Mustache-rendered and never read `{from: ...}`; `params_json` and any param
@@ -3280,6 +3281,7 @@ language is available — not a subset:
 | Boolean logic, negation | `state.input.a && !state.input.b`, `state.input.a \|\| state.input.b` |
 | Ternary | `state.input.tier == 'pro' ? 10 : 1` |
 | Field presence | `has(state.prime.summary.value)` |
+| Missing or `null` | `state.prime.summary.value == null` ([more](#cel-null)) |
 | Comprehension macros | `state.input.items.all(i, i.score > 0)`, `.exists(...)`, `.exists_one(...)`, `.map(...)`, `.filter(...)` |
 | Standard functions | `size(...)`, `int(...)`, `string(...)`, `double(...)`, `matches(...)` |
 | String methods | `state.input.url.startsWith('https://')`, `.contains(...)`, `.endsWith(...)` |
@@ -3479,7 +3481,9 @@ is the one place that is not true: it binds three roots — `value` and `meta`
 plus `state` (bound the usual way). `expect: "has(value.prompt_id)"` reads
 the effect's own output; `expect: "meta.status_code == 200"` reads its own
 meta; `state.prime.other_step.value` still reaches another effect's output
-the normal way if the check needs it. See [`tool`'s `expect`](#tool-expect).
+the normal way if the check needs it. A path that isn't there is an error in
+an `expect:`, and so a failed attempt, except in a
+[comparison with `null`](#cel-null). See [`tool`'s `expect`](#tool-expect).
 
 #### What fails where
 
@@ -3578,6 +3582,38 @@ don't nest, however many of them there are.
 Reading *unset* state is not an error: see
 [Disabling Effects](#disabling-effects) — an unset read that decides the
 expression's result makes it `False` and logs a warning naming the path.
+A comparison with `null` is the exception, and has an answer:
+
+<a id="cel-null"></a>
+
+#### Is it there, and is it `null`?
+
+A path that is compared with the word `null` is read as it is, and is `null`
+when nothing is there:
+
+| `state.input.vision` | `== null` | `!= null` | `has(...)` |
+|----------------------|-----------|-----------|------------|
+| is missing, or a part on the way to it is | true | false | false |
+| is there, and `null` | true | false | true |
+| has a value | false | true | true |
+
+- **No warning, and no error with `strict: true`**: the question is about exactly
+  that. `null` can stand on either side, and the comparison anywhere in an
+  expression: `state.prime.feedback.value == null ? 'as it was' : 'changed'`.
+- **In every expression**: `if`, `while`, the `cel` tool, `expect:` (there also
+  for `value.x` and `meta.x`) and the `when` of a field of [`ask`](#ask-a-question-to-a-person).
+- **Only the word `null`.** `state.a == state.b` with a missing `b` is an unset
+  read, and so is `state.a > 3`, also beside a comparison with `null`:
+  `state.a == null && state.b > 3` is `False`, with a warning about `b`, while `b`
+  is missing.
+- **`has()` asks something else**: whether the path is there, whatever it leads to.
+- **A key in brackets has to be there**: `state.a['b'] == null` is an error
+  if `state.a` is a map without a `b`, and true if `state.a` is missing or `null`.
+  `state.a.b == null` is true for both.
+- **What goes on after a text, a number or true or false** isn't missing but a mistake:
+  `state.a.b == null` is an unset read for an `a` that is `'text'`.
+- **A variable of a macro is no path of the state**: `state.items.exists(i, i.x == null)`
+  is an error for an item without an `x`. Write `!has(i.x) || i.x == null`.
 
 #### `strict: true` — when absent state must not pick a branch
 
@@ -3829,7 +3865,7 @@ instant it starts, from whichever worker thread runs it:
 | `limit` | On `run_end` of a run that one of its [limits](#limits-for-a-whole-run) stopped: `time`, `tokens` or `cost_usd`. |
 | `level`, `message`, `data` | On `report` only: the [`report`](#report) effect's own rendered `level`/`message`/`data`. `data` is omitted when the report has none; when its compact JSON exceeds 16 KiB, `data_truncated` (that size, in bytes) replaces it instead — a named report still keeps the full value in the shadow state regardless. `report` never carries `id`: it never pairs with a `start`/`end`, since it fires neither — it is never counted as work. `path` is the report's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`'s own `path` uses for an unnamed loop/dynamic. |
 | `ms`, `tokens_received_estimate`, `chars_received`, `tokens_sent`, `tokens_sent_estimate`, `first_token_ms` | On `progress` only: a streaming [`prompt`](#streaming-adapters-and-a-prompts-live-progress) effect's own throttled update, the same figures `meta.live` carries (minus its timestamps and version). `id` is the open `start` instance for `path`, `null` when there is none. `ms` is time since that `start`; `first_token_ms` is `ms` at the first `progress` line for the instance's *current attempt*, held fixed for that attempt and reset when the next attempt (a retry) delivers its own first delta. Emitted only on a publish a delta caused — never on the write that starts or clears `meta.live` — so a non-streaming adapter's event stream is unchanged. |
-| `kind`, `mode`, `branch`, `continue`, `iteration`, `values`, `unset`, `values_truncated`, `answer`, `probability`, `threshold` | On `decision` only: one line right after an [`if`](#if)/[`loop`](#loop) `while` condition evaluates, and before the branch it selects (or the pass it gates) starts — named or not. `decision` never carries `id`: like `report`, it fires neither `start` nor `end`, so it is never counted as work. `path` is the condition's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`/`report` use. `kind` is `if` or `while`; `mode` is `cel`, `model` or `decision`, the condition's own `mode`. For an `if`, `branch` is `"then"`, `"else"`, or `null` when the condition raised under `on_error: fail`/`skip`. For a `while`, `continue` is the check's own boolean result (`false` when it raised), and `iteration` is the 0-based index of the pass it gates. For a `mode: cel` condition, `values` holds every `state.`-rooted path the expression read, in the order the expression reads them, that has a value, keyed by that path exactly as read (`state.prime.x.value`); `unset` (omitted when empty) lists, in the same order, every such path that had none. An expression that reads `state` as a whole (`size(state)`, say) records `values: {"state": <the whole state>}` instead. `values`' compact JSON over 16 KiB is replaced by `values_truncated` (that size, in bytes) instead, the same rule `report`'s own `data` follows; `unset` is kept either way. For a `mode: model` condition, `answer` is the model's raw reply — the same value a named node's own `meta.answer` records. For a `mode: decision` condition, `probability` is the decision model's own number (`null` when it gave no usable answer) and `threshold` is where it was cut. `error` (the shared field above) is present when the condition raised, redacted and truncated the same way; a `while` on `error` always has `continue: false`, an `if` has `branch: null` under `on_error: fail`/`skip` and `branch: "else"` under `on_error: continue`. No line at all when the condition isn't evaluated — a `while` pass `min_iterations` forces, a `while` check `max_iterations` stops the loop before it ever runs, or a resumed run's one already-open pass. |
+| `kind`, `mode`, `branch`, `continue`, `iteration`, `values`, `unset`, `values_truncated`, `answer`, `probability`, `threshold` | On `decision` only: one line right after an [`if`](#if)/[`loop`](#loop) `while` condition evaluates, and before the branch it selects (or the pass it gates) starts — named or not. `decision` never carries `id`: like `report`, it fires neither `start` nor `end`, so it is never counted as work. `path` is the condition's own state path when it is named, otherwise the path of the container it runs in, the same fallback `dispatch`/`report` use. `kind` is `if` or `while`; `mode` is `cel`, `model` or `decision`, the condition's own `mode`. For an `if`, `branch` is `"then"`, `"else"`, or `null` when the condition raised under `on_error: fail`/`skip`. For a `while`, `continue` is the check's own boolean result (`false` when it raised), and `iteration` is the 0-based index of the pass it gates. For a `mode: cel` condition, `values` holds every `state.`-rooted path the expression read, in the order the expression reads them, that has a value, keyed by that path exactly as read (`state.prime.x.value`); `unset` (omitted when empty) lists, in the same order, every such path that had none. A path without a value that the expression only [compares with `null`](#cel-null) is in `values`, as `null`. An expression that reads `state` as a whole (`size(state)`, say) records `values: {"state": <the whole state>}` instead. `values`' compact JSON over 16 KiB is replaced by `values_truncated` (that size, in bytes) instead, the same rule `report`'s own `data` follows; `unset` is kept either way. For a `mode: model` condition, `answer` is the model's raw reply — the same value a named node's own `meta.answer` records. For a `mode: decision` condition, `probability` is the decision model's own number (`null` when it gave no usable answer) and `threshold` is where it was cut. `error` (the shared field above) is present when the condition raised, redacted and truncated the same way; a `while` on `error` always has `continue: false`, an `if` has `branch: null` under `on_error: fail`/`skip` and `branch: "else"` under `on_error: continue`. No line at all when the condition isn't evaluated — a `while` pass `min_iterations` forces, a `while` check `max_iterations` stops the loop before it ever runs, or a resumed run's one already-open pass. |
 
 `run_start` is always the first line. `run_end` is always the last, written
 only after `--live-state`'s own final write — seeing it means that final

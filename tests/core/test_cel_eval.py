@@ -609,9 +609,19 @@ class TestDecisionInputs:
     def test_a_none_value_counts_as_unset(self):
         from circuitry.core.cel_eval import decision_inputs
 
-        values, unset = decision_inputs("state.a == null", {"a": None})
-        assert values == {}
-        assert unset == ["state.a"]
+        for expr in ("state.a == 1", "state.a == null || state.a > 1"):
+            values, unset = decision_inputs(expr, {"a": None})
+            assert values == {}
+            assert unset == ["state.a"]
+
+    def test_a_path_that_is_only_compared_with_null_is_null(self):
+        from circuitry.core.cel_eval import decision_inputs
+
+        values, unset = decision_inputs(
+            "state.a == null && null != state.b.c['d'] && state.n.x == null", {"a": None, "n": 1}
+        )
+        assert values == {"state.a": None, "state.b.c": None}
+        assert unset == ["state.n.x"]
 
     def test_duplicate_path_reported_once(self):
         from circuitry.core.cel_eval import decision_inputs
@@ -1332,3 +1342,64 @@ class TestFreeIdentifiers:
 
     def test_leading_dot_function_call_is_not_an_identifier(self):
         assert free_identifiers(".size(1) == 1") == ()
+
+
+class TestAComparisonWithNull:
+    """What both engines give is in the conformance case ``c1198-cel-null`` and in
+    electricity's corpus (#1198)."""
+
+    STATE: ClassVar = {"nothing": None, "there": 1, "text": "a", "list": [None], "map": {}}
+
+    @pytest.mark.parametrize("strict", [False, True])
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "state.nothing", "state.missing", "state.missing.b.c", "state.nothing.b", "state.map.b",
+            "state.list.b", "state.missing['b']", "state.nothing[0].b", "(state.missing).b", "state.list[0]",
+        ],
+    )  # fmt: skip
+    def test_what_is_not_there_is_null_without_a_word(self, path, strict, caplog):
+        for expr, result in {
+            f"{path} == null": True,
+            f"{path} != null": False,
+            f"null == {path}": True,
+            f"(null) != (({path}))": False,
+            f"!({path} == null)": False,
+            f"{path} == null ? true : state.there > 3": True,
+            f"[1, 2].all(n, {path} == null)": True,
+        }.items():
+            assert evaluate_cel(expr, self.STATE, strict=strict) is result, expr
+        assert caplog.records == []
+
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            "state.text.b == null", "state.there.b != null", "state.missing == state.nothing",
+            "[state.missing] == [null]", "size(state.missing) == null", "(true ? state.missing : 1) == null",
+            "state.missing > 3", "state.missing == null && state.nothing > 3",
+        ],
+    )  # fmt: skip
+    def test_everything_else_is_an_unset_read(self, expr, caplog):
+        assert evaluate_cel(expr, self.STATE) is False
+        assert "reads unset state path" in caplog.text
+        with pytest.raises(CelEvaluationError, match="is marked strict"):
+            evaluate_cel(expr, self.STATE, strict=True)
+
+    @pytest.mark.parametrize(
+        "expr", ["state.map['b'] == null", "[{}].exists(m, m.x == null)", "state.list[3] == null"]
+    )
+    def test_a_key_in_brackets_and_a_variable_have_to_be_there(self, expr):
+        with pytest.raises(CelEvaluationError, match=r"no such key|out of range"):
+            evaluate_cel(expr, self.STATE)
+
+    def test_the_names_of_an_expect_and_of_a_field(self):
+        from circuitry.core.cel_eval import evaluate_cel_expect, evaluate_cel_names
+
+        both = "value.a == null && null != meta.b && value.c.d == null && state.x.y == null"
+        assert evaluate_cel_expect(both, value={"a": None}, meta={"b": 1}, state={}) is True
+        assert evaluate_cel_names("a.part == null && a == null", {"a": None}) is True
+        # A variable of a macro hides the name of a value.
+        with pytest.raises(CelEvaluationError, match="no such key: 'x'"):
+            evaluate_cel_expect("[{}].exists(value, value.x == null)", value={}, meta={}, state={})
+        with pytest.raises(CelEvaluationError, match="cannot select field 'a' on a string"):
+            evaluate_cel_expect("value.a == null", value="text", meta={}, state={})
