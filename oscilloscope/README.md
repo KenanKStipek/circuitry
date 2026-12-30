@@ -335,6 +335,8 @@ and every two seconds while the run is on the screen.
   changed, `osi` names the document, and a run opened after that has no steps to come.
 - **A document that a `use` step ran** is compared as soon as the step has begun. If only that one
   has changed, only its steps are left out, and the sentence names it. They are back when its text is.
+  If it was used inside another `use` step that has ended, the state may not have its hash any more:
+  `osi` still knows if it was showing the run before that, and otherwise says nothing.
 - **`osi watch --plan`** compares the document that you name, so an older version that you have saved
   works if it is the text that ran. If you name a document that the run was never one of, `osi` says
   `other.yml isn't the text that this run began with`.
