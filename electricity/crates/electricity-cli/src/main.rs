@@ -452,8 +452,9 @@ const OPTION_TABLE: &[OptionRow] = &[
         scope: Scope::Run,
         help: "'last' resumes from the most recent run's own --out, through the same \
                --last stash cof run keeps. Any other value, given with --state <file>, skips \
-               a named effect whose saved node already finished without error. A bare run id \
-               (looked up through a persistence backend) is not supported. Refuses a document \
+               a named effect whose saved node already finished without error. The id of a run \
+               that waited for an answer when it died, or the beginning of it, goes on with \
+               that run. Refuses a document \
                that changed since the saved run unless --force.",
     },
     OptionRow {

@@ -366,20 +366,80 @@ question off. In plain text, that is after each line. It also stands still while
 
 **If you close the terminal** while a question is open, the run goes on without it,
 and you can answer from another one. If no question is open, the run stops, as it does
-otherwise. Under Windows, a console that closes always ends its programs. Ctrl-C and
-SIGTERM stop a run at any time, and its questions are gone with it.
+otherwise. Under Windows, a console that closes always ends its programs. Ctrl-C stops a
+run at any time, and its questions are gone with it. If the computer shuts down, [the
+question stays](#after-a-restart).
 
 A run that `osi` started goes on as well, and `osi` ends with it. But with `osi --log`
 or `osi --glance`, a second hangup, which some shells send, ends the run after ten
 seconds.
+
+### After a restart
+
+A question can wait for hours, and the computer can restart meanwhile. The question stays,
+and the answer lets the run go on right after it. What was done isn't done again.
+
+```
+$ cof answer
+1. release.yml asks at prime.approve: Release notes for 1.2
+   Run 1f0c2a9b, paused, not running, asked at 2026-12-30 09:12
+$ cof answer 1f0c publish
+prime.approve has its answer: publish
+release.yml goes on in this terminal.
+```
+
+What ends a run for good, and what only puts it aside, while a question is open:
+
+| What happens | What becomes of the run |
+| --- | --- |
+| Ctrl-C, and Stop in `osi` or in the Studio | It ends: its `finally:` runs, and the question is gone. |
+| SIGTERM, which a computer sends that shuts down or restarts | It is put aside. The steps that run are stopped, and its `finally:` doesn't run, because the run isn't over. A line says how to answer. The exit code is 143. |
+| `kill -KILL`, a crash, a power cut; under Windows a console that closes, logging off, shutting down | It is put aside all the same. |
+| The terminal closes | It goes on without its terminal. |
+
+Without an open question, SIGTERM ends a run as always, with its `finally:`.
+
+- **`cof answer`** starts the run again in its own terminal, once you have answered, and
+  ends with the exit code of the run. It uses the engine that the run had, or `cof` if
+  electricity isn't installed. A run that has all its answers goes on with `cof answer
+  <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
+  the command that goes on as `goes_on_with`.
+- **`cof run --resume <run>`** does the same without `cof answer`, with the id of the run or
+  the beginning of it, and so does `electricity run --resume <run>`. It needs no document
+  and no inputs: the run has both. Options that say how it is shown and saved count, as
+  beside `--last`. Only one run can go on with it: a second one is told so.
+- **If it can't go on,** the list of `cof answer` says why, before you answer: the document or
+  the folder of the run has gone, or the document has changed. With `--force`, `--resume` goes
+  on with a document that has changed.
+- **`cof answer <run> --forget`** removes the run instead, with its questions. It asks first,
+  unless you say `--yes`. What the `finally:` of the run would do isn't done then.
+- **It goes on** by the rules of [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume):
+  in the pass of a loop and in the branch in which it was. A step that was cut off
+  begins again, and so does a `flow: tree` loop that wasn't finished, with what its
+  finished passes did. If the run dies once more, it can go on once more, also if no
+  question is open then.
+- **If a question isn't the same any more,** because a step before it ran again, you are asked
+  again, and your answer is filled in where it still fits.
+- **A countdown stands still** while the run isn't there.
+- **The run works in the folder in which it began,** with the environment of the terminal in
+  which it goes on. If a key is missing there, it says so before its first step, and nothing
+  is lost.
+- **What a restart takes away is gone:** the files in `/tmp`, and a `service` that the run had
+  started. Its step counts as done all the same. Start such things in a `dynamic` with
+  [`resume: restart`](../orchestration-reference.md#resume-restart).
+- **A run that a step of another run has started** isn't put aside: it ends with the run
+  around it.
+- **If the state can't be saved,** on a full disk for example, the question is asked all the
+  same, and a warning says that it won't outlive a restart.
 
 ### Who can answer
 
 While a question waits, it is a file in a folder that only you can open:
 `~/.local/state/circuitry/questions`, or `circuitry/questions` in `XDG_STATE_HOME`, or
 the folder that `CIRCUITRY_QUESTIONS_DIR` names. `cof answer` puts the answer beside
-it. Nothing of it goes over a network, and the folder is empty again when the run
-ends.
+it. As long as a question is open, the state of the run is there as well, so that the
+run can [go on after a restart](#after-a-restart). Nothing of it goes over a network, and
+the folder is empty again when the run ends.
 
 Other users of the computer can't read or answer your questions. If the folder is open
 to them, the step fails and says which `chmod` helps. A program that runs as you can

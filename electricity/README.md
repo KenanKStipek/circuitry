@@ -97,10 +97,10 @@ subset of the language:
   `--scoring`/`--routing`/`--decompose`/`--split`/`--decompose-out`)
   refuses plain `--last` outright, naming the setting, rather than
   replaying a run missing it; `cof run --last` still replays that stash in
-  full. `--resume <run-id>` (cof's own persistence-backed mode) is still
-  not supported -- only `--state <file>`/`--resume last`; a `--resume` with
-  neither is refused the same way cof's own safety checks refuse it
-  (before anything runs, writing no state, exit 1).
+  full. `--resume <run-id>` goes on with a run that has died while a question was open
+  ([After a restart](../docs/plugins/ask.md#after-a-restart)). With the id of any other run
+  (cof's own persistence-backed mode) it is refused the same way cof's own safety checks
+  refuse it (before anything runs, writing no state, exit 1).
 - **From a step, and up to a step.** `--from <path>`, `--set
   <path>.value=<value>` and `--until <path>` mean what they do in `cof run`
   ([the reference](../docs/orchestration-reference.md#run-from-a-step)),
@@ -151,8 +151,8 @@ subset of the language:
   `--resume <mode>`, `--force` and `--last`, #727 and #760); a
   `runtime.persistence` backend (SQL, SurrealDB) isn't built yet. `cof
   run --resume <run-id>` (looked up via a `runtime.persistence` backend)
-  still isn't supported -- `--resume` always needs `--state <file>` or
-  `--resume last`.
+  still isn't supported -- `--resume` needs `--state <file>`, `last`, or the id of a run
+  that waits for an answer.
 - **Runtime plugins** are refused: the `plugins:` list (the SQL,
   SurrealDB and JSONL observability plugins, and OpenTelemetry).
 - **CLI.** `electricity run <doc>` accepts cof's own `-e`, `--config`/`-c`,

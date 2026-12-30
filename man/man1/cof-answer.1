@@ -15,6 +15,13 @@ shows the form of one, and its last line says which keys work. With an answer
 it says whether the run has taken it: the first valid answer counts, wherever
 it comes from.
 .PP
+A run that isn't there any more, because the computer has restarted or the run
+was killed, is listed as paused. Once it has an answer, it goes on in this
+terminal, right after the question, and this command ends with its exit code.
+If it has all its answers, naming it is enough. --no-start only leaves the
+answer, and so does --json, whose goes_on_with is the command that goes on.
+--forget removes the run instead: what its finally: would do isn't done then.
+.PP
 For a form with several fields, ANSWER is a JSON object with a value for each,
 or --set gives one after the other. A field that is missing takes its default.
 .PP
@@ -36,8 +43,18 @@ form. One that begins with - goes behind --.
 \fIPATH\fR The step that asks, if several do. Without pass numbers, it is any
 pass.
 .TP
+.B --no-start
+Leave the answer of a paused run beside its question, and don't let the run go
+on now.
+.TP
+.B --forget
+Remove a paused run, with its questions and what it has done so far.
+.TP
+.B --yes
+With --forget: don't ask first.
+.TP
 .B --json
-Output machine-readable JSON only.
+Output machine-readable JSON only. A paused run doesn't go on then.
 .SH EXAMPLES
 .TP
 .B cof answer
@@ -52,6 +69,12 @@ Answers a form.
 .B cof answer notes.yml -- -5
 Answers with a number below zero.
 .TP
+.B cof answer 1a2b3c4d publish --no-start
+Answers a paused run, which goes on later.
+.TP
+.B cof answer 1a2b3c4d --forget
+Removes a paused run, after a question.
+.TP
 .B cof answer --json
 Lists what waits, with every form, for a program.
 .SH ENVIRONMENT
@@ -61,7 +84,7 @@ With plain, the form is asked in plain text, line by line: for a screen
 reader.
 .TP
 .B CIRCUITRY_QUESTIONS_DIR
-The folder in which the questions wait.
+The folder in which the questions wait, with the state of their runs.
 .TP
 .B CIRCUITRY_RUN_ID
 Set for every program that a run starts. This command refuses to answer then.
@@ -75,7 +98,8 @@ Where the questions wait, for you alone. In $XDG_STATE_HOME if that is set.
 The run has taken the answer, or there was none to send.
 .TP
 .B 1
-It hasn't, or no question fits.
+It hasn't, or no question fits. A paused run that goes on ends with its own
+exit code.
 .TP
 .B 2
 A usage error -- an unrecognized option or missing argument.
