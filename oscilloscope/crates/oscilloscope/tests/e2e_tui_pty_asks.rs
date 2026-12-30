@@ -266,13 +266,40 @@ while :; do
 done
 ";
 
+/// The command of [`EDITOR`].
+fn editor_in(home: &TestHome) -> String {
+    let editor = write_doc(home.path(), "an editor", EDITOR);
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(&editor, mode).unwrap();
+    format!("'{}' --wait", editor.display())
+}
+
+/// osi would wait for the editor for ever.
+#[test]
+fn a_signal_that_ends_osi_ends_the_editor_too() {
+    let home = TestHome::new();
+    let _asks = ask_for_lines(&home);
+    let editor = editor_in(&home);
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let env = [("EDITOR", editor.as_ref()), ("VISUAL", "".as_ref())];
+    let osi = spawn_osi_in_its_terminal(&home, &slave, &[], &env);
+    let pid = osi.id() as libc::pid_t;
+    let osi = AutoKill::new(osi);
+    wait_for(&captured, &["What next?", "a Answer"]);
+    send_bytes(&mut master, b"a\x07");
+    wait_for(&captured, &["the editor has --wait"]);
+    // SAFETY: it takes no pointer, and the program is this test's child.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(status.code(), Some(143), "{status:?}");
+}
+
 #[test]
 fn ctrl_g_gives_the_terminal_to_an_editor_and_takes_it_back() {
     let home = TestHome::new();
     let _asks = ask_for_lines(&home);
-    let editor = write_doc(home.path(), "an editor", EDITOR);
-    std::fs::set_permissions(&editor, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let editor = format!("'{}' --wait", editor.display());
+    let editor = editor_in(&home);
     let (mut master, slave) = open_pty();
     let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
     let env = [("EDITOR", editor.as_ref()), ("VISUAL", "".as_ref())];
@@ -287,9 +314,10 @@ fn ctrl_g_gives_the_terminal_to_an_editor_and_takes_it_back() {
             if line == "q?" { b"plan\x07" } else { b"\x07" },
         );
         wait_for(&captured, &["the editor has --wait"]);
-        send_bytes(&mut master, b"\x03");
+        // Some shells say so only once they have read a line.
+        send_bytes(&mut master, format!("\x03{line}\r").as_bytes());
         wait_for(&captured, &["interrupted"]);
-        send_bytes(&mut master, format!("{line}\rend\r").as_bytes());
+        send_bytes(&mut master, b"end\r");
         wait_for(
             &captured,
             &[text, "Runs", "Totals", "a Answer", "ctrl+c Quit"],
