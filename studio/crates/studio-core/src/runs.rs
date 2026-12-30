@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,9 +32,10 @@ use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_model::ForRun;
 use crate::run_reader::Computer;
 use crate::run_view::{Bar, LastStep, LocalZone, Moment, RunChange, RunStatus, RunView};
-use crate::run_watch::{self, Process, Source, Watched};
+use crate::run_watch::{self, Process, PutAside, Source, Watched};
 use crate::settings::{SettingsFile, short_path};
 use crate::shell;
+use goes_on::After;
 use tries::Trying;
 
 /// How often the files of a run are read while somebody looks at it.
@@ -44,6 +46,7 @@ const EACH_UNSEEN: Duration = Duration::from_secs(1);
 const LAST_WAIT: Duration = Duration::from_secs(3);
 
 mod asked;
+mod goes_on;
 mod keep;
 mod model;
 mod tries;
@@ -169,6 +172,10 @@ struct Own {
     entry: Option<RegistryEntry>,
     /// When it was told to stop a second time.
     told_twice: Option<Instant>,
+    /// Its engine is gone, and it can go on.
+    put_aside: PutAside,
+    /// Which run it was then: somebody can go on with it in the same files.
+    was_paused: Option<String>,
     is_over: bool,
 }
 
@@ -213,6 +220,8 @@ pub struct Runs {
     trying: Mutex<()>,
     /// What the coding agents have, once they were asked, and held while they are.
     agent_models: Mutex<Option<Vec<ModelGroup>>>,
+    /// Held while a paused run is started again.
+    going_on: Mutex<()>,
 }
 
 impl Shared {
@@ -238,6 +247,8 @@ impl Runs {
             folder,
             entry: None,
             told_twice: None,
+            put_aside: PutAside::default(),
+            was_paused: None,
             is_over: false,
         };
         let own = going.map(of_before);
@@ -285,6 +296,7 @@ impl Runs {
             electricity: Mutex::new(()),
             trying: Mutex::new(()),
             agent_models: Mutex::new(None),
+            going_on: Mutex::new(()),
         }
     }
 
@@ -584,16 +596,8 @@ impl Runs {
             }
         }
         let word = name.as_str();
-        let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
-        let place = short_path(&engine.path, &self.computer.places.home);
-        let Some(version) = engine.version.as_deref() else {
-            return Err(format!("{word} doesn't say its version: {place}"));
-        };
-        if !engine.new_enough {
-            return Err(format!(
-                "{word} {version} is too old for the Studio: {place}"
-            ));
-        }
+        let engine = self.usable(name, engine)?;
+        let version = engine.version.as_deref().unwrap_or_default();
         if from.is_some() && !engine.starts_from_a_step() {
             return Err(format!(
                 "{word} {version} can't start from a step of an earlier run: that needs 0.4.0"
@@ -617,6 +621,8 @@ impl Runs {
             let _ = before_run::keep_inputs(places, &document, &inputs);
         }
         let label = options.label.as_deref().map(str::trim);
+        let variables = model.variables.iter();
+        let variables = variables.map(|(name, value)| (name.to_string(), value.clone()));
         let launch = Launch {
             document: &document,
             text: &text,
@@ -631,20 +637,42 @@ impl Runs {
                 is_changed,
             }),
             model: model.chosen.as_ref(),
-            variables: &model.variables,
+            variables: Vec::from_iter(variables),
+            goes_on_with: None,
             tried: tried.map(|(_, tried)| tried),
         };
         let Computer {
             places,
             environment,
         } = &*self.computer;
-        let (folder, mut child) = RunFolder::launch(places, environment, &launch)?;
+        let (folder, child) = RunFolder::launch(places, environment, &launch)?;
         drop(held);
         // Without it the next window says once more where the prompts go. A try can have a model that
         // no run of the document has.
         if needed.asks_the_model && tried.is_none() {
             let _ = before_run::keep_whether_here(places, &document, model.goes_to.is_none());
         }
+        Ok(self.look_after(folder, child, tried.is_some()))
+    }
+
+    /// Why *engine*, the one that was found for *name*, can't run anything, if it can't.
+    fn usable(&self, name: EngineName, engine: Option<Engine>) -> Result<Engine, String> {
+        let word = name.as_str();
+        let engine = engine.ok_or_else(|| format!("{word} isn't installed"))?;
+        let place = short_path(&engine.path, &self.computer.places.home);
+        let Some(version) = engine.version.as_deref() else {
+            return Err(format!("{word} doesn't say its version: {place}"));
+        };
+        if !engine.new_enough {
+            return Err(format!(
+                "{word} {version} is too old for the Studio: {place}"
+            ));
+        }
+        Ok(engine)
+    }
+
+    /// Looks after a run that was just started, until its engine is gone. Answers with its id.
+    fn look_after(&self, folder: RunFolder, mut child: Child, is_a_try: bool) -> String {
         let id = folder.name();
         let has_ended = Arc::new(AtomicBool::new(false));
         let mut state = self.shared.state();
@@ -653,11 +681,13 @@ impl Runs {
             process: Process::Child(Arc::clone(&has_ended)),
             entry: None,
             told_twice: None,
+            put_aside: PutAside::default(),
+            was_paused: None,
             is_over: false,
         };
-        match tried {
-            Some(_) => state.tries.push(Trying::new(own, &self.computer)),
-            None => state.own.push(own),
+        match is_a_try {
+            true => state.tries.push(Trying::new(own, &self.computer)),
+            false => state.own.push(own),
         }
         state.look_now();
         drop(state);
@@ -672,7 +702,7 @@ impl Runs {
                 shared.wake.notify_all();
             }
         });
-        Ok(id)
+        id
     }
 
     /// Asks a run that the Studio started to stop: `finally:` runs and the state is saved. Asked a
@@ -943,6 +973,7 @@ impl State {
         let own = self.own.iter().filter(|own| !own.is_over);
         // The registry waits for a run's first event.
         let own = own.map(|own| match own.entry {
+            _ if own.put_aside.was_seen() => EACH_UNSEEN,
             Some(_) if own.told_twice.is_none() => EACH_UNSEEN,
             _ => EACH,
         });
@@ -1000,7 +1031,8 @@ impl State {
     }
 
     fn read_questions(&mut self) -> Option<News> {
-        let questions = self.asking.tick(&self.computer.places)?;
+        let chosen = self.settings.electricity();
+        let questions = self.asking.tick(&self.computer, chosen.as_deref())?;
         self.look_now();
         Some(News::Questions(questions))
     }
@@ -1027,6 +1059,23 @@ impl State {
             if is_there {
                 own.insist();
                 continue;
+            }
+            match own.after_its_engine(&computer.places) {
+                After::Paused => continue,
+                After::Another => {
+                    // The open view and the list have read the files of the earlier one.
+                    let name = own.folder.name();
+                    let open = self.open.as_mut();
+                    if let Some(open) = open.filter(|open| open.run.source.id == name) {
+                        open.run = Watched::new(Source::of_folder(&own.folder), computer);
+                        open.sent = None;
+                    }
+                    if let Some(listing) = &mut self.listing {
+                        listing.has_another(&name);
+                    }
+                    continue;
+                }
+                After::Over => {}
             }
             self.records.extend(own.end(computer));
             // From now on the open view has the note from here: when it ended, and whether it was
@@ -1250,6 +1299,8 @@ mod tests {
                     stop_failed: false,
                     ended_at: None,
                     tried: None,
+                    variables: Vec::new(),
+                    went_on_in: None,
                 },
             };
             let scan = ("OSI_PROCESS_SCAN".into(), "0".into());
@@ -1274,6 +1325,8 @@ mod tests {
                 process: Process::Child(Arc::clone(&has_ended)),
                 entry: None,
                 told_twice: None,
+                put_aside: PutAside::default(),
+                was_paused: None,
                 is_over: false,
             });
             Desk {

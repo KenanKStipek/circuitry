@@ -974,7 +974,8 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   submitted branch has returned, and the signal unwinds straight past it (above), so there is no
   already-finished-branch case for electricity's fix to carve out specially: the fix changes which
   branches ever *run* (none that hadn't started when the signal arrived), not which already-done
-  ones get merged (none, on either engine, before or after the fix).
+  ones get merged (none, on either engine, before or after the fix). A named tree-flow `each` is
+  different since #1221: it merges what its passes did, so that `--resume` can keep them;
 - **an interrupted `dynamic`, named `loop`, named `if` or `use` must not look finished to
   `--resume`.** A named `dynamic` catches the
   interrupt (`except BaseException`) so it can still run its own `finally:` and record the
@@ -1155,7 +1156,9 @@ auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
   effect isn't resumed whole, every later sibling in that same chain reruns too, regardless of
   what its own node might (misleadingly) show from a stale prior run;
 - a named loop resumes at the first gap in its own `meta.completed_passes` contiguous-from-0
-  prefix — chain flow only; a tree-flow `each` or an unnamed loop always reruns whole; that pass
+  prefix — chain flow only; a named tree-flow `each` keeps `meta.finished_passes` and goes on in
+  each pass that has begun, if its item is the same (`exec/tree_passes.rs`, #1221); an unnamed
+  loop always reruns whole; that pass
   continues inside its saved `iter_<N>` node, and an unfinished named `if` inside the branch its
   saved `meta.branch` names when its condition selects it again (runtime-semantics §8.5, #573);
   `finally:` is **never** skipped by resume;
@@ -1905,7 +1908,7 @@ regardless of which underlying crate is used:
   help. Three constructs don't, and leave no trace of their own true depth in that tree at all: a
   grouping parenthesis has no AST node of its own (`(((1)))` parses to exactly the same tree as
   `1`); `cel`'s own parser folds a `&&`/`||` run into a balanced binary tree rather than cof's own
-  left-linear one; and a run of prefix `!`/`-` collapses to zero or one AST node by parity,
+  left-linear one; and a run of prefix `!`/`-` collapses to one or two AST nodes by parity,
   regardless of the run's own length. `cel`'s own vendored parser (`vendor/cel/src/parser/
   parser.rs`) records exactly what each of these resolves to, by id, in
   `SourceInfo::nesting_override`, while it still has the information to; `ast_nesting_depth` adds

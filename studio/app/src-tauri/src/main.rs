@@ -89,6 +89,8 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::put_off,
             runs::answer,
             runs::what_became_of,
+            runs::go_on_with,
+            runs::forget_run,
             runs::choose_path,
             runs::preview_form,
         ])

@@ -24,6 +24,7 @@ pub mod resume;
 pub(crate) mod scope;
 pub mod stop;
 pub mod tool;
+pub(crate) mod tree_passes;
 pub(crate) mod unnamed;
 pub mod use_;
 pub mod yield_;

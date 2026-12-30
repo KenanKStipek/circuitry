@@ -60,7 +60,7 @@ Every node has the shape `{value, meta}`. Every `meta` has `created_at`, `comple
 | `prompt` | the text, or the parsed JSON | `adapter`, `model`, `model_reason`, `prompt_type`, **`prompt_sent` (the full rendered prompt)**, `tokens_sent`/`tokens_received`, `tokens_*_total`, `fallback_attempts[{adapter, model, status, error, tokens_*}]`, `fallback_recovered`, `waiting_for`, `dry_run`. Also `retries_used` when it is above 0, and `finish_reason` when the provider reports one. |
 | `yield` | the rendered text | `dry_run` |
 | named `if` | `{result, branch, effects: [{index, type: "ToolDefinition", name}]}`. An untaken branch with nothing in it gives `effects: []`. | `mode`, `threshold`, `labels`, `condition_result`, `branch`. Already set while the branch is still running. |
-| named loop | `{iterations, termination: {reason}, effects_by_iteration: [...]}`, `null` until the loop ends | `mode` (`each`, or `cel` for a CEL `while`), `each_in_path`, `each_as`, `min_iterations`, `max_iterations`, `labels`, **`progress: {done, total, elapsed_s, eta_s}`** (updated after each pass), `completed_passes`. Children: `iter_N`, `collected: {value}`, and `last: {"$ref": "iter_N"}`. |
+| named loop | `{iterations, termination: {reason}, effects_by_iteration: [...]}`, `null` until the loop ends | `mode` (`each`, or `cel` for a CEL `while`), `each_in_path`, `each_as`, `min_iterations`, `max_iterations`, `labels`, **`progress: {done, total, elapsed_s, eta_s}`** (updated after each pass), `completed_passes`, and with `flow: tree` `finished_passes` and `item_digests`. Children: `iter_N`, `collected: {value}`, and `last: {"$ref": "iter_N"}`. |
 | `use` | `null` (full namespace) or `{<declared outputs>}` | `orchestration`, `inline`, `resolved_path`, `validation_errors`, `child_errors`, `inputs`, `orchestration_sha256`, `retries_used`, `attempts` (after a retry: one entry per attempt, oldest first) |
 
 These values were measured but were not what a reader would expect:
@@ -189,7 +189,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
    - A node this run started is its own, not a saved one: its `created_at` is at or after the run's start. When the events say this run started a step whose node in the state is still the saved one, that node drops out, and the step reads from its events until the state catches up.
    - A saved node ahead of the first step this run starts reads as it was saved: the run reuses it. Until that first step starts, every saved node does.
    - A saved node after that step in the same chain (a `finally:` step comes after everything in its `try` body), or inside a container after it, reads as if it were absent, so rule 1 applies and it waits until this run starts it.
-   - The branches of a tree container have no order between them: a finished branch stays finished, since the run reuses each one on its own. A tree loop runs every pass again, so once it starts its saved passes drop out: they have no rows of their own, and count as queued until this run starts them.
+   - The branches of a tree container have no order between them: a finished branch stays finished, since the run reuses each one on its own. So it is with the passes of a tree loop that `meta.item_digests` names: the run keeps those that have finished, and goes on in the others (#1221). Every other saved pass of it runs again, and all of them do in a state without that field (from an older engine): once the loop starts they drop out. They have no rows of their own, and count as queued until this run starts them.
    - The steps of a `use: inline` child aren't in the plan, and neither are those of a `use: path:` or `ref:` child osi couldn't compile (the `use` stays one leaf there too), so they have no order between them: while the `use` runs, a saved one reads as it was saved until this run starts it again, and they are listed after the planned steps beside them, by `created_at`. When the `use` itself waits, its saved steps drop out with it.
    - Rows follow the plan's order, not `created_at`, for as long as the state holds a saved node.
    - Without a plan there is no order to apply, and a saved node reads as it was saved until the events say this run started it. The Store shows what the state holds, a waiting step's saved value included.
@@ -1115,6 +1115,16 @@ still reads from glyphs and modifiers, never colour alone.
   So does one whose answer the run hasn't looked at within ten seconds (`Outcome::Waits`): it is closed and
   put off, as the run may still refuse the answer. If another answer is in the way (`Outcome::Another`) and
   the question is still open, the form stays. It goes with the question.
+- **A run that has died while a question was open** has `ProcessState::Paused`: neither events nor state
+  can say that, only the folder (`asking_runs::QuestionsFolder::is_paused`, which is asked once the
+  process has gone). `RunStatus::Paused` counts as going, so that the steps to come stay to come, and what
+  was cut off is `Pending`, as it begins again. Why a run can't go on is found by loading its document, so
+  it is kept for ten seconds; `answering::Answering` asks again before it opens the form. The answer is
+  left (`folder::leave_answer`), the status line says that the run is started, and once that is drawn
+  `going_on::start` starts `<engine> run --resume <id>` in a new run folder. It waits until the engine has
+  taken the paused run over (`asking_runs::takes_over`). That it writes events or state doesn't say so: it
+  does that before, and ends if somebody else was faster. Then osi stays where it is and says why.
+  `going_on::show` is `osi <document>` from there on.
 - **Keys while it is open.** All go to the form but Ctrl-C, which osi handles as always, before anything
   else. `events::EventReader` splits Alt with a key into `esc` and the key, except for a form. Bracketed
   paste is on only while a form is open. What is typed before the next question opens is dropped.

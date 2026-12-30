@@ -355,7 +355,8 @@ in a form.
 **In [`osi`](https://github.com/KenanKStipek/circuitry/blob/main/oscilloscope/README.md#when-a-run-waits-for-you),** the runs that wait are
 on top of the list, whoever started them, each with its question and its options. A run
 that is open in `osi` shows the question on each of its screens, and the terminal's bell
-rings once. `a` opens the same form as in the run's own terminal.
+rings once. `a` opens the same form as in the run's own terminal. A run that
+[isn't there any more](#after-a-restart) goes on in `osi` after your answer.
 
 **`countdown`** limits the wait. When the time is over, the defaults are the answer,
 and what you had typed until then isn't used. If they aren't a whole answer, the step
@@ -403,6 +404,10 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   electricity isn't installed. A run that has all its answers goes on with `cof answer
   <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
   the command that goes on as `goes_on_with`.
+- **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
+  the run again, which is then `osi`'s own. `x` forgets it.
+- **Circuitry Studio** lists such a run under Waiting for You, and as `Paused` among the runs. Your
+  answer starts it again, as a run of the Studio.
 - **`cof run --resume <run>`** does the same without `cof answer`, with the id of the run or
   the beginning of it, and so does `electricity run --resume <run>`. It needs no document
   and no inputs: the run has both. Options that say how it is shown and saved count, as
@@ -413,11 +418,11 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
 - **`cof answer <run> --forget`** removes the run instead, with its questions. It asks first,
   unless you say `--yes`. What the `finally:` of the run would do isn't done then.
 - **It goes on** by the rules of [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume):
-  in the pass of a loop and in the branch in which it was. A step that was cut off
-  begins again, and so does a `flow: tree` loop that wasn't finished, with what its
-  finished passes did. In the document of a `use`, and in the plan of a `reflector`, it goes
-  on after the last finished step, too, and the plan isn't made again. A question among a
-  reflector's own steps lets the reflector begin again, with the plans that it had already run.
+  in the pass of a loop and in the branch in which it was. A loop with `flow: tree` can be
+  in several passes at once: it keeps those that have finished, if it has a name. A step
+  that was cut off begins again. In the document of a `use`, and in the plan of a `reflector`,
+  it goes on after the last finished step, too, and the plan isn't made again. A question among
+  a reflector's own steps lets the reflector begin again, with the plans that it had already run.
   If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done

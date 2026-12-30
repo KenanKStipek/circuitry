@@ -214,17 +214,30 @@ fn answered_from_the_file<'a>(
     if source.and_then(Value::as_str) == Some("answers") && has("completed_at") && !has("error") {
         found.push(path.clone());
     }
+    let is_tree = matches!(
+        meta.get(&Value::from("finished_passes")),
+        Some(Value::List(_))
+    );
     let is_loop = node.contains_key(&Value::from("iter_1"));
-    if is_loop && !meta.contains_key(&Value::from("completed_passes")) {
-        // Its passes run at the same time (`flow: tree`), and it begins again.
+    if is_loop && !meta.contains_key(&Value::from("completed_passes")) && !is_tree {
+        // Its passes run at the same time (`flow: tree`), and an older version left it, so
+        // it begins again.
         return;
     }
+    let begun: Vec<String> = match meta.get(&Value::from("item_digests")) {
+        Some(Value::List(digests)) => (0..)
+            .zip(digests)
+            .filter(|(_, digest)| digest.as_str().is_some())
+            .map(|(number, _): (usize, _)| format!("iter_{number}"))
+            .collect(),
+        _ => Vec::new(),
+    };
     // The last pass of a loop is there a second time.
-    let has_passes = node.contains_key(&Value::from("iter_0"));
+    let has_passes = is_tree || node.contains_key(&Value::from("iter_0"));
     let is_step = |name: &&str| match *name {
         "value" | "meta" => false,
         "last" => !has_passes,
-        _ => true,
+        name => !is_tree || begun.iter().any(|pass| pass == name),
     };
     for (name, below) in node {
         if let Some(name) = name.as_str().filter(is_step) {

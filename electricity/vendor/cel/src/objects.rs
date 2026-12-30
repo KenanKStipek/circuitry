@@ -930,9 +930,7 @@ impl<'b, 'v> TryFrom<&'b (dyn Val + 'v)> for Value {
                     map: Arc::new(entries),
                 }))
             }
-            Kind::Type => Ok(Value::String(Arc::new(
-                built_in::<CelType>(v)?.name().to_string(),
-            ))),
+            Kind::Type => Ok(Value::Opaque(Arc::new(built_in::<CelType>(v)?.clone()))),
             Kind::Opaque => Ok(Value::Opaque(match v.downcast_ref::<CelOptional>() {
                 None => built_in::<OpaqueVal>(v)?.clone_inner(),
                 // A present optional whose value has no `Value` representation is
@@ -990,6 +988,8 @@ impl TryFrom<Value> for Box<dyn Val> {
                         None => Box::new(CelOptional::none()),
                         Some(v) => Box::new(CelOptional::of(v.clone().try_into()?)),
                     }
+                } else if let Some(t) = o.downcast_ref::<CelType>() {
+                    Box::new(t.clone())
                 } else {
                     Box::new(OpaqueVal::new(o))
                 };

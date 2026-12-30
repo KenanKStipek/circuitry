@@ -24,7 +24,7 @@ from .decision import (
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
-from .effect_identity import model_call
+from .effect_identity import model_call, step_label
 from .label import render_effect_label
 from .resume import (
     Cursor,
@@ -850,7 +850,7 @@ class ConditionalRuntime:
     def _evaluate_condition(self, *, store: Store, ctx: dict[str, Any]) -> bool:
         """Evaluate the condition and return a boolean result."""
         if self.defn.condition.mode == "cel":
-            return self._evaluate_cel(ctx=ctx)
+            return self._evaluate_cel(store=store, ctx=ctx)
         if self.defn.condition.decision is not None:
             return self._evaluate_decision(self.defn.condition.decision, store=store, ctx=ctx)
         return self._evaluate_model(store=store, ctx=ctx)
@@ -970,7 +970,7 @@ Answer (yes/no):"""
         self._model_tokens_received = self._decision.tokens_received
         return self._decision.probability >= defn.threshold
 
-    def _evaluate_cel(self, *, ctx: dict[str, Any]) -> bool:
+    def _evaluate_cel(self, *, store: Store, ctx: dict[str, Any]) -> bool:
         """Deterministic evaluation: evaluate CEL expression against state.
 
         Propagates ``CelEvaluationError`` — a broken expression is a
@@ -984,4 +984,5 @@ Answer (yes/no):"""
             self.defn.condition.expr or "",
             ctx,
             strict=self.defn.condition.strict,
+            where=step_label("if", store, self.defn.name, own_store=True),
         )

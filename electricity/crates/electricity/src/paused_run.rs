@@ -6,6 +6,7 @@
 
 pub use electricity_ask::folder::WaitingRun;
 use electricity_ask::folder::all_runs;
+use electricity_compiler::{CheckOptions, library, prepare_document};
 use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
 use electricity_tools::programs_of_run::RUN_ID;
@@ -119,6 +120,49 @@ pub fn work_in_its_folder(run: &WaitingRun) -> Result<(), String> {
     })
 }
 
+/// Why *run* can't go on, as far as that shows without starting it
+/// (`cli/paused_run.py::why_not`, with the same words).
+pub fn why_not(run: &WaitingRun) -> Option<String> {
+    let arguments = match arguments_of(run) {
+        Ok(arguments) => arguments,
+        Err(why) => return Some(why),
+    };
+    let folder = text_of(run, "cwd");
+    if !Path::new(folder).is_dir() {
+        return Some(format!(
+            "The folder that this run worked in has gone: {folder}"
+        ));
+    }
+    let document = Path::new(folder).join(arguments.orchestration());
+    if !document.is_file() {
+        return Some(format!("Its document has gone: {}", document.display()));
+    }
+    // What stands for another document is only compared when the run goes on.
+    let stands_for = arguments.args.get(&Value::from("as"));
+    let stands_for = stands_for.is_some_and(|path| path.as_str().is_some_and(|it| !it.is_empty()));
+    if stands_for || !has_changed(&document, text_of(run, "document_hash")) {
+        return None;
+    }
+    let id: String = text_of(run, "run_id").chars().take(8).collect();
+    Some(format!(
+        "{} has changed since. To go on all the same: cof run --resume {id} --force",
+        document.display()
+    ))
+}
+
+/// False if that can't be told: the run says why itself.
+fn has_changed(document: &Path, digest: &str) -> bool {
+    let Ok(loaded) = prepare_document(document, &CheckOptions::default()) else {
+        return false;
+    };
+    let loaded = match library::is_cached(document, None) {
+        true => loaded.from_the_library_cache(true, library::library_root(document, None)),
+        false => loaded,
+    };
+    let now = loaded.content_digest();
+    !digest.is_empty() && now.is_some_and(|now| now != digest)
+}
+
 /// `cli/paused_run.py::state_of`: takes from *state*, the one that *run* has saved, what
 /// ended before that run began. It only began with that (`--state`).
 pub(crate) fn forget_what_ended_before(run: &WaitingRun, state: &mut Value) {
@@ -149,15 +193,16 @@ fn forget_in(node: &mut Value, since: &str) -> bool {
         .or(time("created_at"))
         .is_some_and(|time| time < since);
     let is_of_this_run = !meta.is_empty() && !is_older;
-    let passes = meta.get(&Value::from("completed_passes"));
-    let passes: Vec<String> = match passes {
-        Some(Value::List(numbers)) => numbers
-            .iter()
-            .filter_map(Value::as_int)
-            .map(|number| format!("iter_{number}"))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let passes: Vec<String> = ["completed_passes", "finished_passes"]
+        .iter()
+        .filter_map(|field| match meta.get(&Value::from(*field)) {
+            Some(Value::List(numbers)) => Some(numbers),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(Value::as_int)
+        .map(|number| format!("iter_{number}"))
+        .collect();
     if is_older {
         node.shift_remove(&Value::from("meta"));
     }

@@ -1,0 +1,6 @@
+ERROR: CEL evaluation failed for expr 'state.input.passed / 10.0': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2
+ERROR: CEL evaluation failed for expr '10.0 / state.prime.whole_reply.value': cannot apply '/' to a double and an int. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2
+ERROR: CEL evaluation failed for expr 'state.input.passed % 2.0': cannot apply '%' to an int and a double. '%' is for whole numbers: write int(x) for a decimal x
+ERROR: CEL evaluation failed for expr 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2
+WARNING: Conditional 'share': condition failed (CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2); on_error=continue, taking the else branch
+ERROR: CEL evaluation failed for expr "!!'a'": cannot apply '!' to a string

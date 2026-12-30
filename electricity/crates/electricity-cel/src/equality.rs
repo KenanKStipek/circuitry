@@ -157,6 +157,8 @@ fn strict_eq(a: &Value, b: &Value) -> Result<bool, ()> {
         (Value::Null, Value::Null) => Ok(true),
         (Value::Timestamp(x), Value::Timestamp(y)) => Ok(x == y),
         (Value::Duration(x), Value::Duration(y)) => Ok(x == y),
+        // Types, which are never equal to the text of their name.
+        (Value::Opaque(_), Value::Opaque(_)) => Ok(a == b),
         // `BoolType` has no `__eq__` override in celpy, so a `bool` on
         // the *left* of an `int`/`uint` resolves through the plain `int`
         // it subclasses rather than reaching the other side's

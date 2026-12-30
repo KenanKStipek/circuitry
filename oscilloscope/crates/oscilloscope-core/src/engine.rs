@@ -2,6 +2,7 @@
 //! two implementations, `CofEngine` and `ElectricityEngine` (DESIGN.md
 //! §4 and §6.1).
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -343,6 +344,43 @@ pub trait Engine {
     fn name(&self) -> &'static str;
     fn caps(&self) -> EngineCaps;
     fn command(&self, spec: &RunSpec) -> Result<Command, EngineError>;
+    /// Goes on with the paused run *run_id*, which has its document and its inputs. Of *spec*
+    /// only its folder counts.
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command;
+}
+
+fn go_on_command(binary: &str, caps: EngineCaps, run_id: &str, spec: &RunSpec) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.args(["run", "--resume", run_id]);
+    cmd.arg("--live-state").arg(spec.live_state_path());
+    cmd.arg("--out").arg(spec.out_path());
+    if caps.events {
+        cmd.arg("--events").arg(spec.events_path());
+    }
+    cmd
+}
+
+/// Whether *path* is a file that can be started.
+pub fn is_program(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let can_run = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
+    #[cfg(windows)]
+    let can_run = true;
+    metadata.is_file() && can_run
+}
+
+/// Whether the program *name* is on the `PATH`, without starting it.
+pub fn is_installed(name: &str) -> bool {
+    // Without a `PATH` the system has places of its own.
+    std::env::var_os("PATH").is_none_or(|path| is_on(&path, name))
+}
+
+fn is_on(path: &OsStr, name: &str) -> bool {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(path).any(|folder| is_program(&folder.join(&file)))
 }
 
 /// `cof run <doc> [--config <cfg>] --quiet --live-state <dir>/state.live.json
@@ -460,6 +498,12 @@ impl Engine for CofEngine {
         }
         Ok(cmd)
     }
+
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command {
+        let mut cmd = go_on_command(&self.binary, self.caps, run_id, spec);
+        cmd.arg("--quiet");
+        cmd
+    }
 }
 
 /// `electricity run <orchestration.yml> --config <config.json> -e k=v...
@@ -540,6 +584,10 @@ impl ElectricityEngine {
 }
 
 impl Engine for ElectricityEngine {
+    fn go_on_command(&self, run_id: &str, spec: &RunSpec) -> Command {
+        go_on_command(&self.binary, self.caps, run_id, spec)
+    }
+
     fn name(&self) -> &'static str {
         "electricity"
     }
@@ -646,6 +694,67 @@ mod tests {
         // The caller passed `config` first, `orchestration` second --
         // exactly the swapped-argument case this hint exists for.
         assert!(looks_swapped(&config, &orchestration));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_installed_if_a_file_on_the_path_can_be_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let around = tempfile::tempdir().unwrap();
+        let (one, two) = (around.path().join("one"), around.path().join("two"));
+        let path = std::env::join_paths([&one, &two]).unwrap();
+        std::fs::create_dir_all(one.join("cof")).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        assert!(!is_on(&path, "cof"));
+        let file = two.join("cof");
+        std::fs::write(&file, "").unwrap();
+        assert!(!is_on(&path, "cof"));
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(is_on(&path, "cof") && !is_on(&path, "electricity"));
+    }
+
+    #[test]
+    fn a_run_goes_on_by_its_id_with_files_of_its_own() {
+        let caps = EngineCaps {
+            events: true,
+            live_state: true,
+            label: true,
+            run_command: true,
+            missing: false,
+            timed_out: false,
+        };
+        let spec = RunSpec {
+            orchestration: PathBuf::from("do.yml"),
+            config: Some(PathBuf::from("config.json")),
+            sets: Vec::new(),
+            run_dir: PathBuf::from("run"),
+            label: Some("Notes".to_string()),
+            profile: None,
+            state: None,
+        };
+        let args = |engine: &dyn Engine| -> Vec<String> {
+            let command = engine.go_on_command("run-1", &spec);
+            let args = command.get_args();
+            args.map(|arg| arg.to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        // It has its document, its config, its inputs and its label.
+        let mut want = vec!["run", "--resume", "run-1"];
+        want.extend(["--live-state", "run/state.live.json"]);
+        want.extend(["--out", "run/state.json"]);
+        want.extend(["--events", "run/events.jsonl"]);
+        assert_eq!(
+            args(&ElectricityEngine::with_caps("electricity", caps)),
+            want
+        );
+        want.push("--quiet");
+        assert_eq!(args(&CofEngine::with_caps("cof", caps)), want);
+        let caps = EngineCaps {
+            events: false,
+            ..caps
+        };
+        let without = args(&ElectricityEngine::with_caps("electricity", caps));
+        assert!(!without.iter().any(|arg| arg == "--events"));
     }
 
     #[test]

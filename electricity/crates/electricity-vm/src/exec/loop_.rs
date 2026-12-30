@@ -10,6 +10,7 @@
 use super::condition_model::Judgement;
 use super::resume::{Level, RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
+use super::tree_passes::TreePasses;
 use super::unnamed::{RecordPlace, RecordRegion};
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
@@ -63,6 +64,8 @@ struct RunState {
     /// Its number.
     placed_pass: Option<u32>,
     placed_tree: Option<PlacedTree>,
+    /// `--resume`: a `flow: tree` loop goes on where an earlier run left it.
+    goes_on: bool,
     /// `--until`'s step ended in the pass before, as its last one; false if the
     /// loop's question isn't asked any more.
     stopping: Option<bool>,
@@ -94,7 +97,7 @@ pub(crate) fn small_int(value: Option<Value>) -> Option<u32> {
 }
 
 /// The numbers of passes in *meta*'s *field*.
-fn pass_numbers(store: &Store, meta: &NodeRef, field: &str) -> Vec<u32> {
+pub(super) fn pass_numbers(store: &Store, meta: &NodeRef, field: &str) -> Vec<u32> {
     match store.peek(meta, &key(field)) {
         Some(Slot::Value(Value::List(ref items))) => items
             .iter()
@@ -247,10 +250,10 @@ pub(crate) async fn execute_loop(
     // `cof run --resume` (issue #727): a named loop in chain flow
     // (every `while`, or an `each` not running `flow: tree`) resumes
     // at its first unfinished pass -- `core/loop.py::LoopRuntime.
-    // resume`. An unnamed loop, a tree-flow `each`, and every pass
-    // beyond the one actually resumed all rerun whole regardless of
-    // this flag (this crate's own `resume_from`/`resume_pass`
-    // computation below).
+    // resume`. A named tree-flow `each` keeps every finished pass and goes
+    // on in those that have begun (`super::tree_passes`). An unnamed loop,
+    // and every pass beyond the one actually resumed, rerun whole
+    // regardless of this flag (`resume_from`/`resume_pass` below).
     resume: Resume,
     place: Option<RecordPlace>,
     token: &CancellationToken,
@@ -287,6 +290,9 @@ pub(crate) async fn execute_loop(
             // passes of an earlier run (#1052).
             super::pop_leaf(&meta, "completed_passes");
             super::pop_leaf(&meta, "failed_passes");
+        }
+        if resume == Resume::No || !matches!(flow, LoopFlow::Tree) {
+            super::tree_passes::forget(&meta);
         }
         let goes_on = resume != Resume::No;
         noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);
@@ -405,7 +411,9 @@ pub(crate) async fn execute_loop(
         }
     }
     let placed_in_tree = tree && placed.is_some();
-    if let Some(meta) = meta.as_ref().filter(|_| !placed_in_tree) {
+    let cuts_labels =
+        |meta: &&NodeRef| !placed_in_tree && !super::tree_passes::has_finished_passes(store, meta);
+    if let Some(meta) = meta.as_ref().filter(cuts_labels) {
         if let Some(Slot::Value(Value::List(ref items))) = store.peek(meta, &key("pass_labels")) {
             let truncated: Vec<Value> = items.iter().take(resume_from as usize).cloned().collect();
             store.set_leaf(meta, key("pass_labels"), Value::List(truncated));
@@ -470,6 +478,7 @@ pub(crate) async fn execute_loop(
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
+    state.goes_on = resume.is_saved();
     state.placed_pass = placed.as_ref().map(|placed| placed.pass);
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
@@ -910,6 +919,12 @@ async fn run_loop_body<'a>(
             let runs = matches!(&collection, Ok(items) if !items.is_empty()) && too_many.is_none();
             if let (Some(meta), false) = (meta, runs) {
                 super::pop_leaf(meta, "progress");
+                if too_many.is_none() && super::tree_passes::has_finished_passes(store, meta) {
+                    // The loop is over, and has none of the passes that an earlier run left.
+                    TreePasses::go_on(store, write_parent, meta, &[]);
+                    super::tree_passes::forget(meta);
+                    super::pop_leaf(meta, "pass_labels");
+                }
             }
             match collection {
                 Err(error_text) => {
@@ -1860,25 +1875,34 @@ async fn run_each_tree<'a>(
     };
     let total = capped.len() as u32;
 
-    if let Some(m) = meta {
-        store.set_leaf(
-            m,
-            key("progress"),
-            loop_progress(0, Some(full_total), t0.elapsed().as_secs_f64()),
-        );
-    }
-
     let placed = state.placed_tree.take();
-    let kept: HashSet<u32> = match &placed {
-        Some(tree) => tree
+    let passes = meta.map(|meta| match &placed {
+        Some(PlacedTree {
+            placed,
+            kept_failed,
+        }) => TreePasses::start_from(store, write_parent, meta, capped, &placed.keep, kept_failed),
+        None if state.goes_on => TreePasses::go_on(store, write_parent, meta, capped),
+        None => TreePasses::start(store, write_parent, meta, capped),
+    });
+    let kept: HashSet<u32> = match (&placed, &passes) {
+        (Some(tree), _) => tree
             .placed
             .keep
             .iter()
             .copied()
             .filter(|i| *i < total)
             .collect(),
-        None => HashSet::new(),
+        (None, Some(passes)) => passes.kept.iter().copied().collect(),
+        (None, None) => HashSet::new(),
     };
+    if let (Some(m), Some(passes)) = (meta, &passes) {
+        let done = passes.kept.len() as u32;
+        store.set_leaf(
+            m,
+            key("progress"),
+            loop_progress(done, Some(full_total), t0.elapsed().as_secs_f64()),
+        );
+    }
     let running = total - kept.len() as u32;
     let effective_concurrency: u32 = match max_concurrency {
         Some(mc) => std::cmp::max(1, std::cmp::min(mc, running)),
@@ -1891,11 +1915,13 @@ async fn run_each_tree<'a>(
     // its own), same as a named loop's own child path is already correct
     // as `effect_path` stands. No `is_named` branch needed here at all.
     let dispatch_path = frame.effect_path(&op.path);
-    observer.dispatch(
-        &dispatch_path,
-        running as usize,
-        effective_concurrency as usize,
-    );
+    if running > 0 || kept.is_empty() {
+        observer.dispatch(
+            &dispatch_path,
+            running as usize,
+            effective_concurrency as usize,
+        );
+    }
 
     if total == 0 {
         if full_total > 0 {
@@ -1941,8 +1967,22 @@ async fn run_each_tree<'a>(
         if let (Some(saved), Some(branch)) = (saved, branches.get(tree.placed.pass as usize)) {
             branch.borrow_mut().insert(name, saved);
         }
+    } else if let Some(passes) = &passes {
+        for idx in &passes.kept {
+            let record = kept_pass_record(store, write_parent, &state.noted, body_ops, *idx);
+            results.insert(*idx, record);
+        }
+        for idx in &passes.begun {
+            if let Some(node) = passes.node_to_go_on_in(*idx) {
+                branches[*idx as usize]
+                    .borrow_mut()
+                    .insert(key(&format!("iter_{idx}")), node);
+            }
+        }
     }
     let mut interrupted = false;
+    // The passes that failed because the run was stopped.
+    let mut cut_off: HashSet<u32> = HashSet::new();
     let mut refused: Option<VmError> = None;
 
     {
@@ -1955,8 +1995,13 @@ async fn run_each_tree<'a>(
             let item = &capped[idx as usize];
             let resume = match &placed {
                 Some(tree) if tree.placed.pass == idx => tree.placed.rest.clone(),
-                _ => Resume::No,
+                Some(_) => Resume::No,
+                None => match &passes {
+                    Some(passes) if passes.begun.contains(&idx) => Resume::Saved,
+                    _ => Resume::No,
+                },
             };
+            let passes = passes.as_ref();
             async move {
                 if token.is_set() {
                     return (idx, Err(VmError::Cancelled));
@@ -1971,6 +2016,9 @@ async fn run_each_tree<'a>(
                 } else {
                     branch_root.clone()
                 };
+                if let Some(passes) = passes {
+                    passes.begins(idx);
+                }
                 let pass_frame = match loop_id {
                     Some(id) => frame.with_pass(id, idx),
                     None => frame.clone(),
@@ -2005,6 +2053,9 @@ async fn run_each_tree<'a>(
                     },
                 )
                 .await;
+                if let (Ok(_), Some(passes)) = (&result, passes) {
+                    passes.has_finished(idx);
+                }
                 observer.write();
                 (idx, result)
             }
@@ -2035,6 +2086,9 @@ async fn run_each_tree<'a>(
                 }
                 Err(e) => {
                     until |= stop.is_some_and(|stop| stop.take().is_some());
+                    if token.is_signalled() {
+                        cut_off.insert(idx);
+                    }
                     errors.insert(idx, e);
                 }
             }
@@ -2059,17 +2113,18 @@ async fn run_each_tree<'a>(
         }
     }
 
-    if interrupted {
+    if interrupted && !is_named {
         // See `exec::dynamic::
         // execute_tree`'s own identical comment -- a cancelled tree
-        // loop never merges, but its overlay must still come down here.
+        // loop without a name never merges, but its overlay must still
+        // come down here.
         observer.clear_tree_branches(&dispatch_path, &branches);
         return Err(VmError::Cancelled);
     }
-    if let Some(gone @ VmError::ChildChanged(_)) = refused {
+    if let (Some(gone @ VmError::ChildChanged(_)), false) = (&refused, is_named) {
         // In cof a `BaseException` like a cancellation: nothing is merged.
         observer.clear_tree_branches(&dispatch_path, &branches);
-        return Err(gone);
+        return Err(gone.clone());
     }
 
     // Cleared *before* the merge below, which takes *branches* by
@@ -2084,11 +2139,22 @@ async fn run_each_tree<'a>(
         super::noted::sort(store, write_parent);
     }
     store.merge(write_parent, branches).map_err(store_err)?;
+    if let Some(passes) = &passes {
+        passes.put_in_order();
+    }
     observer.write();
 
     state.iterations_effects.clear();
     state.completed_indices.clear();
-    state.failed_passes = errors.keys().chain(&kept_failed).copied().collect();
+    if !interrupted {
+        cut_off.clear();
+    }
+    state.failed_passes = errors
+        .keys()
+        .chain(&kept_failed)
+        .copied()
+        .filter(|idx| !cut_off.contains(idx))
+        .collect();
     state.failed_passes.sort_unstable();
     state.iteration_count = 0;
     state.last_completed = None;
@@ -2101,6 +2167,10 @@ async fn run_each_tree<'a>(
         }
     }
 
+    if interrupted {
+        // What the passes did is what a `--resume` keeps.
+        return Err(VmError::Cancelled);
+    }
     if let Some(e) = refused {
         return Err(e);
     }

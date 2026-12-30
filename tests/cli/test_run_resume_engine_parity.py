@@ -1,6 +1,6 @@
 """`--state`/`--resume` across engines (issue #727): a run interrupted by
 a real SIGINT under one engine resumes under the other -- inside a chain
-loop's own pass, inside a tree loop (the whole loop reruns), inside a
+loop's own pass, inside a tree loop (its passes go on), inside a
 tree-flow `dynamic` branch, inside a `use` child with `runtime.state.
 record_children` (the use continues inside it), inside a `use` with
 `resume: restart` (the child reruns anyway), inside a named `if` branch,

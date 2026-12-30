@@ -74,6 +74,7 @@ fn per_column_text(cell_s: f64) -> String {
 fn end_label(view: &View, run: &RunBlock, marked: bool) -> (String, Style) {
     let style = view.state_style(run.state).1;
     match run.state {
+        RunState::Paused => ("paused".to_string(), view.styles.secondary),
         _ if run.asks() => ("waits for you".to_string(), view.styles.secondary),
         RunState::Waits => (String::new(), style),
         RunState::Running => {
@@ -397,7 +398,7 @@ impl Clock<'_> {
         if rows > 1 {
             let mut at: Spans = Vec::new();
             match run.state {
-                RunState::Running | RunState::Waits => {
+                RunState::Running | RunState::Waits | RunState::Paused => {
                     if let Some((name, time, status)) =
                         place(&run.track, &run.header.history_phases).phase
                     {
@@ -540,7 +541,7 @@ impl Clock<'_> {
     fn draw_beside_input(&self, canvas: &mut Canvas, y: usize, run: &RunBlock) {
         let styles = &self.view.styles;
         let (from, text, style) = match run.state {
-            RunState::Running | RunState::Waits => {
+            RunState::Running | RunState::Waits | RunState::Paused => {
                 let rarer = run.header.history_eta_rarer.iter();
                 let texts: Vec<String> = rarer
                     .map(|phase| {
@@ -710,7 +711,7 @@ mod tests {
         }]);
         let status = match state {
             RunState::Running => StatusKind::Running,
-            RunState::Waits => StatusKind::Asks,
+            RunState::Waits | RunState::Paused => StatusKind::Asks,
             RunState::Ended => StatusKind::Done,
             RunState::Failed => StatusKind::Failed,
         };

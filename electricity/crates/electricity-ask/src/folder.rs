@@ -391,6 +391,20 @@ fn try_to_lock(path: &Path) -> std::io::Result<Option<File>> {
     Ok(try_lock(&file)?.then_some(file))
 }
 
+/// Why the *folder* of a paused run isn't taken: a full disk, for example, is nobody who
+/// was faster.
+fn not_taken(folder: &Path, err: std::io::Error) -> FolderError {
+    match has_gone(folder, &err) {
+        true => goes_on_already(),
+        false => unusable_at(folder)(err),
+    }
+}
+
+fn lock_of_paused(folder: &Path) -> Result<File, FolderError> {
+    let held = try_to_lock(&folder.join("lock")).map_err(|err| not_taken(folder, err))?;
+    held.ok_or_else(goes_on_already)
+}
+
 fn is_held(path: &Path) -> bool {
     let mut options = OpenOptions::new();
     match without_waiting(options.read(true).write(true)).open(path) {
@@ -451,16 +465,8 @@ impl QuestionsOfRun {
     pub fn take_over(&mut self, paused: &WaitingRun) -> Result<(), FolderError> {
         let folder = &paused.folder;
         let own = folder.with_file_name(&self.run_id);
-        // A full disk, for example, is nobody who was faster.
-        let failed = |err: std::io::Error| match has_gone(folder, &err) {
-            true => goes_on_already(),
-            false => unusable_at(folder)(err),
-        };
-        let its_lock = |folder: &Path| {
-            let held = try_to_lock(&folder.join("lock")).map_err(failed)?;
-            held.ok_or_else(goes_on_already)
-        };
-        let mut held = its_lock(folder)?;
+        let failed = |err| not_taken(folder, err);
+        let mut held = lock_of_paused(folder)?;
         let about = read(&folder.join("run.json")).file();
         if !about.is_some_and(|about| can_go_on(folder, &about)) {
             return Err(goes_on_already());
@@ -473,7 +479,7 @@ impl QuestionsOfRun {
             // No folder in which a file is open is renamed there.
             drop(held);
             replace(folder, &own).map_err(failed)?;
-            held = its_lock(&own)?;
+            held = lock_of_paused(&own)?;
         } else {
             std::fs::rename(folder, &own).map_err(failed)?;
         }
@@ -1016,13 +1022,34 @@ pub fn all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
     runs_in(parent, remove_run)
 }
 
+/// As [`all_runs_in`], for whoever only shows them: nothing is removed.
+///
+/// # Errors
+///
+/// Why the folder can't be used.
+pub fn look_at_all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
+    runs_in(parent, |_| {})
+}
+
+/// What the run has said of itself that goes on with the run *run_id*, or has begun to:
+/// its `run.json`, as long as it is there.
+pub fn went_on_in(parent: &Path, run_id: &str) -> Option<Dict> {
+    let old = Value::from(run_id);
+    children(parent).into_iter().find_map(|folder| {
+        let about = is_folder(&folder).then(|| read(&folder.join("run.json")).file())??;
+        let is_it = get(&about, "continues") == Some(&old)
+            && get(&about, "run_id") == Some(&Value::from(name_of(&folder)));
+        is_it.then_some(about)
+    })
+}
+
 /// As [`waiting_runs_in`], for whoever only shows them: nothing is removed.
 ///
 /// # Errors
 ///
 /// Why the folder can't be used.
 pub fn look_at_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
-    let mut runs = runs_in(parent, |_| {})?;
+    let mut runs = look_at_all_runs_in(parent)?;
     runs.retain(|run| !run.is_paused);
     Ok(runs)
 }
@@ -1118,10 +1145,7 @@ pub fn send(
     wait: Duration,
 ) -> Result<Outcome, FolderError> {
     if question.is_of_a_newer_version() || !is_known(&run.data) {
-        return Err(FolderError(
-            "This question is of a newer version of Circuitry. Answer it with that one."
-                .to_string(),
-        ));
+        return Err(of_a_newer_version());
     }
     let sent = Sent::new(answer, source);
     let deadline = Instant::now() + wait;
@@ -1179,6 +1203,53 @@ pub fn send(
         }
         std::thread::sleep(POLL);
     }
+}
+
+fn of_a_newer_version() -> FolderError {
+    let newer = "This question is of a newer version of Circuitry. Answer it with that one.";
+    FolderError(newer.to_string())
+}
+
+/// Puts the *answer* beside a question whose run isn't there: [`Outcome::Waits`], if nobody
+/// was faster. The run that goes on with it uses the answer.
+///
+/// # Errors
+///
+/// If the answer can't be written.
+pub fn leave_answer(
+    question: &WaitingQuestion,
+    answer: Value,
+    source: &str,
+) -> Result<Outcome, FolderError> {
+    if question.is_of_a_newer_version() {
+        return Err(of_a_newer_version());
+    }
+    let sent = Sent::new(answer, source).as_file();
+    match put_first(&question.folder, "answer.json", sent) {
+        Ok(true) => Ok(Outcome::Waits),
+        Ok(false) => Ok(Outcome::Another),
+        Err(err) if has_gone(&question.folder, &err) => Ok(Outcome::Gone),
+        Err(err) => Err(unusable_at(&question.folder)(err)),
+    }
+}
+
+/// Removes a paused *run*, with its questions.
+///
+/// # Errors
+///
+/// If somebody goes on with it, or why the folder can't be used.
+pub fn forget(run: &WaitingRun) -> Result<(), FolderError> {
+    let held = lock_of_paused(&run.folder)?;
+    unlink(&run.folder.join(STATE));
+    for child in children(&run.folder) {
+        let name = name_of(&child);
+        if number_of(name.strip_prefix('.').unwrap_or(name)).is_some() {
+            remove_question(&child);
+        }
+    }
+    drop(held);
+    remove_run(&run.folder);
+    Ok(())
 }
 
 /// The countdown of the question in *folder* stands from now on: with each key that

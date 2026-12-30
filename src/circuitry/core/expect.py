@@ -61,12 +61,14 @@ def evaluate_expect(
     model: str | None,
     timeout_seconds: int | None,
     effect_label: str,
+    where: str = "",
 ) -> ExpectResult:
     """Run *defn* against this effect's own result, once it has one.
 
     Raises only on a configuration error (`mode: model` with no
     adapter/model available — the compiler already required a `template`
     for that mode, so this is an environment problem, not a document one).
+    *where* names the step in a warning about the expression.
     """
     if defn.mode == "model":
         if adapter is None or model is None:
@@ -115,7 +117,7 @@ def evaluate_expect(
     expr = defn.expr or ""
     cel_meta: dict[str, Any] = {"mode": "cel", "expr": expr}
     try:
-        passed = evaluate_cel_expect(expr, value=value, meta=meta, state=ctx)
+        passed = evaluate_cel_expect(expr, value=value, meta=meta, state=ctx, where=where)
     except CelEvaluationError as e:
         cel_meta["error"] = str(e)
         cel_meta["result"] = False

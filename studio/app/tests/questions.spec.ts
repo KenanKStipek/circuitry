@@ -13,9 +13,9 @@ const sent = async (page: Page) => JSON.parse(await page.locator(".form-sent").i
 const answer = (page: Page) => page.keyboard.press("Control+Enter");
 
 /** A run of `release.yml` that waits at its first question. */
-async function ask(page: Page, address = "&speed=200&platform=linux", beforeRun = async () => {}) {
+async function ask(page: Page, address = "&speed=200&platform=linux", beforeRun = async () => {}, asks = "yes") {
   const mod = address.includes("platform=macos") ? "Meta" : "Control";
-  await page.goto(`/?asks=yes${address}`);
+  await page.goto(`/?asks=${asks}${address}`);
   await page.waitForSelector("html[data-ready]");
   await page.keyboard.press(`${mod}+o`);
   await page.getByRole("treeitem", { name: "release.yml" }).click();
@@ -293,6 +293,26 @@ test.describe("pictures", () => {
       await page.clock.runFor(192_000);
       await expect(banner(page)).toContainText("Waits for You");
       await expect.soft(page).toHaveScreenshot(`question-${theme}.png`);
+    });
+    test(`Runs that were put aside look as designed in ${theme}`, async ({ page }) => {
+      const began = new Date("2026-12-24T21:09:43.500Z").getTime();
+      await page.clock.install({ time: began - 60_000 });
+      await ask(
+        page,
+        `&platform=linux&theme=${theme}`,
+        async () => {
+          await page.clock.pauseAt(began);
+        },
+        "paused",
+      );
+      await page.clock.runFor(192_000);
+      await expect(banner(page)).toContainText("Paused");
+      await expect(question(page)).toContainText("your answer starts it again");
+      await expect.soft(page).toHaveScreenshot(`paused-${theme}.png`);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("0");
+      await expect(page.getByRole("group", { name: "Paused" }).getByRole("option")).toHaveCount(3);
+      await expect.soft(page).toHaveScreenshot(`paused-runs-${theme}.png`);
     });
     test(`Every kind of field looks as designed in ${theme}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-12-24T21:10:00Z"));

@@ -25,6 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
+use oscilloscope_core::asking_runs::QuestionsFolder;
 use oscilloscope_core::model::RunModel;
 use oscilloscope_core::observe::now_rfc3339;
 use oscilloscope_core::registry::{self, Liveness, PidLiveness, RegistryEntry};
@@ -47,6 +48,13 @@ pub fn resolve_runs_dir() -> Option<PathBuf> {
         xdg_state_home.as_deref(),
         home.as_deref(),
     )
+}
+
+/// The open questions, and who has gone on with a run that had one.
+pub fn questions_of_the_user() -> QuestionsFolder {
+    let mut questions = QuestionsFolder::of_the_user();
+    questions.registry = resolve_runs_dir();
+    questions
 }
 
 /// One `osi <doc>`/`osi watch` invocation's own registry entry,

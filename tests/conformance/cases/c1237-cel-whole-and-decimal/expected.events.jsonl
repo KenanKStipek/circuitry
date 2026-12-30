@@ -1,0 +1,33 @@
+{"v":1,"seq":0,"ts":"2026-12-30T09:01:19.228Z","ev":"run_start","run_id":"f07d539d-fd7a-4bc4-9a24-36c17311a4ef","orchestration":"orchestration.yml","label":"c1237-cel-whole-and-decimal","config":"config.json","engine":"cof 0.4.1","pid":85576}
+{"v":1,"seq":1,"ts":"2026-12-30T09:01:19.230Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-30T09:01:19.230Z","ev":"start","id":1,"path":"prime.whole_reply"}
+{"v":1,"seq":3,"ts":"2026-12-30T09:01:19.233Z","ev":"end","id":1,"path":"prime.whole_reply","ok":true,"ms":2}
+{"v":1,"seq":4,"ts":"2026-12-30T09:01:19.233Z","ev":"start","id":2,"path":"prime.decimal_reply"}
+{"v":1,"seq":5,"ts":"2026-12-30T09:01:19.233Z","ev":"end","id":2,"path":"prime.decimal_reply","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-30T09:01:19.233Z","ev":"start","id":3,"path":"prime.from_json"}
+{"v":1,"seq":7,"ts":"2026-12-30T09:01:19.233Z","ev":"end","id":3,"path":"prime.from_json","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-30T09:01:19.233Z","ev":"start","id":4,"path":"prime.kinds"}
+{"v":1,"seq":9,"ts":"2026-12-30T09:01:19.234Z","ev":"end","id":4,"path":"prime.kinds","ok":true,"ms":1}
+{"v":1,"seq":10,"ts":"2026-12-30T09:01:19.234Z","ev":"start","id":5,"path":"prime.divided"}
+{"v":1,"seq":11,"ts":"2026-12-30T09:01:19.235Z","ev":"end","id":5,"path":"prime.divided","ok":false,"ms":0,"error":"CEL evaluation failed for 'state.input.passed / 10.0': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"}
+{"v":1,"seq":12,"ts":"2026-12-30T09:01:19.235Z","ev":"start","id":6,"path":"prime.divided_by"}
+{"v":1,"seq":13,"ts":"2026-12-30T09:01:19.235Z","ev":"end","id":6,"path":"prime.divided_by","ok":false,"ms":0,"error":"CEL evaluation failed for '10.0 / state.prime.whole_reply.value': cannot apply '/' to a double and an int. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"}
+{"v":1,"seq":14,"ts":"2026-12-30T09:01:19.235Z","ev":"start","id":7,"path":"prime.rest"}
+{"v":1,"seq":15,"ts":"2026-12-30T09:01:19.235Z","ev":"end","id":7,"path":"prime.rest","ok":false,"ms":0,"error":"CEL evaluation failed for 'state.input.passed % 2.0': cannot apply '%' to an int and a double. '%' is for whole numbers: write int(x) for a decimal x"}
+{"v":1,"seq":16,"ts":"2026-12-30T09:01:19.235Z","ev":"start","id":8,"path":"prime.share"}
+{"v":1,"seq":17,"ts":"2026-12-30T09:01:19.235Z","ev":"decision","path":"prime.share","kind":"if","mode":"cel","branch":"else","values":{"state.input.passed":7},"error":"CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"}
+{"v":1,"seq":18,"ts":"2026-12-30T09:01:19.236Z","ev":"start","id":9,"path":"prime.share.way"}
+{"v":1,"seq":19,"ts":"2026-12-30T09:01:19.236Z","ev":"end","id":9,"path":"prime.share.way","ok":true,"ms":0}
+{"v":1,"seq":20,"ts":"2026-12-30T09:01:19.236Z","ev":"end","id":8,"path":"prime.share","ok":false,"ms":0,"error":"CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"}
+{"v":1,"seq":21,"ts":"2026-12-30T09:01:19.236Z","ev":"start","id":10,"path":"prime.of_one_kind"}
+{"v":1,"seq":22,"ts":"2026-12-30T09:01:19.236Z","ev":"end","id":10,"path":"prime.of_one_kind","ok":true,"ms":0}
+{"v":1,"seq":23,"ts":"2026-12-30T09:01:19.236Z","ev":"start","id":11,"path":"prime.by_zero"}
+{"v":1,"seq":24,"ts":"2026-12-30T09:01:19.237Z","ev":"end","id":11,"path":"prime.by_zero","ok":true,"ms":0}
+{"v":1,"seq":25,"ts":"2026-12-30T09:01:19.237Z","ev":"start","id":12,"path":"prime.texts"}
+{"v":1,"seq":26,"ts":"2026-12-30T09:01:19.238Z","ev":"end","id":12,"path":"prime.texts","ok":true,"ms":1}
+{"v":1,"seq":27,"ts":"2026-12-30T09:01:19.238Z","ev":"start","id":13,"path":"prime.types"}
+{"v":1,"seq":28,"ts":"2026-12-30T09:01:19.238Z","ev":"end","id":13,"path":"prime.types","ok":true,"ms":1}
+{"v":1,"seq":29,"ts":"2026-12-30T09:01:19.238Z","ev":"start","id":14,"path":"prime.not_not"}
+{"v":1,"seq":30,"ts":"2026-12-30T09:01:19.238Z","ev":"end","id":14,"path":"prime.not_not","ok":false,"ms":0,"error":"CEL evaluation failed for \"!!'a'\": cannot apply '!' to a string"}
+{"v":1,"seq":31,"ts":"2026-12-30T09:01:19.238Z","ev":"end","id":0,"path":"prime","ok":true,"ms":9}
+{"v":1,"seq":32,"ts":"2026-12-30T09:01:19.239Z","ev":"run_end","ok":true}

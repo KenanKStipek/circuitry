@@ -45,9 +45,6 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
 _QUIET_S = 1.0
 _PAUSE_MS = 3000
 _DEADLINE_S = 240
-#: Whether a named loop with `flow: tree` that hasn't finished begins again as a whole, as
-#: one without a name does. #1221 ends that.
-_NAMED_TREE_LOOP_BEGINS_AGAIN = True
 
 Node = dict[str, Any]
 
@@ -238,8 +235,7 @@ class _InOneGo:
             again, failed = self._of_flow(node["flow"], node["in"], of)
             return _Run(parts=[run, again], is_use=True), failed
         is_tree = node["flow"] == "tree"
-        begins_again = not node["has_name"] or (is_tree and _NAMED_TREE_LOOP_BEGINS_AGAIN)
-        loop, failed = _Run(in_order=not is_tree, begins_again=begins_again), False
+        loop, failed = _Run(in_order=not is_tree, begins_again=not node["has_name"]), False
         for item in ("0", "1") if node["over"] == "while" else ("x", "y"):
             part, fails = self._in_order(node["in"], f"{of}.{item}")
             loop.parts.append(part)

@@ -18,6 +18,9 @@ export type Bar = RunView["timeline"][number];
 export const isGoing = (status: RunStatus | undefined) =>
   status === "starting" || status === "running" || status === "waits" || status === "stopping";
 
+/** Its engine isn't there, and an answer starts it again. */
+export const isOver = (status: RunStatus | undefined) => !isGoing(status) && status !== "paused";
+
 /** The question of a loop has no row: it is the loop's `while`. */
 export const WHILE = ".while";
 export const loopOf = (id: StepId) => (id.endsWith(WHILE) ? id.slice(0, -WHILE.length) : null);

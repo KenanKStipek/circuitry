@@ -1,0 +1,31 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — runs · a run that isn't there any more, and waits for a person
+#! state: paused
+#! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a question that has been open for 3m12s is in the place of the push, and whose run has died since
+#! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope paused writes it
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}Runs {/}{fg.faint on:statusbar.bg}· {/}{accent.secondary bold on:statusbar.bg}? 2 Wait for You {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● 1 Running                  {/}{fg.on-accent on:accent.secondary}  RUNS  {/}{statusbar.fg on:statusbar.bg}  17:49:30 {/}
+{border.focus}╭─ {/}{fg.default bold}Runs {/}{border.focus}───────────────────────────────────────────────────────────────────────╮{/}
+{border.focus}│ {/}{accent.primary bold on:selection.bg}❯ {/}{accent.secondary bold on:selection.bg}? {/}{fg.default bold on:selection.bg}Delivery windows  {/}{fg.default on:selection.bg}2m19s   {/}{fg.default bold on:selection.bg}1.9 Mt   {/}{fg.default on:selection.bg}≥$1.91   {/}{accent.secondary bold on:selection.bg}paused, not running {/}{fg.default on:selection.bg}· 3m12s {/}{fg.default} {/}{border.focus}│{/}
+{border.focus}│     {/}{status.success}✓✓✓✓✓✓✓{/}{accent.secondary bold}?{/}{fg.faint}·· {/}{fg.default bold}8/10 {/}{accent.secondary bold}ship {/}{fg.default}› open_pr   {/}{fg.default bold}Open a pull request with this change?   {/}{border.focus}│{/}
+{border.focus}│     ╚═ {/}{fg.default}1 Open It   2 Change Something   3 Stop Here   {/}{fg.muted}cof answer 363ec50a    {/}{border.focus}│{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│   {/}{accent.secondary bold}? {/}{fg.default bold}Release notes         {/}{fg.faint}—                     {/}{accent.secondary bold}paused, not running {/}{fg.default}· 25.1s  {/}{border.focus}│{/}
+{border.focus}│     {/}{accent.secondary bold}? approve   {/}{fg.default bold}What should happen with these notes?                         {/}{border.focus}│{/}
+{border.focus}│        {/}{fg.muted}a model wrote this question, in release.yml                           {/}{border.focus}│{/}
+{border.focus}│     ╚═ {/}{fg.default}1 Publish   2 Change Something   3 Stop Here   {/}{fg.muted}cof answer 7be1c2a4    {/}{border.focus}│{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│   {/}{accent.primary bold}● {/}{fg.default bold}Order status      {/}{fg.default}36.1s   {/}{fg.default bold}411 kt   {/}{fg.default}≥$0.40   {/}{fg.muted}ETA   {/}{fg.default bold}17:50:57 {/}{fg.default}· ~1m left    {/}{border.focus}│{/}
+{border.focus}│     {/}{status.success}✓✓✓{/}{accent.primary bold}●{/}{fg.faint}······ {/}{fg.default bold}4/10 {/}{accent.primary bold}build {/}{fg.default}13.9s of ~46s   {/}{fg.muted}next check {/}{fg.default}~24s {/}{fg.muted}· 5 more           {/}{border.focus}│{/}
+{border.focus}│     {/}{fg.default}8 running {/}{fg.faint}· {/}{fg.muted}longest {/}{fg.default}ui/cart/controller.ts 10.1s {/}{fg.faint}· {/}{fg.default}writing · 246 t        {/}{border.focus}│{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│ {/}{border.default}──────────────────────────────────────────────────────────────────────────── {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals 2.3 Mt  {/}{fg.muted}first ends {/}{fg.default}17:50:57  {/}{fg.muted}Cost {/}{fg.default}≥$2.31                              {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{accent.secondary bold} ? {/}{fg.default}Delivery windows · ship › open_pr asks {/}{fg.faint}· 3m12s ago {/}{fg.default}· cof answer 363ec50a     {/}
+{accent.primary bold on:statusbar.bg} a {/}{fg.default on:statusbar.bg}Answer  {/}{accent.primary bold on:statusbar.bg}↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Timeline  {/}{accent.primary bold on:statusbar.bg}x {/}{fg.default on:statusbar.bg}Forget           {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

@@ -770,6 +770,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 - From *inside* the body: `prime.<body_effect>.value` — the current pass. See [Referencing a sibling within an iteration](#referencing-a-sibling-within-an-iteration).
 - From *inside* the body, the **previous** completed pass: `prime.<name>.prev.<body_effect>.value` (and `.meta`) — chain flow only (`each` and `while`); absent on the first pass, so a template renders it empty and CEL's `has()` reads false. A `flow: tree` body referencing it is a `cof check` error: tree passes run in parallel, so there is no previous one.
 - While the loop runs: `prime.<name>.meta.progress` = `{done, total, elapsed_s, eta_s}`. `total` is the collection length for `each` (chain or tree flow alike) and `max_iterations` (or `null` when uncapped) for `while`. `eta_s` is the average pass time so far times the remaining passes — `null` before the first pass completes, or whenever `total` itself is unknown. Published the same way the rest of a running loop's state is (see #299/#291 above): as each pass finishes, not only once the loop ends.
+- With `flow: tree`: `prime.<name>.meta.finished_passes`, the numbers of the passes that have ended well so far, in ascending order, and `prime.<name>.meta.item_digests`, a digest of the item of each pass that has begun (`null` for the others). [`--resume`](#resuming-a-run-cof-run---resume) goes on with them.
 - Termination: `prime.<name>.value.termination.reason` — see [Loop termination](#loop-termination) below.
 
 | Field | Type | Required | Default | Constraints |
@@ -1712,8 +1713,8 @@ set a literal.
   becomes its JSON text (`"1"`, `"true"`). A timestamp becomes an ISO 8601
   UTC string (`2026-01-02T03:04:05Z`, with a fraction of a second only when
   it has one) and a duration an ISO 8601 duration (`PT1H30M`, `PT1.5S`,
-  `-PT1M30S`). A result with no JSON form (bytes, a non-finite number, a type)
-  fails the effect.
+  `-PT1M30S`). A type is its name: `type(state.input.b)` gives `bool`. A result
+  with no JSON form (bytes, a non-finite number) fails the effect.
 - **An unset path.** Without `strict`, an unguarded `state.` read that is
   unset and decides the result makes the value `null` and logs a warning
   naming the path, as an `if` does; `has()`, `?:`, `&&`/`||` and `all`/`exists`
@@ -3283,10 +3284,14 @@ language is available — not a subset:
 | Membership | `'admin' in state.input.roles` |
 | List / map literals | `state.input.role in ['admin', 'owner']` |
 
-Two CEL rules that surprise people coming from Python:
+CEL rules that surprise people coming from Python:
 
 - **Equality is typed.** `1 == true` is `false`, and `'1' == 1` is `false`. Only
   `int`/`uint`/`double` compare across types (`1 == 1.0` is `true`).
+- **Whole and decimal numbers don't mix.** `7 / 10.0` is an error, and so is
+  `state.input.n / 10.0` for a whole `n`. Write `double(state.input.n) / 10.0`: see
+  [What is a number, what is a text](#cel-conversions).
+- **The text of true is `true`**, and not `True`: see the same section.
 - **`&&` / `||` / `!`, not `and` / `or` / `not`.** Python spellings do not parse.
 
 Expressions are capped at 4096 characters and parsed once, then cached — a
@@ -3304,6 +3309,77 @@ macro variable, inside its own macro's body (`all`, `exists`, `exists_one`,
 namespace or a loop binding spelled without `state.` is still wrong, not
 skipped — see [CEL scoping](#cel-scoping-what-statekey-may-name-at-each-nesting-level)
 for the exact messages.
+
+<a id="cel-conversions"></a>
+#### What is a number, what is a text
+
+`string()`, `int()`, `uint()` and `double()` turn one into the other. For these
+values `cof` and electricity give the same:
+
+| You write | You get |
+|-----------|---------|
+| `string(true)`, `string(1 == 2)` | `true`, `false` |
+| `string(2.0)`, `string(0.1)` | `2`, `0.1` |
+| `string(state.input.big)` for 1e21 | `1000000000000000000000`: never an exponent |
+| `string(null)`, `string([1, 2])`, `string({'a': 1})` | an error. For a value that can be null, write `x == null ? '' : string(x)`; for a list, `size(x)` or a template |
+| `string(duration('1.5s'))` | `1.5s`: always in seconds |
+| `string(timestamp('2026-01-02T05:04:05.5+02:00'))` | `2026-01-02T03:04:05.5Z`: always in UTC |
+| `int('12')`, `double('1.5')` | `12`, `1.5` |
+| `type(state.input.b)` as the result of a `cel` step | the name of the type, such as `bool` |
+
+A type isn't a text: `type(x) == 'int'` is never true. Write `type(x) == int`.
+
+A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
+one in an expression is an error of `cof check`.
+
+**CEL counts whole and decimal numbers only with their own kind.** A number with
+a point or an exponent is decimal, also if it is `2.0`, and every other one is
+whole:
+
+| You write | You get |
+|-----------|---------|
+| `7 / 2`, `7 % 2` | `3`, `1`: a whole number, without the rest |
+| `7.0 / 2.0` | `3.5` |
+| `7 / 2.0`, `7.0 / 2`, `7 % 2.0`, `1 + 0.5` | an error |
+| `double(state.input.passed) / 10.0` | a share, such as `0.7` |
+| `1.0 / 0.0`, `-1.0 / 0.0` | endless: larger or smaller than every other number |
+| `0.0 / 0.0` | no number: every comparison with it is false, also with itself, and only `!=` is true |
+| `1 / 0` | an error |
+
+The same goes for a value from the state. An input of `type: number` that is given
+as `-e f=2` is whole, and as `-e f=2.0` decimal; so are `2` and `2.0` in JSON, and in
+the reply to a prompt with `prompt_type: number`. So write `double(...)` around such a
+value before you count with a decimal number. `cof check` warns where it can see
+that two numbers are, or can be, of two kinds: with a number in the expression,
+`size(...)`, or an input that is declared as `integer` or `number`.
+
+**Some expressions only work in `cof`, and will be an error in a later release.**
+CEL has no answer to them, and in electricity they are an error now:
+
+| You write | Write instead |
+|-----------|---------------|
+| `int(state.input.b)`, `state.input.b * 2` for a yes or no `b`, which counts as 1 and 0 | `(state.input.b ? 1 : 0) * 2` |
+| `state.input.s.exists(c, c == 'a')` for a text `s`, whose letters it goes through; also `all`, `exists_one`, `map` and `filter` | `state.input.s.contains('a')`, `state.input.s.matches('[a-z]')` |
+| `int(' 12')`, `double('1_000.5')` | a text without the spaces and the `_`, from the step that it comes from |
+| `int('0x1f')`, or digits of another script | a text with the digits 0 to 9 |
+| `int(x)`, `uint(x)`, `double(x)` or `bool(x)` for bytes `x` | `int(string(x))` |
+| `0.5 + 1`, `3.5 - 1`, `0.5 * 3`, which begin with the decimal number | `0.5 + 1.0`, `0.5 * double(x)` |
+| `1 + 1u`, a number without a `u` and one with it | `1 + int(1u)` |
+| `bool(state.input.n)` for a number, or for the text of one other than `'1'` and `'0'` | `state.input.n != 0` |
+| `int(x)`, `uint(x)`, `double(x)` or `bool(x)` for an `x` that is null | `x == null ? 0 : int(x)` |
+| `string(1, 2)`, `x.string()`; also with the other functions that make one value of another | `string(x)` |
+| `duration('90s') * 2`; also `/`, `%`, and a minus before it | `duration(string(x.getSeconds() * 2) + 's')`, `duration('0s') - x` |
+| `'%5d' % x` | `'a text ' + string(x)`, or a template |
+
+They still give the same result, with a warning. A run says it once for each
+expression, however many passes a loop has, and names the step. `cof check` says
+it before, where the expression shows it: with a literal, a comparison, or an
+input that is declared as `boolean`, `string`, `integer` or `number`.
+
+**`string(state.input.b) == 'True'` is never true.** It was in earlier releases
+of `cof`, so a document that compares with `'True'` or `'False'` can take another
+way now. A run warns about it, and so does `cof check` where the expression
+shows it.
 
 #### CEL scoping: what `state.<key>` may name, at each nesting level
 
@@ -3862,11 +3938,24 @@ answer this time, its `meta` has the error, and no `condition_result`,
 pass has none of them until it asks its next question. Only an `if` that
 `--from` starts inside keeps them, because it goes on after that decision.
 
-A **tree**-flow `each` loop finishes its passes out of order, and an
-**unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
-last at the same path) — neither is sound to resume pass-by-pass, so both
-rerun their whole loop when it didn't finish: a `flow: tree` loop begins again, with
-what its finished passes did. A finished one is skipped whole, named or not.
+A **named** `each` loop with **`flow: tree`** finishes its passes in any order. It
+notes each one that has ended well in `meta.finished_passes`, as soon as it
+has, in the live state too. `--resume` keeps those, goes on *inside* each pass that had
+begun, by the same rule as above, and runs the others. A pass that failed goes on inside
+as well. The kept passes take no place in `max_concurrency`, and `collect:`, `last` and
+`meta.progress` have them as after a run in one go.
+
+- **A pass belongs to its item.** If the list has another item at that place now, the pass
+  runs again from its start. A list that has become longer runs the new ones, and what a
+  shorter one no longer has goes. To compare them, `meta.item_digests` has 16 digits of the
+  SHA-256 of each item, and not the item itself. An item that is the same but stands at
+  another place counts as another one.
+- **A state from an older version** has no `finished_passes`. Such a loop begins again,
+  with what its finished passes did.
+
+An **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
+last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow.
+A finished one is skipped whole, named or not.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
@@ -4024,7 +4113,7 @@ wrote:
 |---|---|
 | `--state <file> --resume <anything>` | that file, read directly — the value after `--resume` is ignored |
 | `--resume last` | the most recent run's own `--out` file, found through the `--last` stash (`~/.config/circuitry/last-run.json`), shared by cof and electricity; that file already carries its own resolved `input.*`, so nothing from the stash's `-e` args is replayed on top of it |
-| `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first |
+| `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first. The new run names the earlier one in `runtime.last_run.continues` |
 | `--resume <run-id>`, of any other run | looked up in the orchestration's configured `runtime.persistence` backend, scoped to that same orchestration path — a run that *failed* is looked up and found here too, not only one that succeeded |
 
 A run interrupted by Ctrl-C/SIGINT, killed by SIGTERM (`kill <pid>`, a
@@ -4118,6 +4207,9 @@ interrupted. A running parallel step is never merged into its parent —
 exactly as if it had never run — so neither a killed branch nor one that
 never started leaves any trace behind for `--resume` to see, consistent
 with every other way a tree-flow branch disappears on cancellation. A
+**named** `loop` with `flow: tree` is the exception: it keeps what its passes
+did, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume),
+unless the loop itself is in a branch of a `flow: tree` group. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
 process at once, with the same exit code and no traceback, rather than
 waiting for cleanup to finish or escaping as an uncaught exception from
@@ -4233,11 +4325,10 @@ step, it went to its end, and a warning says so.
 
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
-rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
-`flow: tree` begins again, and so does a step that failed, with
-all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
-step, give it its own value with `--set`: that is refused only in a group that [starts again as
-a whole](#starts-again-as-a-whole).
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name begins again, and
+so does a step that failed, with all that comes after it. So a step that has sent a mail can
+send it a second time. To go on right after the step, give it its own value with `--set`: that
+is refused only in a group that [starts again as a whole](#starts-again-as-a-whole).
 
 **Another model for one prompt**, without a change of the document, is a
 [profile](profiles.md):

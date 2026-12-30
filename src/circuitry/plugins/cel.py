@@ -97,14 +97,19 @@ PARAMS = ToolParams(
 class CelPlugin:
     name: str = "cel"
 
-    def evaluate(self, *, params: dict[str, Any], ctx: dict[str, Any]) -> ToolResult:
+    def evaluate(
+        self, *, params: dict[str, Any], ctx: dict[str, Any], where: str = ""
+    ) -> ToolResult:
         """The expression's value against *ctx*, the dispatching effect's
         bindings. ``core.tool.ToolRuntime`` calls this instead of
-        :meth:`execute`, which has no bindings to evaluate against."""
+        :meth:`execute`, which has no bindings to evaluate against. *where*
+        names the step in a warning about the expression."""
         expr = params.get("expr")
         if not isinstance(expr, str) or not expr.strip():
             raise ValueError("cel: params['expr'] must be a non-empty CEL expression string.")
-        value = evaluate_cel_value(expr, ctx, strict=_as_bool(params.get("strict")))
+        value = evaluate_cel_value(
+            expr, ctx, strict=_as_bool(params.get("strict")), where=where
+        )
         schema = params.get("schema")
         if isinstance(schema, dict):
             errors = schema_errors(value, schema)

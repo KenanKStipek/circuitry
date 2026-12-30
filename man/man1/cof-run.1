@@ -87,9 +87,9 @@ from its saved state: 'last' (the most recent run's --out) or a run-id: of a
 run that waits for an answer and isn't there any more, or else looked up in
 the orchestration's configured runtime.persistence backend. Effects whose node
 already finished without error are skipped and reused; the first unfinished or
-failed one, and everything after it, reruns. A named loop resumes at its first
-unfinished pass. Combine with --state <file> to resume from a specific saved
-state file directly instead of 'last'/a run-id.
+failed one, and everything after it, reruns. A named loop keeps the passes
+that have finished. Combine with --state <file> to resume from a specific
+saved state file directly instead of 'last'/a run-id.
 .TP
 .B --as
 \fIPATH\fR Run the text of the file as if it stood in the document at this

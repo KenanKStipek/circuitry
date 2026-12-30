@@ -5,7 +5,7 @@ import { Button } from "../kit/button";
 import { visible } from "../kit/quoted";
 import { modelInShort } from "../models/words";
 import { useStudio } from "../studio";
-import { isGoing } from "./on-document";
+import { isOver } from "./on-document";
 
 /** The one thing that one comes to a screen for: run, stop, run again, open. */
 export function MainButton() {
@@ -33,7 +33,19 @@ export function MainButton() {
           ■ {status() === "stopping" ? "End Now" : "Stop"}
         </Button>
       </Show>
-      <Show when={isRunShown() && !isGoing(status()) && watching.document()?.file}>
+      <Show when={studio.screen() === "flow" && studio.pausedHere()?.answered}>
+        {(answered) => (
+          <Button
+            class="btn btn-primary main-button"
+            data-press="off"
+            disabled={studio.answering.starting() !== null}
+            onClick={() => studio.answering.goOn(answered())}
+          >
+            ▶ Go On
+          </Button>
+        )}
+      </Show>
+      <Show when={isRunShown() && isOver(status()) && watching.document()?.file}>
         <RunButton name="Run Again" />
       </Show>
     </>

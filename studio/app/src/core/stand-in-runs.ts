@@ -16,7 +16,7 @@ import type {
   Values,
 } from "./core";
 import { applyRunChange } from "./run-changes";
-import { askedElsewhere, recordedForms, standInQuestions, type StandInQuestion } from "./stand-in-questions";
+import { askedElsewhere, nextOf, recordedForms, standInQuestions, type StandInQuestion } from "./stand-in-questions";
 import { standInModels, type ModelsAround } from "./stand-in-models";
 import { modelsOfRun, recordedTries, standInTries, WENT_ON } from "./stand-in-tries";
 
@@ -82,6 +82,8 @@ type Runs = Pick<
 
 const LONG = `${"hub:part/".repeat(222)}end`;
 
+const NOTHING_NEW = { run: null, steps: null, passes: null, decisions: null, written: null, story: null, timeline: null };
+
 /** The steps that need programs, for `?needs=`: one, fifty (`many`), or one with a very long name (`long`). */
 const stepsOf = (needs: string | null) =>
   needs === "many"
@@ -146,7 +148,8 @@ const ONLY_IN_COF: Record<string, OnlyInCof[]> = {
  * times as fast. The others are over. With `?needs=yes` a document needs commands and the network
  * (`many` and `long` are for the size of the question, and a run of the second is refused),
  * and with `?unsupported=yes` electricity can't run it (`many` has more reasons, and with `used` a document that it uses has one; `?cof=none` and `?cof=old` are for the cof there is). With `?asks=yes` a run of `release.yml` waits at its
- * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?picture=yes` every value names a picture. With
+ * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?asks=paused` these two and the
+ * run of `release.yml` were put aside at their questions. With `?picture=yes` every value names a picture. With
  * `?silent=yes` the model of `issue`'s second `review` says nothing any more.
  */
 export function standInRuns(
@@ -179,9 +182,13 @@ export function standInRuns(
   /** The questions that are open, and what the run that asked does with an answer. */
   let asked: StandInQuestion[] = [];
   const goesOn = new Map<string, () => void>();
+  /** The engine is gone while the first question is open. */
+  const isPutAside = address.get("asks") === "paused";
   const begunElsewhere =
-    address.get("asks") === "all" ? askedElsewhere().then((all) => void asked.unshift(...all)) : Promise.resolve();
-  const tellQuestions = () => tell({ questions: { questions: asked.map(({ line }) => line), trouble: null } });
+    address.get("asks") === "all" || isPutAside
+      ? askedElsewhere(isPutAside).then((all) => void asked.unshift(...all))
+      : Promise.resolve();
+  const tellQuestions = () => tell({ questions: { questions: asked.map(({ line }) => line), answered: [], trouble: null } });
   const isAsked = (id: string) => asked.some(({ line }) => line.id === id);
   const noLonger = (gone: (id: string) => boolean) => {
     if (!asked.some(({ line }) => gone(line.id))) return;
@@ -197,7 +204,9 @@ export function standInRuns(
       const form = forms.find(({ name }) => name === (item.name === "approve" ? "release" : "single"))!;
       const { name, document } = started.get(run)!.view.run;
       const more = { document, step: item.id, title: form.form.title, asked_at: new Date().toISOString() };
-      asked.push({ line: { id, run, run_name: name, by_model: false, countdown: null, ...more }, form });
+      const paused = isPutAside && run === ASKS ? { run_id: run, cannot_go_on: null } : null;
+      asked.push({ line: { id, run, run_name: name, by_model: false, countdown: null, paused, ...more }, form });
+      if (paused) change(run, { ...NOTHING_NEW, id: run, run: { ...started.get(run)!.view.run, status: "paused" } });
       tellQuestions();
     }
   };
@@ -208,9 +217,9 @@ export function standInRuns(
   const list = async (): Promise<RunList> => {
     const recorded = await recordedRuns();
     const wentOn = started.has(WENT_ON) ? (await recordedTries()).line : null;
-    const going = [...started.keys()].filter(isGoing);
+    const going = [...started.keys()].filter((id) => isGoing(id) || started.get(id)!.view.run.status === "paused");
     const over = recorded.list.lines.filter(({ id }) => !going.includes(id) && !dismissed.has(id));
-    const lines = going.map((id) => ({
+    const lines: RunLine[] = going.map((id) => ({
       ...(id === WENT_ON && wentOn ? wentOn : recorded.running),
       id,
       started: started.get(id)!.view.run.started,
@@ -218,7 +227,13 @@ export function standInRuns(
       document: started.get(id)!.view.run.document,
       status: started.get(id)!.view.run.status,
       questions: started.get(id)!.view.run.questions,
+      group: started.get(id)!.view.run.status === "paused" ? ("paused" as const) : ("running" as const),
     }));
+    const gone = started.get(ASKS)?.view.run;
+    if (gone?.status === "went_on" && !dismissed.has(ASKS)) {
+      const { status, went_on_in, name, document } = gone;
+      lines.push({ ...recorded.running, id: ASKS, group: "finished", status, went_on_in, name, document, eta: null });
+    }
     // Of a run of a terminal without files nothing is known but its question.
     const elsewhere = asked.flatMap(({ line }): RunLine[] => {
       if (line.run !== null) return [];
@@ -233,9 +248,19 @@ export function standInRuns(
         can_open: false,
         can_stop: false,
       };
-      const status = "waits" as const;
+      const [status, group] = line.paused ? (["paused", "paused"] as const) : (["waits", "running"] as const);
       return [
-        { ...recorded.running, ...nothing, id: line.id.split("/")[0]!, name, document, status, started: asked_at, questions: 1 },
+        {
+          ...recorded.running,
+          ...nothing,
+          id: line.id.split("/")[0]!,
+          name,
+          document,
+          status,
+          group,
+          started: asked_at,
+          questions: 1,
+        },
       ];
     });
     return { ...recorded.list, lines: [...lines, ...elsewhere, ...over] };
@@ -251,11 +276,16 @@ export function standInRuns(
     if (at > SILENT_AFTER && address.has("silent")) return;
     // What comes after an answer waits for it.
     const answer = what.steps?.put.find(({ item }) => item.question?.answered && isAsked(item.question.id ?? ""));
-    if (answer) return void goesOn.set(answer.item.question!.id!, () => play(id, recorded, nth, at));
+    if (answer) {
+      const question = answer.item.question!.id!;
+      return void goesOn.set(question, () => play(id === ASKS && isPutAside ? startAgain() : id, recorded, nth, at));
+    }
     started.get(id)!.timer = setTimeout(
       () => {
         const begun = started.get(id)!.view.run.started!;
-        change(id, what.run ? { ...what, run: begunNow(what.run, begun) } : what);
+        const { goes_on_with, name } = started.get(id)!.view.run;
+        const run = what.run && { ...begunNow(what.run, begun), id, goes_on_with, name };
+        change(id, { ...what, id, run });
         started.get(id)!.at = at;
         const goOn = () => play(id, recorded, nth + 1, at);
         if (what.steps?.put.some(({ item }) => item.status === "asks")) void askWhatIsNew(id, what).then(goOn);
@@ -263,6 +293,16 @@ export function standInRuns(
       },
       (at - now) / speed,
     );
+  };
+
+  /** Another run goes on with the one that was put aside, from where that was. Answers with its id. */
+  const startAgain = () => {
+    const [id, before] = [nextOf(ASKS), started.get(ASKS)!];
+    const head = before.view.run;
+    const run = { ...head, id, name: "amber-falcon", status: "running" as const, goes_on_with: "misty-spruce" };
+    started.set(id, { view: { ...before.view, run }, at: before.at });
+    change(ASKS, { ...NOTHING_NEW, id: ASKS, run: { ...head, status: "went_on", went_on_in: run.name } });
+    return id;
   };
 
   const begin = async (id: string, recorded: RecordedRun) => {
@@ -277,7 +317,9 @@ export function standInRuns(
 
   /** The one that goes on is there once it was started. */
   const recordedRun = async (id: string) =>
-    id === WENT_ON && started.has(id) ? (await recordedTries()).go_on : (await recordedRuns()).runs[id];
+    id === WENT_ON && started.has(id)
+      ? (await recordedTries()).go_on
+      : (await recordedRuns()).runs[id === nextOf(ASKS) ? ASKS : id];
 
   const opened = async (run: string) => {
     const recorded = await recordedRun(run);
@@ -301,6 +343,13 @@ export function standInRuns(
     ...models,
     ...questions,
     questions: () => begunElsewhere.then(() => questions.questions()),
+    async forgetRun(runId) {
+      const isOf = (id: string) => asked.some(({ line }) => line.id === id && line.paused?.run_id === runId);
+      noLonger(isOf);
+      const head = started.get(runId)?.view.run;
+      if (head) change(runId, { ...NOTHING_NEW, id: runId, run: { ...head, status: "stopped" } });
+      await tellList();
+    },
     ...standInTries({ address, speed, tell, begin, readFile, runModel: models.runModel }),
     engines: async () => ({
       electricity: { version: "0.3.0", new_enough: true, starts_from_a_step: false, place: "~/.local/bin/electricity" },

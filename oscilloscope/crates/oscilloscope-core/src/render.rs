@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::asking_runs::OpenQuestion;
+use crate::asking_runs::{AskingRun, OpenQuestion};
 use crate::diff::LogLine;
 use crate::model::{
     NodeMeta, ProcessState, RowStatus, RunModel, RunStatus, StatusKind, estimated_prompt_tokens,
@@ -239,6 +239,10 @@ pub struct Header {
     /// That the document has changed since the run began, or one that it
     /// uses ([`PlanTree::change_notice`]): the run's own pane says so.
     pub change_notice: Option<String>,
+    /// `misty-spruce`: the run that was put aside while it waited, and that this one goes on with.
+    pub goes_on_with: Option<String>,
+    /// The run that has gone on with this one, which was put aside.
+    pub went_on_in: Option<String>,
     pub status: RunStatus,
     pub elapsed_s: f64,
     /// The run's own start (issue #613's "one clock"/"run start and
@@ -367,6 +371,8 @@ pub struct Waits {
     pub paused_s: f64,
     /// How long it is paused now, if it is.
     pub paused_now_s: Option<f64>,
+    /// Why a run that isn't there can't go on, whoever answers.
+    pub cannot_go_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -390,14 +396,28 @@ impl Waits {
         self.open.first().map(|open| open.path.as_str())
     }
 
-    /// What the folder of questions says of them: more than the state does.
-    pub fn read_from(&mut self, asked: &[OpenQuestion]) {
+    /// What the folder of questions says of *run*: more than its state does.
+    pub fn read_from(&mut self, run: &AskingRun) {
+        let asked = &run.questions;
+        if run.is_paused {
+            // The state can't say that somebody has answered since.
+            self.open
+                .retain(|open| asked.iter().any(|asked| asked.step == open.path));
+            self.cannot_go_on.clone_from(&run.cannot_go_on);
+        }
         for open in &mut self.open {
             let found = asked.iter().find(|asked| asked.step == open.path);
             if let Some(found) = found.filter(|found| !found.is_of_a_newer_version) {
                 open.form = Some(found.clone());
             }
         }
+    }
+}
+
+impl Header {
+    /// Whether it waits for a person: for an answer, or to go on with those it has.
+    pub fn is_for_a_person(&self) -> bool {
+        !self.waits.open.is_empty() || self.status == RunStatus::Paused
     }
 }
 
@@ -1630,7 +1650,7 @@ fn build_header(
         (Some(start), None) => duration_seconds(start, now).unwrap_or(fallback_elapsed_s),
         (None, _) => fallback_elapsed_s,
     };
-    let is_going = status == RunStatus::Running;
+    let is_going = status.is_going();
     let end = run_end_ts.as_deref().unwrap_or(now);
     let mut waits = waits(model, flat, is_going, now, end);
     // What the engine itself says at the end of the run.
@@ -2030,13 +2050,17 @@ fn build_header(
     });
 
     let status = match waits.paused_now_s {
-        Some(_) => RunStatus::Waits,
-        None => status,
+        Some(_) if status == RunStatus::Running => RunStatus::Waits,
+        _ => status,
     };
     Header {
         document: document_file_name(document),
         description: plan.document_description().map(str::to_string),
         change_notice: plan.change_notice(),
+        goes_on_with: state
+            .and_then(crate::asking_runs::goes_on_with)
+            .map(crate::names::run_name),
+        went_on_in: None,
         engine: engine.to_string(),
         run_id,
         label,
@@ -2102,6 +2126,7 @@ fn waits(
         open,
         paused_s: seconds(paused.between(0, end)),
         paused_now_s: since.map(|since| seconds(end.saturating_sub(since))),
+        cannot_go_on: None,
         paused,
     }
 }
@@ -2530,7 +2555,7 @@ fn resolve_run_end_ts(
     status: RunStatus,
     now: &str,
 ) -> Option<String> {
-    if status == RunStatus::Running {
+    if status.is_going() {
         return None;
     }
     let known = model
@@ -8131,8 +8156,9 @@ finally:
     }
 
     /// A chain loop continues at its first unfinished pass, so the
-    /// passes ahead of it stay finished; a tree loop runs every pass
-    /// again.
+    /// passes ahead of it stay finished. A tree loop keeps those that
+    /// have finished, wherever they are, and goes on in each that has
+    /// begun. One of an older engine runs every pass again.
     #[test]
     fn a_resumed_loops_saved_passes_follow_the_loops_flow() {
         let passes = || {
@@ -8157,13 +8183,14 @@ finally:
 "
             )
         };
-        let steps = |flow: &str| -> Vec<String> {
-            resumed_rows(&doc(flow), passes(), &[])
+        let steps_of = |flow: &str, nodes: Value| -> Vec<String> {
+            resumed_rows(&doc(flow), nodes, &[])
                 .0
                 .into_iter()
                 .filter(|r| r.contains(".x ") || r.contains(".y "))
                 .collect()
         };
+        let steps = |flow: &str| steps_of(flow, passes());
         let chain = steps("chain");
         assert_eq!(
             chain,
@@ -8174,6 +8201,23 @@ finally:
             ]
         );
         assert_eq!(steps("tree"), ["fan.iter_1.x Running"]);
+
+        // The last pass is kept, the first one goes on, and the one between hasn't begun.
+        let mut nodes = passes();
+        nodes["fan"]["meta"]["finished_passes"] = json!([2]);
+        nodes["fan"]["meta"]["item_digests"] =
+            json!(["0123456789abcdef", null, "0123456789abcdef"]);
+        nodes["fan"]["iter_0"] = json!({"x": finished_at(SAVED), "y": running_now()});
+        nodes["fan"]["iter_1"] = json!({"x": finished_at(SAVED), "y": finished_at(SAVED)});
+        assert_eq!(
+            steps_of("tree", nodes),
+            [
+                "fan.iter_0.x Done",
+                "fan.iter_0.y Running",
+                "fan.iter_2.x Done",
+                "fan.iter_2.y Done",
+            ]
+        );
     }
 
     /// Its decision stands at the pass, which is still a pass.

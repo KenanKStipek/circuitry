@@ -382,8 +382,8 @@ it("keeps the questions of the news that overtake the reply about them", async (
     ...standInCore(new URLSearchParams()),
     onRunNews: async (listener: typeof hear) => void (hear = listener),
     questions: async () => {
-      hear({ questions: { questions: [line!], trouble: null } });
-      return { questions: [], trouble: null };
+      hear({ questions: { questions: [line!], answered: [], trouble: null } });
+      return { questions: [], answered: [], trouble: null };
     },
   };
   const heardQuestions = vi.fn<(questions: Questions) => void>();

@@ -139,6 +139,10 @@ export type LastRun = LastRun_Serialize;
 /** The questions to a person that wait on this computer, the oldest first. */
 export type Questions = Questions_Serialize;
 export type QuestionLine = QuestionLine_Serialize;
+/** A run that isn't there any more: an answer starts it again. */
+export type PausedRun = NonNullable<QuestionLine["paused"]>;
+/** One that has all its answers, and only has to be started. */
+export type AnsweredRun = Questions["answered"][number];
 /** The form of a question, as it is shown. */
 export type Form = Form_Serialize;
 export type FormField = FormField_Serialize;
@@ -308,8 +312,15 @@ export interface Core {
   writeAnswer(id: string, draft: FieldDraft[]): Promise<LookedAt>;
   /** The countdown goes on. */
   putOff(id: string): Promise<void>;
-  /** Answers it, and waits until the run has looked at the answer. */
+  /** Answers it, and waits until the run has looked at the answer. A paused run is started again. */
   answer(id: string, draft: FieldDraft[]): Promise<AnswerSent>;
+  /**
+   * Starts a paused run again that has all its answers, by the engine's id of it. Answers with the id of the new run,
+   * once that has begun. If it doesn't begin, nothing has changed.
+   */
+  goOnWith(runId: string): Promise<string>;
+  /** Removes a paused run with its questions, by the engine's id of it: nobody goes on with it any more. */
+  forgetRun(runId: string): Promise<void>;
   /** Why it isn't open any more. */
   whatBecameOf(id: string): Promise<Became>;
   /** Asks for a file or a folder with the system's dialog, as an answer. Answers with null for "never mind". */
