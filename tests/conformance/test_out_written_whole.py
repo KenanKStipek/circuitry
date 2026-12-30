@@ -167,7 +167,8 @@ def _give(file: Path, attribute: str) -> None:
     try:
         os.setxattr(file, attribute, _access_list(os.getuid()))
     except OSError as exc:
-        if exc.errno != errno.ENOTSUP:
+        # On GitHub's Linux it has to run, or nobody would see that it never does.
+        if exc.errno != errno.ENOTSUP or os.environ.get("CI"):
             raise
         pytest.skip("this file system has no access control lists")
 
