@@ -423,9 +423,8 @@ impl QuestionsFolder {
     /// Adds what the folder says of the open questions of a run to *header*: it isn't
     /// read for a run without one, and again only after a while or for a new one.
     pub fn complete(&mut self, header: &mut Header) {
-        if header.status == RunStatus::Aborted
-            && let Some(run_id) = &header.run_id
-        {
+        let is_aborted = header.status == RunStatus::Aborted;
+        if let Some(run_id) = header.run_id.as_ref().filter(|_| is_aborted) {
             let known = self.went_on.take().filter(|(known, at, other)| {
                 known == run_id && (other.is_some() || at.elapsed() < LOOK_AGAIN)
             });
