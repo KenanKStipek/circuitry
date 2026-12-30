@@ -1,6 +1,6 @@
 """A run from any step of a random document asks to the word what the whole run asked, and
 ends with the same state: after the whole run, after one that a failure ended, and after one
-that ended at a step (#1106).
+that ended at a step (#1106). What it says that it reuses is what it doesn't touch (#1162).
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import random
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,38 @@ def _without_records(node: Any) -> Any:
     if not isinstance(node, dict):
         return node
     return {key: _without_records(value) for key, value in node.items() if key != "unnamed"}
+
+
+def _finished(node: Any, path: str = "prime") -> Iterator[tuple[str, Any]]:
+    """The path and the ``meta`` of each effect in *node* that finished."""
+    for key, value in node.items():
+        if key in ("value", "meta", "last", "collected") or not isinstance(value, dict):
+            continue
+        if (value.get("meta") or {}).get("completed_at"):
+            yield f"{path}.{key}", value["meta"]
+        yield from _finished(value, f"{path}.{key}")
+
+
+def _miscounted(state: Any, step: str, result: Any) -> str | None:
+    """What is wrong with what the run *result* from *step* says that it reuses of *state*,
+    which a whole run has left."""
+    before, after = dict(_finished(state["prime"])), dict(_finished(saved(result)["prime"]))
+    untouched = {path: meta for path, meta in before.items() if after.get(path) == meta}
+    counted = {path for path in result.reused_steps if "prompt_sent" in before.get(path, ())}
+    if wrong := {step} & {*result.reused_steps} or counted - untouched.keys():
+        return f"counts {sorted(wrong)} as reused"
+    missing = {path for path, meta in untouched.items() if "prompt_sent" in meta} - counted
+    if missing and "'writes': {" in str(state["prime"]):
+        return None  # A step after it can write there, and nobody knows before whether it will.
+    reused = result.state["runtime"]["last_run"]["reused"]
+    told = (reused["effects"], reused["tokens_sent"], reused["tokens_received"])
+    sent, received = (
+        sum(meta.get(f"{field}_total") or meta.get(field) or 0 for meta in untouched.values())
+        for field in ("tokens_sent", "tokens_received")
+    )
+    if told != (len(untouched), sent, received):
+        return f"reuses {told}, and didn't touch {(len(untouched), sent, received)}"
+    return None
 
 
 class _Document:
@@ -105,6 +137,8 @@ class _Document:
             return f"asked {now}"
         if (question in now) == after:
             return f"asked {now}, which has the step or not"
+        if is_whole and not after and (miscounted := _miscounted(state, step, result)):
+            return miscounted
         as_a_whole = any("again from its first step" in warning for warning in result.warnings)
         if is_whole and not (as_a_whole or self.unanswered):
             # The branches of a tree run in turn here, so all that came before had ended.

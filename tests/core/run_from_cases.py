@@ -703,6 +703,86 @@ effects:
 """
 
 
+def _with_a_step_that_fails(around: str, *, of_a_document: bool = False) -> str:
+    """A document with ``STEPS`` where *around* has it: a loop without a name, a step whose name
+    begins like that of the next one, that one, whose answer has to be a number, and one more."""
+    loop = "{type: loop, each: {in: input.one, as: n}, body: [{type: prompt, name: q, template: q}]}"
+    if of_a_document:  # It isn't given the input.
+        loop = "{type: loop, max_iterations: 1, while: {mode: cel, expr: 'true'}, body: [{type: prompt, name: q, template: q}]}"
+    steps = (
+        f"[{loop}, {{type: prompt, name: stop_all, template: all}}, "
+        "{type: prompt, name: stop, prompt_type: number, template: stop, "
+        "retries: {max_attempts: 2, backoff_ms: 0}}, {type: prompt, name: z, template: z}]"
+    )
+    return "runtime: {state: {record_children: true}}\n" + around.replace("STEPS", steps)
+
+
+_TWO_PASSES = "max_iterations: 2, each: {in: input.two, as: m}"
+#: A document whose step ``stop`` has an answer that is no number in the first run, and one that
+#: is in the run that goes on; where a run starts then, and the steps that it reuses.
+FAILED_BEFORE = {
+    "the root": (
+        _with_a_step_that_fails("effects: STEPS"),
+        "prime.stop",
+        ["prime.q", "prime.stop_all"],
+    ),
+    "a group": (
+        _with_a_step_that_fails("effects: [{type: dynamic, name: g, effects: STEPS}]"),
+        "prime.g.stop",
+        ["prime.g.q", "prime.g.stop_all"],
+    ),
+    "a pass of a loop with a name": (
+        _with_a_step_that_fails(f"effects: [{{type: loop, name: l, {_TWO_PASSES}, body: STEPS}}]"),
+        "prime.l.iter_0.stop",
+        ["prime.l.iter_0.q", "prime.l.iter_0.stop_all"],
+    ),
+    "a pass of a loop without a name": (
+        _with_a_step_that_fails("effects: [{type: loop, each: {in: input.one, as: m}, body: STEPS}]"),
+        "prime.stop",
+        ["prime.q", "prime.stop_all"],
+    ),
+    "a pass after another one": (
+        _with_a_step_that_fails(f"effects: [{{type: loop, {_TWO_PASSES}, body: STEPS}}]"),
+        "prime.stop",
+        ["prime.q", "prime.stop_all"],
+    ),
+    "a branch of a tree": (
+        _with_a_step_that_fails(
+            "effects: [{type: dynamic, name: t, flow: tree, max_concurrency: 1, effects: "
+            "[{type: dynamic, name: g, effects: STEPS}, {type: prompt, name: other, template: o}]}]"
+        ),
+        "prime.t.g.stop",
+        ["prime.t.g.q", "prime.t.g.stop_all", "prime.t.other"],
+    ),
+    "an if": (
+        _with_a_step_that_fails(
+            "effects: [{type: if, name: f, if: {mode: cel, expr: 'true'}, then: STEPS}]"
+        ),
+        "prime.f.stop",
+        ["prime.f.q", "prime.f.stop_all"],
+    ),
+    "an if without a name": (
+        _with_a_step_that_fails("effects: [{type: if, if: {mode: cel, expr: 'true'}, then: STEPS}]"),
+        "prime.stop",
+        ["prime.q", "prime.stop_all"],
+    ),
+    "a used document": (
+        _with_a_step_that_fails(
+            """effects:
+  - type: use
+    name: u
+    inline: |
+      interface: {inputs: {}, outputs: {}}
+      effects: STEPS
+""",
+            of_a_document=True,
+        ),
+        "prime.u.stop",
+        ["prime.u.q", "prime.u.stop_all"],
+    ),
+}
+
+
 def _entry(**change: Any) -> dict[str, Any]:
     return {"by": "0.body.0", "n": 5, **change}
 

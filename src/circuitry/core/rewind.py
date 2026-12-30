@@ -143,8 +143,9 @@ class _Walk:
     value: Any = None
     notes: list[str] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
-    #: The paths of the step that the run starts from and of those after it. What is still
-    #: there of them, from an earlier try, pass or run, isn't reused.
+    #: The paths of the step that the run starts from and of those after it. What still
+    #: stands there is from an earlier try, pass or run, or from another step of that name.
+    #: The run writes over it, so it doesn't count as reused.
     runs_again: set[str] = field(default_factory=set)
 
     def error(self, sentence: str, kind: type[RewindError] = RewindError) -> RewindError:
@@ -332,8 +333,7 @@ def _in_group(
                 take_back(node, node, "", name, lambda entry: entry["by"] == "finally")
             else:
                 _as_left(node, name, names.left)
-            if last_write(node, "", name) is None:
-                walk.runs_again.add(f"{path}.{name}")
+            walk.runs_again.add(f"{path}.{name}")
     return _in_effects(
         walk,
         group.effects,
@@ -459,6 +459,7 @@ def _drop_later(
     if walk.mode == "edit":
         return
     own = frozenset(own)
+    walk.runs_again |= {f"{path}.{other}" for other in names.later | own}
     writes = writes_of(holder, place)
     begun = started_at(holder, writes[name]) if name in writes else None
     branch = place_order(place)[0]
@@ -470,19 +471,10 @@ def _drop_later(
             return True
         return begun is not None and bool(entry["n"] >= begun)
 
-    def is_of_an_earlier_step(name: str) -> bool:
-        entry = last_write(holder, place, name)
-        if entry is None:
-            return False
-        if names.kept_branches is not None and place_order(entry["by"])[0] != branch:
-            return True
-        return place_order(entry["by"]) < place_order(place)
-
     for other in sorted(names.later | own | set(writes)):
         if other not in writes:
             if other in names.later or other in own:
                 _as_left(nodes, other, names.left)
-                walk.runs_again.add(f"{path}.{other}")
             continue
         by = place_order(writes[other]["by"])[0]
         if (other == name and not own) or by in (names.kept_branches or ()):
@@ -493,8 +485,6 @@ def _drop_later(
                 f"What {path}.{other} was when {path}.{name} began isn't in the state any "
                 "more. Start at a step after it, or run the document again."
             )
-        if (other in names.later or other in own) and not is_of_an_earlier_step(other):
-            walk.runs_again.add(f"{path}.{other}")
 
 
 def _part(left: Mapping[str, Any], name: str) -> Mapping[str, Any]:
