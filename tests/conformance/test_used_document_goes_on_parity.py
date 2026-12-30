@@ -6,6 +6,7 @@ Each run is a program of its own, as in ``test_paused_run_parity.py``.
 
 from __future__ import annotations
 
+import contextlib
 import http.server
 import json
 import os
@@ -13,7 +14,7 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -434,11 +435,25 @@ def test_a_run_that_dies_between_two_tries_goes_on_with_the_second(
     assert [bool(each["error"]) for each in meta["attempts"]] == fails
 
 
-@_ACROSS
-def test_a_run_that_dies_while_a_model_checks_the_output_only_checks_again(
-    runs: _Runs, first: str, second: str
-) -> None:
-    asked, may_answer = threading.Event(), threading.Event()
+class _Model:
+    """Gives one answer to all that it is asked, once it may."""
+
+    def __init__(self) -> None:
+        self.answer = "true"
+        self.asked, self.may_answer = threading.Event(), threading.Event()
+
+    def is_asked(self, runs: _Runs, run: subprocess.Popen[str]) -> None:
+        """Until it is, by *run*."""
+        until = time.monotonic() + _DEADLINE_S
+        while not self.asked.wait(0.05):
+            assert run.poll() is None, f"the run ended, and never asked the model: {runs.end(run)}"
+            assert time.monotonic() < until, f"the model was never asked; the steps that ran: {runs.log()}"
+
+
+@contextlib.contextmanager
+def _model(runs: _Runs) -> Iterator[_Model]:
+    """A stand-in for Ollama, which ``config.json`` names."""
+    model = _Model()
 
     class Ollama(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -448,36 +463,145 @@ def test_a_run_that_dies_while_a_model_checks_the_output_only_checks_again(
 
         def do_POST(self) -> None:
             self.rfile.read(int(self.headers["Content-Length"]))
-            asked.set()
-            if may_answer.wait(_DEADLINE_S):
+            model.asked.set()
+            if model.may_answer.wait(_DEADLINE_S):
                 self.send_response_only(200)
                 self.end_headers()
-                self.wfile.write(b'{"response": "true", "done": true}\n')
+                self.wfile.write(json.dumps({"response": model.answer, "done": True}).encode() + b"\n")
 
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    use = f"{_USE[:-1]}, expect: {{mode: model, template: 'Is it good?'}}}}"
-    part = f"interface: {{outputs: {{said: prime.upload.value}}}}\neffects: [{_writes('upload', 'upload')}]\n"
-    _write(runs, f"adapter: ollama\nmodel: m\neffects:\n  - {use}\n", part)
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ollama) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}"
         config = {"runtime": {"adapters": {"ollama": {"base_url": url}}}}
         (runs.work / "config.json").write_text(json.dumps(config))
-        args = ("--config", "config.json")
         try:
-            run = runs.start(first, "doc.yml", "--live-state", "live.json", *args)
-            assert asked.wait(_DEADLINE_S), "the model was never asked"
-            _live(runs, _has_uploaded, "the step as finished while the model is asked")
-            runs.dies(run)
-            may_answer.set()
-            part_node = _goes_on_from(runs, second, "live.json", *args)["part"]
+            yield model
         finally:
-            may_answer.set()
+            model.may_answer.set()
             server.shutdown()
+
+
+_CONFIG = ("--config", "config.json")
+
+
+@_ACROSS
+def test_a_run_that_dies_while_a_model_checks_the_output_only_checks_again(
+    runs: _Runs, first: str, second: str
+) -> None:
+    use = f"{_USE[:-1]}, expect: {{mode: model, template: 'Is it good?'}}}}"
+    part = f"interface: {{outputs: {{said: prime.upload.value}}}}\neffects: [{_writes('upload', 'upload')}]\n"
+    _write(runs, f"adapter: ollama\nmodel: m\neffects:\n  - {use}\n", part)
+    with _model(runs) as model:
+        run = runs.start(first, "doc.yml", "--live-state", "live.json", *_CONFIG)
+        model.is_asked(runs, run)
+        _live(runs, _has_uploaded, "the step as finished while the model is asked")
+        runs.dies(run)
+        model.may_answer.set()
+        part_node = _goes_on_from(runs, second, "live.json", *_CONFIG)["part"]
     assert runs.log() == ["upload"]
     assert part_node["meta"]["expect"]["result"] is True
+
+
+def _with_an_if_that_asks_a_model(runs: _Runs, then: str, beside: str) -> None:
+    """A document with an `if` without a name in a tree. Its other branch does *beside*."""
+    asks = f"{{type: if, if: {{mode: model, template: 'Is it good?'}}, then: [{then}]}}"
+    branches = f"{asks}, {{type: dynamic, name: b, effects: [{beside}]}}"
+    part = f"{{type: dynamic, name: part, flow: tree, max_concurrency: 2, effects: [{branches}]}}"
+    _write(runs, f"adapter: ollama\nmodel: m\neffects:\n  - {part}\n")
+
+
+@_ACROSS
+def test_a_run_that_dies_while_an_if_without_a_name_asks_again_keeps_what_its_branch_has_done(
+    runs: _Runs, first: str, second: str
+) -> None:
+    # The steps of the other branch save the state while the model is asked for the second time.
+    _with_an_if_that_asks_a_model(
+        runs,
+        f"{_writes('upload', 'upload')}, {_FIRST}, {_writes('after', 'after')}",
+        f"{_ASKS}, {_writes('one', 'one')}, {_writes('two', 'two')}",
+    )
+    with _model(runs) as model:
+        model.may_answer.set()
+        run = runs.start(first, "doc.yml", *_CONFIG)
+        _two_ask(runs)
+        runs.dies(run)
+        runs.answer()
+        runs.answer()
+        model.may_answer.clear()
+        model.asked.clear()
+        again = runs.start(second, "--resume", runs.folder().name)
+        model.is_asked(runs, again)
+        runs.wait_for("two")
+        _settles(runs)
+        runs.dies(again)
+        assert sorted(runs.log()) == ["one", "two", "upload"]
+        model.may_answer.set()
+        _goes_on(runs, first)
+    assert sorted(runs.log()) == ["after", "one", "two", "upload"]
+
+
+@_ACROSS
+def test_while_an_if_without_a_name_asks_again_it_knows_where_until_ended_it(
+    runs: _Runs, first: str, second: str
+) -> None:
+    _with_an_if_that_asks_a_model(
+        runs, f"{_writes('upload', 'upload')}, {_writes('after', 'after')}", _writes("one", "one")
+    )
+    with _model(runs) as model:
+        model.may_answer.set()
+        code, said = runs.end(runs.start(first, "doc.yml", "--out", "older.json", *_CONFIG))
+        assert code == 0, said
+        (runs.work / "log").unlink()
+        until = ("--until", "prime.part.upload", "--out", "until.json")
+        code, said = runs.end(runs.start(first, "doc.yml", "--state", "older.json", *until, *_CONFIG))
+        assert code == 0, said
+        assert "after" not in runs.log()
+        # The other branch has something left to do.
+        state = json.loads((runs.work / "until.json").read_text())
+        state["prime"]["part"].pop("b", None)
+        (runs.work / "until.json").write_text(json.dumps(state))
+        (runs.work / "log").unlink()
+        model.may_answer.clear()
+        model.asked.clear()
+        given = ("--state", "until.json", "--resume", "it", "--live-state", "live.json")
+        run = runs.start(second, "doc.yml", *given, *_CONFIG)
+        model.is_asked(runs, run)
+        _live(runs, lambda part: part.get("b", {}).get("meta", {}).get("completed_at"), "the other branch as finished")
+        runs.dies(run)
+        model.may_answer.set()
+        _goes_on_from(runs, first, "live.json", *_CONFIG)
+    # What the older run did of `after` doesn't count.
+    assert runs.log() == ["one", "after"]
+
+
+@pytest.mark.parametrize("mode", ["model", "cel"])
+@_ACROSS
+def test_an_if_without_a_name_whose_question_fails_the_second_time_has_no_branch(
+    runs: _Runs, first: str, second: str, mode: str
+) -> None:
+    condition = "mode: model, template: 'Is it good?'" if mode == "model" else "mode: cel, expr: 'int(state.input.sure) == 1'"
+    then = f"{_writes('upload', 'upload')}, {_TRIES}"
+    _write(runs, f"adapter: ollama\nmodel: m\neffects:\n  - {{type: if, if: {{{condition}}}, then: [{then}]}}\n")
+
+    def run(engine: str, out: str, sure: str, *given: str) -> tuple[int, Any]:
+        model.answer = "true" if sure == "1" else "perhaps"
+        code, said = runs.end(runs.start(engine, "doc.yml", "-e", f"sure={sure}", "--out", out, *given, *_CONFIG))
+        assert (runs.work / out).exists(), said
+        return code, json.loads((runs.work / out).read_text())["prime"]["meta"]["unnamed"]["0"]
+
+    with _model(runs) as model:
+        model.may_answer.set()
+        code, record = run(first, "one.json", "1")
+        assert (code, record["branch"]) == (1, "then")
+        code, record = run(second, "two.json", "x", "--state", "one.json", "--resume", "it")
+        assert (code, record["branch"], runs.log()) == (1, None, ["upload", "tries"])
+        assert record["error"]
+        code, record = run(first, "three.json", "1", "--state", "two.json", "--resume", "it")
+        assert (code, record["branch"]) == (0, "then")
+    assert runs.log() == ["upload", "tries"] * 2
 
 
 @_ACROSS

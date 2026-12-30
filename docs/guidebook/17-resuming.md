@@ -80,7 +80,7 @@ Why does everything after it run, even if some of it was done? Because the later
 
 ## The documents that a document calls
 
-Most of the agent's work is in `agent/bug.yml` and `agent/repair.yml`. Usually the state has only their results, and as long as a `use` isn't done, there are none. So it would start again from its first step. With the setting from chapter 10, the state keeps the steps of the called documents too, and then `--resume` finds its way into them after an error and after Ctrl-C, too. (If the run was killed, or waited for your answer when the computer was restarted, the state has them anyway.)
+Most of the agent's work is in `agent/bug.yml` and `agent/repair.yml`. Usually the state has only their results, and as long as a `use` isn't done, there are none. So it would start again from its first step. With the setting from chapter 10, the state keeps the steps of the called documents too, and then `--resume` finds its way into them after an error and after Ctrl-C. (If the run was killed, or waited for your answer when the computer was restarted, the state has them anyway.)
 
 ```yaml
 runtime:

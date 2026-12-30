@@ -2105,7 +2105,9 @@ run in an `if`, its record has `next`, too (see below).
 - It is written when the effect starts, with `completed_at` null, and has the
   meaning of a node's `meta`: `effect_completed_ok()` is asked of it. `branch`
   is written after the `decision` event, whose values are the state that the
-  condition read. A failed condition is in `error`.
+  condition read. A failed condition is in `error`, and `branch` is null. Until the
+  condition is answered, the record in a resumed run keeps the `branch` and the `next`
+  of the saved one: the state can be saved meanwhile, and another run goes on with it.
 - `--resume` uses it only if `type` and `steps` fit the effect that stands
   there now.
 - An unfinished unnamed `if` goes on inside the branch it had taken, if its

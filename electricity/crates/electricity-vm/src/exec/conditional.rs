@@ -186,7 +186,15 @@ pub(crate) fn execute_conditional<'a>(
                             };
                         }
                     }
-                    let outcome = [("branch", Value::None)];
+                    // Until the condition is answered, or a run that is killed meanwhile
+                    // would have the next one begin the branch again.
+                    let mut outcome = vec![(
+                        "branch",
+                        saved_branch.clone().map_or(Value::None, Value::Str),
+                    )];
+                    if let (Some(_), Some(next)) = (&saved_branch, saved_next) {
+                        outcome.push(("next", Value::from(i64::from(next))));
+                    }
                     record = Some(unnamed::start_record(store, place, op, &outcome)?);
                 }
                 let result = decide_and_run(
@@ -268,6 +276,14 @@ fn branch_of(store: &Store, record: &NodeRef) -> Option<String> {
         Some(Slot::Value(Value::Str(ref branch))) => Some(branch.clone()),
         _ => None,
     }
+}
+
+/// The condition of an unnamed `if` is answered: what its *record* kept of an earlier run
+/// goes.
+fn record_branch(store: &Store, record: &NodeRef, branch: Option<&str>) {
+    super::pop_leaf(record, "next");
+    let branch = branch.map_or(Value::None, Value::from);
+    store.set_leaf(record, key("branch"), branch);
 }
 
 /// *meta*'s own current `error` value, if it is a string -- what
@@ -429,6 +445,7 @@ async fn decide_and_run<'a>(
                 Err(e) => {
                     let text = e.to_string();
                     if let Some(record) = record {
+                        record_branch(store, record, None);
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -565,6 +582,7 @@ async fn decide_and_run<'a>(
                 Err(failure) => {
                     let text = failure.message;
                     if let Some(record) = record {
+                        record_branch(store, record, None);
                         store.set_leaf(record, key("error"), Value::Str(text.clone()));
                     }
                     if let Some((_, meta)) = named {
@@ -690,7 +708,7 @@ async fn decide_and_run<'a>(
         store.set_leaf(meta, key("branch"), Value::Str(branch_label.to_string()));
     }
     if let Some(record) = record {
-        store.set_leaf(record, key("branch"), Value::Str(branch_label.to_string()));
+        record_branch(store, record, Some(branch_label));
     }
     if let (Some((node, _)), false) = (named, continues) {
         unnamed::forget_records(store, node, None);
