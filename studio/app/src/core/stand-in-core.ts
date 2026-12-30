@@ -95,9 +95,9 @@ const electricityReports: Record<string, ElectricityReport> = {
 
 /** The one that a run would have then. */
 const electricityThere: Record<string, Engines["electricity"]> = {
-  new: { version: "0.4.0", new_enough: true, place: "~/.local/bin/electricity" },
-  older: { version: "0.3.0", new_enough: true, place: "~/bin/electricity" },
-  replaced: { version: "0.4.0", new_enough: true, place: "~/bin/electricity" },
+  new: { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "~/.local/bin/electricity" },
+  older: { version: "0.3.0", new_enough: true, starts_from_a_step: false, place: "~/bin/electricity" },
+  replaced: { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "~/bin/electricity" },
 };
 
 /**

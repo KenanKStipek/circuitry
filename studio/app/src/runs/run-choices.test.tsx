@@ -1,7 +1,7 @@
-import { fireEvent, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, screen } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { describe, expect, it, vi } from "vitest";
-import type { BeforeRun, Core, ElectricityReport } from "../core/core";
+import type { BeforeRun, Core, ElectricityReport, Engines, OnlyInCof } from "../core/core";
 import { open } from "../test/open-studio";
 import { QWEN } from "../test/run-model";
 
@@ -161,15 +161,79 @@ it("names the command for a library that wasn't fetched, and runs nothing before
   expect(startRun).not.toHaveBeenCalled();
 });
 
-it("offers cof for what electricity can't run", async () => {
-  const { startRun, press, openFolder } = await open("&unsupported=yes", {
-    beforeRun: async () => before({ unsupported: ["The tool `git` isn't in electricity yet"] }),
-  });
-  await openFolder();
-  await press("▶ Run");
-  expect((await screen.findByRole("dialog")).textContent).toContain("The tool `git` isn't in electricity yet");
+const tool = (name: string, ...steps: string[]): OnlyInCof => ({ kind: "tool", name, steps });
+const COF = { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "~/.local/bin/cof" };
+
+/** The window before a run of what only cof can run, on a computer with this cof. */
+async function askedWith(unsupported: OnlyInCof[], cof: Engines["cof"] = COF, address = "") {
+  const engines = async (): Promise<Engines> => ({ electricity: null, cof });
+  const opened = await open(address, { beforeRun: async () => before({ unsupported }), engines });
+  await opened.openFolder();
+  await opened.press("▶ Run");
+  const dialog = await screen.findByRole("dialog");
+  await settle();
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Run with cof" });
+  return { ...opened, dialog, button, why: screen.getByRole("region", { name: "Why it runs with cof" }) };
+}
+
+it("says once that nine steps with two tools run with cof, and which they are only on demand", async () => {
+  const extract = tool("pdf_extract", "extracted", "b", "c", "d", "e");
+  const { startRun, press, why, dialog } = await askedWith([extract, tool("python_eval", "pages", "g", "h", "i")]);
+  const sentence = "This one runs with cof. electricity doesn’t have these tools yet: pdf_extract, python_eval.";
+  expect(why.querySelector("p")!.textContent.trim()).toBe(sentence);
+  // It is all that a screen reader says of it when the window opens.
+  const about = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+  expect(about.textContent.trim()).toBe(sentence);
+  const steps = why.querySelector("details")!;
+  expect(why.children).toHaveLength(2);
+  expect(steps.open).toBe(false);
+  expect(steps.querySelector("summary")!.textContent).toBe("Which steps use them");
+  const lines = [...steps.querySelectorAll("dl > div")].map((line) => line.textContent);
+  expect(lines).toEqual(["pdf_extractextracted, b, c, d, e", "python_evalpages, g, h, i"]);
   await press("Run with cof");
   expect(startRun.mock.calls[0]?.[2]).toEqual({ label: null, engine: "cof", allow: [] });
+});
+
+it("names three tools and counts the others, and has a short sentence for each other reason", async () => {
+  const tools = ["pdf_extract", "python_eval", "web_search", "notion", "slack"].map((name) => tool(name, `a_${name}`));
+  const others: OnlyInCof[] = [
+    { kind: "field", name: "plugins", steps: [] },
+    { kind: "field", name: "runtime.persistence", steps: [] },
+    { kind: "adapter", name: "litellm", steps: ["say"] },
+  ];
+  const { why } = await askedWith([...others, ...tools]);
+  expect(why.querySelector("p")!.textContent.trim()).toBe(
+    "This one runs with cof. electricity doesn’t have these tools yet: pdf_extract, python_eval, web_search and 2 more. " +
+      "Its plugins work only in cof. Its runtime.persistence works only in cof. Its adapter litellm works only in cof.",
+  );
+  const all = [...why.querySelectorAll("dt")].map((name) => name.textContent);
+  expect(all).toEqual(["litellm", ...tools.map(({ name }) => name)]);
+});
+
+it("has nothing to unfold where no step is the reason", async () => {
+  const { why } = await askedWith([{ kind: "field", name: "runtime.persistence", steps: [] }]);
+  expect(why.textContent.trim()).toBe("This one runs with cof. Its runtime.persistence works only in cof.");
+});
+
+it("says first that there is no cof, or only an old one, and what to do", async () => {
+  const old = { version: "0.2.0", new_enough: false, starts_from_a_step: false, place: "~/bin/cof" };
+  const cases: [Engines["cof"], string, string, string][] = [
+    [null, "", "▲ cof isn’t installed here, and this one needs it.", "curl -fsSL https://circuitry.studio/install.sh | sh"],
+    [null, "&platform=windows", "▲ cof isn’t installed here, and this one needs it.", "py -m pip install -U https://"],
+    [old, "", "▲ cof 0.2.0 at ~/bin/cof is too old for the Studio, and this one needs cof.", "curl -fsSL"],
+  ];
+  for (const [cof, address, first, command] of cases) {
+    const { why, dialog, button } = await askedWith([tool("pdf_extract", "extracted")], cof, address);
+    const about = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+    expect(why.firstElementChild).toBe(about);
+    expect(about.textContent).toBe(first);
+    expect(why.querySelector(".cof-install")!.textContent).toContain(command);
+    expect(why.textContent).toContain("electricity doesn’t have this tool yet: pdf_extract.");
+    expect(why.textContent).not.toContain("This one runs with cof");
+    expect(why.querySelector("summary")!.textContent).toBe("Which steps use it");
+    expect(button.disabled).toBe(true);
+    cleanup();
+  }
 });
 
 it("asks about the runs that go before it quits", async () => {

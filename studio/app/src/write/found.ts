@@ -68,11 +68,15 @@ function placed({ outline, problems, unsupported }: Inspection, text: Text): Pic
         ...problem(p.severity, p.message, p.document_path, p.span, p.fix),
         needsDisk: p.needs_disk,
       })),
-      ...unsupported.map((u) => problem("unsupported", u.message, u.document_path, u.span, null)),
+      ...unsupported.map((u) => problem("unsupported", onlyInCof(u), u.document_path, u.span, null)),
     ],
     reads: reads.flatMap(({ step, span }) => (step === null ? [] : [{ ...range(span), step }])),
   };
 }
+
+/** What cof has and electricity hasn't, where it is written. */
+const onlyInCof = ({ kind, name }: Inspection["unsupported"][number]) =>
+  kind === "tool" ? `electricity doesn’t have ${name} yet: this one runs with cof` : `${name} works only in cof`;
 
 /** The sentence without the step that it begins with: it is shown at that step. */
 function withoutPlace(message: string, path: string) {

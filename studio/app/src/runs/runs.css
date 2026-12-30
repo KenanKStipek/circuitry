@@ -288,6 +288,9 @@
   .run-dialog .pane-actions {
     flex: none;
   }
+  .run-dialog .btn:disabled {
+    opacity: 0.5;
+  }
   /* A name of the document's can be in it. It never pushes the buttons away. */
   .run-dialog .form-error {
     flex: none;
@@ -311,6 +314,34 @@
     color: var(--c-warning);
     font-family: var(--mono);
     font-size: 14px;
+  }
+  /* Why a document runs with cof. It is no mistake, so it has the colors of any other text. */
+  .runs-with-cof {
+    display: grid;
+    gap: 6px;
+    font-size: 15px;
+  }
+  .cof-missing {
+    color: var(--c-warning);
+    font-weight: 600;
+  }
+  .cof-install {
+    user-select: text;
+  }
+  .runs-with-cof summary {
+    color: var(--c-fg-muted);
+  }
+  .runs-with-cof dl {
+    display: grid;
+    gap: 5px;
+    margin-top: 5px;
+  }
+  .runs-with-cof dl > div {
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+  }
+  .runs-with-cof dd {
+    color: var(--c-fg-muted);
   }
   .run-settings {
     display: grid;

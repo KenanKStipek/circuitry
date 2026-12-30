@@ -159,3 +159,19 @@ describe("a problem", () => {
     view.destroy();
   });
 });
+
+describe("what only cof has", () => {
+  it("is one short sentence where it is written", () => {
+    const { inspection } = recorded("issue");
+    const at = (nth: number) => ({ message: "not shown", document_path: "", span: inspection.outline.steps[nth]!.span });
+    const unsupported: Inspection["unsupported"] = [
+      { ...at(0), kind: "tool", name: "pdf_extract" },
+      { ...at(1), kind: "adapter", name: "litellm" },
+    ];
+    const state = after(written("issue"), found({ ...inspection, unsupported }));
+    expect(sentences(state)).toEqual([
+      "▲electricity doesn’t have pdf_extract yet: this one runs with cof",
+      "▲litellm works only in cof",
+    ]);
+  });
+});
