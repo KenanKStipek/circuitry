@@ -47,7 +47,7 @@ Place = tuple[tuple[bool, int], ...]
 
 #: Both engines have to see that an item is the same one.
 _ODD: list[Any] = [
-    1.0, 1e300, -0.0, 0.1, 5e-324, 2**62, -3, True, None, "", "é \U0001f600", 'a"\\\n\x7f',
+    1.0, 1e300, -0.0, 0.1, 5e-324, 2**62, -3, True, None, "", "é\u2028\U0001f600", 'a"\\\n\x7f',
     {"b": 1, "a": [1.5, {"z": None, "é": 2}]}, [], {}, [[]],
 ]  # fmt: skip
 

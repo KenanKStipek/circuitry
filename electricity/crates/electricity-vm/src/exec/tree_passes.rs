@@ -227,3 +227,33 @@ impl<'a> TreePasses<'a> {
 fn pass_key(index: u32) -> Value {
     key(&format!("iter_{index}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `tests/core/test_tree_passes.py` has the same table.
+    #[test]
+    fn the_digest_of_an_item() {
+        for (item, digest) in [
+            (r#""a.txt""#, "3e85a3efed13c615"),
+            ("1", "6b86b273ff34fce1"),
+            ("1.0", "d0ff5974b6aa52cf"),
+            ("1180591620717411303424", "acd0f1dd559f310f"),
+            ("5e-324", "c46e7ca1be4c8734"),
+            ("NaN", "d5b592c05dc25b50"),
+            (r#""é 😀 \u007f""#, "c8a7d1fcea465d8d"),
+            (
+                r#"{"b": [null, true], "a": {"é": {}, "z": []}}"#,
+                "41bd48232ab7aa6c",
+            ),
+            (
+                r#"{"a": {"z": [], "é": {}}, "b": [null, true]}"#,
+                "41bd48232ab7aa6c",
+            ),
+        ] {
+            let parsed = electricity_json::loads(item).unwrap();
+            assert_eq!(item_digest(&parsed), Value::from(digest), "{item}");
+        }
+    }
+}
