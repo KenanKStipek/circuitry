@@ -133,16 +133,8 @@ class _Play:
         assert len(paused) < 2, paused
         return paused[0] if paused else ""
 
-    def _shown(self, name: str) -> list[Path]:
-        """The files with this *name* of all questions that somebody can see."""
-        while True:
-            try:
-                return list(self._runs.questions.glob(f"*/[0-9]*/{name}"))
-            except FileNotFoundError:
-                continue  # A folder has gone just when it was read.
-
     def _answer_all(self) -> None:
-        for file in self._shown("question.json"):
+        for file in self._runs.shown("question.json"):
             question = file.parent
             try:
                 path = json.loads(file.read_text())["path"]
@@ -176,13 +168,13 @@ class _Play:
 
     def _goes_on_and_dies(self) -> None:
         before, name = self._seen(), self._folder()
-        answered = {file.parent.name for file in self._shown("answer.json")}
+        answered = {file.parent.name for file in self._runs.shown("answer.json")}
         run, ending = self._start("--resume", name)
         until = time.monotonic() + _DEADLINE_S
         what = "an answer that is taken"
         while self._aims and answered and not ending.done():
             assert time.monotonic() < until, f"nobody takes the answer; {self.told}"
-            there = {file.parent.name for file in self._shown("question.json")}
+            there = {file.parent.name for file in self._runs.shown("question.json")}
             if not (self._runs.questions / name).exists() and not there & answered:
                 break
         # Each time that it changes the folder is a moment to die.

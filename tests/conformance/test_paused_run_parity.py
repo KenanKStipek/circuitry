@@ -134,11 +134,19 @@ class _Runs:
         [folder] = self.questions.iterdir()
         return folder
 
+    def shown(self, name: str) -> list[Path]:
+        """The files with this *name* of all questions that somebody can see."""
+        while True:
+            try:
+                return list(self.questions.glob(f"*/[0-9]*/{name}"))
+            except FileNotFoundError:
+                continue  # A folder has gone just when it was read.
+
     def asked(self) -> Path:
         """The folder of the question that waits, once one does."""
         until = time.monotonic() + _DEADLINE_S
         while time.monotonic() < until:
-            for question in self.questions.glob("*/[0-9]*/question.json"):
+            for question in self.shown("question.json"):
                 # The whole folder can go in between, when the run takes the answer.
                 if not (question.parent / "answer.json").exists() and question.exists():
                     return question.parent
@@ -424,7 +432,7 @@ def test_whoever_sees_a_question_can_shut_the_computer_down(runs: _Runs, engine:
     for _ in range(5):
         run = runs.start(engine, "doc.yml")
         until = time.monotonic() + _DEADLINE_S
-        while not (seen := list(runs.questions.glob("*/1/question.json"))):
+        while not (seen := runs.shown("question.json")):
             assert time.monotonic() < until, "no question came"
         code, said = runs.dies(run, signal.SIGTERM)
         assert code == 143
