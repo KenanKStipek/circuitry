@@ -15482,6 +15482,7 @@ mod tape_frame_goldens {
         let mut header = rendered.header.clone();
         let pane = |header: &oscilloscope_core::render::Header, width| -> Vec<String> {
             let lines = run_started_pane_lines(header, None, "cof", width, &ctx);
+            assert!(lines.iter().all(|line| line.width() <= width), "{width}");
             let lines = lines.iter().map(|line| line.to_string().trim().to_string());
             lines.collect()
         };
