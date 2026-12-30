@@ -1765,6 +1765,7 @@ def run(req: RunRequest) -> RunResult:
         if req.goes_on_with is not None and questions_folder is not None:
             # As late as this: what fails before leaves the paused run as it was.
             questions_folder.take_over(req.goes_on_with)
+            state["runtime"]["last_run"]["continues"] = req.goes_on_with.data["run_id"]
 
         store = Store(
             state,

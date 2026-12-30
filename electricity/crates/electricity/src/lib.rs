@@ -2730,6 +2730,12 @@ pub async fn run_orchestration_with_config(
             if let Err(err) = folder.take_over(paused) {
                 fail!(err.to_string());
             }
+            let earlier = paused.data.get(&Value::from("run_id"));
+            store.set_leaf(
+                &last_run_node,
+                Value::from("continues"),
+                earlier.cloned().unwrap_or(Value::None),
+            );
             Some(folder)
         }
         (folder, _) => folder,
