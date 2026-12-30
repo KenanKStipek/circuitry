@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from .on_terminal import OnTerminal
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
@@ -87,7 +88,23 @@ class _Runs:
         }
         for name in ("CIRCUITRY_RUN_ID", "CIRCUITRY_CONFIG", "XDG_STATE_HOME"):
             self._env.pop(name, None)
+        # `cof answer` looks for it there.
+        (folder / "bin").mkdir()
+        (folder / "bin" / "electricity").symlink_to(electricity)
+        self._env["PATH"] = f"{folder / 'bin'}{os.pathsep}{self._env['PATH']}"
         self._started: list[subprocess.Popen[str]] = []
+
+    def answering(self, *args: str, cwd: Path) -> tuple[int, str]:
+        """`cof answer`, and what comes of it."""
+        done = subprocess.run(
+            [*self._engines["cof"], "answer", *args], capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, cwd=cwd, env=self._env, timeout=_DEADLINE_S,
+        )  # fmt: skip
+        return done.returncode, " ".join((done.stderr + done.stdout).split())
+
+    def on_a_terminal(self, *args: str, cwd: Path) -> OnTerminal:
+        env = {**self._env, "TERM": "xterm-256color"}
+        return OnTerminal([*self._engines["cof"], *args], cwd=cwd, env=env, size=(80, 24))
 
     def start(self, engine: str, *args: str, cwd: Path | None = None, **env: str) -> subprocess.Popen[str]:
         process = subprocess.Popen(
@@ -408,3 +425,38 @@ def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, 
     assert code == 1, said
     assert files() == before
     assert runs.log() == ["draft-a"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_cof_answer_goes_on_with_the_run_and_ends_as_it_does(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    fails = _writes("fails", "fails", then="; exit 3")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_writes('publish', 'publish')}\n  - {fails}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    code, said = runs.answering(cwd=tmp_path)
+    assert code == 0
+    assert "paused, not running" in said
+    code, said = runs.answering(runs.folder().name[:6], "go", cwd=tmp_path)
+    assert (code, runs.log()) == (1, ["publish", "fails"]), said
+    assert "doc.yml goes on in this terminal." in said
+    assert not list(runs.questions.iterdir())
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    second = _ASKS.replace("name: go", "name: and").replace("Go on?", "And now?")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {second}\n  - {_writes('last', 'last')}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    terminal = runs.on_a_terminal("answer", cwd=tmp_path)
+    before = terminal.settings()
+    terminal.shows("Go on?", "1. go")
+    terminal.type("1\r")
+    terminal.shows("doc.yml goes on in this terminal.")
+    terminal.shows("And now?", "2. stop")
+    terminal.type("2\r")
+    assert terminal.ends() == 0
+    assert terminal.settings() == before
+    assert runs.log() == ["last"]
