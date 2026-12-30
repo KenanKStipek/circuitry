@@ -67,8 +67,8 @@ def _finished(node: Any, path: str = "prime") -> Iterator[tuple[str, Any]]:
         yield from _finished(value, f"{path}.{key}")
 
 
-def _miscounted(rewound: Any, step: str, result: Any) -> str | None:
-    """What is wrong with what the run *result* from *step* says that it reuses. *rewound* is
+def _miscounted(rewound: Any, result: Any) -> str | None:
+    """What is wrong with what the run *result* says that it reuses. *rewound* is
     the ``prime`` that it began with, from the state of a whole run."""
     before, after = dict(_finished(rewound)), dict(_finished(result.state["prime"]))
     asked = {path: meta["prompt_sent"] for path, meta in before.items() if "prompt_sent" in meta}
@@ -147,7 +147,7 @@ class _Document:
             return f"asked {now}"
         if (question in now) == after:
             return f"asked {now}, which has the step or not"
-        if is_whole and not after and (miscounted := _miscounted(rewound[-1], step, result)):
+        if is_whole and not after and (miscounted := _miscounted(rewound[-1], result)):
             return miscounted
         as_a_whole = any("again from its first step" in warning for warning in result.warnings)
         if is_whole and not (as_a_whole or self.unanswered):

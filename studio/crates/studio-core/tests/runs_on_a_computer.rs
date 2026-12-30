@@ -3305,6 +3305,64 @@ fn a_loop_without_a_name_that_starts_again_says_its_tools_and_what_it_took() {
     }
 }
 
+#[test]
+fn what_the_pass_before_had_left_runs_again() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let work = "{type: prompt, name: work, template: Work}";
+    let open = shell("open", "touch", "'open-{{_timestamp}}'");
+    for (name, step, body) in [
+        ("bare.yml", "prime.work", format!("[{work}, {open}]")),
+        (
+            "room.yml",
+            "prime.room.work",
+            format!("[{{type: dynamic, name: room, resume: restart, effects: [{work}, {open}]}}]"),
+        ),
+    ] {
+        let text = format!(
+            "effects:
+- {{type: tool, name: list, provider: cel, params: {{expr: \"['a', 'b']\"}}}}
+- {{type: loop, each: {{in: prime.list.value, as: it}}, body: {body}}}
+"
+        );
+        let reply = "{text: one, tokens_sent: 200, tokens_received: 20}";
+        let replies = format!("{step}: [{reply}, {reply}]\n");
+        let document = desk.scripted(name, &with_replies(&text), &replies);
+        let mut page = desk.open();
+        let first = page.start(&document);
+        page.run_to_its_end(&first);
+        assert_eq!(page.status(), Some(RunStatus::Ended), "{:?}", page.view);
+
+        let asked = page.runs.before_go_on(&first, step, &GoOnWith::Nothing);
+        let asked = asked.unwrap();
+        // Only `list`.
+        let reused = asked.reused.unwrap();
+        assert_eq!((reused.steps, reused.tokens.as_str()), (1, "0 t"), "{name}");
+        let saved = desk.saved(&first);
+        let over = format!(
+            "open runs again and uses the same name as the earlier run: open-{}. What is there can \
+             be written over",
+            saved["_timestamp"].as_str().unwrap()
+        );
+        let is_told = asked.notes.iter().any(|note| note.text == over);
+        assert!(is_told, "{name}: {:?}", asked.notes);
+        if name == "room.yml" {
+            let again = asked
+                .notes
+                .iter()
+                .find(|note| note.text.starts_with("room starts"));
+            let again = &again.unwrap().text;
+            assert!(
+                again.contains(". The last time that took 2 steps · "),
+                "{again}"
+            );
+            assert!(again.ends_with(" · 220 t"), "{again}");
+        }
+    }
+}
+
 fn named(name: &str) -> NamedModel {
     let (provider, model) = name.split_once(' ').unwrap();
     NamedModel {
