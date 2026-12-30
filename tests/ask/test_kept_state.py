@@ -14,6 +14,7 @@ import pytest
 from circuitry.ask import kept_state as module
 from circuitry.ask.folder import QuestionsOfRun
 from circuitry.ask.kept_state import KeptState
+from circuitry.core.store import Store
 
 
 class Kept:
@@ -24,13 +25,8 @@ class Kept:
         self.state: dict[str, Any] = {"prime": {}}
         self.kept.on_write(self.state)
 
-    def begins(self, name: str) -> None:
-        self.kept.on_start(f"prime.{name}", {})
-        self.kept.on_write(self.state)
-
     def finishes(self, name: str) -> None:
         self.state["prime"][name] = {"value": 1, "meta": {"completed_at": "now"}}
-        self.kept.on_complete(f"prime.{name}", {})
         self.kept.on_write(self.state)
 
 
@@ -55,15 +51,8 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     first = run.run.ask({"path": "prime.x"})
     assert seen == [["lock", "run.json"]]
     assert first.outlives_restart
-    run.begins("b")
-    assert len(seen) == 2
     second = run.run.ask({"path": "prime.y"})
-    # Nothing has finished since, and what only began isn't written.
-    run.begins("c")
-    run.kept.on_write(run.state)
-    assert len(seen) == 2
     run.finishes("b")
-    assert len(seen) == 3
     assert list(json.loads(file.read_text())["prime"]) == ["a", "b"]
     first.take()
     assert file.exists()
@@ -74,29 +63,29 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     run.run.close()
 
 
-def test_what_changes_between_two_steps_is_written_until_the_next_one_begins(file: Path) -> None:
-    run = Kept()
-    run.finishes("a")
-    run.run.ask({"path": "prime.x"})
+def test_what_is_handed_over_is_written_but_for_what_is_named(file: Path) -> None:
+    kept = KeptState(lock=threading.RLock(), on_failure=lambda _why: None)
+    state: dict[str, Any] = {"prime": {}}
+    store = Store(state, on_write=kept.on_write)
+    kept.on_write(state)
+    QuestionsOfRun("run-1", dict, kept=kept).ask({"path": "prime.x"})
 
     def saved() -> Any:
-        return json.loads(file.read_text())["prime"].get("part")
+        return json.loads(file.read_text())["prime"]
 
-    # Another thread, which has finished nothing, begins a step.
-    other = threading.Thread(target=run.begins, args=("z",))
-    other.start()
-    other.join()
-    # A `use` waits before its next try.
-    run.state["prime"]["part"] = "waits"
-    run.kept.on_write(run.state)
-    assert saved() == "waits"
-    # What nobody has handed over is there when the next step begins, too.
-    run.state["prime"]["part"] = "tries again"
-    run.begins("b")
-    assert saved() == "tries again"
-    run.state["prime"]["part"] = "in the step"
-    run.kept.on_write(run.state)
-    assert saved() == "tries again"
+    store.set("prime.a.value", 1)
+    assert saved() == {"a": {"value": 1}}
+    # What a step says about itself while it runs.
+    store.set("prime.b.meta.live", {"seconds": 1}, passing=True)
+    assert saved() == {"a": {"value": 1}}
+    store.unset("prime.b.meta.live")
+    assert saved() == {"a": {"value": 1}}
+    # In a branch, which hands over a copy of its own.
+    [branch] = store.child("prime").parallel_branches(1)
+    branch.set("c.meta.waiting_for", "gpu", passing=True)
+    assert saved() == {"a": {"value": 1}}
+    branch.publish()
+    assert saved() == {"a": {"value": 1}, "b": {"meta": {}}, "c": {"meta": {"waiting_for": "gpu"}}}
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs the modes of files")

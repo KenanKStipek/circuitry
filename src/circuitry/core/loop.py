@@ -572,15 +572,17 @@ class LoopRuntime:
                     passes_before = (saved or {}).get("passes") or 0
                     began = (saved or {}).get("n")
                     self._pass_n = began if type(began) is int and began > 0 else None
-                record = start_unnamed_record(
-                    store.record_node,
-                    self.record_key,
-                    kind="loop",
-                    steps=steps,
-                    outcome={"passes": passes_before, "pass": None},
-                )
+                with store._lock:
+                    record = start_unnamed_record(
+                        store.record_node,
+                        self.record_key,
+                        kind="loop",
+                        steps=steps,
+                        outcome={"passes": passes_before, "pass": None},
+                    )
                 if is_parallel(self.defn) and store.noted:
-                    record["n"] = next_number(store, self.record_key)
+                    with store._lock:
+                        record["n"] = next_number(store, self.record_key)
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -1895,7 +1897,8 @@ Answer (yes/no):"""
         record["pass"] = index
         if store.noted:
             # What stands before the step that the run starts from is reused.
-            record["n"] = self._pass_n or next_number(store, self.record_key)
+            with store._lock:
+                record["n"] = self._pass_n or next_number(store, self.record_key)
             self._pass_n = None
 
     def _local_writes(
@@ -2413,10 +2416,12 @@ Answer (yes/no):"""
                     raise wrapped from _body_exc
                 raise
             finally:
-                # A tree iteration's writes stay in its own store until the
-                # loop merges them, so it republishes after every step — how
-                # --live-state shows a parallel loop's progress while it runs.
-                if parallel and iter_store.on_write:
+                # As in a group, the end of every step is handed over: a run
+                # that dies later goes on after it, and --live-state shows it.
+                # With `flow: tree` it is in a store of its own until the
+                # loop merges them. Before the record of this loop says that
+                # the pass is done, too, as another branch can hand that over.
+                if iter_store.on_write:
                     iter_store.on_write(iter_store.root_state)
 
             executed.append(effect_record)

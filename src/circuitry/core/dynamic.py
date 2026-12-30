@@ -544,6 +544,7 @@ class DynamicRuntime:
                         get_token().check(done=stop.stopping)
                         effect_path = self._effect_path(effect=effect, index=idx)
                         question_only = stop.only_asks(effect)
+                        outcome = None
                         try:
                             outcome = self._execute_effect(
                                 effect,
@@ -563,7 +564,8 @@ class DynamicRuntime:
                             copy_signal_outranked_tag(e, wrapped)
                             raise wrapped from e
                         finally:
-                            if store.on_write:
+                            # Nothing of a step that is reused is new.
+                            if store.on_write and outcome != "resumed":
                                 store.on_write(store.root_state)
                         if outcome == "ran":
                             region.ran()

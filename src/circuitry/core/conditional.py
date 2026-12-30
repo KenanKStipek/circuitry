@@ -264,13 +264,14 @@ class ConditionalRuntime:
             saved = saved_unnamed_record(
                 store.record_node, self.record_key, kind="if", steps=steps
             )
-            record = start_unnamed_record(
-                store.record_node,
-                self.record_key,
-                kind="if",
-                steps=steps,
-                outcome={"branch": None},
-            )
+            with store._lock:
+                record = start_unnamed_record(
+                    store.record_node,
+                    self.record_key,
+                    kind="if",
+                    steps=steps,
+                    outcome={"branch": None},
+                )
             try:
                 self._decide_and_run(
                     child_store=store,
@@ -766,6 +767,11 @@ class ConditionalRuntime:
                         copy_signal_outranked_tag(_branch_exc, wrapped)
                         raise wrapped from _branch_exc
                     raise
+                finally:
+                    # As in a group. Before the record of this `if` says that it is
+                    # done, too, as another branch can hand that over.
+                    if child_store.on_write:
+                        child_store.on_write(child_store.root_state)
 
                 executed_effects.append(effect_record)
 

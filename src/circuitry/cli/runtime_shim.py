@@ -1684,9 +1684,6 @@ def run(req: RunRequest) -> RunResult:
         if people is not None:
             start_observers.append(totals_accumulator.paused.on_start)
             effect_observers.append(totals_accumulator.paused.on_complete)
-        if kept_state is not None and keeps_state:
-            start_observers.append(kept_state.on_start)
-            effect_observers.append(kept_state.on_complete)
         if until is not None:
             start_observers.append(until.observe_start)
             effect_observers.append(until.observe)
