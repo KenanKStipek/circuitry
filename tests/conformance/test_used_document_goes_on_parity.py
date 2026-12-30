@@ -230,21 +230,31 @@ def test_the_live_state_of_a_killed_run_is_enough(runs: _Runs, first: str, secon
     assert runs.log() == ["upload", "slow", "slow"]
 
 
+_TRIES = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
+
+
+@pytest.mark.parametrize(
+    ("more", "steps", "ran", "fails"),
+    [
+        ("", [_writes("upload", "upload"), _TRIES], "upload tries upload tries", [True, False]),
+        # Here the steps of the first try have all finished.
+        (", expect: 'false', on_error: continue", [_writes("upload", "upload")], "upload upload", [True, True]),
+    ],
+    ids=["a step fails", "the check fails"],
+)
 @_ACROSS
-def test_a_run_that_dies_between_two_tries_goes_on_with_the_second(runs: _Runs, first: str, second: str) -> None:
-    tries = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
-    _write(
-        runs,
-        "effects:\n  - {type: use, name: part, path: part.yml, retries: {max_attempts: 2, backoff_ms: 60000}}\n",
-        f"effects:\n  - {_writes('upload', 'upload')}\n  - {tries}\n",
-    )
+def test_a_run_that_dies_between_two_tries_goes_on_with_the_second(
+    runs: _Runs, first: str, second: str, more: str, steps: list[str], ran: str, fails: list[bool]
+) -> None:
+    use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: 60000}}{more}}}"
+    _write(runs, f"effects:\n  - {use}\n", "effects:\n" + "".join(f"  - {step}\n" for step in steps))
     run = runs.start(first, "doc.yml", "--live-state", "live.json")
     _live(runs, lambda part: part.get("meta", {}).get("error"), "the first try as failed")
     runs.dies(run)
-    part = _goes_on_from(runs, second, "live.json")["part"]
-    assert runs.log() == ["upload", "tries", "upload", "tries"]
-    assert part["meta"]["retries_used"] == 1
-    assert [bool(each["error"]) for each in part["meta"]["attempts"]] == [True, False]
+    meta = _goes_on_from(runs, second, "live.json")["part"]["meta"]
+    assert runs.log() == ran.split()
+    assert meta["retries_used"] == 1
+    assert [bool(each["error"]) for each in meta["attempts"]] == fails
 
 
 @_ACROSS
