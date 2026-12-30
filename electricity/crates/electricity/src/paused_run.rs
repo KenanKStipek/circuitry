@@ -56,7 +56,8 @@ pub fn find_paused(run_id: &str) -> Result<Option<WaitingRun>, String> {
 }
 
 /// What repeats *run*. Its state has the inputs and what an earlier run has left, so
-/// nothing of these is given again.
+/// nothing of these is given again. How it is shown is for the terminal in which it goes
+/// on.
 ///
 /// # Errors
 ///
@@ -69,6 +70,9 @@ pub fn arguments_of(run: &WaitingRun) -> Result<LastRun, String> {
         .unwrap_or_default();
     for key in ["env_vars", "state", "from", "set", "from_run"] {
         args.insert(Value::from(key), Value::None);
+    }
+    for key in ["json_out", "print_state", "quiet", "tail"] {
+        args.shift_remove(&Value::from(key));
     }
     args.insert(Value::from("cwd"), Value::from(text_of(run, "cwd")));
     let path = run.folder.join("run.json");

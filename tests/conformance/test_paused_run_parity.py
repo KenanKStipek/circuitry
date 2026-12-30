@@ -460,3 +460,5 @@ def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs
     assert terminal.ends() == 0
     assert terminal.settings() == before
     assert runs.log() == ["last"]
+    # The first run went into a pipe, and this one doesn't.
+    assert '"last_run"' not in terminal.written or engine == "electricity"

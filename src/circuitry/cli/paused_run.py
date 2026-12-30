@@ -47,12 +47,15 @@ def find_paused(run_id: str) -> WaitingRun | None:
 
 def arguments_of(run: WaitingRun) -> dict[str, Any]:
     """What repeats *run*, for ``cof run``. Its state has the inputs and what an earlier
-    run has left, so nothing of these is given again."""
+    run has left, so nothing of these is given again. How it is shown is for the terminal
+    in which it goes on."""
     arguments = run.data.get("arguments")
     if not isinstance(arguments, dict) or not arguments.get("orchestration"):
         raise CannotGoOn("The program that started this run didn't save how to repeat it.")
     dropped = dict.fromkeys(("env_vars", "state", "from", "set", "from_run"))
-    return {**arguments, **dropped, "cwd": run.data.get("cwd")}
+    shown = ("json_out", "print_state", "quiet", "tail")
+    kept = {key: value for key, value in arguments.items() if key not in shown}
+    return {**kept, **dropped, "cwd": run.data.get("cwd")}
 
 
 def state_of(run: WaitingRun) -> dict[str, Any]:
