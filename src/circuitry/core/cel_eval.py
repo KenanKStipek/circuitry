@@ -244,7 +244,7 @@ def one_kind_hint(symbol: str, phrases: list[str]) -> str:
     if symbol == "%":
         return ". '%' is for whole numbers: write int(x) for a decimal x"
     if symbol in ("+", "-", "*", "/"):
-        return f". Make both of one kind, such as double(state.input.passed) {symbol} 10.0"
+        return ". Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
     return ""
 
 
@@ -847,6 +847,13 @@ NUMBER_TEXT_AS_BOOL = (
     "of all numbers in a text, bool() reads only '1' and '0' in CEL, and every one here. "
     "Write int(x) != 0 for such a text x"
 )
+
+
+def bytes_as_text(function: str) -> str:
+    return (
+        f"{function}() reads a text and no bytes in CEL, and both here. "
+        f"Write {function}(string(x)) for bytes x"
+    )
 
 
 def null_as_value(function: str) -> str:
@@ -1684,26 +1691,32 @@ def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
     """The function *name* of CEL, which cel-python lets read more than CEL does."""
 
     def wrapped(source: Any, *args: Any) -> Any:
-        try:
-            number = convert(source, *args)
-        except OverflowError as ex:  # Of an endless double.
-            raise ValueError("overflow") from ex
+        number = _whole(convert, source, *args)
         reason = None
         if isinstance(source, _BOOL):
             reason = COUNTS_WITH_BOOL
         elif source is None:
             reason = null_as_value(name)
-        elif isinstance(source, (str, bytes)):
+        elif isinstance(source, bytes):
+            reason = bytes_as_text(name)
+        elif isinstance(source, str):
             reason = _why_no_number(name, source)
         return number if reason is None else _old_way(reason) or number
 
     return _of_one_value(name, wrapped)
 
 
-def _why_no_number(function: str, text: str | bytes) -> str | None:
+def _whole(convert: Callable[..., Any], source: Any, *args: Any) -> Any:
+    """What *convert* gives. An endless double, of which Python makes no whole
+    number, is an error of the expression as every other one is."""
+    try:
+        return convert(source, *args)
+    except OverflowError as ex:
+        raise ValueError("overflow") from ex
+
+
+def _why_no_number(function: str, text: str) -> str | None:
     """Why *function* reads no number in *text* in CEL, if it does here."""
-    if isinstance(text, bytes):
-        return digits_only(function)
     if has_space_or_underscore(text):
         return spaced_number(function)
     return None if _NUMBER_TEXTS[function].fullmatch(text) else digits_only(function)
@@ -1711,7 +1724,7 @@ def _why_no_number(function: str, text: str | bytes) -> str | None:
 
 def _to_bool(source: Any) -> Any:
     """``bool()``, which cel-python lets take every number for true or false."""
-    value = celtypes.BoolType(source)
+    value = _whole(celtypes.BoolType, source)
     reason = None
     if isinstance(source, _BOOL):
         pass
@@ -1719,6 +1732,8 @@ def _to_bool(source: Any) -> Any:
         reason = null_as_value("bool")
     elif isinstance(source, (int, float)):
         reason = NUMBER_AS_BOOL
+    elif isinstance(source, bytes):
+        reason = bytes_as_text("bool")
     elif source not in _YES_OR_NO:
         reason = NUMBER_TEXT_AS_BOOL
     return value if reason is None else _old_way(reason) or value

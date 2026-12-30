@@ -677,16 +677,16 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
 
 /// What to write instead of `a symbol b`, where one is a whole number and the
 /// other a decimal one (`core/cel_eval.py::one_kind_hint`); else nothing.
-fn one_kind_hint(symbol: &str, a: &cel::Value, b: &cel::Value) -> String {
+fn one_kind_hint(symbol: &str, a: &cel::Value, b: &cel::Value) -> &'static str {
     use cel::Value::{Float, Int, UInt};
     match (a, b) {
         (Int(_) | UInt(_), Float(_)) | (Float(_), Int(_) | UInt(_)) if symbol == "%" => {
-            ". '%' is for whole numbers: write int(x) for a decimal x".to_string()
+            ". '%' is for whole numbers: write int(x) for a decimal x"
         }
         (Int(_) | UInt(_), Float(_)) | (Float(_), Int(_) | UInt(_)) => {
-            format!(". Make both of one kind, such as double(state.input.passed) {symbol} 10.0")
+            ". Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
         }
-        _ => String::new(),
+        _ => "",
     }
 }
 

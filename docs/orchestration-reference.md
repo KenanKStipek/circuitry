@@ -3361,6 +3361,7 @@ CEL has no answer to them, and in electricity they are an error now:
 | `state.input.s.exists(c, c == 'a')` for a text `s`, whose letters it goes through; also `all`, `exists_one`, `map` and `filter` | `state.input.s.contains('a')`, `state.input.s.matches('[a-z]')` |
 | `int(' 12')`, `double('1_000.5')` | a text without the spaces and the `_`, from the step that it comes from |
 | `int('0x1f')`, or digits of another script | a text with the digits 0 to 9 |
+| `int(x)`, `uint(x)`, `double(x)` or `bool(x)` for bytes `x` | `int(string(x))` |
 | `0.5 + 1`, `3.5 - 1`, `0.5 * 3`, which begin with the decimal number | `0.5 + 1.0`, `0.5 * double(x)` |
 | `1 + 1u`, a number without a `u` and one with it | `1 + int(1u)` |
 | `bool(state.input.n)` for a number, or for the text of one other than `'1'` and `'0'` | `state.input.n != 0` |

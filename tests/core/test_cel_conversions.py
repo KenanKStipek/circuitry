@@ -74,6 +74,9 @@ _OLD_WAYS = [
     ("uint('0x1f')", 31, "uint() reads only the digits 0 to 9"),
     ("int('\u0663')", 3, "int() reads only the digits 0 to 9"),
     ("double('\u0663.5')", 3.5, "double() reads only the digits 0 to 9"),
+    ("int(b'12')", 12, "Write int(string(x))"),
+    ("double(b'1.5')", 1.5, "Write double(string(x))"),
+    ("bool(b'1')", True, "Write bool(string(x))"),
     ("string(1, 2)", "1", "string() takes one value"),
     ("int('12', 8)", 12, "int() takes one value"),
     ("timestamp(2026, 1, 2)", "2026-01-02T00:00:00Z", "timestamp() takes one value"),
@@ -178,7 +181,7 @@ def test_a_whole_and_a_decimal_number_are_an_error_that_says_what_to_write(
 ) -> None:
     with pytest.raises(CelEvaluationError) as error:
         evaluate_cel_value(expr, _STATE)
-    instead = "write int(x)" if "%" in expr else "such as double(state.input.passed)"
+    instead = "write int(x)" if "%" in expr else "double(x) for a whole number x"
     assert "a double" in str(error.value)
     assert instead in str(error.value)
     assert _later(caplog) == []
@@ -200,6 +203,7 @@ def test_only_a_number_divided_by_zero_is_endless(left: str) -> None:
 def test_an_endless_number_has_no_whole_one_and_a_guard_sees_it() -> None:
     assert evaluate_cel("false && int(1.0 / 0.0) > 1", {}) is False
     assert evaluate_cel("has(uint(1.0 / 0.0))", {}) is False
+    assert evaluate_cel("false && bool(1.0 / 0.0)", {}) is False
 
 
 @pytest.mark.parametrize(

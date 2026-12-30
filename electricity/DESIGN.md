@@ -1904,7 +1904,7 @@ regardless of which underlying crate is used:
   help. Three constructs don't, and leave no trace of their own true depth in that tree at all: a
   grouping parenthesis has no AST node of its own (`(((1)))` parses to exactly the same tree as
   `1`); `cel`'s own parser folds a `&&`/`||` run into a balanced binary tree rather than cof's own
-  left-linear one; and a run of prefix `!`/`-` collapses to zero or one AST node by parity,
+  left-linear one; and a run of prefix `!`/`-` collapses to one or two AST nodes by parity,
   regardless of the run's own length. `cel`'s own vendored parser (`vendor/cel/src/parser/
   parser.rs`) records exactly what each of these resolves to, by id, in
   `SourceInfo::nesting_override`, while it still has the information to; `ast_nesting_depth` adds

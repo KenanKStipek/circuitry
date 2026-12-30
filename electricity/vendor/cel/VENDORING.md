@@ -52,8 +52,8 @@ mismatched type.
 
 Three constructs leave no trace of their own true nesting depth in the
 parsed tree: a grouping parenthesis (`(((1)))` parses to exactly the
-same tree as `1`), a prefix `!`/`-` run (collapsed to zero or one AST
-node by parity, regardless of the run's own length), and a macro's own
+same tree as `1`), a prefix `!`/`-` run (collapsed to one or two AST
+nodes by parity, regardless of the run's own length), and a macro's own
 target/arguments (woven into synthesized accumulator-loop boilerplate a
 consumer would otherwise have to walk, counting its own incidental
 depth instead of the argument's own). `common/ast/mod.rs`'s

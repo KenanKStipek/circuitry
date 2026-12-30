@@ -3666,7 +3666,7 @@
     "mode": "condition",
     "outcome": {
       "kind": "error",
-      "message": "CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind, such as double(state.input.passed) / 10.0"
+      "message": "CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
     },
     "state": {
       "t": "dict",
@@ -3722,7 +3722,7 @@
     "mode": "condition",
     "outcome": {
       "kind": "error",
-      "message": "CEL evaluation failed for '10.0 / state.input.passed > 0.5': cannot apply '/' to a double and an int. Make both of one kind, such as double(state.input.passed) / 10.0"
+      "message": "CEL evaluation failed for '10.0 / state.input.passed > 0.5': cannot apply '/' to a double and an int. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
     },
     "state": {
       "t": "dict",
@@ -3778,7 +3778,7 @@
     "mode": "condition",
     "outcome": {
       "kind": "error",
-      "message": "CEL evaluation failed for '7u / 100.0 > 0.0': cannot apply '/' to a uint and a double. Make both of one kind, such as double(state.input.passed) / 10.0"
+      "message": "CEL evaluation failed for '7u / 100.0 > 0.0': cannot apply '/' to a uint and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
     },
     "state": {
       "t": "dict",
@@ -3848,7 +3848,7 @@
     "mode": "condition",
     "outcome": {
       "kind": "error",
-      "message": "CEL evaluation failed for 'state.input.passed + state.input.f > 9.0': cannot apply '+' to an int and a double. Make both of one kind, such as double(state.input.passed) + 10.0"
+      "message": "CEL evaluation failed for 'state.input.passed + state.input.f > 9.0': cannot apply '+' to an int and a double. Make both of one kind: double(x) for a whole number x, or 2.0 instead of 2"
     },
     "state": {
       "t": "dict",
