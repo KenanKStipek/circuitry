@@ -1,0 +1,31 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — flow · a run that isn't there any more, and whose document has changed
+#! state: cannot-go-on
+#! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a question that has been open for 3m12s is in the place of the push, and whose run has died since
+#! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope paused writes it
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.secondary bold on:statusbar.bg}? Paused, Not Running {/}{fg.default on:statusbar.bg}3m12s {/}{fg.on-accent on:accent.secondary}  FLOW  {/}{statusbar.fg on:statusbar.bg}  17:52:56 {/}
+{border.focus}╭─ {/}{fg.default bold}Flow · 94/99 · ▰ = 500 t {/}{border.focus}───────────────────────────────────────────────────╮{/}
+{border.focus}│ {/}{fg.muted}run  {/}{status.success}✓✓✓✓✓✓✓{/}{accent.secondary bold}?{/}{fg.faint}·· {/}{fg.default bold}8/10 {/}{accent.secondary bold}ship {/}{fg.default}waits                                              {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.muted}ahead  release {/}{fg.default}<1s {/}{fg.faint}· {/}{fg.muted}report {/}{fg.default}<1s                                              {/}{border.focus}│{/}
+{border.focus}│ ╶─ {/}{accent.secondary bold}ship  {/}{fg.muted}1 asks {/}{border.focus}───────────────────────────────────────────────────────────╴ │{/}
+{border.focus}│ ╠═ {/}{accent.secondary bold}? {/}{fg.default}open_pr                               3m12s  {/}{accent.secondary bold}asks {/}{fg.faint}· {/}{fg.default}Open a pull reques⋯ {/}{border.focus}│{/}
+{border.focus}│ ╠═ {/}{status.success}✓ {/}{fg.default}note                                   {/}{fg.muted}0.0s  prompt {/}{fg.faint}· {/}{fg.muted}133 t             {/}{border.focus}│{/}
+{border.focus}│ ╚═ {/}{fg.faint}· {/}{fg.muted}tag                                          tool · task tag            {/}{border.focus}│{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│                                                                              │{/}
+{border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.default}↑1.9M ↓11.8k · {/}{fg.default bold}1.9 Mt  +0% {/}{fg.muted}Usual  ETA {/}{fg.faint}—  {/}{fg.muted}Cost {/}{fg.default}≥$1.91                  {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{border.default}╭─ {/}{fg.default bold}Start · Selected {/}{border.default}───────────────────────────────────────────────────────────╮{/}
+{border.default}│        {/}{fg.muted dim}Note  {/}{status.warning}This run can't go on: change.yml has changed. All the same:     {/}{border.default}│{/}
+{border.default}│              {/}{fg.default}cof run --resume 363ec50a --force                               {/}{border.default}│{/}
+{border.default}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{accent.secondary bold} ? {/}{fg.default}can't go on: change.yml has changed                                          {/}
+{accent.primary bold on:statusbar.bg} ←→ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}In  {/}{accent.primary bold on:statusbar.bg}esc {/}{fg.default on:statusbar.bg}Out  {/}{accent.primary bold on:statusbar.bg}[/] {/}{fg.default on:statusbar.bg}Pass  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Timeline  ⋯ {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

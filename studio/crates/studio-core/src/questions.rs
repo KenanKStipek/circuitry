@@ -11,6 +11,7 @@ use electricity_value::Value;
 use oscilloscope_core::asking_runs::{
     self, AskingRun, OpenQuestion, engine_that_goes_on, text, why_not_of,
 };
+use oscilloscope_core::cannot_go_on::CannotGoOn;
 use oscilloscope_core::diff::parse_instant;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -194,8 +195,9 @@ pub(crate) fn why_not(
     run: &WaitingRun,
     computer: &Computer,
     chosen: Option<&Path>,
-) -> Option<String> {
-    why_not_of(run).or_else(|| engine_for(run, computer, chosen).err())
+) -> Option<CannotGoOn> {
+    let engine = || engine_for(run, computer, chosen);
+    why_not_of(run).or_else(|| engine().err().map(CannotGoOn::Engine))
 }
 
 /// Where the run works: a path in an answer starts there.
@@ -276,7 +278,7 @@ impl PausedRun {
     fn of(run: &AskingRun) -> Self {
         PausedRun {
             run_id: run.run_id.clone(),
-            cannot_go_on: run.cannot_go_on.clone(),
+            cannot_go_on: run.cannot_go_on.as_ref().map(CannotGoOn::to_string),
         }
     }
 }
@@ -420,7 +422,7 @@ pub(crate) struct Asking {
     /// Of every run that has asked something, by the engine's id of it.
     sources: HashMap<String, Source>,
     /// Why each paused run can't go on, and when that was looked up: its document is loaded for it.
-    why_not: HashMap<String, (Instant, Option<String>)>,
+    why_not: HashMap<String, (Instant, Option<CannotGoOn>)>,
     /// What the page has.
     pub sent: Questions,
 }

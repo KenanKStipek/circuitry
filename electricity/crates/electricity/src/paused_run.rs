@@ -11,6 +11,7 @@ use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
 use electricity_tools::programs_of_run::RUN_ID;
 use electricity_value::{Dict, Value};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 fn text_of<'a>(run: &'a WaitingRun, key: &str) -> &'a str {
@@ -80,7 +81,7 @@ pub fn arguments_of(run: &WaitingRun) -> Result<LastRun, String> {
     let error = String::new();
     let arguments = LastRun { path, args, error };
     match arguments.orchestration().is_empty() {
-        true => Err("The program that started this run didn't save how to repeat it.".to_string()),
+        true => Err(WhyNot::NotSaved.to_string()),
         false => Ok(arguments),
     }
 }
@@ -120,22 +121,55 @@ pub fn work_in_its_folder(run: &WaitingRun) -> Result<(), String> {
     })
 }
 
-/// Why *run* can't go on, as far as that shows without starting it
-/// (`cli/paused_run.py::why_not`, with the same words).
-pub fn why_not(run: &WaitingRun) -> Option<String> {
-    let arguments = match arguments_of(run) {
-        Ok(arguments) => arguments,
-        Err(why) => return Some(why),
+/// Why a paused run can't go on, in its parts. As a text it has the words of
+/// `cli/paused_run.py::why_not`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhyNot {
+    /// Nobody saved how to repeat it.
+    NotSaved,
+    /// The folder that it worked in.
+    FolderHasGone(String),
+    DocumentHasGone(PathBuf),
+    DocumentHasChanged {
+        document: PathBuf,
+        /// What goes on all the same.
+        command: String,
+    },
+}
+
+impl fmt::Display for WhyNot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WhyNot::NotSaved => {
+                f.write_str("The program that started this run didn't save how to repeat it.")
+            }
+            WhyNot::FolderHasGone(folder) => {
+                write!(f, "The folder that this run worked in has gone: {folder}")
+            }
+            WhyNot::DocumentHasGone(document) => {
+                write!(f, "Its document has gone: {}", document.display())
+            }
+            WhyNot::DocumentHasChanged { document, command } => write!(
+                f,
+                "{} has changed since. To go on all the same: {command}",
+                document.display()
+            ),
+        }
+    }
+}
+
+/// Why *run* can't go on, as far as that shows without starting it.
+pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
+    let Ok(arguments) = arguments_of(run) else {
+        return Some(WhyNot::NotSaved);
     };
     let folder = text_of(run, "cwd");
     if !Path::new(folder).is_dir() {
-        return Some(format!(
-            "The folder that this run worked in has gone: {folder}"
-        ));
+        return Some(WhyNot::FolderHasGone(folder.to_string()));
     }
     let document = Path::new(folder).join(arguments.orchestration());
     if !document.is_file() {
-        return Some(format!("Its document has gone: {}", document.display()));
+        return Some(WhyNot::DocumentHasGone(document));
     }
     // What stands for another document is only compared when the run goes on.
     let stands_for = arguments.args.get(&Value::from("as"));
@@ -144,10 +178,10 @@ pub fn why_not(run: &WaitingRun) -> Option<String> {
         return None;
     }
     let id: String = text_of(run, "run_id").chars().take(8).collect();
-    Some(format!(
-        "{} has changed since. To go on all the same: cof run --resume {id} --force",
-        document.display()
-    ))
+    Some(WhyNot::DocumentHasChanged {
+        document,
+        command: format!("cof run --resume {id} --force"),
+    })
 }
 
 /// False if that can't be told: the run says why itself.

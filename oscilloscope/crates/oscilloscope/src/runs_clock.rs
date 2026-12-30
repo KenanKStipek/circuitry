@@ -74,6 +74,9 @@ fn per_column_text(cell_s: f64) -> String {
 fn end_label(view: &View, run: &RunBlock, marked: bool) -> (String, Style) {
     let style = view.state_style(run.state).1;
     match run.state {
+        RunState::Paused if run.header.waits.cannot_go_on.is_some() => {
+            ("can't go on".to_string(), view.styles.secondary)
+        }
         RunState::Paused => ("paused".to_string(), view.styles.secondary),
         _ if run.asks() => ("waits for you".to_string(), view.styles.secondary),
         RunState::Waits => (String::new(), style),
