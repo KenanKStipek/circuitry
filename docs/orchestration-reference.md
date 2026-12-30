@@ -4117,7 +4117,8 @@ failed recorded no result, so the finished child is reused and only the
 check runs again. A `use` with `retries` continues inside its child on its
 first attempt only; a retry runs the whole child again, as always. If the `use` was
 still running, the attempt goes on as the one that it was: those before it stay in
-`meta.attempts`, and count for `max_attempts` and `meta.retries_used`. After a failure or an
+`meta.attempts`, and count for `max_attempts` and `meta.retries_used`. What their
+`expect:` checks have spent is in the totals of the run that made them, not of this one. After a failure or an
 interrupt, both are about the resumed run's attempts only. A `use` inside a resumed loop pass or `if`
 branch continues inside its child by the same rules, at any depth, and so does one that is a
 branch of a `flow: tree` dynamic (including a `flow: tree` root). A `use` inside a pass or
@@ -4364,7 +4365,10 @@ nothing runs or is saved.
 "reused": {"effects": 9, "ms": 32014, "tokens_sent": 20110, "tokens_received": 1290}
 ```
 
-What is reused isn't counted in `totals`, which are what this run has spent. A loop
+What is reused isn't counted in `totals`, which are what this run has spent. And what the run
+does again isn't counted as reused: neither the step that it starts from nor those after it,
+whatever an earlier try, an earlier run, or the pass before in a loop without a name has left
+in their place. A step whose value `--set` gives counts as reused, with what it had spent. A loop
 only has the sum of what its `while` questions took, not each one. So if the run starts
 in one of its passes, the questions before that pass are in neither. The
 line `Reused:` at the end of `cof run` has it too, with the effects counted as in

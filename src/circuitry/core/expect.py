@@ -16,6 +16,9 @@ back as `ExpectResult(passed=False, ...)`, and the caller (`core.tool`,
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -126,6 +129,21 @@ def evaluate_expect(
     return ExpectResult(passed=passed, meta=cel_meta)
 
 
+#: How many of ``meta.attempts`` an earlier run has made, while a ``use`` that went on with
+#: them says that it ended. What they spent is in that run's totals.
+_earlier_attempts: ContextVar[int] = ContextVar("earlier_attempts", default=0)
+
+
+@contextmanager
+def only_later_attempts(earlier: int) -> Iterator[None]:
+    """In here, ``expect_attempts`` leaves the *earlier* ones out."""
+    token = _earlier_attempts.set(earlier)
+    try:
+        yield
+    finally:
+        _earlier_attempts.reset(token)
+
+
 def expect_attempts(meta: dict[str, Any]) -> list[dict[str, Any]]:
     """Every ``expect:`` check an effect's ``meta`` shows was run, one dict
     per attempt that had one (#866): ``meta.attempts``' own ``expect``
@@ -139,7 +157,7 @@ def expect_attempts(meta: dict[str, Any]) -> list[dict[str, Any]]:
     check's spend the same way.
     """
     attempts = meta.get("attempts")
-    if isinstance(attempts, list) and attempts:
+    if isinstance(attempts, list) and (attempts := attempts[_earlier_attempts.get() :]):
         return [
             a["expect"]
             for a in attempts

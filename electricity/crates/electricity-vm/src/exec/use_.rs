@@ -367,6 +367,26 @@ fn attempt_entry(
     Value::Dict(entry)
 }
 
+/// Gives the *observer* what the checks of this run's own *attempts* have spent, if one
+/// asked a model. What the *earlier* ones spent is in the totals of the run that made them.
+fn record_totals(
+    store: &Store,
+    meta_node: &NodeRef,
+    attempts: &[Value],
+    earlier: usize,
+    observer: &dyn RunObserver,
+) {
+    let own = &attempts[earlier..];
+    if !super::condition_model::attempts_report_expect_tokens(own) {
+        return;
+    }
+    let mut meta = store.snapshot(meta_node);
+    if let (true, Some(meta)) = (earlier > 0, meta.as_dict_mut()) {
+        meta.insert(Value::from("attempts"), Value::List(own.to_vec()));
+    }
+    observer.record_totals(&meta);
+}
+
 /// `core/use.py::_write_attempts` -- `meta.attempts`, always written as
 /// `meta`'s last key: both engines compare state by insertion order, so
 /// this pops before it sets, exactly like [`pop_leaf`]+[`set_leaf`]
@@ -2665,6 +2685,8 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
     let base_backoff_ms = use_op.retries.backoff_ms;
     let mut next_delay_ms = base_backoff_ms;
     let mut attempts: Vec<Value> = Vec::new();
+    // How many of them are those of the run that this one goes on with.
+    let mut earlier_attempts = 0;
     // `--until`'s step ended in an attempt that failed. The next attempt runs all
     // the same, and the list around this effect stops after it.
     let mut ended = false;
@@ -2758,6 +2780,9 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
 
         // The attempts before this one, those of a run that this one goes on with included.
         let retries = u32::try_from(attempts.len()).unwrap_or(u32::MAX);
+        if attempt_index == 0 {
+            earlier_attempts = attempts.len();
+        }
 
         // As a tool's failure: once the signal is there, it is the interrupt's.
         // Not the child's own one: its steps know which of the two came first.
@@ -2824,9 +2849,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
                 // only `record_totals` call its own spend ever reaches --
                 // only fires when one of its own attempts ran a model-mode
                 // `expect:` check, retried ones included.
-                if super::condition_model::attempts_report_expect_tokens(&attempts) {
-                    observer.record_totals(&store.snapshot(&meta_node));
-                }
+                record_totals(store, &meta_node, &attempts, earlier_attempts, observer);
                 observer.effect_complete(
                     &effect_path,
                     instance,
@@ -2946,9 +2969,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
         // only `record_totals` call its own spend ever reaches on a
         // final failure -- only fires when one of its own attempts ran
         // a model-mode `expect:` check, retried ones included.
-        if super::condition_model::attempts_report_expect_tokens(&attempts) {
-            observer.record_totals(&store.snapshot(&meta_node));
-        }
+        record_totals(store, &meta_node, &attempts, earlier_attempts, observer);
         if let Some(stop) = frame.stop_after().filter(|_| ended) {
             stop.hand_on();
         }
