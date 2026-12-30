@@ -2261,7 +2261,9 @@ def _iso_timestamp(value: datetime.datetime) -> str:
         if value.tzinfo is not None
         else value
     )
-    text = moment.replace(tzinfo=None, microsecond=0).isoformat()
+    # A plain one: from Python 3.12 on, cel-python's own class puts UTC back
+    # when it loses its zone.
+    text = datetime.datetime(*moment.timetuple()[:6]).isoformat()
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"
