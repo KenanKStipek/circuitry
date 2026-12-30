@@ -353,7 +353,7 @@ def test_an_answer_to_a_form_that_has_changed_is_only_filled_in(runs: _Runs, fir
     state.write_text(json.dumps(saved))
     (runs.work / "options").write_text('["go", "wait"]')
     run = runs.start(second, "--resume", runs.folder().name)
-    runs.wait_for("list")
+    # Nobody sees the old question without its answer.
     question = json.loads((runs.asked() / "question.json").read_text())
     assert question["filled_in"] == "go"
     assert [each["value"] for each in question["form"]["fields"][0]["options"]] == ["go", "wait"]

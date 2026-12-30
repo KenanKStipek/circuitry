@@ -165,6 +165,16 @@ def _remove_question(folder: Path) -> None:
     _remove(folder, _FILES_OF_QUESTION)
 
 
+def _take_away(question: Path) -> None:
+    """In one step: nobody puts an answer into a folder that is going."""
+    gone = question.with_name(f".{question.name}")
+    try:
+        _patiently(lambda: question.rename(gone))
+    except OSError:
+        gone = question
+    _remove_question(gone)
+
+
 def _remove_run(folder: Path) -> None:
     """For the folder of a run that has ended. It stays as long as somebody may look
     there what has become of their answer: they remove it then."""
@@ -401,16 +411,15 @@ class QuestionsOfRun:
 
     def ask(self, question: Mapping[str, Any]) -> OpenQuestion:
         """*question* is what ``question.json`` has, besides its version and id."""
+        question = dict(question)
         with self._making:
             is_counted = False
             try:
                 run = self._folder or self._make()
                 is_kept = self._kept is not None and self._kept.open_question(run)
                 is_counted = True
-                earlier = self._earlier.pop(question["path"], None)
-                if earlier is not None:
-                    opened = self._ask_again(earlier, question)
-                else:
+                opened = self._ask_again(question)
+                if opened is None:
                     self._count += 1
                     folder = run / str(self._count)
                     _make_folder(folder)
@@ -425,28 +434,29 @@ class QuestionsOfRun:
             opened.on_closed = self._kept.close_question
         return opened
 
-    def _ask_again(self, earlier: WaitingQuestion, question: Mapping[str, Any]) -> OpenQuestion:
+    def _ask_again(self, question: dict[str, Any]) -> OpenQuestion | None:
         """The question that the run before this one had open at the same step. If the
-        form is another one now, its answer is only filled in."""
-        folder, now = earlier.folder, dict(question)
-        now["asked_at"] = earlier.data.get("asked_at", question["asked_at"])
-        remaining = None
-        if now["form"] == earlier.data.get("form"):
-            left = earlier.remaining_ms()
-            remaining = None if left is None else left[0]
-            filled_in = earlier.data.get("filled_in")
-        else:
+        form is another one now, that one goes, and its answer is only filled in."""
+        earlier = self._earlier.pop(question["path"], None)
+        if earlier is None:
+            return None
+        folder, filled_in = earlier.folder, earlier.data.get("filled_in")
+        is_the_same = question["form"] == earlier.data.get("form")
+        if not is_the_same:
             sent = _read(folder / "answer.json")
-            filled_in = sent.get("answer") if isinstance(sent, dict) else None
-            # First: it is no answer to the new form.
-            (folder / "answer.json").unlink(missing_ok=True)
-            now["asked_at"] = question["asked_at"]
+            filled_in = sent.get("answer") if isinstance(sent, dict) else filled_in
         if filled_in is not None:
-            now["filled_in"] = filled_in
+            question["filled_in"] = filled_in
+        if not is_the_same:
+            # In one step: nobody answers it any more, and no answer to it is one to this.
+            _take_away(folder)
+            return None
+        question["asked_at"] = earlier.data.get("asked_at", question["asked_at"])
+        left = earlier.remaining_ms()
         for name in ("hold.json", "refused.json"):
             _unlink(folder / name)
-        opened = OpenQuestion(folder, f"{self.run_id}/{folder.name}", now)
-        opened.remaining_ms = remaining
+        opened = OpenQuestion(folder, f"{self.run_id}/{folder.name}", question)
+        opened.remaining_ms = None if left is None else left[0]
         put(folder, "question.json", opened.data)
         return opened
 
@@ -581,12 +591,7 @@ class OpenQuestion:
         """The question goes, and with it the answer, which counts."""
         self.on_closing()
         was_open, self._is_open = self._is_open, False
-        gone = self.folder.with_name(f".{self.folder.name}")
-        try:
-            _patiently(lambda: self.folder.rename(gone))
-        except OSError:
-            gone = self.folder
-        _remove_question(gone)
+        _take_away(self.folder)
         if was_open:
             self.on_closed()
 

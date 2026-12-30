@@ -181,6 +181,15 @@ fn remove_question(folder: &Path) {
     remove(folder, FILES_OF_QUESTION);
 }
 
+/// In one step: nobody puts an answer into a folder that is going.
+fn take_away(question: &Path) {
+    let gone = question.with_file_name(format!(".{}", name_of(question)));
+    match replace(question, &gone) {
+        Ok(()) => remove_question(&gone),
+        Err(_) => remove_question(question),
+    }
+}
+
 /// For the folder of a run that has ended. It stays as long as somebody may look there
 /// what has become of their answer: they remove it then.
 fn remove_run(folder: &Path) {
@@ -518,16 +527,15 @@ impl QuestionsOfRun {
     /// Why the folder can't be used.
     pub fn ask(&mut self, question: Dict) -> Result<OpenQuestion, FolderError> {
         let run = self.its_folder()?;
-        let path = text_of(&question, "path");
-        let earlier = self.earlier.iter().position(|(other, _)| *other == path);
-        let earlier = earlier.map(|at| self.earlier.remove(at).1);
-        let opened = match earlier {
-            Some(earlier) => self.ask_again(earlier, question),
-            None => {
+        let mut question = question;
+        let opened = match self.ask_again(&mut question) {
+            Ok(None) => {
                 self.count += 1;
                 let folder = run.join(self.count.to_string());
                 create_dir(&folder).and_then(|()| self.open(folder, question, None))
             }
+            Ok(Some(opened)) => Ok(opened),
+            Err(err) => Err(err),
         };
         opened.map_err(unusable_at(&run))
     }
@@ -556,38 +564,38 @@ impl QuestionsOfRun {
     }
 
     /// The question that the run before this one had open at the same step. If the form
-    /// is another one now, its answer is only filled in.
-    fn ask_again(
-        &self,
-        earlier: WaitingQuestion,
-        mut question: Dict,
-    ) -> std::io::Result<OpenQuestion> {
+    /// is another one now, that one goes, and its answer is only filled in.
+    fn ask_again(&mut self, question: &mut Dict) -> std::io::Result<Option<OpenQuestion>> {
+        let path = text_of(question, "path");
+        let Some(at) = self.earlier.iter().position(|(other, _)| *other == path) else {
+            return Ok(None);
+        };
+        let (_, earlier) = self.earlier.remove(at);
         let folder = &earlier.folder;
-        let mut remaining = None;
-        let filled_in;
-        if get(&question, "form") == get(&earlier.data, "form") {
-            remaining = earlier.remaining().map(|(left, _)| left);
-            filled_in = get(&earlier.data, "filled_in").cloned();
-            if let Some(asked_at) = get(&earlier.data, "asked_at") {
-                question.insert(Value::from("asked_at"), asked_at.clone());
-            }
-        } else {
-            let answer = folder.join("answer.json");
-            let sent = read(&answer).file();
-            filled_in = sent.and_then(|sent| get(&sent, "answer").cloned());
-            // First: it is no answer to the new form.
-            match std::fs::remove_file(&answer) {
-                Err(err) if err.kind() != ErrorKind::NotFound => return Err(err),
-                _ => {}
+        let mut filled_in = get(&earlier.data, "filled_in").cloned();
+        let is_the_same = get(question, "form") == get(&earlier.data, "form");
+        if !is_the_same {
+            if let Found::File(sent) = read(&folder.join("answer.json")) {
+                filled_in = get(&sent, "answer").cloned();
             }
         }
         if let Some(filled_in) = filled_in.filter(|it| !it.is_none()) {
             question.insert(Value::from("filled_in"), filled_in);
         }
+        if !is_the_same {
+            // In one step: nobody answers it any more, and no answer to it is one to this.
+            take_away(folder);
+            return Ok(None);
+        }
+        if let Some(asked_at) = get(&earlier.data, "asked_at") {
+            question.insert(Value::from("asked_at"), asked_at.clone());
+        }
+        let left = earlier.remaining().map(|(left, _)| left);
         for name in ["hold.json", "refused.json"] {
             unlink(&folder.join(name));
         }
-        self.open(folder.clone(), question, remaining)
+        let question = std::mem::take(question);
+        self.open(folder.clone(), question, left).map(Some)
     }
 
     fn run_json(&self) -> Dict {
@@ -787,15 +795,7 @@ impl OpenQuestion {
     pub fn take(&mut self) {
         self.outliving = None;
         self.is_open = false;
-        let name = self.folder.file_name().unwrap_or_default();
-        let gone = self
-            .folder
-            .with_file_name(format!(".{}", name.to_string_lossy()));
-        // In one step: nobody puts an answer into a folder that is going.
-        match replace(&self.folder, &gone) {
-            Ok(()) => remove_question(&gone),
-            Err(_) => remove_question(&self.folder),
-        }
+        take_away(&self.folder);
     }
 
     fn close(&mut self) -> std::io::Result<()> {

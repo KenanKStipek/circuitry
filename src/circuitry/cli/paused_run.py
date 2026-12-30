@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ..ask.folder import FolderError, GoesOnAlready, WaitingRun, all_runs
 from ..core.programs_of_run import RUN_ID
+
+# Every command loads this module, and only few of them the questions.
+if TYPE_CHECKING:
+    from ..ask.folder import WaitingRun
 
 
 class CannotGoOn(Exception):
@@ -25,6 +28,8 @@ def find_paused(run_id: str) -> WaitingRun | None:
     there, or if several begin like this."""
     if not run_id:
         return None
+    from ..ask.folder import FolderError, all_runs
+
     try:
         runs = all_runs()
     except FolderError as exc:
@@ -59,6 +64,8 @@ def arguments_of(run: WaitingRun) -> dict[str, Any]:
 
 
 def state_of(run: WaitingRun) -> dict[str, Any]:
+    from ..ask.folder import GoesOnAlready
+
     try:
         state = json.loads((run.folder / "state.json").read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
