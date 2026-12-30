@@ -153,7 +153,7 @@ def test_a_named_pipe_is_written_to(tmp_path: Path) -> None:
     pipe = tmp_path / "pipe"
     os.mkfifo(pipe)
     # Open at both ends, so nobody waits for anybody.
-    reader = os.open(pipe, os.O_RDWR)
+    reader = os.open(pipe, os.O_RDWR | os.O_NONBLOCK)
     try:
         write_whole(pipe, "text")
         assert os.read(reader, 100) == b"text"

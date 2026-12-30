@@ -229,6 +229,7 @@ mod tests {
     #[cfg(unix)]
     mod on_unix {
         use super::*;
+        use crate::private_files::without_waiting;
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         fn mode(path: &Path) -> u32 {
@@ -300,7 +301,8 @@ mod tests {
             assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
             // Open at both ends, so nobody waits for anybody.
             let mut reader = OpenOptions::new();
-            let mut reader = reader.read(true).write(true).open(&pipe).unwrap();
+            let reader = without_waiting(reader.read(true).write(true));
+            let mut reader = reader.open(&pipe).unwrap();
             write_whole(&pipe, b"text").unwrap();
             let mut text = [0; 4];
             io::Read::read_exact(&mut reader, &mut text).unwrap();
