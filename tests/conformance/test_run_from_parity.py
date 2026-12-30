@@ -36,6 +36,7 @@ from random_run_from_documents import INPUT, NO_ANSWER, document, prompts
 from run_from_cases import (
     CHILD_THAT_FAILS,
     DOCUMENTS,
+    FAILED_BEFORE,
     FAILED_CHILD,
     FAILED_PASS,
     ONE_FAILS,
@@ -1169,3 +1170,59 @@ effects:
     assert again["error"] is None, again["error"]
     for said in (caplog.text, engines.stderr):
         assert said.count("use 'kid': 'kid.yml' is beside") == 1
+
+
+_FAILS_FIRST = """
+effects:
+  - {type: loop, each: {in: input.items, as: n}, body: [{name: q, type: yield, template: "{{n}}"}]}
+  - {name: stop, type: tool, provider: json, params: {mode: parse, input: "{{{input.go}}}"}}
+"""
+
+
+def test_the_failed_try_of_the_step_that_a_run_starts_from_is_not_reused(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    engines = Engines(tmp_path, electricity_binary, ollama, _FAILS_FIRST)
+    failed = engines.both({"input": {"items": ["1"], "go": "no"}})
+    assert failed["error"]
+    state = {**failed["state"], "input": {"items": ["1"], "go": "1"}}
+    went_on = engines.both(state, "--resume", "x", resume=True)
+    assert went_on["error"] is None, went_on["error"]
+    reused = engines.both(went_on["state"], from_path="prime.stop")["last_run"]["reused"]
+    assert (reused["effects"], reused["tokens_sent"]) == (1, 0)
+
+
+@pytest.mark.parametrize("place", FAILED_BEFORE)
+def test_what_a_prompt_had_spent_before_it_failed_is_not_reused(
+    tmp_path: Path, electricity_binary: Path, ollama: str, place: str
+) -> None:
+    document, step, steps = FAILED_BEFORE[place]
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    config = {
+        "default_adapter": "scripted",
+        "default_model": "m",
+        "runtime": {"adapters": {"scripted": {"replies_file": "replies.json"}}},
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    second_pass = step.replace("iter_0", "iter_1")
+
+    def answers(*to_stop: str) -> None:
+        other = {"text": "a", "tokens_sent": 10, "tokens_received": 1}
+        stop = [{"text": text, "tokens_sent": 100, "tokens_received": 5} for text in to_stop]
+        paths = [*steps, *(path.replace("iter_0", "iter_1") for path in steps)]
+        ends = [f"{path.removesuffix('stop')}z" for path in (step, second_pass)]
+        replies = {**{path: [other] * 3 for path in (*paths, *ends)}, step: stop, second_pass: stop}
+        (tmp_path / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
+
+    answers("no", "no")
+    failed = engines.both({"input": INPUT})
+    assert failed["error"]
+    assert failed["spent"]["tokens_sent"] == 200 + 10 * len(steps)
+    answers("1", "2")
+    went_on = engines.both(failed["state"], "--resume", "x", resume=True)
+    assert went_on["error"] is None, went_on["error"]
+    again = engines.both(went_on["state"], from_path=step)
+    assert again["error"] is None, again["error"]
+    reused = {**again["last_run"]["reused"], "ms": 0}
+    told = {"effects": len(steps), "tokens_sent": 10 * len(steps), "tokens_received": len(steps)}
+    assert reused == {**told, "ms": 0}

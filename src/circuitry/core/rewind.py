@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -143,6 +143,10 @@ class _Walk:
     value: Any = None
     notes: list[str] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
+    #: The paths of the step that the run starts from and of those after it. What still
+    #: stands there is from an earlier try, pass or run, so it doesn't count as reused. (It
+    #: does if a step before them, which has the same name, has left it.)
+    runs_again: set[str] = field(default_factory=set)
 
     def error(self, sentence: str, kind: type[RewindError] = RewindError) -> RewindError:
         return kind(f"{self.option} {self.path}: {sentence}")
@@ -172,12 +176,13 @@ def rewind(
     drop_bad_writes(prime)
     notes: list[str] = []
     decisions: list[dict[str, Any]] = []
+    runs_again: set[str] = set()
     cursor: list[dict[str, Any]] = []
 
     def walk(option: str, path: str, mode: str, value: Any = None) -> None:
         nonlocal cursor
         steps = path.split(".")
-        here = _Walk(option, path, now, mode, value, notes, decisions)
+        here = _Walk(option, path, now, mode, value, notes, decisions, runs_again)
         if steps[0] != root.name or len(steps) < 2 or "" in steps:
             raise here.error(
                 f"A step's path begins with '{root.name}.'"
@@ -211,7 +216,7 @@ def rewind(
                     f"--set {path}: The run starts at {from_path}, and this step "
                     "comes after it or is it. Set a step before it."
                 ) from None
-    reused, reused_steps, effects = _what_is_reused(root.name, prime, decisions)
+    reused, reused_steps, effects = _what_is_reused(root.name, prime, decisions, runs_again)
     return Rewound(
         state=rewound,
         cursor=cursor,
@@ -328,6 +333,8 @@ def _in_group(
                 take_back(node, node, "", name, lambda entry: entry["by"] == "finally")
             else:
                 _as_left(node, name, names.left)
+            if last_write(node, "", name) is None:
+                walk.runs_again.add(f"{path}.{name}")
     return _in_effects(
         walk,
         group.effects,
@@ -464,10 +471,22 @@ def _drop_later(
             return True
         return begun is not None and bool(entry["n"] >= begun)
 
+    def runs_again(name: str) -> bool:
+        """Whether what is there of *name* now isn't from a step before this one."""
+        if name not in names.later and name not in own:
+            return False
+        entry = last_write(holder, place, name)
+        if entry is None:
+            return True
+        by = place_order(entry["by"])
+        is_kept = names.kept_branches is not None and by[0] != branch
+        return not is_kept and by >= place_order(place)
+
     for other in sorted(names.later | own | set(writes)):
         if other not in writes:
             if other in names.later or other in own:
                 _as_left(nodes, other, names.left)
+                walk.runs_again.add(f"{path}.{other}")
             continue
         by = place_order(writes[other]["by"])[0]
         if (other == name and not own) or by in (names.kept_branches or ()):
@@ -478,6 +497,8 @@ def _drop_later(
                 f"What {path}.{other} was when {path}.{name} began isn't in the state any "
                 "more. Start at a step after it, or run the document again."
             )
+        if runs_again(other):
+            walk.runs_again.add(f"{path}.{other}")
 
 
 def _part(left: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -882,6 +903,7 @@ def _in_loop(
         # A run that ended in here has dropped the passes that were left from before.
         for i in sorted({*passes, *left_passes}):
             if i != n and i not in keep:
+                walk.runs_again.add(f"{own}.iter_{i}")
                 _as_left(node, f"iter_{i}", names.left)
                 forget_unnamed_record(node, f"iter_{i}")
         labels = meta.get("pass_labels")
@@ -901,6 +923,7 @@ def _in_loop(
         walk.notes.append(f"{own}.collected keeps the values from before the change.")
     left = _part(names.left, f"iter_{n}")
     if whole_pass:
+        walk.runs_again.add(f"{own}.iter_{n}")
         node[f"iter_{n}"] = copy.deepcopy(dict(left))
     if walk.mode != "edit":
         _as_left(node, "last", names.left)
@@ -1164,6 +1187,7 @@ def _in_reflector(
                 _part(left, effect.inner.name),
             )
         if levels is None:
+            walk.runs_again.add(f"{own}.{effect.inner.name}")
             _as_left(node, effect.inner.name, left)
         planning = True
     elif steps[0] == effect.generated_key and len(steps) > 1:
@@ -1212,6 +1236,7 @@ def _in_reflector(
                 load,
             )
         if levels is None:
+            walk.runs_again.add(f"{where}.{steps[1]}")
             _as_left(generated, steps[1], left_plans)
         planning = False
     else:
@@ -1224,6 +1249,7 @@ def _in_reflector(
         del plans[kept_plans:]
         for n in iterations:
             if n > k or (planning and n == k):
+                walk.runs_again.add(f"{own}.{effect.generated_key}.iter_{n}")
                 _as_left(generated, f"iter_{n}", left_plans)
         _reopen(node, left)
     return [{"iteration": k, "planning": planning}, *(levels or [])]
@@ -1239,14 +1265,18 @@ def _milliseconds(meta: Mapping[str, Any]) -> int:
 
 
 def _what_is_reused(
-    root_name: str, prime: Mapping[str, Any], decisions: Iterable[Mapping[str, Any]]
+    root_name: str,
+    prime: Mapping[str, Any],
+    decisions: Iterable[Mapping[str, Any]],
+    runs_again: Collection[str],
 ) -> tuple[dict[str, Any], list[str], int]:
     """What is reused, with the fields of ``runtime.last_run.totals``, the paths of
     the steps, and the number without a reflector's documents and disabled effects.
 
     Every node that finished counts, as it does in a run's own totals. The time
     is that of the steps themselves, not of the groups around them. *decisions*
-    are what the reused questions of the ``if``s around the step took.
+    are what the reused questions of the ``if``s around the step took, and *runs_again*
+    are the paths of ``_Walk.runs_again``, which don't count, nor does what is in them.
     """
     from ..cli.events import _effect_totals_fields, _merge_totals_fields
 
@@ -1260,6 +1290,8 @@ def _what_is_reused(
     def visit(node: Mapping[str, Any], path: str) -> bool:
         """True if *node* is or holds an effect that finished."""
         nonlocal effects, counted, ms, fields
+        if path in runs_again:
+            return False
         meta = node.get("meta")
         if isinstance(meta, Mapping) and isinstance(meta.get("iterations"), list):
             documents.add(f"{path}.inner")
