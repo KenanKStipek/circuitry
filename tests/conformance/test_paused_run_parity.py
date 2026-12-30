@@ -122,6 +122,8 @@ class _Runs:
         return process.returncode, " ".join((err + out).split())
 
     def dies(self, process: subprocess.Popen[str], of: signal.Signals = signal.SIGKILL) -> tuple[int, str]:
+        if of == signal.SIGTERM:
+            time.sleep(0.1)  # A run can be put aside a moment after its question shows (#1250).
         os.kill(process.pid, of)
         return self.end(process)
 
@@ -138,7 +140,8 @@ class _Runs:
         until = time.monotonic() + _DEADLINE_S
         while time.monotonic() < until:
             for question in self.questions.glob("*/[0-9]*/question.json"):
-                if not (question.parent / "answer.json").exists():
+                # The whole folder can go in between, when the run takes the answer.
+                if not (question.parent / "answer.json").exists() and question.exists():
                     return question.parent
             time.sleep(0.02)
             last = self._started[-1]

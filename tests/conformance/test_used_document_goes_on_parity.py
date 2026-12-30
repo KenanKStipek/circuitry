@@ -7,9 +7,11 @@ Each run is a program of its own, as in ``test_paused_run_parity.py``.
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.server
 import json
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -244,6 +246,45 @@ _TRIES = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
 _SLOW = _writes("slow", "slow", then="; test -e fast || sleep 60")
 
 
+class _TooShort(Exception):
+    """A pause was over before anybody could end the run in it."""
+
+
+def _until_the_pause_is_long(test: Callable[..., None]) -> Callable[..., None]:
+    """How long a run pauses before its second try is a matter of chance, from nothing to
+    60 s. A *test* that ends it there begins again if that was too short."""
+
+    @functools.wraps(test)
+    def again(runs: _Runs, *args: Any, **kwargs: Any) -> None:
+        for _ in range(20):
+            try:
+                return test(runs, *args, **kwargs)
+            except _TooShort:
+                runs.close()
+                shutil.rmtree(runs.questions, ignore_errors=True)
+                shutil.rmtree(runs.work)
+                runs.work.mkdir()
+        raise AssertionError("20 pauses were too short")
+
+    return again
+
+
+def _dies_in_the_pause(
+    runs: _Runs, run: subprocess.Popen[str], first_try: int, is_there: Callable[[], Any], what: str
+) -> None:
+    """Once *is_there*, and before the second try: the first one has noted *first_try* steps."""
+    until = time.monotonic() + _DEADLINE_S
+    while not is_there():
+        if run.poll() is not None or len(runs.log()) > first_try:
+            raise _TooShort
+        assert time.monotonic() < until, f"there never was {what}"
+        time.sleep(0.02)
+    runs.dies(run)
+    time.sleep(0.2)  # A step that has begun goes on for a moment without its run.
+    if len(runs.log()) > first_try:
+        raise _TooShort
+
+
 def _has_gone_on(runs: _Runs, first: str, second: str) -> subprocess.Popen[str]:
     """The run of *second*. Before its first step, that of *first* was killed at a question."""
     (runs.work / "input.json").write_text('{"input": {"files": ["a", "b", "c"]}}')
@@ -256,12 +297,23 @@ def _has_gone_on(runs: _Runs, first: str, second: str) -> subprocess.Popen[str]:
 
 def _settles(runs: _Runs) -> None:
     """Until the state has been the same for a second: nothing begins any more."""
-    until, last, since = time.monotonic() + _DEADLINE_S, "", time.monotonic()
-    while not last or time.monotonic() - since < 1:
+    until, has_settled = time.monotonic() + _DEADLINE_S, _settling(runs)
+    while not has_settled():
         assert time.monotonic() < until, f"the state kept changing, or was never there; {runs.log()} ran"
         time.sleep(0.02)
+
+
+def _settling(runs: _Runs) -> Callable[[], bool]:
+    """Says whether the state has been the same for a second."""
+    last, since = "", time.monotonic()
+
+    def has_settled() -> bool:
+        nonlocal last, since
         if (now := _saved(runs)) != last:
             last, since = now, time.monotonic()
+        return bool(last) and time.monotonic() - since >= 1
+
+    return has_settled
 
 
 @pytest.mark.parametrize("then", ["a question", "a slow step"])
@@ -312,6 +364,7 @@ def test_the_passes_of_a_loop_without_a_name_beside_a_slow_step_run_once(
 
 
 @_ACROSS
+@_until_the_pause_is_long
 def test_a_run_that_dies_in_the_pause_after_a_try_with_branches_goes_on_with_the_next(
     runs: _Runs, first: str, second: str, tmp_path: Path
 ) -> None:
@@ -319,9 +372,9 @@ def test_a_run_that_dies_in_the_pause_after_a_try_with_branches_goes_on_with_the
     use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: 60000}}}}"
     _write(runs, f"effects:\n  - {_FIRST}\n  - {use}\n", f"flow: tree\neffects:\n  - {_TRIES}\n  - {_writes('ok', 'ok')}\n")
     run = _has_gone_on(runs, first, second)
-    runs.wait_for("tries")
-    _settles(runs)
-    runs.dies(run)
+    for entry in ("tries", "ok"):
+        runs.wait_for(entry)
+    _dies_in_the_pause(runs, run, 2, _settling(runs), "a state that stays the same")
     out = tmp_path / "out.json"
     _goes_on(runs, first, "--out", str(out))
     assert sorted(runs.log()) == ["ok", "ok", "tries", "tries"]
@@ -377,13 +430,16 @@ def test_what_an_older_run_left_in_the_use_does_not_count(runs: _Runs, first: st
 def _live(runs: _Runs, seen: Callable[[Any], Any], what: str) -> None:
     """Until what `--live-state` has of the `use` is as *seen* says."""
     until = time.monotonic() + _DEADLINE_S
-    while True:
-        file = runs.work / "live.json"
-        state = json.loads(file.read_text()) if file.exists() else {}
-        if seen(state.get("prime", {}).get("part") or {}):
-            return
+    while not seen(_live_part(runs)):
         assert time.monotonic() < until, f"the live state never had {what}"
         time.sleep(0.02)
+
+
+def _live_part(runs: _Runs) -> Any:
+    """What `--live-state` has of the `use`."""
+    file = runs.work / "live.json"
+    state = json.loads(file.read_text()) if file.exists() else {}
+    return state.get("prime", {}).get("part") or {}
 
 
 def _has_uploaded(part: Any) -> bool:
@@ -421,14 +477,15 @@ def test_the_live_state_of_a_killed_run_is_enough(runs: _Runs, first: str, secon
     ids=["a step fails", "the check fails"],
 )
 @_ACROSS
+@_until_the_pause_is_long
 def test_a_run_that_dies_between_two_tries_goes_on_with_the_second(
     runs: _Runs, first: str, second: str, more: str, steps: list[str], ran: str, fails: list[bool]
 ) -> None:
     use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: 60000}}{more}}}"
     _write(runs, f"effects:\n  - {use}\n", "effects:\n" + "".join(f"  - {step}\n" for step in steps))
     run = runs.start(first, "doc.yml", "--live-state", "live.json")
-    _live(runs, lambda part: part.get("meta", {}).get("error"), "the first try as failed")
-    runs.dies(run)
+    has_failed = lambda: _live_part(runs).get("meta", {}).get("error")  # noqa: E731
+    _dies_in_the_pause(runs, run, len(steps), has_failed, "a first try in the live state that had failed")
     meta = _goes_on_from(runs, second, "live.json")["part"]["meta"]
     assert runs.log() == ran.split()
     assert meta["retries_used"] == 1
@@ -613,25 +670,26 @@ def test_after_until_a_step_in_the_document_the_next_run_goes_on_there(runs: _Ru
     assert runs.log() == ["upload", "after"]
 
 
-#: What the used document has around its questions, how often the run dies, and what runs.
+#: What the used document has around its questions, what has run when the run dies, and all that runs.
+#: (A run that goes on has the question that was answered in its folder for a moment.)
 _DOCUMENTS = {
     "a loop": (
         ("effects:\n  - {type: tool, name: list, provider: cel, params: {expr: \"['a', 'b']\"}}\n"
         "  - type: loop\n    name: pages\n    each: {in: prime.list.value, as: page}\n    body:\n"
         f"      - {_writes('draft', 'draft-{{page}}')}\n      - {_ASKS}\n      - {_writes('publish', 'publish-{{page}}')}\n"),
-        2,
+        ("draft-a", "draft-b"),
         "draft-a publish-a draft-b publish-b",
     ),
     "a cleanup": (
         f"effects:\n  - {_writes('upload', 'upload')}\n  - {_ASKS}\nfinally:\n  - {_writes('cleanup', 'cleanup')}\n",
-        1,
+        ("upload",),
         "upload cleanup",
     ),
     "a document in a branch": (
         ("effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n"
         "      - {type: use, name: deep, path: deep.yml}\n"
         f"      - {{type: dynamic, name: b, effects: [{_writes('one', 'one')}, {_ASKS}, {_writes('two', 'two')}]}}\n"),
-        1,
+        ("one",),
         "after-x one two upload-x",
     ),
 }
@@ -646,7 +704,8 @@ def test_the_used_document_has(runs: _Runs, first: str, second: str, has: str) -
     at_once = "branch" in has
     engine = first
     run = runs.start(engine, "doc.yml")
-    for _ in range(deaths):
+    for has_run in deaths:
+        runs.wait_for(has_run)
         if at_once:
             _two_ask(runs)
         runs.asked()
