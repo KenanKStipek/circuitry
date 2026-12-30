@@ -6695,6 +6695,122 @@ mod tests {
         switched
     }
 
+    const NEW_STEPS: &str = "effects:\n  - {name: source, type: tool, provider: shell, params: {command: echo}}\n  - {name: whole, type: tool, provider: shell, params: {command: echo}}\n";
+    const OLD_STEPS: &str =
+        "effects:\n  - {name: extracted, type: tool, provider: shell, params: {command: echo}}\n";
+    const CHANGED: &str = "plan.yml has changed since this run began";
+
+    /// A state of a run of `plan.yml` with this text.
+    fn state_of_a_run_of(text: &str) -> serde_json::Value {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plan.yml");
+        std::fs::write(&file, text).unwrap();
+        let program = oscilloscope_core::plan::compile(&file, None, &Default::default()).unwrap();
+        let hash = program.document.and_then(|document| document.digest);
+        serde_json::json!({
+            "runtime": {"last_run": {
+                "run_id": "run-a", "document_hash": hash, "orchestration_path": "plan.yml",
+            }},
+            "input": {},
+            "prime": {},
+        })
+    }
+
+    /// Issue #1225: each two seconds, not at every tick.
+    #[test]
+    fn a_document_that_changes_while_osi_watches_is_news_once_and_the_plan_stays() {
+        let (dir, source) = watched_dir(OLD_STEPS);
+        let file = dir.path().join("plan.yml");
+        let state = state_of_a_run_of(OLD_STEPS);
+        let live = dir.path().join("state.live.json");
+        std::fs::write(&live, state.to_string()).unwrap();
+        let mut plan = WatchPlan::start(Some(source), &live, dir.path());
+        assert!(plan.tree.match_path("prime.extracted").is_some());
+        assert_eq!((&plan.notice, &plan.news), (&None, &None));
+
+        std::fs::write(&file, NEW_STEPS).unwrap();
+        let later = |plan: &mut WatchPlan| plan.looked_at -= DOCUMENT_INTERVAL;
+        plan.looked_at = Instant::now();
+        assert!(!plan.settle(Some(&state)), "it isn't time to look yet");
+        later(&mut plan);
+        assert!(plan.settle(Some(&state)));
+        assert!(plan.tree.match_path("prime.extracted").is_some());
+        assert_eq!(plan.tree.change_notice().as_deref(), Some(CHANGED));
+        let mut app = App::new(true);
+        plan.tell(&mut app);
+        let said = app.status_notice(false);
+        assert_eq!(said, Some(keys::Notice::Warning(CHANGED)));
+        assert_eq!(app.status_notice(true), None, "a question comes first");
+        app.advance_warnings(Instant::now() + Duration::from_secs(60));
+        assert_eq!(app.status_notice(false), None);
+        later(&mut plan);
+        assert!(!plan.settle(Some(&state)), "said once");
+
+        // The next run in the same folder is of the new text.
+        plan.tell(&mut app);
+        app.say_news_of_the_document(CHANGED.to_string());
+        app.reset_for_new_run();
+        assert_eq!(app.status_notice(false), None);
+    }
+
+    #[test]
+    fn a_run_of_a_changed_document_has_no_plan_and_says_so_until_the_text_is_back() {
+        let (dir, source) = watched_dir(NEW_STEPS);
+        let state = state_of_a_run_of(OLD_STEPS);
+        // The record of a run that has ended.
+        std::fs::write(dir.path().join("state.json"), state.to_string()).unwrap();
+        let live = dir.path().join("state.live.json");
+        let mut plan = WatchPlan::start(Some(source), &live, dir.path());
+        assert!(!plan.tree.has_plan());
+        assert_eq!(plan.notice.as_deref(), Some(CHANGED));
+        let mut app = App::new(true);
+        plan.tell(&mut app);
+        app.advance_warnings(Instant::now() + Duration::from_secs(60));
+        let said = app.status_notice(false);
+        assert_eq!(said, Some(keys::Notice::Warning(CHANGED)), "it stays");
+
+        std::fs::write(dir.path().join("plan.yml"), OLD_STEPS).unwrap();
+        plan.looked_at -= DOCUMENT_INTERVAL;
+        assert!(plan.settle(Some(&state)));
+        assert!(plan.tree.match_path("prime.extracted").is_some());
+        assert_eq!((&plan.notice, &plan.news), (&None, &None));
+    }
+
+    /// The document is written after osi has read it, and before the engine does.
+    #[test]
+    fn a_started_runs_plan_follows_the_text_that_the_engine_read() {
+        let (dir, mut source) = watched_dir(OLD_STEPS);
+        source.discovered_document = source.plan_arg.take();
+        let mut plan = WatchPlan::of_a_new_run(source, Ok(Default::default()));
+        assert!(plan.tree.match_path("prime.extracted").is_some());
+        assert!(!plan.settle(None));
+        assert!(!plan.settle(Some(&state_of_a_run_of(OLD_STEPS))));
+
+        std::fs::write(dir.path().join("plan.yml"), NEW_STEPS).unwrap();
+        assert!(plan.settle(Some(&state_of_a_run_of(NEW_STEPS))));
+        assert!(plan.tree.match_path("prime.whole").is_some());
+        assert!(plan.tree.match_path("prime.extracted").is_none());
+        assert_eq!((&plan.notice, &plan.news), (&None, &None));
+    }
+
+    #[test]
+    fn a_runs_folder_keeps_its_document_and_never_loses_a_file_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let release = dir.path().join("release.yml");
+        std::fs::write(&release, OLD_STEPS).unwrap();
+        let run_dir = dir.path().join("run");
+        std::fs::create_dir(&run_dir).unwrap();
+        keep_document(&release, &run_dir);
+        let copy = run_dir.join("document.yml");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), OLD_STEPS);
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        std::fs::write(&copy, "the user's own").unwrap();
+        keep_document(&release, &run_dir);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "the user's own");
+    }
+
     /// Issue #943: the plan keeps every step but the ones of the `use`
     /// child it couldn't compile, and the notice names it and why. A
     /// child whose file osi doesn't find is left out with nothing said.

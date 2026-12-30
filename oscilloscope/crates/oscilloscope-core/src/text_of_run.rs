@@ -256,3 +256,359 @@ pub(crate) fn recorded_hashes<'a>(state: &'a Value, path: &str) -> Vec<&'a str> 
     });
     hashes.collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{LookedAgain, PlanTree, compile_for_run};
+    use serde_json::json;
+
+    const SHELL: &str = "type: tool, provider: shell, params: {command: echo}";
+
+    fn steps(names: &[&str]) -> String {
+        let steps = names.iter().map(|name| match name.strip_prefix("use:") {
+            Some(file) => format!("  - {{name: part, type: use, path: {file}}}\n"),
+            None => format!("  - {{name: {name}, {SHELL}}}\n"),
+        });
+        format!("effects:\n{}", steps.collect::<String>())
+    }
+
+    struct Folder(tempfile::TempDir);
+
+    impl Folder {
+        fn new() -> Self {
+            let folder = Folder(tempfile::tempdir().unwrap());
+            std::fs::create_dir(folder.at("run")).unwrap();
+            folder
+        }
+
+        fn at(&self, name: &str) -> PathBuf {
+            self.0.path().join(name)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.at(name), text).unwrap();
+        }
+
+        /// The document `release.yml`, as Runs has it.
+        fn release(&self) -> DocumentOfRun {
+            DocumentOfRun {
+                file: self.at("release.yml"),
+                is_from_the_user: false,
+                run_dir: Some(self.at("run")),
+            }
+        }
+
+        /// The state of a run of the documents as they are now, whose step `part`
+        /// used the one named.
+        fn ran(&self, used: Option<&str>) -> Value {
+            let digest = |name: &str| {
+                let path = self.at(name);
+                let loaded = prepare_document(&path, &CheckOptions::default()).unwrap();
+                loaded.content_digest().unwrap()
+            };
+            let mut state = json!({
+                "input": {},
+                "runtime": {"last_run": {
+                    "run_id": "run-a",
+                    "orchestration_path": self.at("release.yml"),
+                    "document_hash": digest("release.yml"),
+                }},
+                "prime": {},
+            });
+            if let Some(used) = used {
+                let meta = json!({"orchestration_sha256": digest(used)});
+                state["prime"]["part"] = json!({"value": null, "meta": meta});
+            }
+            state
+        }
+    }
+
+    fn plan(document: &DocumentOfRun, state: &Value) -> PlanTree {
+        compile_for_run(document, Some(state), None, &Default::default(), None)
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn has(plan: &PlanTree, step: &str) -> bool {
+        plan.match_path(&format!("prime.{step}"))
+            .is_some_and(|found| !found.entries.is_empty())
+    }
+
+    const RELEASE_CHANGED: &str = "release.yml has changed since this run began";
+
+    #[test]
+    fn a_changed_document_has_no_plan_and_the_same_one_has_its_own() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["extracted"]));
+        let state = folder.ran(None);
+        let same = plan(&folder.release(), &state);
+        assert!(has(&same, "extracted") && !same.lacks_a_text());
+        assert_eq!(same.change_notice(), None);
+
+        folder.write("release.yml", &steps(&["source", "first"]));
+        let changed = plan(&folder.release(), &state);
+        assert!(!changed.has_plan() && changed.lacks_a_text());
+        assert_eq!(changed.change_notice().as_deref(), Some(RELEASE_CHANGED));
+        assert!(changed.is_of(&state), "nothing to compile again");
+
+        // Written halfway, it isn't the run's either.
+        folder.write("release.yml", "effects: [");
+        let broken = plan(&folder.release(), &state);
+        assert_eq!(broken.change_notice().as_deref(), Some(RELEASE_CHANGED));
+    }
+
+    #[test]
+    fn a_changed_file_with_a_prompt_makes_it_another_text() {
+        let folder = Folder::new();
+        let text = "effects:\n  - {name: ask, type: prompt, template: {file: ask.md}}\n";
+        folder.write("release.yml", text);
+        folder.write("ask.md", "Which?");
+        let state = folder.ran(None);
+        assert!(has(&plan(&folder.release(), &state), "ask"));
+        folder.write("ask.md", "Who?");
+        assert!(plan(&folder.release(), &state).lacks_a_text());
+    }
+
+    /// An engine from before the hash was in the state, or one that couldn't
+    /// read the file for it.
+    #[test]
+    fn a_state_without_a_hash_has_the_plan_of_the_file() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["extracted"]));
+        let mut state = folder.ran(None);
+        folder.write("release.yml", &steps(&["source"]));
+        for hash in [Value::Null, json!("")] {
+            state["runtime"]["last_run"]["document_hash"] = hash;
+            let plan = plan(&folder.release(), &state);
+            assert!(has(&plan, "source"));
+            assert_eq!(plan.change_notice(), None);
+        }
+    }
+
+    #[test]
+    fn a_hash_as_older_engines_counted_it_is_the_files() {
+        let folder = Folder::new();
+        let text = "effects:\n  - {name: ask, type: prompt, template: {file: ask.md}}\n";
+        folder.write("release.yml", text);
+        folder.write("ask.md", "Which?");
+        let mut state = folder.ran(None);
+        let path = folder.at("release.yml");
+        let loaded = prepare_document(&path, &CheckOptions::default()).unwrap();
+        let older = loaded.legacy_sha256().unwrap();
+        assert_ne!(state["runtime"]["last_run"]["document_hash"], json!(older));
+        state["runtime"]["last_run"]["document_hash"] = json!(older);
+        let plan = plan(&folder.release(), &state);
+        assert!(has(&plan, "ask") && plan.is_of(&state));
+        assert_eq!(plan.change_notice(), None);
+    }
+
+    /// Its steps stay, and it says that the document has changed.
+    #[test]
+    fn the_copy_in_the_runs_folder_gives_the_plan_of_a_changed_document() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["inner"]));
+        let text = format!(
+            "description: Ships it.\n{}",
+            steps(&["old", "use:part.yml"])
+        );
+        folder.write("release.yml", &text);
+        let state = folder.ran(Some("part.yml"));
+        folder.write("run/document.yml", &text);
+        folder.write("release.yml", &steps(&["new"]));
+        let from_copy = plan(&folder.release(), &state);
+        assert!(has(&from_copy, "old") && !has(&from_copy, "new"));
+        assert!(
+            has(&from_copy, "part.inner"),
+            "what it names leads from release.yml's folder"
+        );
+        assert_eq!(from_copy.document_description(), Some("Ships it."));
+        assert_eq!(from_copy.change_notice().as_deref(), Some(RELEASE_CHANGED));
+        assert!(!from_copy.lacks_a_text());
+
+        // A copy that another run left there is of no use.
+        folder.write("run/document.yml", &steps(&["older"]));
+        assert!(!plan(&folder.release(), &state).has_plan());
+
+        // A document that is gone hasn't changed.
+        folder.write("run/document.yml", &text);
+        std::fs::remove_file(folder.at("release.yml")).unwrap();
+        let gone = plan(&folder.release(), &state);
+        assert!(has(&gone, "old"));
+        assert_eq!(gone.change_notice(), None);
+        std::fs::remove_file(folder.at("run/document.yml")).unwrap();
+        let state = Some(&state);
+        let nowhere =
+            compile_for_run(&folder.release(), state, None, &Default::default(), None).err();
+        let nowhere = nowhere.expect("no text is left").to_string();
+        assert!(nowhere.contains("release.yml"), "{nowhere}");
+    }
+
+    /// `run changed.yml --as release.yml`: the run was never one of the file at
+    /// release.yml.
+    #[test]
+    fn a_text_that_stood_for_the_document_is_the_runs() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["tried"]));
+        let mut state = folder.ran(None);
+        folder.write("changed.yml", &steps(&["tried"]));
+        folder.write("release.yml", &steps(&["saved"]));
+        state["runtime"]["last_run"]["text_path"] = json!(folder.at("changed.yml"));
+        let tried = plan(&folder.release(), &state);
+        assert!(has(&tried, "tried"));
+        assert_eq!(tried.change_notice(), None);
+
+        folder.write("changed.yml", &steps(&["again"]));
+        let notice = plan(&folder.release(), &state).change_notice();
+        let changed = "changed.yml has changed since this run began";
+        assert_eq!(notice.as_deref(), Some(changed));
+
+        std::fs::remove_file(folder.at("changed.yml")).unwrap();
+        let without = plan(&folder.release(), &state);
+        assert!(!without.has_plan());
+        let another = "release.yml isn't the text that this run began with";
+        assert_eq!(without.change_notice().as_deref(), Some(another));
+    }
+
+    #[test]
+    fn a_plan_that_the_user_names_is_compared_too() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["old"]));
+        let state = folder.ran(None);
+        folder.write("before.yml", &steps(&["old"]));
+        folder.write("release.yml", &steps(&["new"]));
+        let named = |name: &str| DocumentOfRun {
+            file: folder.at(name),
+            is_from_the_user: true,
+            run_dir: None,
+        };
+        // An older version, saved beside it.
+        let before = plan(&named("before.yml"), &state);
+        assert!(has(&before, "old"));
+        assert_eq!(before.change_notice(), None);
+
+        let release = plan(&named("release.yml"), &state).change_notice();
+        assert_eq!(release.as_deref(), Some(RELEASE_CHANGED));
+
+        folder.write("other.yml", &steps(&["other"]));
+        let other = plan(&named("other.yml"), &state);
+        assert!(!other.has_plan());
+        let another = "other.yml isn't the text that this run began with";
+        assert_eq!(other.change_notice().as_deref(), Some(another));
+    }
+
+    #[test]
+    fn a_used_document_that_has_changed_is_left_out_by_itself() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["old"]));
+        folder.write("release.yml", &steps(&["first", "use:part.yml"]));
+        let state = folder.ran(Some("part.yml"));
+        let same = plan(&folder.release(), &state);
+        assert!(has(&same, "part.old") && same.change_notice().is_none());
+
+        folder.write("part.yml", &steps(&["new"]));
+        let changed = plan(&folder.release(), &state);
+        assert!(has(&changed, "first") && has(&changed, "part"));
+        assert!(!has(&changed, "part.new") && changed.lacks_a_text());
+        let notice = "part.yml has changed since this run began";
+        assert_eq!(changed.change_notice().as_deref(), Some(notice));
+
+        // Before the step has begun, nothing is known of it.
+        let before = folder.ran(None);
+        let before = plan(&folder.release(), &before);
+        assert!(has(&before, "part.new") && before.change_notice().is_none());
+    }
+
+    /// osi has read the document, it is written, and then its step begins.
+    #[test]
+    fn a_used_document_that_was_written_before_its_step_isnt_the_plans() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["old"]));
+        folder.write("release.yml", &steps(&["use:part.yml"]));
+        let before = plan(&folder.release(), &folder.ran(None));
+        folder.write("part.yml", &steps(&["new"]));
+        let state = folder.ran(Some("part.yml"));
+        assert!(!before.is_of(&state));
+        let after = plan(&folder.release(), &state);
+        assert!(has(&after, "part.new") && after.is_of(&state));
+        assert_eq!(after.change_notice(), None);
+    }
+
+    #[test]
+    fn each_pass_of_a_loop_says_what_its_step_used() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["old"]));
+        let body = "{name: part, type: use, path: part.yml}";
+        let text = format!(
+            "effects:\n  - {{name: rounds, type: loop, each: {{in: input.items, as: n}}, body: [{body}]}}\n"
+        );
+        folder.write("release.yml", &text);
+        let mut state = folder.ran(None);
+        let used = folder.ran(Some("part.yml"))["prime"]["part"].clone();
+        state["prime"]["rounds"] = json!({"meta": {}, "iter_0": {"part": used}});
+        let first = plan(&folder.release(), &state);
+        assert!(has(&first, "rounds.iter_0.part.old") && first.is_of(&state));
+
+        folder.write("part.yml", &steps(&["new"]));
+        let used = folder.ran(Some("part.yml"))["prime"]["part"].clone();
+        state["prime"]["rounds"]["iter_1"] = json!({"part": used});
+        assert!(!first.is_of(&state), "the second pass used another");
+        let both = plan(&folder.release(), &state);
+        assert!(!has(&both, "rounds.iter_0.part.new") && both.lacks_a_text());
+        assert!(both.is_of(&state));
+    }
+
+    #[test]
+    fn looking_again_says_what_has_changed_and_keeps_the_plan() {
+        let folder = Folder::new();
+        let release = steps(&["use:part.yml"]);
+        folder.write("part.yml", &steps(&["old"]));
+        folder.write("release.yml", &release);
+        let state = folder.ran(Some("part.yml"));
+        let document = folder.release();
+        let mut own = plan(&document, &state);
+        assert_eq!(own.look_again(&document, &state), LookedAgain::Same);
+
+        folder.write("release.yml", &steps(&["new"]));
+        folder.write("part.yml", &steps(&["new"]));
+        assert_eq!(
+            own.look_again(&document, &state),
+            LookedAgain::NoticeChanged
+        );
+        let both = "release.yml and part.yml have changed since this run began";
+        assert_eq!(own.change_notice().as_deref(), Some(both));
+        assert!(has(&own, "part.old") && !own.lacks_a_text());
+        assert_eq!(own.look_again(&document, &state), LookedAgain::Same);
+
+        let mut without = plan(&document, &state);
+        assert!(!without.has_plan());
+        folder.write("release.yml", &release);
+        assert_eq!(
+            own.look_again(&document, &state),
+            LookedAgain::NoticeChanged
+        );
+        assert_eq!(
+            without.look_again(&document, &state),
+            LookedAgain::TextIsBack
+        );
+    }
+
+    #[test]
+    fn the_sentence_names_each_document_once() {
+        let used = ["a.yml".to_string(), "b.yml".to_string()];
+        let release = NotTheText::Changed("a.yml".to_string());
+        let of = |document, used| sentence(document, used);
+        assert_eq!(of(None, &[]), None);
+        assert_eq!(
+            of(Some(&release), &used).as_deref(),
+            Some("a.yml and b.yml have changed since this run began")
+        );
+        let another = NotTheText::Another("c.yml".to_string());
+        assert_eq!(
+            of(Some(&another), &used[..1]).as_deref(),
+            Some(
+                "c.yml isn't the text that this run began with; \
+                 a.yml has changed since this run began"
+            )
+        );
+    }
+}

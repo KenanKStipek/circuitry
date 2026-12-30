@@ -224,6 +224,15 @@ fn plan_failure_is_said_on_the_status_line(engine: &str, plan_doc: &str, reason:
         Duration::from_secs(30),
     );
     assert!(engine_status.success(), "the engine should exit 0");
+    // As of an engine that wrote no hash: with one, osi knows that this
+    // plan isn't of the text that ran.
+    for name in ["state.live.json", "state.json"] {
+        let file = run_dir.path().join(name);
+        let state = std::fs::read(&file).expect("a state of the run");
+        let mut state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        state["runtime"]["last_run"]["document_hash"] = serde_json::Value::Null;
+        std::fs::write(&file, state.to_string()).unwrap();
+    }
 
     let (master, slave_path) = open_pty();
     resize_pty(&slave_path, 160, 45);
