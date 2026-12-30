@@ -83,9 +83,27 @@ test("a run that electricity can't make is offered to cof, with the reason", asy
   await page.keyboard.press("Control+o");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByRole("dialog")).toContainText("The tool `git` isn't in electricity yet");
+  const dialog = page.getByRole("dialog");
+  const why = "This one runs with cof. electricity doesn’t have these tools yet: pdf_extract, python_eval.";
+  await expect(dialog).toHaveAccessibleDescription(why);
+  await expect(dialog.getByText("extracted, appendix")).toBeHidden();
+  await dialog.getByText("Which steps use them").click();
+  await expect(dialog.getByText("extracted, appendix")).toBeVisible();
   await page.getByRole("button", { name: "Run with cof" }).click();
   await expect(page.getByRole("banner")).toContainText("Running");
+});
+
+test("without a cof that is said first, with the command that installs it", async ({ page }) => {
+  await page.goto("/?platform=linux&unsupported=many&cof=none");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleDescription("▲ cof isn’t installed here, and this one needs it.");
+  await expect(dialog.getByText("curl -fsSL https://circuitry.studio/install.sh | sh")).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Run with cof" })).toBeDisabled();
+  expect(await dialog.evaluate((it) => it.scrollWidth - it.clientWidth)).toBe(0);
 });
 
 test("the runs are opened and dismissed with the keys, and a document that was open is there again", async ({ page }) => {

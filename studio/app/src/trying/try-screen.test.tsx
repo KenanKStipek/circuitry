@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-lib
 import { settle } from "@ui-sdk/core/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { BeforeStart, Core, Theme, TryStep } from "../core/core";
+import type { BeforeStart, Core, OnlyInCof, Theme, TryStep } from "../core/core";
 import recordedThemes from "../core/recorded-themes.json";
 import { firstSettings, standInCore } from "../core/stand-in-core";
 import { recordedTries } from "../core/stand-in-tries";
@@ -217,4 +217,31 @@ it("says which model a run has that goes on", async () => {
   await goOn({});
   const model = within(screen.getByRole("dialog")).getByRole("region", { name: "Model" });
   expect(model.textContent).toContain("qwen4 Ollama, from your settings");
+});
+
+it("says in the same words that a step is tried with cof, unless that is too old to start from a step", async () => {
+  const { before_try } = await recordedTries();
+  const unsupported: OnlyInCof[] = [{ kind: "tool", name: "pdf_extract", steps: ["extracted"] }];
+  const beforeTry = async (): Promise<BeforeStart> => ({ ...before_try, run: { ...before_try.run, unsupported } });
+  for (const [version, starts_from_a_step] of [
+    ["0.4.0", true],
+    ["0.3.0", false],
+  ] as const) {
+    const cof = { version, new_enough: true, starts_from_a_step, place: "~/bin/cof" };
+    const tryStep = vi.fn<Core["tryStep"]>(async () => "try-1");
+    const { studio } = await tryIt({}, { beforeTry, tryStep, engines: async () => ({ electricity: null, cof }) });
+    await studio.trying.try({ provider: "ollama", model: "qwen4" });
+    await settle();
+    const why = within(screen.getByRole("dialog")).getByRole("region", { name: "Why it runs with cof" });
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Try" });
+    expect(why.textContent).toContain("electricity doesn’t have this tool yet: pdf_extract.");
+    expect(why.textContent.includes("This one runs with cof.")).toBe(starts_from_a_step);
+    expect(why.textContent.includes("▲ cof 0.3.0 at ~/bin/cof is too old to start from a step")).toBe(!starts_from_a_step);
+    expect(button.disabled).toBe(!starts_from_a_step);
+    // The key for it does what the button does, and nothing more.
+    fireEvent.keyDown(button, { key: "Enter", ctrlKey: true });
+    await settle();
+    expect(tryStep.mock.calls.map(([, , , { engine }]) => engine)).toEqual(starts_from_a_step ? ["cof"] : []);
+    cleanup();
+  }
 });
