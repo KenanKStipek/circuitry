@@ -236,6 +236,9 @@ pub struct Header {
     /// shows it under the name and file. `None` when the document has
     /// none, or with no plan.
     pub description: Option<String>,
+    /// That the document has changed since the run began, or one that it
+    /// uses ([`PlanTree::change_notice`]): the run's own pane says so.
+    pub change_notice: Option<String>,
     pub status: RunStatus,
     pub elapsed_s: f64,
     /// The run's own start (issue #613's "one clock"/"run start and
@@ -2033,6 +2036,7 @@ fn build_header(
     Header {
         document: document_file_name(document),
         description: plan.document_description().map(str::to_string),
+        change_notice: plan.change_notice(),
         engine: engine.to_string(),
         run_id,
         label,

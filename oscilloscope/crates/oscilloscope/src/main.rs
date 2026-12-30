@@ -57,7 +57,8 @@ use oscilloscope_core::observe::{
     EventsTailer, LiveStatePoller, POLL_INTERVAL, TRANSCRIPT_TAIL_BYTES, now_rfc3339, parse_event,
     read_step_transcript,
 };
-use oscilloscope_core::plan::PlanTree;
+use oscilloscope_core::plan::{LookedAgain, PlanTree, RunInputs};
+use oscilloscope_core::text_of_run::{DocumentOfRun, copy_in};
 use oscilloscope_core::theme::{Loaded, Origin};
 use oscilloscope_core::transcript::StepTranscript;
 
@@ -566,6 +567,23 @@ fn create_run_dir(path: &Path, is_default: bool) -> std::io::Result<()> {
     }
 }
 
+/// Leaves a copy of the document in the run's folder, so that osi has the
+/// text of this run after the document has changed (issue #1225). A file that
+/// is there already can be the user's own and stays; the hash in the state
+/// says whether it is this run's text, too. Without a copy osi says that the
+/// document has changed, so a failure isn't worth a word.
+fn keep_document(orchestration: &Path, run_dir: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(text) = std::fs::read(orchestration) else {
+        return;
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    if let Ok(mut copy) = options.open(copy_in(run_dir, orchestration)) {
+        let _ = copy.write_all(&text);
+    }
+}
+
 fn build_engine(
     choice: EngineChoice,
     signals: &mut Option<SignalWatcher>,
@@ -622,24 +640,12 @@ fn label_capability_notice(
     ))
 }
 
-/// `oscilloscope_core::plan::compile`, mirroring `cof`'s own config
-/// discovery (issue #433) when `config` is `None`: `$HOME` and osi's
-/// own current directory are read here, at this one real call site,
-/// and handed down as plain parameters from here on — discovery
-/// itself never touches the process environment directly (see
-/// `config_discovery`'s own module doc), so a test exercising it
-/// supplies both explicitly instead. Either one being unavailable
-/// (`$HOME` unset, the cwd gone) just skips discovery, the same as
-/// nothing being found by it. No named return type (and so no direct
-/// `electricity`/`electricity-bytecode` dependency of this binary
-/// crate) — both branches already return exactly the same type
-/// `oscilloscope_core::plan`'s own two functions do, inferred from
-/// this macro's own expansion at each call site: `(Program,
-/// Option<DiscoveredConfig>)`, so a caller can hand the *same*
-/// effective config this compile actually used on to
-/// `PlanTree::from_program_with_config` for every `use: path:` child
-/// instead of the caller's own original, possibly-absent `--config`
-/// argument.
+/// The config a plan is compiled with, mirroring `cof`'s own config
+/// discovery (issue #433) when `config` is `None`: `$HOME`, the
+/// variables and osi's own current directory are read here, and handed
+/// down as plain parameters (see `config_discovery`'s own module doc).
+/// Either one being unavailable (`$HOME` unset, the cwd gone) just skips
+/// discovery, the same as nothing being found by it.
 ///
 /// An empty `CIRCUITRY_CONFIG` (`CIRCUITRY_CONFIG=`) is treated the
 /// same as unset, matching `cli/config.py::resolve_config`'s own
@@ -647,36 +653,22 @@ fn label_capability_notice(
 /// `PathBuf::from("")` would otherwise name a real,
 /// non-empty path here (`""`, read as the current directory) and skip
 /// discovery silently instead of falling through to it.
-macro_rules! compile_plan {
-    ($orchestration:expr, $config:expr, $inputs:expr) => {
-        match (std::env::var_os("HOME"), std::env::current_dir()) {
-            (Some(home), Ok(cwd)) => {
-                let trust_env =
-                    std::env::var(oscilloscope_core::config_discovery::TRUST_PROJECT_CONFIG_ENV)
-                        .ok();
-                let env_config = std::env::var_os("CIRCUITRY_CONFIG")
-                    .filter(|v| !v.is_empty())
-                    .map(PathBuf::from);
-                oscilloscope_core::plan::compile_with_discovery(
-                    $orchestration,
-                    $config,
-                    $inputs,
-                    Path::new(&home),
-                    &cwd,
-                    trust_env.as_deref(),
-                    env_config.as_deref(),
-                )
-            }
-            _ => {
-                oscilloscope_core::plan::compile($orchestration, $config, $inputs).map(|program| {
-                    let config: Option<&Path> = $config;
-                    let discovered = config
-                        .map(|p| oscilloscope_core::plan::DiscoveredConfig::Path(p.to_path_buf()));
-                    (program, discovered)
-                })
-            }
-        }
+fn config_of_a_plan(config: Option<&Path>) -> Option<oscilloscope_core::plan::DiscoveredConfig> {
+    use oscilloscope_core::{config_discovery::TRUST_PROJECT_CONFIG_ENV, plan};
+    let (Some(home), Ok(cwd)) = (std::env::var_os("HOME"), std::env::current_dir()) else {
+        return config.map(|path| plan::DiscoveredConfig::Path(path.to_path_buf()));
     };
+    let trust_env = std::env::var(TRUST_PROJECT_CONFIG_ENV).ok();
+    let env_config = std::env::var_os("CIRCUITRY_CONFIG")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    plan::discover_config(
+        config,
+        Path::new(&home),
+        &cwd,
+        trust_env.as_deref(),
+        env_config.as_deref(),
+    )
 }
 
 /// The notice for a plan osi couldn't compile: on stderr in plain
@@ -740,53 +732,73 @@ fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
     ))
 }
 
-/// The document a watched run's plan comes from (issue #933),
-/// compiled once per run, when that run's own inputs are known.
+/// The document a run's plan comes from (issue #933).
 struct WatchPlanSource {
     /// `osi watch --plan`: always the document compiled.
     plan_arg: Option<PathBuf>,
     /// A discovered run's own orchestration path, used when the state
-    /// names no absolute `runtime.last_run.orchestration_path`.
+    /// names no absolute `runtime.last_run.orchestration_path`; the
+    /// document of a run osi starts.
     discovered_document: Option<PathBuf>,
     config: Option<PathBuf>,
     /// `osi watch -e` entries, laid over the run's own inputs.
     set: Vec<String>,
+    /// Where the run's files are, a copy of its text among them (issue
+    /// #1225).
+    run_dir: PathBuf,
+    /// The run's own, of a run osi starts.
+    working_dir: Option<PathBuf>,
 }
 
 impl WatchPlanSource {
-    fn document(&self, state: &serde_json::Value) -> Option<PathBuf> {
-        if let Some(plan_arg) = &self.plan_arg {
-            return Some(plan_arg.clone());
-        }
-        if let Some(path) = oscilloscope_core::model::orchestration_path(state) {
-            let path = Path::new(path);
-            if path.is_absolute() {
-                return Some(path.to_path_buf());
-            }
-        }
-        self.discovered_document.clone()
+    fn document(&self, state: Option<&serde_json::Value>) -> Option<DocumentOfRun> {
+        let named = state.and_then(oscilloscope_core::model::orchestration_path);
+        let named = named.map(Path::new).filter(|path| path.is_absolute());
+        let file = self
+            .plan_arg
+            .as_deref()
+            .or(named)
+            .or(self.discovered_document.as_deref())?;
+        Some(DocumentOfRun {
+            file: file.to_path_buf(),
+            is_from_the_user: self.plan_arg.is_some(),
+            run_dir: Some(self.run_dir.clone()),
+        })
     }
 
     /// The plan for the run that wrote `state`, compiled with its own
     /// `input` namespace. An empty plan when no document is known.
     fn compile(&self, state: &serde_json::Value) -> Result<PlanTree, String> {
+        let inputs = oscilloscope_core::plan::watched_run_inputs(state, &self.set)?;
+        self.compile_with(Some(state), &inputs)
+    }
+
+    fn compile_with(
+        &self,
+        state: Option<&serde_json::Value>,
+        inputs: &RunInputs,
+    ) -> Result<PlanTree, String> {
         let Some(document) = self.document(state) else {
             return Ok(PlanTree::empty());
         };
-        let inputs = oscilloscope_core::plan::watched_run_inputs(state, &self.set)?;
-        let (program, discovered_config) =
-            compile_plan!(&document, self.config.as_deref(), &inputs).map_err(|e| e.to_string())?;
-        let effective_config = discovered_config.as_ref().map(|d| d.path());
-        Ok(PlanTree::from_program_with_config(
-            &program,
-            effective_config,
-            None,
-        ))
+        let config = config_of_a_plan(self.config.as_deref());
+        oscilloscope_core::plan::compile_for_run(
+            &document,
+            state,
+            config.as_ref().map(|config| config.path()),
+            inputs,
+            self.working_dir.as_deref(),
+        )
+        .map_err(|e| e.to_string())
     }
 }
 
-/// A watched run's plan (issue #933): empty until the first state of
-/// the run is read, then compiled once from that state's own inputs.
+/// How often osi looks whether a run's document has changed.
+const DOCUMENT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The plan of the run on screen. Of a watched run (issue #933) it is
+/// empty until the first state of the run is read, then compiled from
+/// that state's own inputs, and the run's own text (issue #1225).
 /// It follows the run on screen: [`observe_tick_watch`] starts it over
 /// for every run that starts in the same directory (issue #870).
 struct WatchPlan {
@@ -801,9 +813,17 @@ struct WatchPlan {
     /// The run the plan started over for: a state of another run (one
     /// the replaced run left on disk) is not compiled.
     waiting_for: Option<String>,
-    /// Set when the compile failed ([`plan_failure_notice`]'s text),
-    /// or a `use` child's did ([`uncompiled_uses_notice`]'s).
+    /// Why steps are missing in the tree: a text that isn't at hand
+    /// ([`PlanTree::change_notice`]), else the compile that failed
+    /// ([`plan_failure_notice`]'s text), or a `use` child's that did
+    /// ([`uncompiled_uses_notice`]'s).
     notice: Option<String>,
+    /// That a document has changed whose steps are all in the tree, until
+    /// it is said once.
+    news: Option<String>,
+    /// The notice that plain output has printed.
+    printed: Option<String>,
+    looked_at: Instant,
 }
 
 impl WatchPlan {
@@ -815,6 +835,9 @@ impl WatchPlan {
             run_id: None,
             waiting_for: None,
             notice: None,
+            news: None,
+            printed: None,
+            looked_at: Instant::now(),
         }
     }
 
@@ -828,6 +851,38 @@ impl WatchPlan {
             plan.settle(state.as_ref());
         }
         plan
+    }
+
+    /// The plan of a run that osi is about to start, from the document as
+    /// it is now and the run's own `inputs`. The run's first state says
+    /// whether the engine read the same text.
+    fn of_a_new_run(source: WatchPlanSource, inputs: Result<RunInputs, String>) -> Self {
+        let compiled = inputs.and_then(|inputs| source.compile_with(None, &inputs));
+        let mut plan = WatchPlan::new(Some(source));
+        plan.take(compiled);
+        plan
+    }
+
+    fn take(&mut self, compiled: Result<PlanTree, String>) {
+        let (tree, failure) = match compiled {
+            Ok(tree) => (tree, None),
+            Err(err) => (PlanTree::empty(), Some(plan_failure_notice(&err))),
+        };
+        self.tree = tree;
+        self.notice = failure.or_else(|| uncompiled_uses_notice(&self.tree));
+        self.settled = true;
+        self.looked_at = Instant::now();
+        self.note_changes();
+    }
+
+    /// What the tree says of changed documents: why steps are missing in
+    /// it, or news.
+    fn note_changes(&mut self) {
+        let changes = self.tree.change_notice();
+        match self.tree.lacks_a_text() {
+            true => self.notice = changes,
+            false => self.news = changes,
+        }
     }
 
     /// Drops the tree and the notice of the run this plan was compiled
@@ -849,13 +904,12 @@ impl WatchPlan {
         }
     }
 
-    /// Compiles the plan the first time a state of the run is read.
-    /// True when this call compiled it or set the notice.
+    /// Compiles the plan the first time a state of the run is read, and
+    /// again when a state names a text other than the plan's; every
+    /// [`DOCUMENT_INTERVAL`] looks whether the documents have changed.
+    /// True when the tree, the notice or the news did.
     fn settle(&mut self, state: Option<&serde_json::Value>) -> bool {
-        if self.settled {
-            return false;
-        }
-        let (Some(source), Some(state)) = (&self.source, state) else {
+        let Some(state) = state.filter(|_| self.source.is_some()) else {
             return false;
         };
         let state_run_id = live_state_run_id(state);
@@ -864,24 +918,65 @@ impl WatchPlan {
                 return false;
             }
         }
-        match source.compile(state) {
-            Ok(tree) => {
-                self.notice = uncompiled_uses_notice(&tree);
-                self.tree = tree;
+        if self.settled {
+            if self.is_of_another_run(state_run_id.as_deref()) {
+                return false;
             }
-            Err(err) => self.notice = Some(plan_failure_notice(&err)),
+            if self.run_id.is_none() {
+                self.run_id.clone_from(&state_run_id);
+            }
+            if self.tree.is_of(state) {
+                match self.look_again(state) {
+                    LookedAgain::Same => return false,
+                    LookedAgain::NoticeChanged => {
+                        self.note_changes();
+                        return true;
+                    }
+                    LookedAgain::TextIsBack => {}
+                }
+            }
         }
-        self.settled = true;
+        let compiled = self.source.as_ref().map(|source| source.compile(state));
+        let Some(compiled) = compiled else {
+            return false;
+        };
+        self.take(compiled);
         self.run_id = state_run_id;
         true
+    }
+
+    fn look_again(&mut self, state: &serde_json::Value) -> LookedAgain {
+        let document = self.source.as_ref();
+        let document = document.and_then(|source| source.document(Some(state)));
+        let is_time = self.looked_at.elapsed() >= DOCUMENT_INTERVAL;
+        let Some(document) = document.filter(|_| is_time) else {
+            return LookedAgain::Same;
+        };
+        self.looked_at = Instant::now();
+        self.tree.look_again(&document, state)
+    }
+
+    /// Prints the notice, once, and the news.
+    fn print_notices(&mut self) {
+        if self.printed != self.notice {
+            self.printed.clone_from(&self.notice);
+            self.notice.iter().for_each(|text| print_notice(text));
+        }
+        self.news.take().iter().for_each(|text| print_notice(text));
+    }
+
+    /// Has the status line say the notice, and the news.
+    fn tell(&mut self, app: &mut App) {
+        app.plan_notice.clone_from(&self.notice);
+        if let Some(news) = self.news.take() {
+            app.say_news_of_the_document(news);
+        }
     }
 
     /// [`Self::settle`] for plain output, which prints the notice.
     fn settle_plain(&mut self, state: Option<&serde_json::Value>) {
         if self.settle(state) {
-            if let Some(notice) = &self.notice {
-                print_notice(notice);
-            }
+            self.print_notices();
         }
     }
 }
@@ -909,11 +1004,12 @@ fn supervise_plain(
     events_tailer: &mut EventsTailer,
     differ: &mut Differ,
     model: &mut RunModel,
-    plan: &PlanTree,
+    plan: &mut WatchPlan,
     signals: &mut Option<SignalWatcher>,
     registry: &mut registry_io::RegistryHandle,
     orchestration: &str,
 ) -> (std::process::ExitStatus, Option<SignalEvent>, bool) {
+    let mut last_state: Option<serde_json::Value> = None;
     let mut signal_count: u32 = 0;
     let mut kill_deadline: Option<Instant> = None;
     // `OSI_EXIT_TRACE`'s own detail for whichever of the two callers
@@ -961,7 +1057,17 @@ fn supervise_plain(
         for line in stderr_rx.try_iter() {
             print_engine_line(out, clock, &line);
         }
-        drain_observations(out, clock, live_poller, events_tailer, differ, model, plan);
+        let state = drain_observations(
+            out,
+            clock,
+            live_poller,
+            events_tailer,
+            differ,
+            model,
+            &plan.tree,
+        );
+        last_state = state.or(last_state);
+        plan.settle_plain(last_state.as_ref());
         registry.ensure_written(model, orchestration);
 
         if let Ok(Some(status)) = child.try_wait() {
@@ -1079,7 +1185,7 @@ fn run_glance(
     mut child: SupervisedChild,
     stderr_rx: std::sync::mpsc::Receiver<String>,
     spec: RunSpec,
-    plan: PlanTree,
+    mut plan: WatchPlan,
     run_dir: PathBuf,
     document: String,
     mut signals: Option<SignalWatcher>,
@@ -1133,12 +1239,13 @@ fn run_glance(
             &mut events_tailer,
             &mut differ,
             &mut model,
-            &plan,
+            &plan.tree,
         );
         registry.ensure_written(&model, &document);
         if let Some(state) = state {
             current_state = Some(state);
         }
+        plan.settle_plain(current_state.as_ref());
 
         if let Ok(Some(status)) = child.try_wait() {
             break status;
@@ -1147,7 +1254,7 @@ fn run_glance(
             write_glance_line(
                 &mut out,
                 &document,
-                &plan,
+                &plan.tree,
                 &mut model,
                 current_state.as_ref(),
                 ProcessState::Running,
@@ -1172,7 +1279,7 @@ fn run_glance(
         &mut events_tailer,
         &mut differ,
         &mut model,
-        &plan,
+        &plan.tree,
     );
     // The authoritative final state once a run truly ended with one
     // (DESIGN.md §2.1 rule 7) -- `None` both before any write and
@@ -1193,12 +1300,17 @@ fn run_glance(
     // loop, the only caller that ever calls `RunModel::observe` with
     // state, so every step's own tokens still need backfilling here,
     // right before the record is written.
-    model.backfill_from_final_state(current_state.as_ref(), &plan);
-    history.write(Some(engine_name), current_state.as_ref(), &model, &plan);
+    model.backfill_from_final_state(current_state.as_ref(), &plan.tree);
+    history.write(
+        Some(engine_name),
+        current_state.as_ref(),
+        &model,
+        &plan.tree,
+    );
     write_glance_line(
         &mut out,
         &document,
-        &plan,
+        &plan.tree,
         &mut model,
         current_state.as_ref(),
         process,
@@ -1644,7 +1756,7 @@ fn do_run(args: RunArgs) -> ExitCode {
     // k=v...` run would check this document against (DESIGN.md §5
     // via `electricity::check_options`), so the plan can't drift from
     // what the engine itself would check. With no config argument,
-    // `compile_plan` also mirrors `cof`'s own config discovery (the
+    // `config_of_a_plan` also mirrors `cof`'s own config discovery (the
     // global/project `circuitry.config.json` layers a bare `cof run`
     // resolves with no `--config`, issue #433), so a `group:` defined
     // only in one of those layers is no longer lost here either, on
@@ -1663,32 +1775,21 @@ fn do_run(args: RunArgs) -> ExitCode {
         args.state.as_deref(),
         &args.set,
     );
-    let (plan, plan_notice) = match plan_inputs {
-        Ok(inputs) => match compile_plan!(&orchestration, spec.config.as_deref(), &inputs) {
-            Ok((program, discovered_config)) => {
-                let effective_config = discovered_config.as_ref().map(|d| d.path());
-                // The engine is spawned in osi's own working directory.
-                let working_dir = std::env::current_dir().ok();
-                let plan = PlanTree::from_program_with_config(
-                    &program,
-                    effective_config,
-                    working_dir.as_deref(),
-                );
-                let notice = uncompiled_uses_notice(&plan);
-                (plan, notice)
-            }
-            Err(err) => (
-                PlanTree::empty(),
-                Some(plan_failure_notice(&err.to_string())),
-            ),
+    let mut plan = WatchPlan::of_a_new_run(
+        WatchPlanSource {
+            plan_arg: None,
+            discovered_document: Some(orchestration.clone()),
+            config: spec.config.clone(),
+            set: args.set.clone(),
+            run_dir: run_dir.clone(),
+            // The engine is spawned in osi's own working directory.
+            working_dir: std::env::current_dir().ok(),
         },
-        Err(err) => (PlanTree::empty(), Some(plan_failure_notice(&err))),
-    };
+        plan_inputs,
+    );
     let tui_mode = !args.glance && !effective_log_mode(args.log);
     if !tui_mode {
-        if let Some(notice) = &plan_notice {
-            print_notice(notice);
-        }
+        plan.print_notices();
     }
 
     // The run directory is created only right here, immediately before
@@ -1716,6 +1817,8 @@ fn do_run(args: RunArgs) -> ExitCode {
     for stale in [spec.live_state_path(), spec.out_path(), spec.events_path()] {
         let _ = std::fs::remove_file(&stale);
     }
+
+    keep_document(&orchestration, &run_dir);
 
     // A signal that arrived any time after `SignalWatcher::new`
     // above -- during `build_engine`'s own `cof run --help` detection,
@@ -1775,7 +1878,6 @@ fn do_run(args: RunArgs) -> ExitCode {
             stderr_rx,
             spec,
             plan,
-            plan_notice,
             run_dir,
             is_default_dir,
             orchestration_arg.clone(),
@@ -1812,7 +1914,7 @@ fn do_run(args: RunArgs) -> ExitCode {
         &mut events_tailer,
         &mut differ,
         &mut model,
-        &plan,
+        &mut plan,
         &mut signals,
         &mut registry,
         &orchestration.to_string_lossy(),
@@ -1836,7 +1938,7 @@ fn do_run(args: RunArgs) -> ExitCode {
         &mut events_tailer,
         &mut differ,
         &mut model,
-        &plan,
+        &plan.tree,
         &spec,
         &run_dir,
         exit_status,
@@ -2844,8 +2946,7 @@ fn run_tui(
     mut child: SupervisedChild,
     stderr_rx: std::sync::mpsc::Receiver<String>,
     spec: RunSpec,
-    plan: PlanTree,
-    plan_notice: Option<String>,
+    mut plan: WatchPlan,
     run_dir: PathBuf,
     print_run_dir: bool,
     document: String,
@@ -2888,7 +2989,7 @@ fn run_tui(
     let mut asking = QuestionsFolder::of_the_user();
     let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(false);
-    app.plan_notice = plan_notice.clone();
+    plan.tell(&mut app);
     let mut signal_count: u32 = 0;
     let mut kill_deadline: Option<Instant> = None;
     // The first real signal osi itself receives while the engine is
@@ -2939,9 +3040,7 @@ fn run_tui(
             // — a bare `child.wait()` here left SIGINT/TERM/HUP to osi
             // doing nothing at all until the engine ended on its own.
             eprintln!("osi: couldn't start the TUI ({err}); falling back to the plain stream");
-            if let Some(notice) = &plan_notice {
-                print_notice(notice);
-            }
+            plan.print_notices();
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
             let (exit_status, plain_signal_event, plain_saw_hup) = supervise_plain(
@@ -2953,7 +3052,7 @@ fn run_tui(
                 &mut events_tailer,
                 &mut differ,
                 &mut model,
-                &plan,
+                &mut plan,
                 &mut signals,
                 registry,
                 &document,
@@ -2980,7 +3079,7 @@ fn run_tui(
                 &mut events_tailer,
                 &mut differ,
                 &mut model,
-                &plan,
+                &plan.tree,
                 &spec,
                 &run_dir,
                 exit_status,
@@ -3036,7 +3135,7 @@ fn run_tui(
     let mut render_state = oscilloscope_core::render::build_folded(
         &document,
         &engine_name,
-        &plan,
+        &plan.tree,
         &mut model,
         current_state.as_ref(),
         ProcessState::Running,
@@ -3051,14 +3150,14 @@ fn run_tui(
         &mut render_state.header,
         current_state.as_ref(),
         &model,
-        &plan,
+        &plan.tree,
         &now_str,
     );
     asking.complete(&mut render_state.header);
     let mut tape_screen = build_tape_if_active(
         &mut app,
         &render_state,
-        &plan,
+        &plan.tree,
         &model,
         current_state.as_ref(),
         &now_str,
@@ -3066,7 +3165,7 @@ fn run_tui(
     let mut store_screen = build_store_screen_if_active(
         &mut app,
         &render_state,
-        &plan,
+        &plan.tree,
         &model,
         current_state.as_ref(),
         &now_str,
@@ -3074,7 +3173,7 @@ fn run_tui(
     let mut flow_screen = build_flow_screen_if_active(
         &mut app,
         &render_state,
-        &plan,
+        &plan.tree,
         &model,
         current_state.as_ref(),
         &story,
@@ -3083,7 +3182,7 @@ fn run_tui(
     let mut signal_screen = build_signal_screen_if_active(
         &mut app,
         &render_state,
-        &plan,
+        &plan.tree,
         &model,
         current_state.as_ref(),
         &now_str,
@@ -3204,7 +3303,7 @@ fn run_tui(
                 &mut events_tailer,
                 &mut differ,
                 &mut model,
-                &plan,
+                &plan.tree,
             );
             registry.ensure_written(&model, &document);
             needs_rebuild |= !lines.is_empty();
@@ -3222,6 +3321,13 @@ fn run_tui(
                 needs_rebuild = true;
                 needs_draw = true;
             }
+        }
+
+        if plan.settle(current_state.as_ref()) {
+            plan.tell(&mut app);
+            model.note_new_state();
+            needs_rebuild = true;
+            needs_draw = true;
         }
 
         // A full rebuild is forced at least once a second even
@@ -3260,7 +3366,7 @@ fn run_tui(
             render_state = oscilloscope_core::render::build_folded(
                 &document,
                 &engine_name,
-                &plan,
+                &plan.tree,
                 &mut model,
                 current_state.as_ref(),
                 process,
@@ -3275,7 +3381,7 @@ fn run_tui(
                 &mut render_state.header,
                 current_state.as_ref(),
                 &model,
-                &plan,
+                &plan.tree,
                 &now_str,
             );
             asking.complete(&mut render_state.header);
@@ -3297,7 +3403,7 @@ fn run_tui(
                 &mut highlights,
                 &mut prev_details_highlight,
                 details_selection_path(&app).as_deref(),
-                &plan,
+                &plan.tree,
                 &model,
                 current_state.as_ref(),
                 no_animation,
@@ -3328,7 +3434,7 @@ fn run_tui(
             tape_screen = build_tape_if_active(
                 &mut app,
                 &render_state,
-                &plan,
+                &plan.tree,
                 &model,
                 current_state.as_ref(),
                 &now_str,
@@ -3336,7 +3442,7 @@ fn run_tui(
             store_screen = build_store_screen_if_active(
                 &mut app,
                 &render_state,
-                &plan,
+                &plan.tree,
                 &model,
                 current_state.as_ref(),
                 &now_str,
@@ -3344,7 +3450,7 @@ fn run_tui(
             flow_screen = build_flow_screen_if_active(
                 &mut app,
                 &render_state,
-                &plan,
+                &plan.tree,
                 &model,
                 current_state.as_ref(),
                 &story,
@@ -3353,7 +3459,7 @@ fn run_tui(
             signal_screen = build_signal_screen_if_active(
                 &mut app,
                 &render_state,
-                &plan,
+                &plan.tree,
                 &model,
                 current_state.as_ref(),
                 &now_str,
@@ -3430,7 +3536,7 @@ fn run_tui(
                             oscilloscope_core::render::full_value(
                                 &oscilloscope_core::render::details_for(
                                     &p,
-                                    &plan,
+                                    &plan.tree,
                                     &model,
                                     current_state.as_ref(),
                                 ),
@@ -3557,7 +3663,7 @@ fn run_tui(
                         tape_screen = build_tape_if_active(
                             &mut app,
                             &render_state,
-                            &plan,
+                            &plan.tree,
                             &model,
                             current_state.as_ref(),
                             &now_str,
@@ -3565,7 +3671,7 @@ fn run_tui(
                         store_screen = build_store_screen_if_active(
                             &mut app,
                             &render_state,
-                            &plan,
+                            &plan.tree,
                             &model,
                             current_state.as_ref(),
                             &now_str,
@@ -3573,7 +3679,7 @@ fn run_tui(
                         flow_screen = build_flow_screen_if_active(
                             &mut app,
                             &render_state,
-                            &plan,
+                            &plan.tree,
                             &model,
                             current_state.as_ref(),
                             &story,
@@ -3582,7 +3688,7 @@ fn run_tui(
                         signal_screen = build_signal_screen_if_active(
                             &mut app,
                             &render_state,
-                            &plan,
+                            &plan.tree,
                             &model,
                             current_state.as_ref(),
                             &now_str,
@@ -3658,7 +3764,12 @@ fn run_tui(
             needs_rebuild = true;
         } else if draw_is_due {
             let details = details_selection_path(&app).map(|p| {
-                oscilloscope_core::render::details_for(&p, &plan, &model, current_state.as_ref())
+                oscilloscope_core::render::details_for(
+                    &p,
+                    &plan.tree,
+                    &model,
+                    current_state.as_ref(),
+                )
             });
             let icon_frame = icon_frame_for(no_animation, start.elapsed());
             let banner = theme_banner_until
@@ -3736,7 +3847,7 @@ fn run_tui(
                     &mut events_tailer,
                     &mut differ,
                     &mut model,
-                    &plan,
+                    &plan.tree,
                 );
                 for line in &lines {
                     push_log_line(
@@ -3748,8 +3859,8 @@ fn run_tui(
                 }
                 // Issue #953: recorded now, not once osi quits. The
                 // run's end is the same one `finish_run` reads.
-                model.backfill_from_final_state(out_state.as_ref(), &plan);
-                history.write(Some(&engine_name), out_state.as_ref(), &model, &plan);
+                model.backfill_from_final_state(out_state.as_ref(), &plan.tree);
+                history.write(Some(&engine_name), out_state.as_ref(), &model, &plan.tree);
                 if let Some(state) = out_state.or(last_live) {
                     current_state = Some(state);
                 }
@@ -3831,7 +3942,7 @@ fn run_tui(
         &mut events_tailer,
         &mut differ,
         &mut model,
-        &plan,
+        &plan.tree,
         &spec,
         &run_dir,
         exit_status,
@@ -4641,12 +4752,14 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     // `osi <doc>` itself uses, so `osi watch --plan doc.yml` compiles
     // the same plan a live `osi run` of that document would, with the
     // run's own inputs once a state of it is read (issue #933).
-    let watch_plan = WatchPlan::start(
+    let mut watch_plan = WatchPlan::start(
         args.plan.as_ref().map(|doc| WatchPlanSource {
             plan_arg: Some(doc.clone()),
             discovered_document: None,
             config: args.config.clone(),
             set: args.set.clone(),
+            run_dir: run_dir.clone(),
+            working_dir: None,
         }),
         &live_state_path,
         &run_dir,
@@ -4683,9 +4796,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     // Issue #626: `--glance` wins over both the TUI and `--log`,
     // same as `osi <doc>`.
     if args.glance {
-        if let Some(notice) = &watch_plan.notice {
-            print_notice(notice);
-        }
+        watch_plan.print_notices();
         return watch_glance(
             run_dir,
             live_state_path,
@@ -4735,10 +4846,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     let mut differ = new_differ();
     let mut model = RunModel::new();
     let mut signals = SignalWatcher::new().ok();
-    let mut watch_plan = watch_plan;
-    if let Some(notice) = &watch_plan.notice {
-        print_notice(notice);
-    }
+    watch_plan.print_notices();
 
     // `osi watch` owns no `Child` for a run it didn't start,
     // so `supervise_plain_watch` stops on a completed live-state
@@ -4876,7 +4984,7 @@ fn run_tui_watch(
     let mut app = App::new(true);
     app.opened_from_runs = opened_from_runs;
     app.screen = starting_screen;
-    app.plan_notice = watch_plan.notice.clone();
+    watch_plan.tell(&mut app);
     show_warnings(&mut app, registry.take_warning());
 
     let color_mode = theme::ColorMode::from_env();
@@ -4925,9 +5033,7 @@ fn run_tui_watch(
             // condition loop `do_watch` uses, rather than reporting
             // the run aborted at once with no watching at all.
             eprintln!("osi: couldn't start the TUI ({err}); falling back to the plain stream");
-            if let Some(notice) = &watch_plan.notice {
-                print_notice(notice);
-            }
+            watch_plan.print_notices();
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
             let (mut last_state, local_signal, run_id) = supervise_plain_watch(
@@ -5159,7 +5265,8 @@ fn run_tui_watch(
         // soon as a state of it is read; a failure is said on the
         // status line, never on stderr under the TUI.
         if watch_plan.settle(last_state.as_ref()) || app.plan_notice != watch_plan.notice {
-            app.plan_notice = watch_plan.notice.clone();
+            watch_plan.tell(&mut app);
+            model.note_new_state();
             needs_rebuild = true;
             needs_draw = true;
         }
@@ -5928,6 +6035,8 @@ fn attach_discovered_run(
             discovered_document: run.orchestration.as_ref().map(PathBuf::from),
             config: config.as_ref().map(PathBuf::from),
             set: Vec::new(),
+            run_dir: run_dir.clone(),
+            working_dir: None,
         }),
         &live_state_path,
         &run_dir,
@@ -5992,6 +6101,8 @@ fn attach_earlier_run(
             discovered_document: None,
             config: None,
             set: Vec::new(),
+            run_dir: run_dir.clone(),
+            working_dir: None,
         }),
         &live_state_path,
         &run_dir,
@@ -6552,6 +6663,8 @@ mod tests {
             discovered_document: None,
             config: Some(config),
             set: Vec::new(),
+            run_dir: dir.path().to_path_buf(),
+            working_dir: None,
         };
         (dir, source)
     }

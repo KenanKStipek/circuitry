@@ -72,6 +72,8 @@ fn plan_of(run: &DiscoveredRun) -> WatchPlan {
             discovered_document: run.orchestration.as_ref().map(PathBuf::from),
             config: run.config.as_ref().map(PathBuf::from),
             set: Vec::new(),
+            run_dir: run_dir_of(run),
+            working_dir: None,
         }),
         &live_state_of(run),
         &run_dir_of(run),
@@ -150,7 +152,9 @@ impl RunSlot {
         );
         self.changed |= !lines.is_empty() || state.is_some();
         if let Some(state) = state {
-            self.plan.settle(Some(&state));
+            if self.plan.settle(Some(&state)) {
+                self.model.note_new_state();
+            }
             self.last_state = Some(state);
         }
     }

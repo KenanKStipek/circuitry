@@ -215,6 +215,10 @@ pub struct App {
     warning_since: Option<std::time::Instant>,
     /// What has become of a question, and since when the status line says so.
     said: Option<(String, std::time::Instant)>,
+    /// That a document has changed since this run began, and since when the
+    /// status line says so. A run whose plan lacks steps for it has it in
+    /// `plan_notice`.
+    document_news: Option<(String, std::time::Instant)>,
     /// The reference `y` last copied on the Store, and when.
     copied: Option<(String, std::time::Instant)>,
     /// The groups of the Store opened or folded by hand.
@@ -474,6 +478,7 @@ impl App {
             is_watch,
             opened_from_runs: false,
             plan_notice: None,
+            document_news: None,
             warnings: Default::default(),
             warning_since: None,
             said: None,
@@ -606,6 +611,8 @@ impl App {
         }
         let is_over = |at: std::time::Instant| now.saturating_duration_since(at) >= WARNING_SHOWN;
         let said_over = self.said.take_if(|(_, since)| is_over(*since)).is_some();
+        let news = self.document_news.take_if(|(_, since)| is_over(*since));
+        let said_over = said_over || news.is_some();
         let changed = match self.warning_since {
             None if self.warnings.is_empty() => false,
             None => {
@@ -627,6 +634,12 @@ impl App {
         self.said = Some((text, std::time::Instant::now()));
     }
 
+    /// Has the status line say, for [`WARNING_SHOWN`], that a document has
+    /// changed since the run began.
+    pub fn say_news_of_the_document(&mut self, news: String) {
+        self.document_news = Some((news, std::time::Instant::now()));
+    }
+
     /// Has the Store's status line say that `reference` was copied.
     pub fn say_copied(&mut self, reference: String) {
         self.copied = Some((reference, std::time::Instant::now()));
@@ -637,10 +650,11 @@ impl App {
     }
 
     /// What the status line of every screen says in place of its own
-    /// text: a warning, else why this run has no plan, as long as it
-    /// doesn't ask anything.
+    /// text: a warning, else why this run has no plan, or that a document
+    /// has changed, as long as it doesn't ask anything.
     pub fn status_notice(&self, asks: bool) -> Option<Notice<'_>> {
-        let plan = self.plan_notice.as_ref().filter(|_| !asks);
+        let news = self.document_news.as_ref().map(|(text, _)| text);
+        let plan = self.plan_notice.as_ref().or(news).filter(|_| !asks);
         let warning = self.warnings.front().or(plan);
         let said = self.said.as_ref().map(|(text, _)| Notice::Said(text));
         said.or(warning.map(|text| Notice::Warning(text)))
@@ -657,6 +671,7 @@ impl App {
     /// #933).
     pub fn reset_for_new_run(&mut self) {
         self.plan_notice = None;
+        self.document_news = None;
         self.store_groups.clear();
         self.store_search = None;
         self.store_transcripts = Default::default();
