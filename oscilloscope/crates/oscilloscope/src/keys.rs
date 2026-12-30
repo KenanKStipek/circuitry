@@ -47,6 +47,14 @@ pub enum Dialog {
     FilterInput(String),
 }
 
+/// What the status line says in place of its own text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice<'a> {
+    /// What has become of a question.
+    Said(&'a str),
+    Warning(&'a str),
+}
+
 /// What the main loop should do after a key, beyond the `App` state
 /// `handle_key` already updated in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +86,8 @@ pub enum Action {
     /// <doc>`/`osi watch` run's own `esc` (already unbound at this
     /// level) is unaffected.
     BackToRuns,
+    /// `a`: the form of the run's oldest question.
+    Answer,
     /// `y` on the Store: this reference to the terminal's clipboard.
     Copy(String),
 }
@@ -203,6 +213,8 @@ pub struct App {
     warnings: std::collections::VecDeque<String>,
     /// When the front of `warnings` was first shown.
     warning_since: Option<std::time::Instant>,
+    /// What has become of a question, and since when the status line says so.
+    said: Option<(String, std::time::Instant)>,
     /// The reference `y` last copied on the Store, and when.
     copied: Option<(String, std::time::Instant)>,
     /// The groups of the Store opened or folded by hand.
@@ -464,6 +476,7 @@ impl App {
             plan_notice: None,
             warnings: Default::default(),
             warning_since: None,
+            said: None,
             copied: None,
             store_groups: Default::default(),
             store_search: None,
@@ -591,6 +604,8 @@ impl App {
         if copied_over {
             self.copied = None;
         }
+        let is_over = |at: std::time::Instant| now.saturating_duration_since(at) >= WARNING_SHOWN;
+        let said_over = self.said.take_if(|(_, since)| is_over(*since)).is_some();
         let changed = match self.warning_since {
             None if self.warnings.is_empty() => false,
             None => {
@@ -604,7 +619,12 @@ impl App {
             }
             Some(_) => false,
         };
-        changed || copied_over
+        changed || copied_over || said_over
+    }
+
+    /// Has the status line say what has become of a question.
+    pub fn say(&mut self, text: String) {
+        self.said = Some((text, std::time::Instant::now()));
     }
 
     /// Has the Store's status line say that `reference` was copied.
@@ -619,11 +639,11 @@ impl App {
     /// What the status line of every screen says in place of its own
     /// text: a warning, else why this run has no plan, as long as it
     /// doesn't ask anything.
-    pub fn status_notice(&self, asks: bool) -> Option<&str> {
-        self.warnings
-            .front()
-            .map(String::as_str)
-            .or(self.plan_notice.as_deref().filter(|_| !asks))
+    pub fn status_notice(&self, asks: bool) -> Option<Notice<'_>> {
+        let plan = self.plan_notice.as_ref().filter(|_| !asks);
+        let warning = self.warnings.front().or(plan);
+        let said = self.said.as_ref().map(|(text, _)| Notice::Said(text));
+        said.or(warning.map(|text| Notice::Warning(text)))
     }
 
     /// A new run started in the directory this watch is on (issue
@@ -1345,6 +1365,7 @@ impl App {
                     FullValueField::Value
                 });
             }
+            KeyCode::Char('a') => return Action::Answer,
             KeyCode::Char('?') => {
                 self.dialog = Dialog::Help;
                 self.help_page = HelpPage::default();
@@ -1869,6 +1890,8 @@ pub enum RunsKeyOutcome {
     /// `t`: the runs on one clock, or the blocks again.
     Clock,
     CycleTheme,
+    /// `a`: the form of the selected run's oldest question.
+    Answer,
 }
 
 impl RunsState {
@@ -1918,6 +1941,7 @@ impl RunsState {
                 return RunsKeyOutcome::Dismiss;
             }
             KeyCode::Char('X') => return RunsKeyOutcome::DismissAll,
+            KeyCode::Char('a') if run_count > 0 => return RunsKeyOutcome::Answer,
             KeyCode::Char('t') => return RunsKeyOutcome::Clock,
             KeyCode::Left | KeyCode::Right if self.clock => {
                 self.window.scroll(code == KeyCode::Right);
@@ -2037,16 +2061,18 @@ mod tests {
         assert!(app.advance_warnings(start));
         assert_eq!(
             app.status_notice(false),
-            Some("run registry directory /r is group-accessible")
+            Some(Notice::Warning(
+                "run registry directory /r is group-accessible"
+            ))
         );
         assert!(!app.advance_warnings(start + WARNING_SHOWN / 2));
         assert!(app.advance_warnings(start + WARNING_SHOWN));
         assert_eq!(
             app.status_notice(false),
-            Some("history directory /h is group-accessible")
+            Some(Notice::Warning("history directory /h is group-accessible"))
         );
         assert!(app.advance_warnings(start + WARNING_SHOWN * 2));
-        assert_eq!(app.status_notice(false), Some("no plan"));
+        assert_eq!(app.status_notice(false), Some(Notice::Warning("no plan")));
     }
 
     /// Issue #870: a new run starting in the directory a watch is on

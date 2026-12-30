@@ -1,0 +1,681 @@
+//! `a`: the form of a question that a run asks, over the screen that is open. What it asks,
+//! takes and says is [`DrawnForm`]'s, the same as in the terminal of the run. Here it gets its
+//! keys, a box and the colours of the theme, and its answer is sent.
+//!
+//! What somebody types stays in the form: no message here has any of it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use electricity_ask::folder::{self, FolderError, Outcome, WaitingQuestion, WaitingRun};
+use electricity_ask::{Clock, Did, DrawnForm, EditedText, Key, Line, PlacesOfRun, Style, joined};
+use oscilloscope_core::asking_runs::{AskingRun, text};
+use oscilloscope_core::diff::parse_instant;
+use oscilloscope_core::questions::{self, StepQuestion};
+use oscilloscope_core::supervise::SignalWatcher;
+use ratatui::Frame;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Modifier, Style as Look};
+use ratatui::text::{Line as Row, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use serde_json::Value;
+
+use crate::events::EventReader;
+use crate::terminal::{self, FullScreenTerminal};
+use crate::theme::Theme;
+use crate::tui::asks_style;
+
+/// Whose answers these are, and who holds the countdown.
+const FROM: &str = "osi";
+/// How long a run has to look at an answer.
+const TAKES: Duration = Duration::from_secs(10);
+/// How often it is looked whether the question is still open, and what its clock says.
+const LOOKS: Duration = Duration::from_millis(200);
+/// How long the state of a run has to say who else has answered.
+const SAYS: Duration = Duration::from_secs(2);
+/// How often whoever works in an editor counts as typing.
+const EDITING: Duration = Duration::from_secs(30);
+const EDITOR_LOOKS: Duration = Duration::from_millis(30);
+const EDITOR_CLOSES: Duration = Duration::from_secs(2);
+/// The Ctrl-C that has ended an editor can still be on its way to osi.
+const ON_ITS_WAY: Duration = Duration::from_millis(50);
+
+/// What Ctrl-C does while the form is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CtrlC {
+    /// osi has started the run.
+    StopsTheRun,
+    LeavesOsi,
+}
+
+/// The forms of the questions, and what was typed into those that were put off: it is there
+/// as long as osi is.
+pub struct Answering {
+    /// None if this user has none.
+    place: Option<PathBuf>,
+    forms: HashMap<String, DrawnForm<'static>>,
+    /// Those that are left for later, by their ids.
+    put_off: Vec<String>,
+    open: Option<Open>,
+    /// A question that somebody else has answered, or nobody any more.
+    gone: Option<Gone>,
+    said: Option<String>,
+}
+
+struct Open {
+    id: String,
+    run: WaitingRun,
+    question: WaitingQuestion,
+    /// The run's name, and the step that asks.
+    title: String,
+    ctrl_c: CtrlC,
+    /// How many of the run's questions were answered here, one after the other.
+    done: usize,
+    /// Its place among those that are open now, and how many these are.
+    among: (usize, usize),
+    /// When something was typed here last: the countdown stands because of that.
+    held: Option<Instant>,
+    sent: Option<Receiver<Result<Outcome, FolderError>>>,
+    looked: Instant,
+    /// Where the box begins, so that it doesn't jump when a page has fewer lines.
+    top: Option<u16>,
+    size: (u16, u16),
+}
+
+struct Gone {
+    id: String,
+    path: String,
+    run_id: String,
+    from: Option<String>,
+    since: Instant,
+}
+
+/// What has changed since the last look.
+#[derive(Debug, Default, PartialEq)]
+pub struct Looked {
+    pub needs_draw: bool,
+    /// For the line that says what has happened.
+    pub said: Option<String>,
+}
+
+impl Answering {
+    pub fn of_the_user() -> Self {
+        Self::within(folder::questions_dir().ok())
+    }
+
+    pub fn within(place: Option<PathBuf>) -> Self {
+        Answering {
+            place,
+            forms: HashMap::new(),
+            put_off: Vec::new(),
+            open: None,
+            gone: None,
+            said: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Shows a question of the run, the oldest that wasn't put off. [`Self::look`] says why
+    /// there is none.
+    pub fn open(&mut self, run_id: Option<&str>, ctrl_c: CtrlC) {
+        if !self.open_next(run_id, ctrl_c, 0) && self.said.is_none() {
+            self.said = Some("nothing waits for your answer here".to_string());
+        }
+    }
+
+    fn open_next(&mut self, run_id: Option<&str>, ctrl_c: CtrlC, done: usize) -> bool {
+        let Some(run) = run_id.and_then(|run_id| self.run(run_id)) else {
+            return false;
+        };
+        let ids: Vec<String> = run.questions.iter().map(id_of).collect();
+        let is_free = |id: &String| !self.put_off.contains(id);
+        let at = match ids.iter().position(is_free) {
+            Some(at) => at,
+            None if ids.is_empty() => return false,
+            None => {
+                self.put_off.retain(|id| !ids.contains(id));
+                0
+            }
+        };
+        let question = run.questions[at].clone();
+        if question.is_of_a_newer_version() {
+            let newer = "this question is of a newer version of Circuitry, which can answer it";
+            self.said = Some(newer.to_string());
+            return false;
+        }
+        let id = ids[at].clone();
+        let form = self.forms.entry(id.clone()).or_insert_with(|| {
+            let places = PlacesOfRun {
+                works_in: text(&run.data, "cwd")
+                    .map(PathBuf::from)
+                    .unwrap_or_default(),
+            };
+            let today = chrono::Local::now().date_naive();
+            DrawnForm::new(&question.data, (0, 0), today, Some(Box::new(places)))
+        });
+        form.ctrl_c_does(match ctrl_c {
+            CtrlC::StopsTheRun => "Stop the Run",
+            CtrlC::LeavesOsi => "Quit",
+        });
+        let step = electricity_ask::name_of(&path_of(&question));
+        self.open = Some(Open {
+            id,
+            title: format!("{} · {step} asks", AskingRun::of(&run).name()),
+            among: (at, ids.len()),
+            run,
+            question,
+            ctrl_c,
+            done,
+            held: None,
+            sent: None,
+            looked: Instant::now(),
+            top: None,
+            size: (0, 0),
+        });
+        self.gone = None;
+        terminal::take_pastes(true);
+        true
+    }
+
+    fn run(&mut self, run_id: &str) -> Option<WaitingRun> {
+        match folder::look_at_runs_in(self.place.as_deref()?) {
+            Ok(runs) => runs
+                .into_iter()
+                .find(|run| text(&run.data, "run_id").as_deref() == Some(run_id)),
+            Err(err) => {
+                self.said = Some(err.to_string());
+                None
+            }
+        }
+    }
+
+    /// The screen behind is there again. What was typed stays until the question is gone.
+    fn close(&mut self) -> Option<Open> {
+        let open = self.open.take()?;
+        if open.held.is_some() {
+            folder::let_go(&open.question.folder);
+        }
+        terminal::take_pastes(false);
+        Some(open)
+    }
+
+    /// The screen that has the form is left.
+    pub fn leave(&mut self) {
+        self.close();
+    }
+
+    /// While the form is open, every key is for it, but Ctrl-C.
+    pub fn takes(&self, event: &Event) -> bool {
+        let is_ctrl_c = |key: &KeyEvent| {
+            key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
+        };
+        self.is_open()
+            && match event {
+                Event::Key(key) => !is_ctrl_c(key),
+                Event::Paste(_) => true,
+                _ => false,
+            }
+    }
+
+    /// *event* is one that it [takes](Self::takes).
+    pub fn take(
+        &mut self,
+        event: Event,
+        terminal: &mut FullScreenTerminal,
+        events: &mut EventReader,
+        signals: &mut Option<SignalWatcher>,
+    ) {
+        let key = match event {
+            Event::Key(key) if key.kind == KeyEventKind::Release => None,
+            Event::Key(key) => key_of(&key),
+            Event::Paste(text) => Some(Key::Paste(text)),
+            _ => None,
+        };
+        if key.is_some_and(|key| self.key(&key)) {
+            self.edit(terminal, events, signals);
+        }
+    }
+
+    /// Whether the text is to be opened in an editor.
+    fn key(&mut self, key: &Key) -> bool {
+        let Some(open) = &mut self.open else {
+            return false;
+        };
+        if open.sent.is_some() {
+            // The run looks at the answer.
+            return false;
+        }
+        let Some(form) = self.forms.get_mut(&open.id) else {
+            return false;
+        };
+        match form.key(key) {
+            Did::Something => open.hold(),
+            Did::Later => {
+                self.put_off.push(open.id.clone());
+                self.close();
+            }
+            Did::Editor => {
+                open.hold();
+                return true;
+            }
+            Did::Answer(answer) => {
+                open.hold();
+                let (run, question) = (open.run.clone(), open.question.clone());
+                let (tell, told) = channel();
+                std::thread::spawn(move || {
+                    let _ = tell.send(folder::send(&run, &question, answer, FROM, TAKES));
+                });
+                open.sent = Some(told);
+            }
+        }
+        false
+    }
+
+    /// What has become of the question since. *state_of* gives the state of a run, which says
+    /// who else has answered.
+    pub fn look<'s>(
+        &mut self,
+        events: &mut EventReader,
+        state_of: impl Fn(&str) -> Option<&'s Value>,
+    ) -> Looked {
+        let was_open = self.is_open();
+        let mut needs_draw = self.look_at_the_answer(events);
+        if let Some(open) = &mut self.open {
+            if open.sent.is_none() && open.looked.elapsed() >= LOOKS {
+                open.looked = Instant::now();
+                needs_draw = true;
+                if !open.question.folder.join("question.json").exists() {
+                    self.has_gone();
+                } else if let Some(from) = open.question.answered_from() {
+                    // It is gone in a moment, if its run takes that.
+                    self.gone = Some(Gone::of(open, Some(from)));
+                } else {
+                    self.gone = None;
+                }
+            }
+        }
+        if let Some(gone) = self.gone.take_if(|_| self.open.is_none()) {
+            let state = state_of(&gone.run_id);
+            match gone.says(state) {
+                Some(said) => self.said = Some(said),
+                None => self.gone = Some(gone),
+            }
+        }
+        let said = self.said.take();
+        Looked {
+            needs_draw: needs_draw || was_open != self.is_open() || said.is_some(),
+            said,
+        }
+    }
+
+    /// Somebody else was faster, or the run has ended.
+    fn has_gone(&mut self) {
+        let Some(open) = self.close() else { return };
+        self.forms.remove(&open.id);
+        let from = self.gone.take().filter(|gone| gone.id == open.id);
+        let from = from.and_then(|gone| gone.from);
+        let from = from.or_else(|| open.question.answered_from());
+        self.gone = Some(Gone::of(&open, from));
+    }
+
+    fn look_at_the_answer(&mut self, events: &mut EventReader) -> bool {
+        let Some(open) = &mut self.open else {
+            return false;
+        };
+        let outcome = match open.sent.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => return false,
+            Some(Ok(outcome)) => outcome,
+            Some(Err(TryRecvError::Disconnected)) => {
+                Err(FolderError("the answer couldn't be sent".to_string()))
+            }
+        };
+        open.sent = None;
+        let form = self.forms.get_mut(&open.id);
+        let said = match outcome {
+            Err(err) => {
+                if let Some(form) = form {
+                    form.not_edited(&err.to_string());
+                }
+                return true;
+            }
+            Ok(Outcome::Refused(errors)) => {
+                let nothing = || vec!["it gave no reason".to_string()];
+                let errors = Some(errors).filter(|errors| !errors.is_empty());
+                if let Some(form) = form {
+                    form.refused(&joined(errors.unwrap_or_else(nothing)));
+                }
+                return true;
+            }
+            Ok(Outcome::Another) => {
+                self.has_gone();
+                return true;
+            }
+            Ok(Outcome::Taken) => "has your answer",
+            Ok(Outcome::Gone) => "the run has ended, and hasn't taken the answer",
+            Ok(Outcome::Waits) => {
+                "the run hasn't looked at the answer yet: it will once it goes on"
+            }
+        };
+        let Some(open) = self.close() else {
+            return true;
+        };
+        self.forms.remove(&open.id);
+        self.said = Some(format!("{}: {said}", step_of(&open.question)));
+        // What is typed before the next question is there must not answer it.
+        events.discard();
+        let run_id = text(&open.run.data, "run_id");
+        self.open_next(run_id.as_deref(), open.ctrl_c, open.done + 1);
+        true
+    }
+
+    /// osi leaves the screen to the editor until that has ended. Ctrl-C is the editor's.
+    fn edit(
+        &mut self,
+        terminal: &mut FullScreenTerminal,
+        events: &mut EventReader,
+        signals: &mut Option<SignalWatcher>,
+    ) {
+        let Some(open) = &mut self.open else { return };
+        let Some(form) = self.forms.get_mut(&open.id) else {
+            return;
+        };
+        let text = match EditedText::new(form.text_to_edit()) {
+            Ok(text) => text,
+            Err(why) => return form.not_edited(&why),
+        };
+        // Else osi would read the keys that are typed in the editor.
+        if !events.rest() {
+            return form.not_edited("The editor can't have this terminal.");
+        }
+        terminal.lend();
+        let edited = text.open().and_then(|mut editor| {
+            let mut typed = Instant::now();
+            let mut ends = None;
+            while matches!(editor.try_wait(), Ok(None)) {
+                let has_to_end = signals.as_mut().is_some_and(SignalWatcher::has_one_to_end);
+                if has_to_end && ends.is_none() {
+                    ends = Some(Instant::now() + EDITOR_CLOSES);
+                    // SAFETY: it takes no pointer, and the program is this one's child.
+                    unsafe { libc::kill(editor.id() as libc::pid_t, libc::SIGTERM) };
+                }
+                if ends.is_some_and(|ends| Instant::now() >= ends) {
+                    let _ = editor.kill();
+                }
+                if typed.elapsed() >= EDITING {
+                    typed = Instant::now();
+                    open.hold();
+                }
+                std::thread::sleep(EDITOR_LOOKS);
+            }
+            text.text()
+        });
+        std::thread::sleep(ON_ITS_WAY);
+        if let Some(signals) = signals {
+            signals.has_one_to_end();
+        }
+        // If that fails, the next frame does, too: then osi knows that the terminal is gone.
+        let _ = terminal.take_back();
+        terminal::take_pastes(true);
+        events.go_on();
+        match edited {
+            Ok(text) => form.edited(&text),
+            Err(why) => form.not_edited(&why),
+        }
+    }
+
+    /// Over what is on the screen. *is_paused* if nothing else of the run works, as far as that
+    /// is known.
+    pub fn draw(&mut self, frame: &mut Frame, is_paused: Option<bool>, theme: &Theme) {
+        let Some(open) = &mut self.open else { return };
+        let Some(form) = self.forms.get_mut(&open.id) else {
+            return;
+        };
+        let area = frame.area();
+        let (wide, high) = box_in(area);
+        // The rule above the form is the upper side of the box.
+        let size = (wide.saturating_sub(2), high.saturating_sub(1));
+        if size != open.size {
+            open.size = size;
+            open.top = None;
+            form.resize(size);
+        }
+        let mut lines = form.lines(&open.clock(is_paused));
+        if lines.first().is_some_and(is_rule) {
+            lines.remove(0);
+        }
+        let high = (lines.len() as u16 + 2).min(area.height);
+        let top = open.top.unwrap_or((area.height - high) / 2);
+        let top = top.min(area.height - high);
+        open.top = Some(top);
+        let place = Rect {
+            x: area.x + (area.width - wide.min(area.width)) / 2,
+            y: area.y + top,
+            width: wide.min(area.width),
+            height: high,
+        };
+        let mut behind = Look::default().fg(theme.dim);
+        if let Some(background) = theme.background {
+            behind = behind.bg(background);
+        }
+        let behind = behind.remove_modifier(Modifier::all());
+        frame.buffer_mut().set_style(area, behind);
+        frame.render_widget(Clear, place);
+        let mut within = Look::default().fg(theme.text);
+        if let Some(background) = theme.background {
+            within = within.bg(background);
+        }
+        let mut block = Block::default()
+            .borders(Borders::ALL)
+            .border_set(ratatui::symbols::border::ROUNDED)
+            .border_style(Look::default().fg(theme.accent_secondary))
+            .title(open.head(wide, theme))
+            .style(within);
+        if open.sent.is_some() {
+            block = block.title_bottom(" Sending… ");
+        }
+        let inside = block.inner(place);
+        let caret = place_of_caret(&lines);
+        let rows = lines.iter().map(|line| row_of(line, theme));
+        let rows = Paragraph::new(rows.collect::<Vec<_>>());
+        frame.render_widget(rows.block(block), place);
+        if let Some((column, row)) = caret.filter(|_| open.sent.is_none()) {
+            frame.set_cursor_position(Position::new(inside.x + column, inside.y + row));
+        }
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Open {
+    /// With each key: the countdown stands while somebody is typing.
+    fn hold(&mut self) {
+        if self.question.clock().is_some() {
+            self.held = Some(Instant::now());
+            folder::hold(&self.question.folder, FROM);
+        }
+    }
+
+    fn clock(&self, is_paused: Option<bool>) -> Clock {
+        let asked = text(&self.question.data, "asked_at");
+        let asked = asked.and_then(|at| parse_instant(&at));
+        let waited = asked.map_or(0, |at| (Utc::now() - at.to_utc()).num_seconds());
+        let left = self.question.remaining();
+        Clock {
+            waited_s: waited.try_into().unwrap_or(0),
+            remaining_ms: left.map(|(left, _)| left.as_millis().try_into().unwrap_or(i64::MAX)),
+            // The run says so a moment later.
+            stands: self.held.is_some_and(|at| at.elapsed() < SAYS)
+                || left.is_some_and(|(_, stands)| stands),
+            is_paused,
+        }
+    }
+
+    fn head(&self, wide: u16, theme: &Theme) -> Row<'static> {
+        let all = self.done + self.among.1;
+        let count = match all {
+            0 | 1 => String::new(),
+            all => format!(" · {} of {all}", self.done + self.among.0 + 1),
+        };
+        let room = usize::from(wide).saturating_sub(6 + count.chars().count());
+        let title = oscilloscope_core::names::truncate_display_width(&self.title, room);
+        Row::from(Span::styled(
+            format!(" {title}{count} "),
+            Look::default().fg(theme.text).add_modifier(Modifier::BOLD),
+        ))
+    }
+}
+
+impl Gone {
+    fn of(open: &Open, from: Option<String>) -> Self {
+        Gone {
+            id: open.id.clone(),
+            path: path_of(&open.question),
+            run_id: text(&open.run.data, "run_id").unwrap_or_default(),
+            from,
+            since: Instant::now(),
+        }
+    }
+
+    /// Nothing as long as its run may still say who has answered.
+    fn says(&self, state: Option<&Value>) -> Option<String> {
+        let step = electricity_ask::name_of(&self.path);
+        let node = state.and_then(|state| questions::node_at(state, &self.path));
+        let asked = node.and_then(|node| StepQuestion::of(node.get("meta")?));
+        let asked = asked.filter(|asked| asked.id() == Some(self.id.as_str()));
+        let from = asked.and_then(StepQuestion::from).or(self.from.as_deref());
+        // The run closes its own questions when it ends.
+        match from.filter(|from| *from != "run") {
+            Some(from) => Some(format!(
+                "{step} was answered {}",
+                questions::answered_from(from)
+            )),
+            None if state.is_some() && self.since.elapsed() < SAYS => None,
+            None => Some(format!("{step} doesn't wait for an answer any more")),
+        }
+    }
+}
+
+fn id_of(question: &WaitingQuestion) -> String {
+    text(&question.data, "id").unwrap_or_default()
+}
+
+fn path_of(question: &WaitingQuestion) -> String {
+    text(&question.data, "path").unwrap_or_default()
+}
+
+fn step_of(question: &WaitingQuestion) -> String {
+    electricity_ask::name_of(&path_of(question))
+}
+
+/// The columns and the most lines of the box, with its sides.
+fn box_in(area: Rect) -> (u16, u16) {
+    let least = area.width.saturating_sub(4).min(76);
+    let wide = (area.width / 4 * 3).clamp(least, 120);
+    (wide, area.height.saturating_sub(2))
+}
+
+fn is_rule(line: &Line) -> bool {
+    matches!(line.as_slice(), [(_, Style::Rule)])
+}
+
+fn place_of_caret(lines: &[Line]) -> Option<(u16, u16)> {
+    lines.iter().enumerate().find_map(|(row, line)| {
+        let at = line.iter().position(|(_, style)| *style == Style::Caret)?;
+        let before = line[..at].iter().map(|(text, _)| Span::raw(text).width());
+        Some((before.sum::<usize>() as u16, row as u16))
+    })
+}
+
+fn row_of(line: &Line, theme: &Theme) -> Row<'static> {
+    let spans = line.iter();
+    let spans = spans.map(|(text, style)| Span::styled(text.clone(), look_of(*style, theme)));
+    Row::from(spans.collect::<Vec<_>>())
+}
+
+fn look_of(style: Style, theme: &Theme) -> Look {
+    let look = Look::default();
+    let bold = Modifier::BOLD;
+    match style {
+        Style::Plain => look.fg(theme.text),
+        Style::Accent => asks_style(theme),
+        Style::Rule => look.fg(theme.border),
+        Style::Key => look.fg(theme.keyhint_key).add_modifier(bold),
+        Style::Dim => look.fg(theme.dim),
+        Style::Bold => look.fg(theme.text).add_modifier(bold),
+        Style::Done => look.fg(theme.status_done),
+        Style::Error => look.fg(theme.error),
+        Style::Chosen if theme.accent_secondary == Color::Reset => {
+            look.add_modifier(bold | Modifier::REVERSED)
+        }
+        Style::Chosen => {
+            let look = look.fg(theme.on_accent).bg(theme.accent_secondary);
+            look.add_modifier(bold)
+        }
+        // The terminal's own cursor stands there.
+        Style::Field | Style::Caret if theme.selection_bg == Color::Reset => {
+            look.add_modifier(Modifier::UNDERLINED)
+        }
+        Style::Field | Style::Caret => look.fg(theme.selection_fg).bg(theme.selection_bg),
+    }
+}
+
+/// The key of a form, as `electricity_ask::Keys` has it for the bytes of a terminal.
+fn key_of(key: &KeyEvent) -> Option<Key> {
+    let has = |modifier| key.modifiers.contains(modifier);
+    let (ctrl, alt) = (has(KeyModifiers::CONTROL), has(KeyModifiers::ALT));
+    let shift = has(KeyModifiers::SHIFT);
+    Some(match key.code {
+        KeyCode::Char(c) if ctrl && !alt => match c.to_ascii_lowercase() {
+            'a' => Key::Home,
+            'b' => Key::Left,
+            'd' => Key::Delete,
+            'e' => Key::End,
+            'f' => Key::Right,
+            'g' => Key::Editor,
+            'h' => Key::Backspace,
+            'j' => Key::NewLine,
+            'n' => Key::Down,
+            'p' => Key::Up,
+            'u' => Key::DeleteLine,
+            'w' => Key::DeleteWord,
+            _ => return None,
+        },
+        KeyCode::Char('b') if alt && !ctrl => Key::WordLeft,
+        KeyCode::Char('f') if alt && !ctrl => Key::WordRight,
+        KeyCode::Char(_) if alt != ctrl => return None,
+        KeyCode::Char(c) => Key::Text(c.to_string()),
+        KeyCode::Enter if ctrl || alt || shift => Key::NewLine,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Tab if shift => Key::BackTab,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::BackTab => Key::BackTab,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Up if alt => Key::AltUp,
+        KeyCode::Down if alt => Key::AltDown,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left if alt || ctrl => Key::WordLeft,
+        KeyCode::Right if alt || ctrl => Key::WordRight,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Backspace if alt => Key::DeleteWord,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Delete,
+        _ => return None,
+    })
+}

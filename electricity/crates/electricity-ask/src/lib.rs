@@ -33,7 +33,7 @@ mod waiting;
 pub use answers::{Looked, check_answer, default_answer, look_at_answer};
 pub use colors::Colors;
 pub use draft::{Draft, as_typed, first_drafts, look_at_drafts};
-pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, put_off};
+pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, name_of, put_off};
 pub use edited_text::EditedText;
 pub use form::{Form, ReadOptions, Reading, read_form};
 pub use keys::{Keys, Sent};

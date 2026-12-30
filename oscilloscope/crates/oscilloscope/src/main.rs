@@ -22,7 +22,9 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod answering;
 mod biggest_calls_view;
+mod events;
 mod exit_trace;
 mod flow_timeline;
 mod flow_track;
@@ -44,7 +46,7 @@ mod transcript_files;
 mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
-use crossterm::event::{self, Event as CEvent, KeyEventKind};
+use crossterm::event::{Event as CEvent, KeyEventKind};
 use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
@@ -59,6 +61,8 @@ use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::theme::{Loaded, Origin};
 use oscilloscope_core::transcript::StepTranscript;
 
+use answering::{Answering, CtrlC};
+use events::EventReader;
 use keys::App;
 use oscilloscope_core::supervise::{
     ForwardSignal, SignalEvent, SignalWatcher, SupervisedChild, exit_code,
@@ -2320,64 +2324,6 @@ fn hang_up_verdict(polled: std::io::Result<libc::c_short>) -> Option<bool> {
     }
 }
 
-/// From a real `sample` of a
-/// still-spinning `osi`: `stdin_hung_up`'s own pre-check, run between
-/// crossterm calls, never gets another turn once the main thread is
-/// actually *inside* `event::poll`/`event::read` when the hang-up
-/// happens -- the overwhelmingly common case, since that call blocks
-/// for up to `KEY_POLL_INTERVAL` out of every tick. Crossterm 0.29's
-/// own mio-based event source (`event::source::unix::mio::try_read`)
-/// has an inner `read()` loop with no `Ok(0)` (EOF) arm at all: once
-/// a hung-up pty slave starts returning zero bytes, every attempt
-/// takes the same `Ok(read_count)` branch forever (`read_count == 0`
-/// skips the parser, finds nothing new, and the `loop` just tries
-/// `read()` again) -- it never reaches the outer poll-timeout check
-/// again, so `try_read`, and therefore `event::poll`, never returns
-/// at all once this state is hit. No pre-check on the *same* thread
-/// can ever get a chance to run again either.
-///
-/// The only fix is not letting the main thread sit inside crossterm
-/// in the first place: this spawns crossterm's own blocking
-/// `event::read()` loop onto its own thread, forwarding whatever it
-/// eventually produces (or never does, if it gets stuck exactly as
-/// above) over a channel the main loop only ever waits on with its
-/// own bounded `recv_timeout`, checking `stdin_hung_up()` itself on
-/// every one of *its own* ticks regardless of whether the reader
-/// thread ever answers again. A reader thread stuck forever inside
-/// crossterm after a hang-up is harmless: nothing ever joins it, and
-/// every caller of this function ends the whole process outright
-/// (`std::process::exit`, after its own normal cleanup) the moment
-/// its own main loop decides to leave, taking the stuck thread down
-/// with it without needing any cooperation from it at all.
-/// The channel [`spawn_event_reader`] hands back -- named so a
-/// function that takes one as a parameter (rather than spawning its
-/// own) doesn't have to spell out the full `Receiver<...>` type
-/// itself (issue #698: the Runs screen and an attached run share
-/// exactly one of these for the whole process, passed by ownership
-/// between the two, never two reader threads at once).
-type EventReader = std::sync::mpsc::Receiver<std::io::Result<CEvent>>;
-
-fn spawn_event_reader() -> EventReader {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        loop {
-            let mut event = event::read();
-            let stop = event.is_err();
-            if let Ok(CEvent::Key(key)) = &mut event {
-                if let Some(esc) = keys::take_esc_read_with(key) {
-                    if tx.send(Ok(CEvent::Key(esc))).is_err() {
-                        break;
-                    }
-                }
-            }
-            if tx.send(event).is_err() || stop {
-                break;
-            }
-        }
-    });
-    rx
-}
-
 /// Which row's own details the details pane shows next redraw
 /// (#610): the state pane's own selection, when it was the one that
 /// last actually changed (`App::details_source`, joined back onto
@@ -3057,7 +3003,8 @@ fn run_tui(
     // Design: crossterm's own blocking
     // `event::read()` runs on its own thread from here on, never
     // this one -- see `spawn_event_reader`'s own doc comment.
-    let event_rx = spawn_event_reader();
+    let mut event_rx = EventReader::spawn();
+    let mut answering = Answering::of_the_user();
 
     let mut last_draw = Instant::now() - REDRAW_INTERVAL;
     let mut last_rebuild = Instant::now() - RENDER_REBUILD_INTERVAL;
@@ -3453,7 +3400,7 @@ fn run_tui(
             lost_terminal_check = Some("poll_revents");
         }
         if !terminal_gone {
-            match event_rx.recv_timeout(KEY_POLL_INTERVAL) {
+            match event_rx.next(KEY_POLL_INTERVAL, answering.is_open()) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     terminal_gone = true;
@@ -3463,6 +3410,10 @@ fn run_tui(
                     terminal_gone = true;
                     lost_terminal_check = Some("read_error");
                     lost_terminal_detail = Some(err.to_string());
+                }
+                Ok(Ok(ev)) if answering.takes(&ev) => {
+                    answering.take(ev, &mut terminal, &mut event_rx, &mut signals);
+                    needs_draw = true;
                 }
                 Ok(Ok(ev)) => match ev {
                     CEvent::Key(key) if key.kind == KeyEventKind::Press => {
@@ -3535,6 +3486,10 @@ fn run_tui(
                                 if terminal.copy(&reference).is_ok() {
                                     app.say_copied(reference);
                                 }
+                            }
+                            keys::Action::Answer => {
+                                let run_id = render_state.header.run_id.as_deref();
+                                answering.open(run_id, CtrlC::StopsTheRun);
                             }
                             keys::Action::CycleTheme => {
                                 // Only logs the fallback
@@ -3682,6 +3637,11 @@ fn run_tui(
         // Issue #953: this run's record, when another process had the
         // history file locked as it ended.
         history.write_waiting();
+        let looked = answering.look(&mut event_rx, |_| current_state.as_ref());
+        needs_draw |= looked.needs_draw;
+        if let Some(said) = looked.said {
+            app.say(said);
+        }
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
@@ -3730,6 +3690,8 @@ fn run_tui(
                     signal_screen.as_ref(),
                     transcript_view.as_deref(),
                 );
+                let is_paused = render_state.header.waits.paused_now_s.is_some();
+                answering.draw(f, Some(is_paused), ctx.theme);
             });
             last_draw = Instant::now();
             needs_draw = false;
@@ -3829,6 +3791,7 @@ fn run_tui(
     // own `Drop`) and hands that write to stdout. With the terminal
     // gone there is nothing left to show a cursor on or to hand that
     // write to, so skip the whole drop.
+    answering.leave();
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -4752,6 +4715,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             false,
             true,
             oscilloscope_core::screens::Screen::default(),
+            &mut Answering::of_the_user(),
         ) {
             WatchOutcome::Exited(code, _) => code,
             // `opened_from_runs` is false here, so `run_tui_watch`
@@ -4874,6 +4838,7 @@ fn run_tui_watch(
     opened_from_runs: bool,
     manage_terminal: bool,
     starting_screen: oscilloscope_core::screens::Screen,
+    answering: &mut Answering,
 ) -> WatchOutcome {
     let mut live_poller = LiveStatePoller::new(&live_state_path);
     let mut events_tailer = EventsTailer::new(run_dir.join("events.jsonl"));
@@ -5027,7 +4992,7 @@ fn run_tui_watch(
     // spawned fresh only now, with raw mode and the terminal's own
     // input queue already flushed above, when this function owns the
     // whole terminal lifecycle itself (issue #883).
-    let event_rx = event_rx.unwrap_or_else(spawn_event_reader);
+    let mut event_rx = event_rx.unwrap_or_else(EventReader::spawn);
     let mut last_draw = Instant::now() - REDRAW_INTERVAL;
     let mut last_rebuild = Instant::now() - RENDER_REBUILD_INTERVAL;
     // See `run_tui`'s own comment above.
@@ -5523,10 +5488,14 @@ fn run_tui_watch(
         // whether the reader thread answered this time.
         let mut terminal_gone = stdin_hung_up();
         if !terminal_gone {
-            match event_rx.recv_timeout(KEY_POLL_INTERVAL) {
+            match event_rx.next(KEY_POLL_INTERVAL, answering.is_open()) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => terminal_gone = true,
                 Ok(Err(_)) => terminal_gone = true,
+                Ok(Ok(ev)) if answering.takes(&ev) => {
+                    answering.take(ev, &mut terminal, &mut event_rx, &mut signals);
+                    needs_draw = true;
+                }
                 Ok(Ok(ev)) => match ev {
                     CEvent::Key(key) if key.kind == KeyEventKind::Press => {
                         // Watch owns no engine to cancel (DESIGN.md
@@ -5597,6 +5566,10 @@ fn run_tui_watch(
                                 if terminal.copy(&reference).is_ok() {
                                     app.say_copied(reference);
                                 }
+                            }
+                            keys::Action::Answer => {
+                                let run_id = render_state.header.run_id.as_deref();
+                                answering.open(run_id, CtrlC::LeavesOsi);
                             }
                             keys::Action::CycleTheme => {
                                 // See `run_tui`'s own
@@ -5704,6 +5677,11 @@ fn run_tui_watch(
             }
         }
 
+        let looked = answering.look(&mut event_rx, |_| last_state.as_ref());
+        needs_draw |= looked.needs_draw;
+        if let Some(said) = looked.said {
+            app.say(said);
+        }
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
@@ -5757,6 +5735,8 @@ fn run_tui_watch(
                     signal_screen.as_ref(),
                     transcript_view.as_deref(),
                 );
+                let is_paused = render_state.header.waits.paused_now_s.is_some();
+                answering.draw(f, Some(is_paused), ctx.theme);
             });
             last_draw = Instant::now();
             needs_draw = false;
@@ -5772,6 +5752,7 @@ fn run_tui_watch(
     // own `Drop`) and hands that write to stdout. With the terminal
     // gone there is nothing left to show a cursor on or to hand that
     // write to, so skip the whole drop.
+    answering.leave();
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -5898,6 +5879,7 @@ fn attach_discovered_run(
     no_history: bool,
     event_rx: EventReader,
     starting_screen: oscilloscope_core::screens::Screen,
+    answering: &mut Answering,
 ) -> WatchOutcome {
     let Some(run_dir) = run.run_dir.clone() else {
         // Nothing `discover_runs` itself ever returns reaches this --
@@ -5967,6 +5949,7 @@ fn attach_discovered_run(
         // Runs owns the `TerminalGuard` for the whole session.
         false,
         starting_screen,
+        answering,
     )
 }
 
@@ -5978,6 +5961,7 @@ fn attach_earlier_run(
     theme_name: theme::ThemeChoice,
     no_history: bool,
     event_rx: EventReader,
+    answering: &mut Answering,
 ) -> WatchOutcome {
     let Some(run_dir) = run.run_dir.as_ref().map(PathBuf::from) else {
         return WatchOutcome::Exited(ExitCode::from(1), Vec::new());
@@ -6028,6 +6012,7 @@ fn attach_earlier_run(
         true,
         false,
         oscilloscope_core::screens::Screen::Flow,
+        answering,
     )
 }
 
@@ -7640,8 +7625,8 @@ mod tests {
             cells.map(|cell| cell.symbol()).collect()
         }
 
-        fn press(&mut self, code: event::KeyCode) -> String {
-            let key = event::KeyEvent::from(code);
+        fn press(&mut self, code: crossterm::event::KeyCode) -> String {
+            let key = crossterm::event::KeyEvent::from(code);
             self.app.handle_key(key, &[], &[], true, false, None);
             self.screen()
         }
@@ -7653,7 +7638,7 @@ mod tests {
     fn the_signals_open_step_stays_when_another_call_starts_under_its_row() {
         let mut run = SignalRun::new();
         assert!(run.screen().contains(LEDGER_HEAD));
-        let opened = run.press(event::KeyCode::Enter);
+        let opened = run.press(crossterm::event::KeyCode::Enter);
         assert!(opened.contains("ask · Selected"), "{opened}");
         assert!(!opened.contains(LEDGER_HEAD));
         run.start_pass(1);
@@ -7669,10 +7654,22 @@ mod tests {
     fn enter_opens_the_signals_step_and_closes_it() {
         let mut run = SignalRun::new();
         run.screen();
-        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
-        assert!(run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
-        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
-        assert!(run.press(event::KeyCode::Esc).contains(LEDGER_HEAD));
+        assert!(
+            !run.press(crossterm::event::KeyCode::Enter)
+                .contains(LEDGER_HEAD)
+        );
+        assert!(
+            run.press(crossterm::event::KeyCode::Enter)
+                .contains(LEDGER_HEAD)
+        );
+        assert!(
+            !run.press(crossterm::event::KeyCode::Enter)
+                .contains(LEDGER_HEAD)
+        );
+        assert!(
+            run.press(crossterm::event::KeyCode::Esc)
+                .contains(LEDGER_HEAD)
+        );
     }
 
     /// `[` and `]` go to every step that has started, whether or not it
@@ -7681,7 +7678,7 @@ mod tests {
     fn the_signals_open_step_moves_to_a_loop_and_to_a_loops_call() {
         let mut run = SignalRun::new();
         run.screen();
-        run.press(event::KeyCode::Enter);
+        run.press(crossterm::event::KeyCode::Enter);
         run.start_pass(1);
         run.screen();
         for (code, path, title) in [
@@ -7690,7 +7687,7 @@ mod tests {
         ] {
             let mut at_path = false;
             for _ in 0..5 {
-                let screen = run.press(event::KeyCode::Char(code));
+                let screen = run.press(crossterm::event::KeyCode::Char(code));
                 assert!(!screen.contains(LEDGER_HEAD), "{screen}");
                 at_path = run.app.selected_path.as_deref() == Some(path);
                 if at_path {
@@ -7707,7 +7704,7 @@ mod tests {
     fn the_signals_open_step_closes_when_its_step_is_gone() {
         let mut run = SignalRun::new();
         run.screen();
-        run.press(event::KeyCode::Enter);
+        run.press(crossterm::event::KeyCode::Enter);
         run.app.selected_path = Some("prime.elsewhere".to_string());
         assert!(run.screen().contains(LEDGER_HEAD));
         assert!(!run.app.tape_fullscreen_step);

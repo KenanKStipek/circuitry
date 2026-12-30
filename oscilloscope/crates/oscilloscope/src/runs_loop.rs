@@ -686,10 +686,11 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
     let mut runs = Runs::new(no_history);
     let mut state = keys::RunsState::default();
     let mut theme_name = theme_name;
-    let mut reader = spawn_event_reader();
+    let mut reader = EventReader::spawn();
+    let mut answering = Answering::of_the_user();
     let (code, output) = loop {
         let (action, handed_back, new_theme) =
-            run_runs_leg(&mut runs, &mut state, theme_name, reader);
+            run_runs_leg(&mut runs, &mut state, theme_name, reader, &mut answering);
         theme_name = new_theme;
         let opened = match &action {
             RunsAction::Open(OpenRun::Current(run)) => run.run_id.clone(),
@@ -704,10 +705,16 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
                 no_history,
                 handed_back,
                 oscilloscope_core::screens::Screen::Flow,
+                &mut answering,
             ),
-            RunsAction::Open(OpenRun::Earlier(run)) => {
-                attach_earlier_run(&run, no_animation, theme_name, no_history, handed_back)
-            }
+            RunsAction::Open(OpenRun::Earlier(run)) => attach_earlier_run(
+                &run,
+                no_animation,
+                theme_name,
+                no_history,
+                handed_back,
+                &mut answering,
+            ),
         };
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),
@@ -741,7 +748,8 @@ fn run_runs_leg(
     runs: &mut Runs,
     state: &mut keys::RunsState,
     mut theme_name: theme::ThemeChoice,
-    event_rx: EventReader,
+    mut event_rx: EventReader,
+    answering: &mut Answering,
 ) -> (RunsAction, EventReader, theme::ThemeChoice) {
     let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(terminal) => terminal,
@@ -776,6 +784,16 @@ fn run_runs_leg(
         runs.read_finished();
         runs.tick();
         needs_draw |= runs.is_due();
+        let looked = answering.look(&mut event_rx, |run_id| {
+            let slot = runs.slots.iter().find(|it| it.run_id() == Some(run_id));
+            slot?.last_state.as_ref()
+        });
+        needs_draw |= looked.needs_draw;
+        if let Some(said) = looked.said {
+            state.note = Some(said);
+            // Its run may ask no more.
+            last_refresh = None;
+        }
         if needs_draw && last_draw.is_none_or(|t| t.elapsed() >= REDRAW_INTERVAL) {
             let now = now_rfc3339();
             if runs.is_due() {
@@ -803,6 +821,10 @@ fn run_runs_leg(
                     &now,
                     &ctx,
                 );
+                let waits = runs.screen.running.get(state.cursor);
+                let waits = waits.filter(|run| !run.is_only_asking);
+                let is_paused = waits.map(|run| run.header.waits.paused_now_s.is_some());
+                answering.draw(frame, is_paused, &theme);
             });
             last_draw = Some(Instant::now());
             needs_draw = false;
@@ -820,13 +842,17 @@ fn run_runs_leg(
             } else {
                 Duration::ZERO
             };
-            event_rx.recv_timeout(wait)
+            event_rx.next(wait, answering.is_open())
         };
         match event {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) | Ok(Err(_)) => {
                 lost_terminal = true;
                 break RunsAction::Quit(0);
+            }
+            Ok(Ok(event)) if answering.takes(&event) => {
+                answering.take(event, &mut terminal, &mut event_rx, &mut signals);
+                needs_draw = true;
             }
             Ok(Ok(CEvent::Key(key))) if key.kind == KeyEventKind::Press => {
                 needs_draw = true;
@@ -839,6 +865,11 @@ fn run_runs_leg(
                         Ok(run) => break 'runs RunsAction::Open(run),
                         Err(note) => state.note = note,
                     },
+                    keys::RunsKeyOutcome::Answer => {
+                        let run = runs.screen.running.get(state.cursor);
+                        let run_id = run.map(|run| run.key.as_str());
+                        answering.open(run_id, CtrlC::LeavesOsi);
+                    }
                     keys::RunsKeyOutcome::Dismiss => {
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
@@ -856,6 +887,7 @@ fn run_runs_leg(
             Ok(Ok(_)) => {}
         }
     };
+    answering.leave();
     if lost_terminal {
         std::mem::forget(terminal);
     }

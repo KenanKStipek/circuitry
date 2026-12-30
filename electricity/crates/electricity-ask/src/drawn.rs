@@ -7,7 +7,7 @@
 
 mod look;
 
-pub use look::{answered, put_off};
+pub use look::{answered, name_of, put_off};
 
 use crate::answers::{fields_of, given};
 use crate::cells::{clusters, rows, width};

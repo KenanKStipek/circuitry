@@ -6,16 +6,16 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, look_at_runs_in, send, timestamp,
+    OpenQuestion, Outcome, QuestionsOfRun, Sent, look_at_runs_in, send, timestamp,
 };
 use electricity_value::{Dict, Value};
 use support::{
     AutoKill, DrainedPty, TestHome, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, osi_command, send_bytes, spawn_osi_on_pty, wait_for_screen_texts, wait_with_timeout,
-    write_doc,
+    open_pty, osi_command, send_bytes, spawn_osi_on_pty, wait_for_screen_text_gone,
+    wait_for_screen_texts, wait_with_timeout, write_doc,
 };
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -160,6 +160,86 @@ fn enter_on_runs_opens_a_run_that_only_waits_on_its_question() {
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi.into_inner(), WAIT);
     assert!(status.success(), "{status:?}");
+}
+
+/// The questions of a run that writes no files, one after the other, and what is typed for them.
+#[test]
+fn a_opens_the_form_of_the_selected_run_and_every_key_is_the_forms() {
+    let home = TestHome::new();
+    let run_id = "a5c00000-run";
+    let (first, mut run) = ask(&home, run_id, "What next?");
+    let field = |question| Value::Dict(dict(&[("question", question)]));
+    let mut form = dict(&[]);
+    form.insert(Value::from("fields"), Value::List(vec![field("Who?")]));
+    let mut asked = dict(&[("path", "prime.ship.who")]);
+    asked.insert(Value::from("form"), Value::Dict(form));
+    let second = run.ask(asked).unwrap();
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    wait_for(&captured, &["What next?", "a Answer"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["go asks · 1 of 2", "ctrl+c Quit"]);
+    // Keys of osi are text here, and a paste is one text.
+    send_bytes(&mut master, b"q?T0 ");
+    send_bytes(&mut master, b"\x1b[200~pasted\rtwo\x1b[201~");
+    wait_for(&captured, &["q?T0 pasted two"]);
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen_text_gone(&captured, "go asks · 1 of 2", WAIT);
+    // The next one, and then the first with what was typed.
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["who asks · 2 of 2"]);
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen_text_gone(&captured, "who asks · 2 of 2", WAIT);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["go asks · 1 of 2", "q?T0 pasted two"]);
+    send_bytes(&mut master, b"\r");
+    let sent = wait_for_the_answer(&first);
+    assert_eq!(sent.source, "osi");
+    refuse(&first, &sent, "that is no plan");
+    wait_for(&captured, &["that is no plan", "q?T0 pasted two"]);
+    send_bytes(&mut master, b"\x15plan\r");
+    let mut first = first;
+    assert_eq!(answer_text(&wait_for_the_answer(&first)), "plan");
+    first.take();
+    wait_for(&captured, &["who asks · 2 of 2"]);
+    // Somebody else is faster.
+    let runs = look_at_runs_in(&home.path().join("questions")).unwrap();
+    let mut second = second;
+    second.send(Value::from("me"), "terminal").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    second.take();
+    wait_for(&captured, &["who was answered in the terminal"]);
+    assert_eq!(runs.len(), 1);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+}
+
+/// What osi has sent, as its run finds it.
+#[track_caller]
+fn wait_for_the_answer(question: &OpenQuestion) -> Sent {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(sent) = question.answer() {
+            return sent;
+        }
+        assert!(Instant::now() < deadline, "osi has sent no answer");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn refuse(question: &OpenQuestion, sent: &Sent, why: &str) {
+    question.refuse(sent, vec![why.to_string()]).unwrap();
+}
+
+/// The only text in an answer.
+fn answer_text(sent: &Sent) -> String {
+    let given = &sent.given;
+    let only = given.as_dict().and_then(|it| it.values().next());
+    let text = only.unwrap_or(given).as_str();
+    text.unwrap_or_default().to_string()
 }
 
 #[test]

@@ -899,32 +899,22 @@ pub fn draw_runs(
         let text = "nothing running · looking again every 2s";
         frame.render_widget(Paragraph::new(says(text)), status);
     }
-    draw_key_bar(
-        frame,
-        row(area.height - 1),
-        if state.clock {
-            &[
-                ("←→", "Scroll"),
-                ("+/-", "Zoom"),
-                ("↑↓", "Select"),
-                ("enter", "Open"),
-                ("t", "Blocks"),
-                ("x", "Dismiss"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ]
-        } else {
-            &[
-                ("↑↓", "Select"),
-                ("enter", "Open"),
-                ("t", "Timeline"),
-                ("x", "Dismiss"),
-                ("?", "Help"),
-                ("q", "Quit"),
-            ]
-        },
-        ctx,
-    );
+    let current = screen.running.get(state.cursor);
+    let answer = current.is_some_and(RunBlock::asks);
+    let answer = answer.then_some(("a", "Answer")).into_iter();
+    let keys: &[(&str, &str)] = match state.clock {
+        true => &[
+            ("←→", "Scroll"),
+            ("+/-", "Zoom"),
+            ("↑↓", "Select"),
+            ("enter", "Open"),
+            ("t", "Blocks"),
+        ],
+        false => &[("↑↓", "Select"), ("enter", "Open"), ("t", "Timeline")],
+    };
+    let others = [("x", "Dismiss"), ("?", "Help"), ("q", "Quit")];
+    let keys = answer.chain(keys.iter().copied()).chain(others);
+    draw_key_bar(frame, row(area.height - 1), &keys.collect::<Vec<_>>(), ctx);
     if state.help_open {
         draw_runs_help(frame, state.clock, ctx);
     }

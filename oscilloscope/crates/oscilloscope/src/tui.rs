@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::keys::{App, Dialog, Pane};
+use crate::keys::{App, Dialog, Notice, Pane};
 use crate::theme::Theme;
 
 /// Everything a draw function needs to style a cell: the active
@@ -485,8 +485,12 @@ pub(crate) fn question_spans(
     }
     let command = header.run_id.as_deref().map(questions::answer_command);
     let command = command.map_or(String::new(), |command| format!(" · {command}"));
-    let room = (width as usize).saturating_sub(" ?  asks ".len() + display_width(&command));
-    if display_width(&place) + display_width(&ago) > room {
+    // The key bar has the key that answers it here.
+    let needed = display_width(&place) + display_width(&ago);
+    let room = (width as usize).saturating_sub(" ?  asks ".len());
+    let command = Some(command).filter(|it| needed + display_width(it) <= room);
+    let command = command.unwrap_or_default();
+    if needed > room {
         ago.clear();
     }
     let text = Style::default().fg(ctx.theme.text);
@@ -504,16 +508,17 @@ pub(crate) fn question_spans(
 /// A run osi couldn't compile a plan for says so on the status line
 /// of every screen (issue #933, DESIGN.md §6.3h), in place of
 /// whatever that line would otherwise read.
-fn draw_plan_notice_status_line(frame: &mut Frame, area: Rect, notice: &str, ctx: &DrawCtx) {
+fn draw_notice_status_line(frame: &mut Frame, area: Rect, notice: Notice, ctx: &DrawCtx) {
+    let (text, color) = match notice {
+        Notice::Said(text) => (text, ctx.theme.text),
+        Notice::Warning(text) => (text, ctx.theme.warning),
+    };
     let text = oscilloscope_core::names::truncate_display_width(
-        &format!(" ▸ {notice}"),
+        &format!(" ▸ {text}"),
         area.width as usize,
     );
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            text,
-            Style::default().fg(ctx.theme.warning),
-        ))),
+        Paragraph::new(Line::from(Span::styled(text, Style::default().fg(color)))),
         area,
     );
 }
@@ -532,12 +537,12 @@ fn draw_tape_status_line(
     header: &oscilloscope_core::render::Header,
     narrow: bool,
     dialog_open: bool,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -633,6 +638,19 @@ pub(crate) fn draw_finished_step_line(
         Span::styled(format!("{tokens}{age}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The key bar of a run's screen: with the key for its question, first, as long as one is open.
+fn draw_run_key_bar(
+    frame: &mut Frame,
+    area: Rect,
+    items: &[(&str, &str)],
+    header: &oscilloscope_core::render::Header,
+    ctx: &DrawCtx,
+) {
+    let answer = (!header.waits.open.is_empty()).then_some(("a", "Answer"));
+    let items: Vec<(&str, &str)> = answer.into_iter().chain(items.iter().copied()).collect();
+    draw_key_bar(frame, area, &items, ctx);
 }
 
 /// A key bar line (§3.2), shared by every screen: `items` in
@@ -4761,7 +4779,7 @@ fn draw_tape(
             ),
         )
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     if app.tape_fullscreen_step && screen.selected.is_some() {
@@ -4876,7 +4894,7 @@ fn draw_signal(
     );
     if app.tape_fullscreen_step && screen.open_step.is_some() {
         let keys = fullscreen_step_key_bar_items(true);
-        draw_key_bar(frame, sections[3], &keys, ctx);
+        draw_run_key_bar(frame, sections[3], &keys, header, ctx);
         draw_focused_step_detail(
             frame,
             sections[1],
@@ -4890,7 +4908,7 @@ fn draw_signal(
     }
     draw_signal_pane(frame, sections[1], full_area, screen, header, app, ctx);
     let keys = signal_key_bar_items(&app.signal_enter, app.signal_view.on_calls);
-    draw_key_bar(frame, sections[3], &keys, ctx);
+    draw_run_key_bar(frame, sections[3], &keys, header, ctx);
 }
 
 /// The chart and the ledger, with the Totals row at the bottom.
@@ -5022,12 +5040,12 @@ fn draw_signal_status_line(
     area: Rect,
     screen: &oscilloscope_core::spending_screen::SpendingScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -6806,7 +6824,7 @@ fn draw_store_status_line(
         return;
     }
     if let Some(notice) = app.status_notice(!header.waits.open.is_empty()) {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -6864,7 +6882,7 @@ fn draw_store(
     } else {
         store_key_bar_items(wide, is_going, app.store_value_scroll.is_some())
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     if step_open {
@@ -8133,12 +8151,12 @@ fn draw_flow_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    notice: Option<Notice>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
-        draw_plan_notice_status_line(frame, area, notice, ctx);
+    if let Some(notice) = notice {
+        draw_notice_status_line(frame, area, notice, ctx);
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
@@ -8486,7 +8504,7 @@ fn draw_flow(
         );
         flow_key_bar_items(full_area.width, !app.follow || run_ended, app.flow_timeline)
     };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
+    draw_run_key_bar(frame, sections[3], &key_bar_items, header, ctx);
 
     let body = sections[1];
     // §5: the Story pane needs 100 columns and 30 rows both -- the
@@ -15159,7 +15177,7 @@ mod tape_frame_goldens {
         app.plan_notice = Some("no plan".to_string());
         assert_eq!(app.status_notice(true), None);
         app.warn("careful");
-        assert_eq!(app.status_notice(true), Some("careful"));
+        assert_eq!(app.status_notice(true), Some(Notice::Warning("careful")));
     }
 
     #[test]

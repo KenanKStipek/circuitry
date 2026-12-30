@@ -57,6 +57,11 @@ impl<'a> StepQuestion<'a> {
     }
 }
 
+/// The node of the step *path* in the state of a run.
+pub fn node_at<'s>(state: &'s Value, path: &str) -> Option<&'s Value> {
+    path.split('.').try_fold(state, |node, part| node.get(part))
+}
+
 /// The title of its form, or else its question.
 pub fn title(meta: &Value) -> Option<String> {
     let params = meta.get("params_rendered")?;
