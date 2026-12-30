@@ -20,14 +20,20 @@ without an error, so ``cof check`` says it (#1095):
   same time and don't see each other. In a loop without a name the path has what
   the pass before wrote.
 
+And one path has more than it looks like: ``{{prime.<step>}}`` or ``{{<step>}}``
+puts the whole step into the text, as JSON with its times and its cost, and not
+its value (#1231).
+
 :class:`StatePaths` knows every named step of a document and where it is, and
 follows a path from where it is written. A name that it doesn't know, or that
-two steps have, gets no warning. The last three are looked for only where a text
-is rendered (:func:`_reads`), never in the words around a tag.
+two steps have, gets no warning. Inputs, ``state.``, steps that run later or are
+nowhere, and whole steps are looked for only where a text is rendered
+(:func:`_reads`), never in the words around a tag.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -36,6 +42,7 @@ from typing import Any
 from .document_check import close_names
 from .finding import Finding, Rewrite
 from .prompt_compose import (
+    _effect_is_text_producing,
     _is_tree_flow,
     _tree_container_label,
     all_effect_names,
@@ -65,6 +72,11 @@ _PATH = re.compile(r"[A-Za-z0-9_.\-]+")
 #: A tag that can bring a whole part of a document, such as a step.
 _WHOLE_PART = re.compile(r"\{\{[{&#^>]")
 
+#: Any tag, up to its own end: ``{{a}}}`` is one and the brace after it.
+_ANY_TAG = re.compile(r"\{\{\{.*?\}\}\}|\{\{\s*([#^/!]?).*?\}\}", re.DOTALL)
+#: In JSON, a quote that opens or closes a string, or what a backslash escapes.
+_QUOTE = re.compile(r'\\.|(")', re.DOTALL)
+
 #: Input types whose section has no names of its own.
 _SCALAR_TYPES = ("string", "number", "integer", "boolean")
 
@@ -84,6 +96,10 @@ class _Step:
     container: _Step | None
     is_loop: bool
     is_tree: bool
+    #: What its ``.value`` is called; empty if there is none that would help.
+    value: str = ""
+    #: What a loop calls its item and its passes.
+    binds: frozenset[str] = frozenset()
     steps: _Scope = field(default_factory=dict)
 
 
@@ -99,6 +115,8 @@ class _Place:
     #: Where ``prime.<name>`` is looked up: the outermost first.
     scopes: tuple[_Scope, ...]
     loops: tuple[_Step, ...]
+    #: Where a ``<name>`` without ``prime.`` is looked up: also in the groups around.
+    short: tuple[_Scope, ...] = ()
     #: The container with a name that is around it.
     container: _Step | None = None
     #: In a `reflector`, whose steps read its own node.
@@ -119,6 +137,9 @@ class _Read:
     can_fix: bool
     #: In a section whose items can have names of their own.
     in_items: bool = False
+    #: The braces of a tag that puts the value there into the text, but not as a
+    #: value of JSON: there the whole step can be meant.
+    braces: tuple[str, str] | None = None
 
 
 class StatePaths:
@@ -130,7 +151,10 @@ class StatePaths:
         #: The path of each list of branches, and what to call the tree.
         self._trees: dict[str, str] = {}
         root: _Scope = {}
-        at_the_top = _Place(position=(), scopes=(root,), loops=())
+        at_the_top = _Place(position=(), scopes=(root,), loops=(), short=(root,))
+        #: For a declared prompt. Its tags read what is around the ``{{> name}}``
+        #: that it goes into, so a short name can be a key of a section there.
+        self._any_place = replace(at_the_top, short=())
         if _is_tree(orch):
             self._trees["effects"] = _tree_container_label(effect_path=None, name=None)
         self._declared = declared_input_names(orch)
@@ -162,14 +186,18 @@ class StatePaths:
             if kind in ("reflector", "use") and not named:
                 self._writes_unknown_names = True
             each = effect.get("each")
+            binds = {"iter", "_loop_index"} if kind == "loop" else set()
             if isinstance(each, Mapping):
-                self._bound.add(str(each.get("as") or "item"))
+                binds.add(str(each.get("as") or "item"))
+            self._bound |= binds
             step = _Step(
                 name=str(name) if named else "",
                 position=(*around.position, (path, index)),
                 container=around.container,
                 is_loop=kind == "loop",
                 is_tree=_is_tree(effect),
+                value=_value_word(effect, kind),
+                binds=frozenset(binds),
             )
             if named and targets:
                 for target in (*targets, self._named):
@@ -195,7 +223,8 @@ class StatePaths:
 
             container = step if named else around.container
             in_reflector = around.in_reflector or kind == "reflector"
-            within = _Place(step.position, scopes, loops, container, in_reflector)
+            short = (*around.short, step.steps)
+            within = _Place(step.position, scopes, loops, short, container, in_reflector)
             # A loop's own `while` and `each` are read where its body is.
             own = within if kind == "loop" else replace(around, position=step.position, loops=loops, container=None)
             self._places[here] = own
@@ -218,12 +247,100 @@ class StatePaths:
                 path, code, message = warning
                 seen.add(path)
                 found.append(Finding(f"{where}: {message}", code, where))
-        found += self._gaps(_reads(effect, self._scalars), where, place, _own_names(effect))
+        reads, own = list(_reads(effect, self._scalars)), _own_names(effect)
+        found += self._gaps(reads, where, place, own)
+        reads += _merge_reads(effect, self._scalars)
+        found += self._whole_steps(reads, where, place, own)
         return found
 
     def prompt_warnings(self, text: str, where: str) -> list[Finding]:
         """The same for a declared prompt, which any step can use."""
-        return self._gaps(_reads_in(text, "", self._scalars), where, None, _OwnNames())
+        reads, own = list(_reads_in(text, "", self._scalars)), _OwnNames()
+        return [
+            *self._gaps(reads, where, None, own),
+            *self._whole_steps(reads, where, self._any_place, own),
+        ]
+
+    def file_warnings(
+        self, effect: Mapping[str, Any] | None, where: str, texts: Iterable[tuple[str, str, str]]
+    ) -> list[Finding]:
+        """The whole steps in the files that *effect* takes its texts from, or a
+        declared prompt, for which it is ``None``. Each of *texts* is the field,
+        the name of the file and what is in it."""
+        place = self._any_place if effect is None else self._places[where]
+        own = _OwnNames() if effect is None else _own_names(effect)
+        return [
+            finding
+            for at, file, text in texts
+            for finding in self._whole_steps(
+                list(_reads_in(text, at, self._scalars)), where, place, own, file=file
+            )
+        ]
+
+    def _whole_steps(
+        self, reads: list[_Read], where: str, place: _Place, own: _OwnNames, *, file: str = ""
+    ) -> list[Finding]:
+        """What to say about each of *reads* that puts a whole step into a text."""
+        found: dict[str, Finding] = {}
+        for read in reads:
+            if read.braces is None or read.path in found:
+                continue
+            word = self._whole_step(read, place, own)
+            if not word:
+                continue
+            opening, closing = read.braces
+            fix = None
+            same = [r for r in reads if (r.at, r.path) == (read.at, read.path) and r.braces]
+            if read.can_fix and len(same) == 1:
+                fix = Rewrite(read.start, read.end, f"{read.path}.value")
+            in_file = f" in '{file}'" if file else ""
+            message = (
+                f"{where}: `{opening}{read.path}{closing}`{in_file} is the whole step, with its "
+                f"times and cost. Its {word} is `{opening}{read.path}.value{closing}`."
+            )
+            found[read.path] = Finding(message, "whole-step", where, at=read.at, fix=fix)
+        return list(found.values())
+
+    def _whole_step(self, read: _Read, place: _Place, own: _OwnNames) -> str:
+        """What to call the value of the step that *read* names as a whole at
+        *place*. Empty if it doesn't, or if nothing of the step is there yet."""
+        root, *names = read.path.split(".")
+        in_child = read.at == "inline"
+        if place.in_reflector or root in own.bound or (in_child and own.unknown_child):
+            return ""
+        if root == "prime" and names:
+            if "prime" in self._bound or (in_child and names[0] in own.steps):
+                return ""
+        else:
+            # Such a name can also be an input, what a loop around or a prompt
+            # brings, a key of the item of a section, or a name of a child.
+            names = [root, *names]
+            around = {name for loop in place.loops for name in loop.binds}
+            if in_child or read.in_items or root in self._declared or root in around:
+                return ""
+            place = replace(place, scopes=place.short)
+        if self._follow(names, None, place) is not None:
+            return ""
+        scope = next((s for s in reversed(place.scopes) if names[0] in s), {})
+        in_a_pass = False
+        while names:
+            name, *names = names
+            steps = scope.get(name, [])
+            if not in_a_pass and any(self._runs_later(place, step) for step in steps):
+                return ""
+            if not names:
+                there = in_a_pass or all(self._can_be_read(place, step) for step in steps)
+                words = {step.value for step in steps}
+                return ("value" if len(words) > 1 else "".join(words)) if there and all(words) else ""
+            one = _the_one(steps, place)
+            if one is None:
+                return ""
+            scope = one.steps
+            if one.is_loop:
+                if not _is_pass(names.pop(0)):
+                    return ""
+                in_a_pass = True
+        return ""
 
     def _gaps(
         self, reads: Iterable[_Read], where: str, place: _Place | None, own: _OwnNames
@@ -324,10 +441,16 @@ class StatePaths:
             for scope in place.scopes
             for name, steps in scope.items()
             if (step := _the_one(steps, place)) is not None
-            and step.position != place.position
+            and self._can_be_read(place, step)
+        }
+
+    def _can_be_read(self, place: _Place, step: _Step) -> bool:
+        """Whether *step* has run when the one at *place* reads it."""
+        return (
+            step.position != place.position
             and not self._runs_later(place, step)
             and self._tree_between(place, step) is None
-        }
+        )
 
     def _runs_later(self, place: _Place, step: _Step) -> bool:
         """Whether *step* stands after *place* in the same list of steps, one
@@ -456,6 +579,17 @@ def _own_names(effect: Mapping[str, Any]) -> _OwnNames:
     )
 
 
+def _value_word(effect: Mapping[str, Any], kind: str) -> str:
+    """What the ``.value`` of a step is called. A group, a loop, a reflector and a
+    ``use`` without ``outputs`` have their steps instead, and get no word."""
+    if _effect_is_text_producing(kind, effect):
+        return "text"
+    has_value = kind in ("prompt", "tool", "report") or (
+        kind == "use" and isinstance(effect.get("outputs"), Mapping)
+    )
+    return "value" if has_value else ""
+
+
 def _keeps_state(orch: Mapping[str, Any]) -> bool:
     """Whether a run starts with what the one before it wrote."""
     runtime = orch.get("runtime")
@@ -492,6 +626,12 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
         texts += _nested_strings(expect.get("template"), prefix="expect.template")
     texts += _nested_strings(effect.get("label"), prefix="label")
     texts += _nested_strings(effect.get("timeout_ms"), prefix="timeout_ms")
+    assets = effect.get("assets")
+    texts += [
+        (f"assets[{index}].ref", asset["ref"])
+        for index, asset in enumerate(assets if isinstance(assets, list) else ())
+        if isinstance(asset, Mapping) and isinstance(asset.get("ref"), str)
+    ]
     for key in ("template", "messages"):  # `{file: {from: <path>}, within: {from: <path>}}`
         nested = _nested_strings(effect.get(key), prefix=key)
         # The compiler refuses a `within` from anything but an input.
@@ -524,6 +664,17 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
             yield _Read(text, at, 0, len(text), can_fix=True)
 
 
+def _merge_reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> list[_Read]:
+    """The paths in the ``split.merge.template`` of a prompt. ``parts`` is the
+    list of the answers there. Apart from :func:`_reads`, for the prompt that
+    puts them together also has steps that aren't in the document."""
+    node: Any = effect if _kind(effect) == "prompt" else None
+    for key in ("split", "merge", "template"):
+        node = node.get(key) if isinstance(node, Mapping) else None
+    reads = _reads_in(node, "split.merge.template", scalars) if isinstance(node, str) else ()
+    return [read for read in reads if read.path.split(".")[0] != "parts"]
+
+
 def _references(container: Any, at: str) -> Iterator[str]:
     """The place of every ``{from: <path>}`` in *container*, the one at *at*.
     It isn't one itself: a parameter can be called ``from`` (#1109)."""
@@ -544,6 +695,7 @@ def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:
     if "{{=" in plain:
         return  # Other delimiters: the tags aren't where they look to be.
     sections: list[bool] = []
+    json_values = _json_values(plain, at)
     for tag in _TAG.finditer(plain):
         sign, path = tag.groups()
         if path is None:
@@ -551,10 +703,48 @@ def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:
         if sign == "/":
             del sections[-1:]
             continue
-        can_fix = plain == text and sign not in ("#", "^")
-        yield _Read(path, at, *tag.span(2), can_fix=can_fix, in_items=any(sections))
-        if sign in ("#", "^"):
+        opens = sign in ("#", "^")
+        braces = ("{{{", "}}}") if tag[0].startswith("{{{") else ("{{" + sign, "}}")
+        yield _Read(
+            path,
+            at,
+            *tag.span(2),
+            can_fix=plain == text and not opens,
+            in_items=any(sections),
+            braces=None if opens or tag.start() in json_values else braces,
+        )
+        if opens:
             sections.append(sign == "#" and path not in scalars)
+
+
+def _json_values(plain: str, at: str) -> set[int]:
+    """Where the tags start that stand for a value in the JSON that *plain* is,
+    outside of quotes: a text that is JSON with ``null`` for each of them.
+    ``params_json`` has to be JSON, so there the quotes are enough to go by if
+    sections or anything else leave that open."""
+    text, end, in_quotes, has_sections = "", 0, False, False
+    values = set()
+    for tag in _ANY_TAG.finditer(plain):
+        between = plain[end : tag.start()]
+        in_quotes ^= len([quote for quote in _QUOTE.finditer(between) if quote[1]]) % 2 == 1
+        text += between
+        end = tag.end()
+        if tag[1] in ("#", "^", "/"):
+            has_sections = True
+        elif tag[1] != "!":
+            text += "null"
+            if not in_quotes:
+                values.add(tag.start())
+    if not values:
+        return values
+    is_json, is_open = False, has_sections
+    if not has_sections:
+        try:
+            # A tag alone has no JSON around it.
+            is_json = isinstance(json.loads(text + plain[end:]), (dict, list))
+        except (ValueError, RecursionError):
+            is_open = True
+    return values if is_json or (is_open and at == "params_json") else set()
 
 
 def _is_only(name: str, read: _Read, reads: list[_Read]) -> bool:

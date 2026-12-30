@@ -6,8 +6,10 @@
 //! only: nothing here ever turns a valid document invalid, and every message
 //! is Circuitry's own, word for word.
 
+use crate::DocumentOrigin;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::path_lint::{CHILD_KEYS, StatePaths};
+use crate::prompt_files::{file_shaped, resolve_text_or_file};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 
@@ -104,6 +106,62 @@ fn walk(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>, paths: &S
         for key in CHILD_KEYS {
             let child_path = format!("{here}.{key}");
             walk(dict_get(effect_dict, key), &child_path, found, paths);
+        }
+    }
+}
+
+/// `core/lint.py::prompt_file_warnings`: the tags in the files of prompts
+/// (`{file: <path>}`) that put a whole step into the text. Apart from
+/// [`lint_findings`], which reads no file.
+pub(crate) fn prompt_file_warnings(document: &Value, origin: &DocumentOrigin) -> Vec<Finding> {
+    let mut found = Vec::new();
+    let Some(dict) = document.as_dict() else {
+        return found;
+    };
+    let effects = lint_effects_or_steps(dict);
+    let paths = StatePaths::new(document, effects);
+    let mut look = |effect: Option<&Dict>, where_: &str, at: &str, value: &Value| {
+        let file = file_shaped(value).and_then(Value::as_str);
+        if let (Some(file), Ok(text)) = (file, resolve_text_or_file(value, "file", origin)) {
+            found.extend(paths.file_warnings(effect, where_, at, file, &text));
+        }
+    };
+    let mut of_effect = |effect: &Dict, where_: &str| {
+        if let Some(template) = dict_get(effect, "template") {
+            look(Some(effect), where_, "template", template);
+        }
+        if let Some(Value::List(messages)) = dict_get(effect, "messages") {
+            for (index, message) in messages.iter().enumerate() {
+                let content = message.as_dict().and_then(|it| dict_get(it, "content"));
+                if let Some(content) = content {
+                    let at = format!("messages[{index}].content");
+                    look(Some(effect), where_, &at, content);
+                }
+            }
+        }
+    };
+    each_effect(effects, "effects", &mut of_effect);
+    each_effect(dict_get(dict, "finally"), "finally", &mut of_effect);
+    let prompts = dict_get(dict, "prompts").and_then(Value::as_dict);
+    for (name, value) in prompts.into_iter().flatten() {
+        look(None, &format!("prompts.{}", name.py_str()), "", value);
+    }
+    found
+}
+
+/// `core/lint.py::_each_effect`: every effect in the list at *path*, those in
+/// others too, and where it is.
+fn each_effect(effects: Option<&Value>, path: &str, look: &mut impl FnMut(&Dict, &str)) {
+    let Some(Value::List(items)) = effects else {
+        return;
+    };
+    for (index, effect) in items.iter().enumerate() {
+        if let Some(effect) = effect.as_dict() {
+            let here = format!("{path}[{index}]");
+            look(effect, &here);
+            for key in CHILD_KEYS {
+                each_effect(dict_get(effect, key), &format!("{here}.{key}"), look);
+            }
         }
     }
 }

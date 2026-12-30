@@ -50,7 +50,7 @@ from ..core.document_check import (
     unknown_key_errors,
     unknown_key_warnings,
 )
-from ..core.lint import lint_orchestration
+from ..core.lint import lint_orchestration, prompt_file_warnings
 from ..core.prompt_files import document_folder
 from ..core.runtime_plugins import load_plugins
 from ..core.tool_param_check import tool_param_findings
@@ -531,6 +531,11 @@ def validate_report(
                 document_dir=_document_dir,
                 confinement_root=_confinement_root,
                 declared=_root_def.prompts,
+            )
+        )
+        warnings += tuple(
+            prompt_file_warnings(
+                orch, document_dir=_document_dir, confinement_root=_confinement_root
             )
         )
         param_findings = tool_param_findings(orch)

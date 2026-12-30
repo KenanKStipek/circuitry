@@ -312,6 +312,18 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "effects:\n  - {type: tool, name: a, provider: json, params: {mode: stringify, input: {from: prime.nope, default: '{{prime.no}}'}}}\n",
         "unknown-state-path", "effects[0].params.input.from", "prime.nope", None,
     ),
+    "a whole step": (
+        "effects:\n" + STEP + "  - {type: yield, name: a, template: 'ü {{look}} {{look.value}}'}\n",
+        "whole-step", "effects[1].template", "'ü {{look}} {{look.value}}'", "look.value",
+    ),
+    "a whole step, twice in a text": (
+        "effects:\n" + STEP + "  - {type: yield, name: a, template: '{{prime.look}} {{{prime.look}}}'}\n",
+        "whole-step", "effects[1].template", "'{{prime.look}} {{{prime.look}}}'", None,
+    ),
+    "a whole step, in a parameter": (
+        "effects:\n" + STEP + "  - {type: tool, name: a, provider: json, params: {mode: parse, input: '{{&prime.look}}'}}\n",
+        "whole-step", "effects[1].params.input", "'{{&prime.look}}'", "prime.look.value",
+    ),
     "near miss of a type": (
         "effects:\n  - {type: promt, name: a, template: x}\n",
         "unknown-type", "effects[0].type", "promt", "prompt",

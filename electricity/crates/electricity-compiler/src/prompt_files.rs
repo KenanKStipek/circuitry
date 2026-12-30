@@ -688,7 +688,7 @@ fn repr_str(s: &str) -> String {
 
 /// *value* if it is shaped exactly `{file: ...}` (one key, named
 /// `"file"`) -- the same shape test [`resolve_text_or_file`] and
-/// `core/prompt_compose.py`'s own `resolve()`/`_resolve_file_field_text`
+/// `core/prompt_compose.py`'s own `resolve()`/`prompt_file_text`
 /// helpers use, factored out for [`crate::digest`]'s best-effort
 /// prompt-file scan, which (like those two) does not care *why* a value
 /// isn't `{file: ...}`-shaped, only whether it is.
