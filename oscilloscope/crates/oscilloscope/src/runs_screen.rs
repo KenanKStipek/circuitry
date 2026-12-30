@@ -318,14 +318,19 @@ impl View<'_> {
     fn push_waits(&self, row: &mut Cells, run: &RunBlock) {
         let oldest = run.header.waits.open.first();
         let waited = oldest.map(|oldest| format::format_duration(oldest.waited_s));
-        let waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
+        let mut waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
+        let used = row.used + display_width(&waited);
+        let fits = |words: &str| used + display_width(words) < self.width;
         let words = match run.state {
-            RunState::Paused if run.header.waits.cannot_go_on.is_some() => "can't go on",
-            RunState::Paused => {
-                let words = "paused, not running";
-                let used = row.used + display_width(words) + display_width(&waited);
-                if used < self.width { words } else { "paused" }
+            RunState::Paused if run.header.waits.cannot_go_on.is_some() => {
+                let words = "can't go on";
+                if !fits(words) {
+                    waited.clear();
+                }
+                words
             }
+            RunState::Paused if fits("paused, not running") => "paused, not running",
+            RunState::Paused => "paused",
             _ => "waits for you",
         };
         row.push(words, self.styles.secondary);

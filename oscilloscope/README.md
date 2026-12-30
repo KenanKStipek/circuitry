@@ -326,9 +326,10 @@ was cut off beside the question is shown as still to come: it begins again.
 - **If it can't go on,** because its document has changed or has gone, or no engine for it is on the
   `PATH`, Runs lists it as `can't go on`, the status line says why, and `a` opens no form. If the document
   has changed, the line has the command that goes on all the same, as long as the whole command fits:
-  `can't go on: release.yml has changed. All the same: cof run --resume 1a2b3c4d --force`. On a narrower
-  terminal it is in the run's own pane, at `Note` (`g` on the Tape). The middle of a long path is cut,
-  `~/Projects/⋯/site`. `cof answer` without an argument lists the whole path and the command as well.
+  `can't go on: release.yml has changed. All the same: cof run --resume 1a2b3c4d --force`. The run's own
+  pane has it at any width, at `Note`: `g` on the Tape selects it, and on 80 columns, where the Tape has no
+  pane, `2` then shows it on the Flow. The middle of a long path is cut, `~/Projects/⋯/site`. `cof answer`
+  without an argument lists the whole path, and the command as well.
 - **If it doesn't start,** the status line says why, and your answer stays. `a` (`Go On`) tries again
   and doesn't ask again.
 - **If somebody else was faster,** osi says so, and Runs selects the run that has gone on with it. Only

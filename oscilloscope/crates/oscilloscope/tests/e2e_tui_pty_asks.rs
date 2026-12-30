@@ -15,9 +15,9 @@ use electricity_ask::folder::{
 use electricity_value::{Dict, Value};
 use support::{
     AutoKill, DrainedPty, TestHome, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, osi_command, send_bytes, spawn_engine_in_its_terminal, spawn_osi_in_its_terminal,
-    spawn_osi_on_pty, spawn_osi_on_pty_with_env, wait_for_screen_text_gone, wait_for_screen_texts,
-    wait_with_timeout, write_doc,
+    open_pty, osi_command, resize_pty, send_bytes, spawn_engine_in_its_terminal,
+    spawn_osi_in_its_terminal, spawn_osi_on_pty, spawn_osi_on_pty_with_env,
+    wait_for_screen_text_gone, wait_for_screen_texts, wait_with_timeout, write_doc,
 };
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -698,10 +698,38 @@ fn that_no_engine_is_installed_is_said_before_anybody_types() {
     let nothing = work.path().join("bin");
     let path = [("PATH", nothing.as_os_str())];
     let osi = AutoKill::new(spawn_osi_on_pty_with_env(&home, &slave, &[], &path));
-    wait_for(&captured, &["paused, not running", "Ship it?"]);
+    wait_for(&captured, &["can't go on · ", "Ship it?"]);
     send_bytes(&mut master, b"a");
     wait_for(&captured, &["this run can't go on: cof isn't installed"]);
     // No form has it.
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+}
+
+/// The list says that it can't, and the line has the name of its file at every width, and the
+/// command where that fits.
+#[test]
+fn why_a_run_cannot_go_on_fits_into_the_line() {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    put_aside(&home, "b0a70000-run", work.path(), "Ship it?");
+    let about = home.path().join("questions/b0a70000-run/run.json");
+    let text = std::fs::read_to_string(&about).unwrap();
+    let other = text.replacen('{', "{\"document_hash\": \"another\",", 1);
+    std::fs::write(&about, other).unwrap();
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    let reason = "can't go on: ship.yml has changed";
+    let command = ". All the same: cof run --resume b0a70000 --force";
+    let whole = format!("{reason}{command}");
+    wait_for(&captured, &["can't go on · ", &whole]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &[&format!("this run {whole}")]);
+    resize_pty(&slave, 80, 24);
+    wait_for_screen_text_gone(&captured, "All the same", WAIT);
+    wait_for(&captured, &[&format!("this run {reason}")]);
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi.into_inner(), WAIT);
     assert!(status.success(), "{status:?}");

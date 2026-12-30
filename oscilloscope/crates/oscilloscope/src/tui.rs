@@ -4482,8 +4482,6 @@ fn run_started_pane_lines(
         let help = command.as_ref().map_or("", |_| ". All the same:");
         let says = format!("This run can't go on: {}{help}", why.reason());
         fields.push(("Note", vec![Span::styled(says, warning)]));
-        // In a row of its own, so that it is whole.
-        fields.extend(command.map(|command| ("", vec![Span::styled(command, default)])));
     }
     if let Some(name) = &header.label {
         fields.push(("Name", vec![Span::styled(name.clone(), default)]));
@@ -4495,7 +4493,9 @@ fn run_started_pane_lines(
             vec![Span::styled(description.clone(), default)],
         ));
     }
-    if let Some(notice) = &header.change_notice {
+    let reason = header.waits.cannot_go_on.as_ref().map(|why| why.reason());
+    let is_said = |notice: &&String| reason.as_ref().is_some_and(|it| notice.starts_with(it));
+    if let Some(notice) = header.change_notice.as_ref().filter(|it| !is_said(it)) {
         let warning = Style::default().fg(ctx.theme.warning);
         fields.push(("Note", vec![Span::styled(notice.clone(), warning)]));
     }
@@ -4509,7 +4509,18 @@ fn run_started_pane_lines(
     fields.push(("Started", vec![started]));
     fields.push(("Engine", vec![Span::styled(engine.to_string(), default)]));
     let key_width = detail_field_key_width(&fields);
-    detail_field_lines(&fields, key_width, width, ctx)
+    let command = header.waits.cannot_go_on.as_ref();
+    let Some(command) = command.and_then(|why| why.command()) else {
+        return detail_field_lines(&fields, key_width, width, ctx);
+    };
+    // Below the note, in a row of its own. In a narrow pane it begins further left, so that it is whole.
+    let mut lines = detail_field_lines(&fields[..1], key_width, width, ctx);
+    let used = oscilloscope_core::names::display_width(&command);
+    let left = " ".repeat((key_width + 2).min(width.saturating_sub(used)));
+    let command = vec![Span::raw(left), Span::styled(command, default)];
+    lines.push(tape_detail_line(command, width));
+    lines.extend(detail_field_lines(&fields[1..], key_width, width, ctx));
+    lines
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -15466,12 +15477,27 @@ mod tape_frame_goldens {
             let list = list.unwrap();
             assert!(list.contains("can't go on"), "{width}: {list}");
             assert!(!list.contains("paused"), "{width}: {list}");
+            assert!(!list.contains('⋯'), "{width}: {list}");
         }
-        let pane = run_started_pane_lines(&rendered.header, None, "cof", 75, &ctx);
-        let pane: Vec<String> = pane.iter().map(Line::to_string).collect();
+        let mut header = rendered.header.clone();
+        let pane = |header: &oscilloscope_core::render::Header, width| -> Vec<String> {
+            let lines = run_started_pane_lines(header, None, "cof", width, &ctx);
+            let lines = lines.iter().map(|line| line.to_string().trim().to_string());
+            lines.collect()
+        };
         let first = format!("Note  This run {reason}. All the same:");
-        assert_eq!(pane[0].trim(), first);
-        assert_eq!(pane[1].trim(), command);
+        assert_eq!(pane(&header, 75)[..2], [first.as_str(), command]);
+        // As narrow as beside the Tape.
+        let narrow = pane(&header, 39);
+        assert!(narrow.iter().any(|line| line == command), "{narrow:?}");
+        // That the document has changed is said once, and what else has changed as well.
+        let whole = pane(&header, 75);
+        header.change_notice = Some("change.yml has changed since this run began".to_string());
+        assert_eq!(pane(&header, 75), whole);
+        let both = "change.yml and part.yml have changed since this run began";
+        header.change_notice = Some(both.to_string());
+        let says = format!("Note  {both}");
+        assert!(pane(&header, 75).contains(&says));
     }
 
     #[test]
