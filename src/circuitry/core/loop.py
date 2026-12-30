@@ -720,7 +720,7 @@ class LoopRuntime:
                     # (MCP's RunManager) wait for a real completion/pause
                     # count instead of guessing from a debounce window (#237)
                     # — and the true branch total, for `--events` (#423).
-                    if running:
+                    if running or not kept:
                         store.fire_concurrent_dispatch(
                             self.defn.name, effective_concurrency, running
                         )

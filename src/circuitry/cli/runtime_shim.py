@@ -364,8 +364,8 @@ class RunRequest:
     remote_library_source: bool = False
     # `cof run --resume`: when true, this run skips any effect whose node in
     # `initial_state` already finished without error (see `core.resume`),
-    # and a named loop in chain flow resumes at its first unfinished pass
-    # instead of rerunning every pass. Resolving *which* saved state to pass
+    # and a named loop keeps its finished passes instead of rerunning every
+    # pass. Resolving *which* saved state to pass
     # as `initial_state` (an explicit --state file, the --last stash, or a
     # persistence backend's run-id lookup) and the document-hash/input
     # safety checks are the caller's job (see `cli.app.run_cmd`) — this flag

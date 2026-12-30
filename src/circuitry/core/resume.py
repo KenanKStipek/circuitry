@@ -22,7 +22,8 @@ first index missing from the contiguous prefix of that list. That pass
 continues inside its saved ``iter_<N>`` node by the same positional rule as
 a chain, and an unfinished named ``if`` continues inside the branch its
 saved node took when its condition selects it again (#573). See
-``LoopRuntime.execute`` and ``ConditionalRuntime``.
+``LoopRuntime.execute`` and ``ConditionalRuntime``. A named loop with
+``flow: tree`` can have several unfinished passes: see ``core.tree_passes``.
 
 An unnamed ``if`` or loop has no node. What it decided and whether it
 finished is recorded in the enclosing group's ``meta.unnamed`` (#1116, see

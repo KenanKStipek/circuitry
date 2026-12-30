@@ -8,7 +8,8 @@ condition again. An unfinished named ``if`` evaluates its condition again;
 when it selects the branch its saved node took, that branch continues the
 same way, and the other branch runs from its start. A ``use`` in such a pass
 or branch continues inside its child (with ``record_children``), as at the
-top level (#567). Tree-flow loops, ``reflector``, and passes or branches
+top level (#567). A tree-flow loop goes on in each pass that has begun
+(#1221, ``test_tree_passes.py``). ``reflector``, and passes or branches
 with no saved record of their own rerun from their start, as before.
 
 Each resumed run starts from the first run's state as saved (`--out`'s JSON

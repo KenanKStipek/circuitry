@@ -8131,8 +8131,9 @@ finally:
     }
 
     /// A chain loop continues at its first unfinished pass, so the
-    /// passes ahead of it stay finished; a tree loop runs every pass
-    /// again.
+    /// passes ahead of it stay finished. A tree loop keeps those that
+    /// have finished, wherever they are, and goes on in each that has
+    /// begun. One of an older engine runs every pass again.
     #[test]
     fn a_resumed_loops_saved_passes_follow_the_loops_flow() {
         let passes = || {
@@ -8157,13 +8158,14 @@ finally:
 "
             )
         };
-        let steps = |flow: &str| -> Vec<String> {
-            resumed_rows(&doc(flow), passes(), &[])
+        let steps_of = |flow: &str, nodes: Value| -> Vec<String> {
+            resumed_rows(&doc(flow), nodes, &[])
                 .0
                 .into_iter()
                 .filter(|r| r.contains(".x ") || r.contains(".y "))
                 .collect()
         };
+        let steps = |flow: &str| steps_of(flow, passes());
         let chain = steps("chain");
         assert_eq!(
             chain,
@@ -8174,6 +8176,23 @@ finally:
             ]
         );
         assert_eq!(steps("tree"), ["fan.iter_1.x Running"]);
+
+        // The last pass is kept, the first one goes on, and the one between hasn't begun.
+        let mut nodes = passes();
+        nodes["fan"]["meta"]["finished_passes"] = json!([2]);
+        nodes["fan"]["meta"]["item_digests"] =
+            json!(["0123456789abcdef", null, "0123456789abcdef"]);
+        nodes["fan"]["iter_0"] = json!({"x": finished_at(SAVED), "y": running_now()});
+        nodes["fan"]["iter_1"] = json!({"x": finished_at(SAVED), "y": finished_at(SAVED)});
+        assert_eq!(
+            steps_of("tree", nodes),
+            [
+                "fan.iter_0.x Done",
+                "fan.iter_0.y Running",
+                "fan.iter_2.x Done",
+                "fan.iter_2.y Done",
+            ]
+        );
     }
 
     /// Its decision stands at the pass, which is still a pass.

@@ -250,10 +250,10 @@ pub(crate) async fn execute_loop(
     // `cof run --resume` (issue #727): a named loop in chain flow
     // (every `while`, or an `each` not running `flow: tree`) resumes
     // at its first unfinished pass -- `core/loop.py::LoopRuntime.
-    // resume`. An unnamed loop, a tree-flow `each`, and every pass
-    // beyond the one actually resumed all rerun whole regardless of
-    // this flag (this crate's own `resume_from`/`resume_pass`
-    // computation below).
+    // resume`. A named tree-flow `each` keeps every finished pass and goes
+    // on in those that have begun (`super::tree_passes`). An unnamed loop,
+    // and every pass beyond the one actually resumed, rerun whole
+    // regardless of this flag (`resume_from`/`resume_pass` below).
     resume: Resume,
     place: Option<RecordPlace>,
     token: &CancellationToken,
@@ -1914,7 +1914,7 @@ async fn run_each_tree<'a>(
     // its own), same as a named loop's own child path is already correct
     // as `effect_path` stands. No `is_named` branch needed here at all.
     let dispatch_path = frame.effect_path(&op.path);
-    if running > 0 {
+    if running > 0 || kept.is_empty() {
         observer.dispatch(
             &dispatch_path,
             running as usize,
