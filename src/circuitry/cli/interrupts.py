@@ -199,8 +199,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         if process_token().leaves_alone(signum):
             # A question is open. This is no first signal either: the next one is.
             return
-        if process_token().puts_aside(signum):
-            process_token().put_aside(_EXIT_CODES[signum])
+        if process_token().puts_aside(signum) and process_token().put_aside(_EXIT_CODES[signum]):
             return
         signal_count.stand_in_for(interrupted)
         # Counted before touching the token at all: this decides

@@ -5,7 +5,7 @@
 //! answers that were given since, and what repeats it, as `last-run.json` has it.
 
 pub use electricity_ask::folder::WaitingRun;
-use electricity_ask::folder::{paused_runs, waiting_runs};
+use electricity_ask::folder::all_runs;
 use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
 use electricity_tools::programs_of_run::RUN_ID;
@@ -26,13 +26,16 @@ pub fn find_paused(run_id: &str) -> Result<Option<WaitingRun>, String> {
     if run_id.is_empty() {
         return Ok(None);
     }
-    let there = waiting_runs().map_err(|err| err.to_string())?;
-    let mut named = paused_runs().map_err(|err| err.to_string())?;
+    let runs = all_runs().map_err(|err| err.to_string())?;
     // A step's own run may have no question open, and isn't in the folder then.
     if std::env::var(RUN_ID).is_ok_and(|own| own.starts_with(run_id)) {
         return Err("This is a step of that run, so it can't go on with it.".to_string());
     }
-    named.retain(|run| text_of(run, "run_id").starts_with(run_id));
+    let named = |run: &WaitingRun| text_of(run, "run_id").starts_with(run_id);
+    let (mut named, there): (Vec<_>, Vec<_>) = runs
+        .into_iter()
+        .filter(named)
+        .partition(|run| run.is_paused);
     if let Some(exact) = named
         .iter()
         .position(|run| text_of(run, "run_id") == run_id)
@@ -44,8 +47,7 @@ pub fn find_paused(run_id: &str) -> Result<Option<WaitingRun>, String> {
             "Several runs begin with '{run_id}': give more of the id."
         ));
     }
-    let is_there = |run: &WaitingRun| text_of(run, "run_id").starts_with(run_id);
-    if named.is_empty() && there.iter().any(is_there) {
+    if named.is_empty() && !there.is_empty() {
         return Err(format!(
             "This run is still there, and waits: answer it with cof answer {run_id}"
         ));

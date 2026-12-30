@@ -13,13 +13,14 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
+from ..core.resume import effect_completed_ok
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
 from .lines import Lines
@@ -65,6 +66,14 @@ class Answers:
         self._asked: dict[str, int] = {}
         self._lock = threading.Lock()
 
+    def go_on_from(self, state: Mapping[str, Any], root: str) -> None:
+        """The run goes on with *state*, whose steps are below *root*. What of a list its
+        finished steps have had isn't given again."""
+        for path in _answered_from_the_file(state.get(root), [root]):
+            key = self.key_of(path)
+            if key is not None:
+                self._asked[key] = self._asked.get(key, 0) + 1
+
     def key_of(self, path: Sequence[str]) -> str | None:
         """The path that has the answer for the step at *path*: of several, the
         one with the most pass numbers."""
@@ -109,6 +118,25 @@ class Answers:
         if index >= len(given):
             raise ValueError(f"--answers has no answer left for {key}: {len(given)} in the list")
         return given[index]
+
+
+def _answered_from_the_file(node: Any, path: list[str]) -> Iterator[list[str]]:
+    """The paths of the finished steps in *node* with an answer of ``--answers``."""
+    if not isinstance(node, Mapping):
+        return
+    meta = node.get("meta")
+    meta = meta if isinstance(meta, Mapping) else {}
+    question = meta.get("question")
+    if isinstance(question, Mapping) and question.get("from") == "answers" and effect_completed_ok(node):
+        yield path
+    if "iter_1" in node and "completed_passes" not in meta:
+        # Its passes run at the same time (`flow: tree`), and it begins again.
+        return
+    # The last pass of a loop is there a second time.
+    others = {"value", "meta", *({"last"} if "iter_0" in node else ())}
+    for name, below in node.items():
+        if name not in others:
+            yield from _answered_from_the_file(below, [*path, str(name)])
 
 
 class PlacesOfRun:

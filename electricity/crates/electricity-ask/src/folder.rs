@@ -6,7 +6,7 @@
 //! A run asks through [`QuestionsOfRun`]. Whoever shows a question reads it with
 //! [`waiting_runs`] and answers it with [`send`]. While a question is open, the state of
 //! the run is there as well ([`KeptState`]), so one that has died can go on
-//! ([`paused_runs`]): the new run takes the folder over.
+//! ([`all_runs`]): the new run takes the folder over.
 
 use crate::kept_state::{Beside, KeptState};
 use crate::texts::one_line;
@@ -69,7 +69,7 @@ impl std::fmt::Display for FolderError {
 impl std::error::Error for FolderError {}
 
 /// Somebody else has taken the folder of a paused run over.
-fn goes_on_already() -> FolderError {
+pub fn goes_on_already() -> FolderError {
     FolderError("Somebody else goes on with this run already.".to_string())
 }
 
@@ -983,16 +983,14 @@ pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
     Ok(runs)
 }
 
-/// The runs that have died while a question was open, or after they had gone on once,
-/// and can go on.
+/// These, and the paused ones: they have died while a question was open, or after they had
+/// gone on once, and can go on.
 ///
 /// # Errors
 ///
 /// Why the folder can't be used.
-pub fn paused_runs() -> Result<Vec<WaitingRun>, FolderError> {
-    let mut runs = runs_in(&questions_dir()?, remove_run)?;
-    runs.retain(|run| run.is_paused);
-    Ok(runs)
+pub fn all_runs() -> Result<Vec<WaitingRun>, FolderError> {
+    runs_in(&questions_dir()?, remove_run)
 }
 
 /// As [`waiting_runs_in`], for whoever only shows them: nothing is removed.

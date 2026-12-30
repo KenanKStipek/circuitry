@@ -397,7 +397,9 @@ impl People {
         let (form, places) = (&question.form.data, question.places);
         Some(match &self.terminal {
             Some(RunTerminal::Plain(terminal)) => {
-                OnTerminal::Plain(Box::new(terminal.ask(asked, PlainForm::new(form, places))))
+                let form = PlainForm::new(form, places);
+                let form = form.filled_in(data.get(&Value::from("filled_in")));
+                OnTerminal::Plain(Box::new(terminal.ask(asked, form)))
             }
             Some(RunTerminal::Drawn(terminal)) => {
                 let today = chrono::Local::now().date_naive();

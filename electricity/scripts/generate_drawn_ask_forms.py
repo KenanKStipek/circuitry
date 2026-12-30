@@ -163,6 +163,15 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
     ({**PAGE, "details": DETAILS}, (110, 58), ["tab", {"not_edited": "No."}, "enter"]),
 ]
 
+#: As FORMS, with what somebody has answered before the form changed.
+CHANGED: list[tuple[dict[str, Any], tuple[int, int], Any, list[Any]]] = [
+    (RELEASE, (80, 22), {"what": "change", "change": "Shorter", "tone": "Louder", "words": 90, "sections": ["Thanks", "New"],
+                     "on": None, "draft": False}, ["enter", "tab", "tab", "tab", "enter"]),
+    (one(options=["a", "b"], other=True, default="a"), (80, 22), "mine", ["enter"]),
+    (one(options=["a", "b"], default="a"), (80, 22), "mine", ["enter"]),
+    (one(type="boolean", required=False, default=True), (80, 22), False, ["enter"]),
+]
+
 
 def _module(path: Path) -> Any:
     spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
@@ -180,11 +189,14 @@ def number_of(lines: list[Line]) -> str:
     return f"{found:016x}"
 
 
-def drawn(params: dict[str, Any], size: tuple[int, int], does: list[Any], *, by_model: bool, disk: Any, whole: bool) -> dict[str, Any] | None:
+def drawn(params: dict[str, Any], size: tuple[int, int], does: list[Any], *, by_model: bool = False, disk: Any, whole: bool,
+          filled_in: Any = None) -> dict[str, Any] | None:
     made = read_form(params, step="go", places=disk)
     if made.form is None:
         return None
     question = {"path": "prime.notes.iter_0.approve", "document": "release.yml", "by_model": by_model, "form": made.form.data}
+    if filled_in is not None:
+        question["filled_in"] = filled_in
     form = DrawnForm(question, size=size, today=TODAY, places=disk)
     clock = [42, made.form.countdown_ms, False, True]
     before: list[Line] = []
@@ -267,6 +279,7 @@ def recorded() -> str:
     module = _module(ROOT / "scripts/generate-ask-forms.py")
     disk = module.Disk()
     entries = [drawn(*each, by_model=at % 5 == 4, disk=disk, whole=True) for at, each in enumerate(FORMS)]
+    entries += [drawn(params, size, does, disk=disk, whole=True, filled_in=before) for params, size, before, does in CHANGED]
     assert None not in entries
     return corpus([each for each in entries if each is not None], module)
 

@@ -25,6 +25,7 @@ from .form import (
     joined,
     one_line,
     shows,
+    still_fitting,
 )
 
 #: What takes the default away from a field that needs no answer.
@@ -62,13 +63,14 @@ class Reply:
 
 
 class PlainForm:
-    """*form* is :attr:`~circuitry.ask.form.Form.data`."""
+    """*form* is :attr:`~circuitry.ask.form.Form.data`. *filled_in* is an answer to it as
+    it was before it changed: what still fits needs no answer again."""
 
-    def __init__(self, form: Mapping[str, Any], *, places: Places | None = None) -> None:
+    def __init__(self, form: Mapping[str, Any], *, places: Places | None = None, filled_in: Any = None) -> None:
         self._form = form
         self._fields: Sequence[Mapping[str, Any]] = form["fields"]
         self._places = places
-        self._answers: dict[str, Any] = {}
+        self._answers = still_fitting(form, filled_in, places=places)
         #: The lines so far of a text that has several.
         self._lines: list[str] = []
         self._page: str | None = None

@@ -403,6 +403,9 @@ class CancellationToken:
         self._questions: set[object] = set()
         #: See :meth:`puts_aside`. What to say then, for each open question.
         self._outliving: dict[object, str] = {}
+        #: Held from where the run is put aside: no question closes any more then. The
+        #: main thread can come to its own question in the handler.
+        self._closing = threading.RLock()
         #: See :meth:`outlives_hangup`. Has at most one entry.
         self._hangup: dict[str, bool] = {}
         #: Set while somebody writes an answer in an editor on this terminal
@@ -669,7 +672,8 @@ class CancellationToken:
         self._outliving[this_question] = last_words
 
         def end() -> None:
-            self._outliving.pop(this_question, None)
+            with self._closing:
+                self._outliving.pop(this_question, None)
 
         return end
 
@@ -680,10 +684,15 @@ class CancellationToken:
         and if the question has got its answer since, the signal stops the run."""
         return signum == signal.SIGTERM and bool(self._outliving) and not self._event.is_set()
 
-    def put_aside(self, exit_code: int) -> None:
+    def put_aside(self, exit_code: int) -> bool:
         """End this process, and leave the run to whoever answers it. Main thread only.
-        Returns only as :meth:`end_process` does."""
-        self.end_process(exit_code, "".join(self._outliving.copy().values()))
+        False if the last question has just got its answer: then the signal is for the
+        run. Else it returns only as :meth:`end_process` does."""
+        with self._closing:
+            last_words = "".join(self._outliving.copy().values())
+            if last_words:
+                self.end_process(exit_code, last_words)
+        return bool(last_words)
 
     def outlives_hangup(self) -> bool:
         """Whether a SIGHUP leaves the run alone, which the first one decides. A

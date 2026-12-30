@@ -76,6 +76,21 @@ impl Answers {
         Answers { people, ..self }
     }
 
+    /// The run goes on with *state*, whose steps are below *root*. What of a list its
+    /// finished steps have had isn't given again.
+    pub fn go_on_from(&self, state: &Value, root: &str) {
+        let mut paths = Vec::new();
+        if let Some(node) = state.as_dict().and_then(|it| it.get(&Value::from(root))) {
+            answered_from_the_file(node, &mut vec![root], &mut paths);
+        }
+        let mut asked = self.asked.borrow_mut();
+        for path in paths {
+            if let Some((key, _)) = self.entry(&path) {
+                *asked.entry(key.clone()).or_default() += 1;
+            }
+        }
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.given.iter().map(|(key, _)| key.as_str())
     }
@@ -175,6 +190,48 @@ impl Answers {
         })?;
         *index += 1;
         Ok(Answer::Given(answer))
+    }
+}
+
+/// The paths of the finished steps in *node* with an answer of `--answers`.
+fn answered_from_the_file<'a>(
+    node: &'a Value,
+    path: &mut Vec<&'a str>,
+    found: &mut Vec<Vec<&'a str>>,
+) {
+    let Some(node) = node.as_dict() else {
+        return;
+    };
+    let empty = Dict::new();
+    let meta = node.get(&Value::from("meta")).and_then(Value::as_dict);
+    let meta = meta.unwrap_or(&empty);
+    let has = |key: &str| {
+        let value = meta.get(&Value::from(key)).and_then(Value::as_str);
+        value.is_some_and(|text| !text.is_empty())
+    };
+    let question = meta.get(&Value::from("question")).and_then(Value::as_dict);
+    let source = question.and_then(|it| it.get(&Value::from("from")));
+    if source.and_then(Value::as_str) == Some("answers") && has("completed_at") && !has("error") {
+        found.push(path.clone());
+    }
+    let is_loop = node.contains_key(&Value::from("iter_1"));
+    if is_loop && !meta.contains_key(&Value::from("completed_passes")) {
+        // Its passes run at the same time (`flow: tree`), and it begins again.
+        return;
+    }
+    // The last pass of a loop is there a second time.
+    let has_passes = node.contains_key(&Value::from("iter_0"));
+    let is_step = |name: &&str| match *name {
+        "value" | "meta" => false,
+        "last" => !has_passes,
+        _ => true,
+    };
+    for (name, below) in node {
+        if let Some(name) = name.as_str().filter(is_step) {
+            path.push(name);
+            answered_from_the_file(below, path, found);
+            path.pop();
+        }
     }
 }
 

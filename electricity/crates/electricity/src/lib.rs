@@ -1378,11 +1378,17 @@ pub async fn run_orchestration_with_config(
             let text = match std::fs::read_to_string(state_path) {
                 Ok(text) => text,
                 Err(_) => {
+                    let not_found = format!("state file not found: {}", state_path.display());
+                    let error = match &req.goes_on_with {
+                        // It was there when this run was found.
+                        Some(_) => electricity_ask::folder::goes_on_already().to_string(),
+                        None => not_found,
+                    };
                     return RunResult {
                         ok: false,
                         out_path: None,
                         state: None,
-                        error: Some(format!("state file not found: {}", state_path.display())),
+                        error: Some(error),
                         warnings,
                         signal: None,
                         limit: None,
@@ -2625,6 +2631,9 @@ pub async fn run_orchestration_with_config(
     let lines = (!req.no_ask).then(questions::stdin_lines).flatten();
     let answers = electricity_ask::Answers::new(&given, req.no_ask).or_from(lines);
     let saved = req.resume.then(|| store.snapshot(&store.root));
+    if let (Some(saved), Some(_)) = (&saved, &req.goes_on_with) {
+        answers.go_on_from(saved, program.root.name.as_deref().unwrap_or("prime"));
+    }
     let asked = questions::Asked {
         loaded: &loaded,
         root_name: program.root.name.as_deref().unwrap_or("prime"),
@@ -2778,7 +2787,9 @@ pub async fn run_orchestration_with_config(
         }))
     });
     let questions_folder = (!req.no_ask).then(|| {
-        let about = questions::about_the_run(req, &program, run_label.as_deref(), &started_at);
+        let label = run_label.as_deref();
+        let hash = peeked_value(&store, &last_run_node, &Value::from("document_hash"));
+        let about = questions::about_the_run(req, &program, label, &started_at, hash);
         QuestionsOfRun::new(run_id.as_str(), about).with_state(kept_state.clone())
     });
     let questions_folder = match (questions_folder, &req.goes_on_with) {

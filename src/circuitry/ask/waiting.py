@@ -273,7 +273,7 @@ class People:
             path=data["path"],
             title=question.form.data["title"],
             introduction=introduction(data, how=how, places=question.places),
-            form=PlainForm(question.form.data, places=question.places),
+            form=PlainForm(question.form.data, places=question.places, filled_in=data.get("filled_in")),
             elsewhere=elsewhere,
             question=data,
             places=question.places,

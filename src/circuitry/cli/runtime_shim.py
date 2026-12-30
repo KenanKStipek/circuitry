@@ -1538,6 +1538,7 @@ def run(req: RunRequest) -> RunResult:
                 run_id,
                 lambda: {
                     "document": str(req.orchestration_path),
+                    "document_hash": document_hash,
                     "name": root_def.name,
                     **({"label": run_label} if run_label else {}),
                     "engine": "cof",
@@ -1559,6 +1560,8 @@ def run(req: RunRequest) -> RunResult:
                 ),
             )
         answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
+        if req.goes_on_with is not None:
+            answers.go_on_from(state, root_def.name or "prime")
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(

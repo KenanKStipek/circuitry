@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .form import Looked, Places, as_text, look_at_answer
+from .form import Looked, Places, as_text, look_at_answer, still_fitting
 
 
 @dataclass
@@ -39,17 +39,18 @@ def _same(left: Any, right: Any) -> bool:
     return bool(left == right) and as_text(left) == as_text(right)
 
 
-def first_drafts(form: Mapping[str, Any]) -> list[Draft]:
-    """What the fields have when the form opens: their defaults."""
-    return [_first_draft(entry) for entry in form["fields"]]
+def first_drafts(form: Mapping[str, Any], filled_in: Any = None, *, places: Places | None = None) -> list[Draft]:
+    """What the fields have when the form opens: what still fits of *filled_in*, which
+    somebody has answered before the form changed, and else their defaults."""
+    kept = still_fitting(form, filled_in, places=places)
+    return [_first_draft(entry, kept.get(entry["name"], entry.get("default"))) for entry in form["fields"]]
 
 
-def _first_draft(entry: Mapping[str, Any]) -> Draft:
-    draft = Draft()
-    if "default" not in entry:
+def _first_draft(entry: Mapping[str, Any], first: Any) -> Draft:
+    draft, options = Draft(), entry.get("options")
+    if first is None:
         return draft
-    default, options = entry["default"], entry.get("options")
-    entries = default if isinstance(default, list) else [default]
+    entries = first if isinstance(first, list) else [first]
     if options is not None:
         for value in entries:
             place = next((at for at, option in enumerate(options) if _same(option["value"], value)), None)
@@ -58,7 +59,7 @@ def _first_draft(entry: Mapping[str, Any]) -> Draft:
                 place = len(options) + len(draft.own) - 1
             draft.chosen.append(place)
     elif is_switch(entry):
-        draft.yes = default
+        draft.yes = first
     else:
         draft.text = "\n".join(_typed(value) for value in entries)
     return draft

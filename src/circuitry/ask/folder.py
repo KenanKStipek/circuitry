@@ -9,8 +9,8 @@ yet, so that one of several counts. A run is there as long as it holds the lock 
 its folder. Nothing is ever removed that isn't of this format: the folder can be one in
 which the user has other things. While a question is open, the state of the run is there as well
 (:class:`~circuitry.ask.kept_state.KeptState`). So a run that has died can go on
-(:func:`paused_runs`): the new one takes the folder over. electricity has a port in ``electricity-ask/src/folder.rs``: whatever
-one of the two writes, the other reads.
+(:func:`all_runs`): the new one takes the folder over. electricity has a port in
+``electricity-ask/src/folder.rs``: whatever one of the two writes, the other reads.
 """
 
 from __future__ import annotations
@@ -49,6 +49,8 @@ _MAX_FROM = 40
 _FILES_OF_RUN = ("lock", "state.json", "run.json")
 #: `question.json` goes first: without it, nobody waits for an answer.
 _FILES_OF_QUESTION = ("question.json", "answer.json", "refused.json", "clock.json", "hold.json")
+#: A power cut leaves the others whole, or as they were.
+_NOT_NEEDED_AFTER_A_RESTART = frozenset({"refused.json", "clock.json", "hold.json"})
 #: The other name under which a file is written.
 _UNFINISHED = re.compile(r"\.[0-9a-f]{16}")
 #: The folder of a question. One with a dot before it has its answer.
@@ -115,13 +117,16 @@ def unusable(exc: OSError, folder: Path) -> FolderError:
     return _unusable(f"{exc.strerror}: {folder}")
 
 
-def _new_file(path: Path, data: bytes) -> None:
-    """Raises ``FileExistsError`` if there is one, and leaves none that isn't whole."""
+def _new_file(path: Path, data: bytes, *, lasts: bool) -> None:
+    """Raises ``FileExistsError`` if there is one, and leaves none that isn't whole. If it
+    *lasts*, it is on the disk before it gets its name."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     with open(os.open(path, flags, 0o600), "wb") as file:
         try:
             file.write(data)
             file.flush()
+            if lasts:
+                os.fsync(file.fileno())
         except BaseException:
             _unlink(path)
             raise
@@ -182,11 +187,13 @@ def _may_be_read(question: Path) -> bool:
 
 
 @contextlib.contextmanager
-def _under_another_name(folder: Path, data: Mapping[str, Any] | str) -> Iterator[tuple[Path, bytes]]:
+def _under_another_name(
+    folder: Path, data: Mapping[str, Any] | str, *, lasts: bool
+) -> Iterator[tuple[Path, bytes]]:
     text = (data if isinstance(data, str) else json.dumps(data)).encode()
     path = folder / f".{secrets.token_hex(8)}"
     try:
-        _new_file(path, text)
+        _new_file(path, text, lasts=lasts)
         yield path, text
     finally:
         _unlink(path)
@@ -207,13 +214,14 @@ def _patiently(change: Callable[[], object]) -> None:
 
 def put(folder: Path, name: str, data: Mapping[str, Any] | str) -> None:
     """In place in one step: a reader sees all of it, or what was there before."""
-    with _under_another_name(folder, data) as (written, _text):
+    lasts = name not in _NOT_NEEDED_AFTER_A_RESTART
+    with _under_another_name(folder, data, lasts=lasts) as (written, _text):
         _patiently(lambda: os.replace(written, folder / name))
 
 
 def _put_first(folder: Path, name: str, data: Mapping[str, Any]) -> bool:
     """Whether it is there now: False if another one was there before."""
-    with _under_another_name(folder, data) as (written, text):
+    with _under_another_name(folder, data, lasts=True) as (written, text):
         try:
             os.link(written, folder / name)
         except FileExistsError:
@@ -223,7 +231,7 @@ def _put_first(folder: Path, name: str, data: Mapping[str, Any]) -> bool:
         except OSError:
             # A disk without hard links. Others may see half of this one.
             try:
-                _new_file(folder / name, text)
+                _new_file(folder / name, text, lasts=True)
             except FileExistsError:
                 return False
     return True
@@ -689,19 +697,15 @@ def _questions_in(folder: Path, *, is_paused: bool = False) -> list[WaitingQuest
 
 
 def waiting_runs() -> list[WaitingRun]:
-    """The runs that are there and have a question open, the oldest first. The folder
-    of one that isn't there any more is removed, unless it can go on or is of another
-    version. What isn't the folder of a run is left alone."""
-    return [run for run in _all_runs() if not run.is_paused]
+    """The runs that are there and have a question open, the oldest first."""
+    return [run for run in all_runs() if not run.is_paused]
 
 
-def paused_runs() -> list[WaitingRun]:
-    """The runs that have died while a question was open, or after they had gone on
-    once, and can go on."""
-    return [run for run in _all_runs() if run.is_paused]
-
-
-def _all_runs() -> list[WaitingRun]:
+def all_runs() -> list[WaitingRun]:
+    """These, and the paused ones: they have died while a question was open, or after
+    they had gone on once, and can go on. The folder of any other one that isn't there is
+    removed, unless it is of another version. What isn't the folder of a run is left
+    alone."""
     parent = questions_dir()
     try:
         os.stat(parent)

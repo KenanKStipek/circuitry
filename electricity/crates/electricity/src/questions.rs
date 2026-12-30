@@ -71,11 +71,13 @@ pub(crate) fn about_the_run(
     program: &Program,
     label: Option<&str>,
     started_at: &str,
+    document_hash: Value,
 ) -> Dict {
     let document = crate::out::python_path_str(&req.orchestration_path);
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut about = vec![
         ("document", Value::Str(document)),
+        ("document_hash", document_hash),
         (
             "name",
             Value::from(program.root.name.as_deref().unwrap_or("prime")),
