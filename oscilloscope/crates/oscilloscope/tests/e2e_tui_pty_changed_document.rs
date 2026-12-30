@@ -269,6 +269,88 @@ fn a_changed_used_document_is_left_out_by_itself(engine: &str) {
     assert_no_leftover_process(work.path());
 }
 
+/// A `use` with outputs has none of its steps in the state once it has ended, so
+/// the state doesn't say any more which text the `use` in it ran.
+fn a_changed_document_stays_out_after_the_use_around_it(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let go = work.path().join("go");
+    // It gives up by itself after half a minute.
+    let gate = format!(
+        "  - name: gate
+    type: tool
+    provider: shell
+    params:
+      command: sh
+      args: [\"-c\", \"i=0; while [ ! -e '{}' ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.1; done\"]
+      allowed_commands: [sh]
+",
+        go.display()
+    );
+    let inner = format!("effects:\n{}{gate}", echo("extracted"));
+    write_doc(work.path(), "inner.yml", &inner);
+    let outer = "effects:\n  - {name: inner, type: use, path: inner.yml}\n";
+    write_doc(work.path(), "outer.yml", outer);
+    let outer = "  - name: outer
+    type: use
+    path: outer.yml
+    outputs: {text: prime.inner.extracted.value}
+";
+    let doc = write_doc(
+        work.path(),
+        "release.yml",
+        &format!("effects:\n{outer}{HOLD}"),
+    );
+    let held = "prime.outer.inner.gate";
+    let run = start_engine(engine, work.path(), &doc, run_dir.path(), &home, held);
+
+    write_doc(work.path(), "inner.yml", &after());
+    let sentence = "inner.yml has changed since this run began";
+    let mut changed = Screen::watch(&home, run_dir.path(), &doc);
+    let flow = changed.show(b"2", "FLOW", &["● gate", sentence]);
+    has_none_of(&flow, &["source", "whole"]);
+
+    std::fs::write(&go, "").unwrap();
+    changed.wait(|s| s.contains("● hold"));
+    // The state has lost the step by now, or does so with its next writing.
+    let has_lost_it = || {
+        let state = std::fs::read(run_dir.path().join("state.live.json")).ok()?;
+        let state: serde_json::Value = serde_json::from_slice(&state).ok()?;
+        let outer = state.pointer("/prime/outer")?;
+        Some(outer.get("inner").is_none())
+    };
+    let deadline = std::time::Instant::now() + LONG;
+    while has_lost_it() != Some(true) {
+        let is_late = std::time::Instant::now() > deadline;
+        assert!(!is_late, "the state never lost the steps of `outer`");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // osi looks at the documents every two seconds.
+    std::thread::sleep(Duration::from_secs(5));
+    for (key, title) in [(b"0", "TAPE"), (b"3", "STORE"), (b"2", "FLOW")] {
+        let screen = changed.show(key, title, &["hold", sentence]);
+        has_none_of(&screen, &["source", "whole"]);
+    }
+    changed.quit(0);
+    end(run);
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn a_changed_document_stays_out_after_the_use_around_it_on_cof() {
+    if e2e_enabled() {
+        a_changed_document_stays_out_after_the_use_around_it("cof");
+    }
+}
+
+#[test]
+fn a_changed_document_stays_out_after_the_use_around_it_on_electricity() {
+    if e2e_electricity_enabled() {
+        a_changed_document_stays_out_after_the_use_around_it("electricity");
+    }
+}
+
 /// `then` and `else` have a step of one name, with a document each.
 fn the_side_that_didnt_run_hasnt_changed(engine: &str) {
     let home = TestHome::new();

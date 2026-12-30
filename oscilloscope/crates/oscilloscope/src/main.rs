@@ -767,16 +767,18 @@ impl WatchPlanSource {
     }
 
     /// The plan for the run that wrote `state`, compiled with its own
-    /// `input` namespace. An empty plan when no document is known.
-    fn compile(&self, state: &serde_json::Value) -> Result<PlanTree, String> {
+    /// `input` namespace, in place of `replaced`. An empty plan when no
+    /// document is known.
+    fn compile(&self, state: &serde_json::Value, replaced: &PlanTree) -> Result<PlanTree, String> {
         let inputs = oscilloscope_core::plan::watched_run_inputs(state, &self.set)?;
-        self.compile_with(Some(state), &inputs)
+        self.compile_with(Some(state), &inputs, Some(replaced))
     }
 
     fn compile_with(
         &self,
         state: Option<&serde_json::Value>,
         inputs: &RunInputs,
+        replaced: Option<&PlanTree>,
     ) -> Result<PlanTree, String> {
         let Some(document) = self.document(state) else {
             return Ok(PlanTree::empty());
@@ -788,6 +790,7 @@ impl WatchPlanSource {
             config.as_ref().map(|config| config.path()),
             inputs,
             self.working_dir.as_deref(),
+            replaced,
         )
         .map_err(|e| e.to_string())
     }
@@ -857,7 +860,7 @@ impl WatchPlan {
     /// it is now and the run's own `inputs`. The run's first state says
     /// whether the engine read the same text.
     fn of_a_new_run(source: WatchPlanSource, inputs: Result<RunInputs, String>) -> Self {
-        let compiled = inputs.and_then(|inputs| source.compile_with(None, &inputs));
+        let compiled = inputs.and_then(|inputs| source.compile_with(None, &inputs, None));
         let mut plan = WatchPlan::new(Some(source));
         plan.take(compiled);
         plan
@@ -925,6 +928,7 @@ impl WatchPlan {
             if self.run_id.is_none() {
                 self.run_id.clone_from(&state_run_id);
             }
+            self.tree.note_what_ran(state);
             if self.tree.is_of(state) {
                 match self.look_again(state) {
                     LookedAgain::Same => return false,
@@ -936,10 +940,10 @@ impl WatchPlan {
                 }
             }
         }
-        let compiled = self.source.as_ref().map(|source| source.compile(state));
-        let Some(compiled) = compiled else {
+        let Some(source) = &self.source else {
             return false;
         };
+        let compiled = source.compile(state, &self.tree);
         self.take(compiled);
         self.run_id = state_run_id;
         true
@@ -6780,6 +6784,82 @@ mod tests {
         assert!(plan.settle(Some(&state)));
         assert!(plan.tree.match_path("prime.extracted").is_some());
         assert_eq!((&plan.notice, &plan.news), (&None, &None));
+    }
+
+    /// `plan.yml` uses `part.yml`, which uses `inner.yml`, and then `later.yml`.
+    /// The state is of the time when the first two have begun.
+    fn a_use_in_a_use() -> (tempfile::TempDir, WatchPlanSource, serde_json::Value) {
+        let uses = |name: &str| format!("  - {{name: {name}, type: use, path: {name}.yml}}\n");
+        let release = format!("effects:\n{}{}", uses("part"), uses("later"));
+        let (dir, source) = watched_dir(&release);
+        std::fs::write(
+            dir.path().join("part.yml"),
+            format!("effects:\n{}", uses("inner")),
+        )
+        .unwrap();
+        for name in ["inner.yml", "later.yml"] {
+            std::fs::write(dir.path().join(name), OLD_STEPS).unwrap();
+        }
+        let mut part = used(dir.path(), "part.yml");
+        part["inner"] = used(dir.path(), "inner.yml");
+        let hash = hash_of(&dir.path().join("plan.yml"));
+        let state = serde_json::json!({
+            "runtime": {"last_run": {"run_id": "run-a", "document_hash": hash}},
+            "input": {},
+            "prime": {"part": part},
+        });
+        (dir, source, state)
+    }
+
+    fn hash_of(file: &Path) -> Option<String> {
+        let program = oscilloscope_core::plan::compile(file, None, &Default::default()).unwrap();
+        program.document.and_then(|document| document.digest)
+    }
+
+    /// The node of a `use` step of *name*, as it is now.
+    fn used(dir: &Path, name: &str) -> serde_json::Value {
+        let hash = hash_of(&dir.join(name));
+        serde_json::json!({"meta": {"orchestration": name, "orchestration_sha256": hash}})
+    }
+
+    const INNER_CHANGED: &str = "inner.yml has changed since this run began";
+
+    #[test]
+    fn a_plan_that_compiles_again_keeps_out_what_changed_in_a_use_that_has_ended() {
+        let (dir, source, mut state) = a_use_in_a_use();
+        std::fs::write(dir.path().join("inner.yml"), NEW_STEPS).unwrap();
+        let live = dir.path().join("state.live.json");
+        std::fs::write(&live, state.to_string()).unwrap();
+        let mut plan = WatchPlan::start(Some(source), &live, dir.path());
+        assert_eq!(plan.notice.as_deref(), Some(INNER_CHANGED));
+
+        // `part` ends, and `later` begins with another text than the plan's.
+        std::fs::write(dir.path().join("later.yml"), NEW_STEPS).unwrap();
+        state["prime"]["part"] = used(dir.path(), "part.yml");
+        state["prime"]["later"] = used(dir.path(), "later.yml");
+        assert!(plan.settle(Some(&state)));
+        assert!(plan.tree.match_path("prime.later.whole").is_some());
+        assert!(plan.tree.match_path("prime.part.inner.whole").is_none());
+        assert_eq!(plan.notice.as_deref(), Some(INNER_CHANGED));
+    }
+
+    /// The step in it began and ended between two looks at the documents.
+    #[test]
+    fn every_state_counts_for_what_a_use_in_a_use_ran() {
+        let (dir, source, mut state) = a_use_in_a_use();
+        let part = state["prime"]["part"].take();
+        let live = dir.path().join("state.live.json");
+        std::fs::write(&live, state.to_string()).unwrap();
+        let mut plan = WatchPlan::start(Some(source), &live, dir.path());
+        plan.looked_at = Instant::now();
+        state["prime"]["part"] = part;
+        assert!(!plan.settle(Some(&state)));
+        state["prime"]["part"] = used(dir.path(), "part.yml");
+        std::fs::write(dir.path().join("inner.yml"), NEW_STEPS).unwrap();
+        plan.looked_at -= DOCUMENT_INTERVAL;
+        assert!(plan.settle(Some(&state)));
+        assert_eq!(plan.news.as_deref(), Some(INNER_CHANGED));
+        assert!(plan.tree.match_path("prime.part.inner.extracted").is_some());
     }
 
     /// The document is written after osi has read it, and before the engine does.

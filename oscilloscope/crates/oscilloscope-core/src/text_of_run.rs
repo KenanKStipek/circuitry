@@ -5,6 +5,7 @@
 //! [`text_of_run`] can tell. [`crate::plan::compile_for_run`] asks it for every
 //! plan of a run that osi draws.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use electricity_compiler::{
@@ -228,7 +229,7 @@ pub(crate) fn sentence(document: Option<&NotTheText>, used: &[String]) -> Option
 }
 
 /// A `use` step of a plan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UseStep {
     /// The plan's own path (`iter_*` for every pass).
     pub(crate) path: String,
@@ -236,46 +237,50 @@ pub(crate) struct UseStep {
     pub(crate) document: String,
 }
 
-/// Whether *state* has the last step of *steps* with a document of another hash
-/// than *digest*. *steps* is as in [`recorded_hashes`].
-pub(crate) fn used_another(state: &Value, steps: &[UseStep], digest: Option<&str>) -> bool {
-    recorded_hashes(state, steps)
-        .iter()
-        .any(|ran| Some(*ran) != digest)
-}
+/// The hashes of the documents that a `use` step ran, by the numbers of the passes
+/// that it is in (none outside a loop).
+pub(crate) type RecordedHashes = BTreeMap<Vec<u64>, String>;
 
-/// The hashes of the documents that a `use` step ran, one for each pass that it
-/// ran in. *steps* are the `use` steps that it is in, from the outside, and then
-/// the step itself. Steps of the same name in `then` and `else` have one path, so
-/// a node counts only if it, and each one around it, ran the document that its
-/// step names.
-pub(crate) fn recorded_hashes<'a>(state: &'a Value, steps: &[UseStep]) -> Vec<&'a str> {
-    let mut nodes = vec![state];
+/// What *state* has of the last step of *steps*, which are the `use` steps that it
+/// is in, from the outside, and then the step itself. Steps of the same name in
+/// `then` and `else` have one path, so a node counts only if it, and each one
+/// around it, ran the document that its step names.
+pub(crate) fn recorded_hashes(state: &Value, steps: &[UseStep]) -> RecordedHashes {
+    let mut nodes = vec![(Vec::new(), state)];
     let mut around = "";
     for step in steps {
         let own = step.path.strip_prefix(around).unwrap_or(&step.path);
         for segment in own.split('.').filter(|segment| !segment.is_empty()) {
+            let inside = nodes.into_iter();
             nodes = match segment {
-                "iter_*" => {
-                    let passes = nodes.iter().filter_map(|node| node.as_object());
-                    let passes = passes.flatten();
-                    let passes = passes.filter(|(key, _)| crate::render::pass_index(key).is_some());
-                    passes.map(|(_, pass)| pass).collect()
-                }
-                name => nodes.iter().filter_map(|node| node.get(name)).collect(),
+                "iter_*" => inside
+                    .flat_map(|(passes, node)| passes_of(passes, node))
+                    .collect(),
+                name => inside
+                    .filter_map(|(passes, node)| Some((passes, node.get(name)?)))
+                    .collect(),
             };
         }
-        nodes.retain(|node| {
+        nodes.retain(|(_, node)| {
             let ran = node.pointer("/meta/orchestration").and_then(Value::as_str);
             ran == Some(&step.document)
         });
         around = &step.path;
     }
-    let hashes = nodes.into_iter().filter_map(|node| {
-        let hash = node.pointer("/meta/orchestration_sha256")?;
-        hash.as_str()
+    let hashes = nodes.into_iter().filter_map(|(passes, node)| {
+        let hash = node.pointer("/meta/orchestration_sha256")?.as_str()?;
+        Some((passes, hash.to_string()))
     });
     hashes.collect()
+}
+
+fn passes_of(around: Vec<u64>, node: &Value) -> impl Iterator<Item = (Vec<u64>, &Value)> {
+    let children = node.as_object().into_iter().flatten();
+    children.filter_map(move |(key, pass)| {
+        let mut passes = around.clone();
+        passes.push(crate::render::pass_index(key)?);
+        Some((passes, pass))
+    })
 }
 
 #[cfg(test)]
@@ -346,8 +351,24 @@ mod tests {
     }
 
     fn plan(document: &DocumentOfRun, state: &Value) -> PlanTree {
-        compile_for_run(document, Some(state), None, &Default::default(), None)
-            .unwrap_or_else(|err| panic!("{err}"))
+        plan_after(document, state, None)
+    }
+
+    /// The plan that takes the place of *replaced*.
+    fn plan_after(
+        document: &DocumentOfRun,
+        state: &Value,
+        replaced: Option<&PlanTree>,
+    ) -> PlanTree {
+        compile_for_run(
+            document,
+            Some(state),
+            None,
+            &Default::default(),
+            None,
+            replaced,
+        )
+        .unwrap_or_else(|err| panic!("{err}"))
     }
 
     fn has(plan: &PlanTree, step: &str) -> bool {
@@ -458,8 +479,15 @@ mod tests {
         assert_eq!(gone.change_notice(), None);
         std::fs::remove_file(folder.at("run/document.yml")).unwrap();
         let state = Some(&state);
-        let nowhere =
-            compile_for_run(&folder.release(), state, None, &Default::default(), None).err();
+        let nowhere = compile_for_run(
+            &folder.release(),
+            state,
+            None,
+            &Default::default(),
+            None,
+            None,
+        )
+        .err();
         let nowhere = nowhere.expect("no text is left").to_string();
         assert!(nowhere.contains("release.yml"), "{nowhere}");
     }
@@ -695,6 +723,136 @@ mod tests {
         assert_eq!(again, LookedAgain::TextIsBack);
         let back = plan(&document, &state);
         assert!(has(&back, "part.old") && back.change_notice().is_none());
+    }
+
+    const INNER_CHANGED: &str = "inner.yml has changed since this run began";
+
+    /// `release.yml` uses `part.yml`, which uses `inner.yml` in its own step
+    /// `part`, and then `later.yml`. The state is of the time when all have begun.
+    fn a_use_in_a_use(folder: &Folder) -> Value {
+        folder.write("inner.yml", &steps(&["old"]));
+        folder.write("part.yml", &steps(&["use:inner.yml"]));
+        folder.write("later.yml", &steps(&["last"]));
+        let later = "  - {name: later, type: use, path: later.yml}\n";
+        let release = steps(&["use:part.yml"]) + later;
+        folder.write("release.yml", &release);
+        let mut state = folder.ran(Some("part.yml"));
+        state["prime"]["part"]["part"] = folder.ran(Some("inner.yml"))["prime"]["part"].take();
+        state["prime"]["later"] = folder.ran(Some("later.yml"))["prime"]["part"].take();
+        state
+    }
+
+    /// The state of *state*'s run once the outer step has ended: it has none of
+    /// the inner ones any more.
+    fn when_the_outer_use_has_ended(state: &Value) -> Value {
+        let mut ended = state.clone();
+        let outer = ended["prime"]["part"].as_object_mut().unwrap();
+        outer.remove("part").expect("the inner step");
+        ended
+    }
+
+    #[test]
+    fn a_changed_document_stays_out_when_the_use_around_it_ends() {
+        let folder = Folder::new();
+        let running = a_use_in_a_use(&folder);
+        let ended = when_the_outer_use_has_ended(&running);
+        folder.write("inner.yml", &steps(&["new"]));
+        let document = folder.release();
+        let mut open = plan(&document, &running);
+        assert_eq!(open.change_notice().as_deref(), Some(INNER_CHANGED));
+        assert_eq!(open.look_again(&document, &ended), LookedAgain::Same);
+        assert_eq!(open.change_notice().as_deref(), Some(INNER_CHANGED));
+        assert!(has(&open, "part.part") && !has(&open, "part.part.new"));
+
+        // Its own text can still come back.
+        folder.write("inner.yml", &steps(&["old"]));
+        let again = open.look_again(&document, &ended);
+        assert_eq!(again, LookedAgain::TextIsBack);
+        let back = plan_after(&document, &ended, Some(&open));
+        assert!(has(&back, "part.part.old") && back.change_notice().is_none());
+    }
+
+    /// Another document's text is back, or its step begins with another text.
+    #[test]
+    fn a_plan_that_compiles_again_knows_what_the_state_has_lost() {
+        let folder = Folder::new();
+        let running = a_use_in_a_use(&folder);
+        let ended = when_the_outer_use_has_ended(&running);
+        let document = folder.release();
+        let same = plan(&document, &running);
+        folder.write("inner.yml", &steps(&["new"]));
+        folder.write("later.yml", &steps(&["other"]));
+        let mut open = plan(&document, &running);
+        folder.write("later.yml", &steps(&["last"]));
+        let again = open.look_again(&document, &ended);
+        assert_eq!(again, LookedAgain::TextIsBack);
+        for replaced in [&open, &same] {
+            let again = plan_after(&document, &ended, Some(replaced));
+            assert_eq!(again.change_notice().as_deref(), Some(INNER_CHANGED));
+            assert!(has(&again, "later.last") && !has(&again, "part.part.new"));
+        }
+    }
+
+    #[test]
+    fn a_document_in_the_plan_has_changed_also_after_the_use_around_it() {
+        let folder = Folder::new();
+        let running = a_use_in_a_use(&folder);
+        let ended = when_the_outer_use_has_ended(&running);
+        let document = folder.release();
+        let mut open = plan(&document, &running);
+        folder.write("inner.yml", &steps(&["new"]));
+        let again = open.look_again(&document, &running);
+        assert_eq!(again, LookedAgain::NoticeChanged);
+        assert_eq!(open.look_again(&document, &ended), LookedAgain::Same);
+        assert_eq!(open.change_notice().as_deref(), Some(INNER_CHANGED));
+        assert!(has(&open, "part.part.old"));
+    }
+
+    /// The pass that ended had the old text, and the one that goes on has the new.
+    #[test]
+    fn a_later_pass_with_the_new_text_isnt_the_text_of_the_first_one() {
+        let folder = Folder::new();
+        let first = a_use_in_a_use(&folder)["prime"]["part"].take();
+        let body = "{name: part, type: use, path: part.yml}";
+        let text = format!(
+            "effects:\n  - {{name: rounds, type: loop, each: {{in: input.items, as: n}}, body: [{body}]}}\n"
+        );
+        folder.write("release.yml", &text);
+        let mut state = folder.ran(None);
+        state["prime"]["rounds"] = json!({"meta": {}, "iter_0": {"part": first}});
+        let document = folder.release();
+        folder.write("inner.yml", &steps(&["new"]));
+        let mut open = plan(&document, &state);
+
+        let mut second = first.clone();
+        second["part"] = folder.ran(Some("inner.yml"))["prime"]["part"].take();
+        let rounds = &mut state["prime"]["rounds"];
+        rounds["iter_0"]["part"]
+            .as_object_mut()
+            .unwrap()
+            .remove("part");
+        rounds["iter_1"] = json!({"part": second});
+        assert_eq!(open.look_again(&document, &state), LookedAgain::Same);
+        assert_eq!(open.change_notice().as_deref(), Some(INNER_CHANGED));
+        assert!(!has(&open, "rounds.iter_0.part.part.new"));
+    }
+
+    /// A step that runs again (`retry`) has one hash, the last.
+    #[test]
+    fn a_step_that_ran_again_is_of_the_text_that_it_ran_last() {
+        let folder = Folder::new();
+        folder.write("part.yml", &steps(&["old"]));
+        folder.write("release.yml", &steps(&["use:part.yml"]));
+        let first = folder.ran(Some("part.yml"));
+        folder.write("part.yml", &steps(&["new"]));
+        let second = folder.ran(Some("part.yml"));
+        let document = folder.release();
+        let mut open = plan(&document, &first);
+        assert!(open.lacks_a_text());
+        let again = open.look_again(&document, &second);
+        assert_eq!(again, LookedAgain::TextIsBack);
+        let after = plan_after(&document, &second, Some(&open));
+        assert!(has(&after, "part.new") && after.change_notice().is_none());
     }
 
     #[test]
