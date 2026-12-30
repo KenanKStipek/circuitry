@@ -86,8 +86,8 @@ pub(crate) async fn execute_reflector(
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
     token: &CancellationToken,
-    // `--from` a step of the planning or of a plan. An ordinary `--resume` never
-    // goes into a reflector.
+    // `--from` a step of the planning or of a plan, or `--resume`: that goes on in a
+    // plan that hasn't ended (#1230), never in the planning.
     resume: Resume,
 ) -> Result<(), VmError> {
     let name = op
@@ -99,7 +99,7 @@ pub(crate) async fn execute_reflector(
         store.set_leaf(&node, key("value"), Value::None);
     }
     let meta_node = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
-    let start = resume.placed().map(|cursor| match cursor.level() {
+    let mut start = resume.placed().map(|cursor| match cursor.level() {
         Level::Iteration {
             iteration,
             planning,
@@ -107,6 +107,7 @@ pub(crate) async fn execute_reflector(
             iteration: *iteration,
             planning: *planning,
             rest: cursor.rest(),
+            is_placed: true,
         },
         level => unreachable!("a reflector was given {level:?}"),
     });
@@ -116,8 +117,23 @@ pub(crate) async fn execute_reflector(
     let mut plans = recorded_iterations(store, &meta_node);
     if start.is_none() {
         let generated = store.snapshot(&generated);
-        if (plans.last()).is_some_and(|last| !plan_ended(last, generated.as_dict())) {
-            plans.pop(); // The run ended in this plan, and now another one is made.
+        let generated = generated.as_dict();
+        if let Some(last) = plans.last().filter(|last| !plan_ended(last, generated)) {
+            // The run ended in this plan.
+            start = (resume
+                .is_saved()
+                .then(|| can_go_on(last, generated))
+                .flatten())
+            .filter(|i| *i < std::cmp::max(1, reflector.max_iterations))
+            .map(|iteration| Start {
+                iteration,
+                planning: false,
+                rest: Resume::Saved,
+                is_placed: false,
+            });
+            if start.is_none() {
+                plans.pop(); // Another one is made.
+            }
         }
     }
     // Where the record of the next iteration goes.
@@ -302,7 +318,7 @@ async fn run_iteration(
             .get(at)
             .and_then(IterationRecord::from_value);
         if let Some((plan, mut rec)) = rec.and_then(|rec| Some((rec.parsed.clone()?, rec))) {
-            return run_plan(
+            let reasons = run_plan(
                 &mut rec,
                 plan,
                 op,
@@ -316,8 +332,18 @@ async fn run_iteration(
                 token,
                 start.rest.clone(),
             )
-            .await
-            .map(|_| rec);
+            .await?;
+            if start.is_placed || reasons.is_none() {
+                return Ok(rec);
+            }
+            // What is around it has changed (`--force`), and refuses this plan now.
+            let mut plans = recorded_iterations(store, meta_node);
+            plans.truncate(at);
+            store.set_leaf(meta_node, key("iterations"), Value::List(plans));
+            let generated = store
+                .ensure_dict(node, key(&reflector.generated_key))
+                .map_err(store_err)?;
+            super::pop_leaf(&generated, &format!("iter_{i}"));
         }
     }
     let mut rec = IterationRecord {
@@ -387,10 +413,7 @@ async fn run_iteration(
     });
     let inner_frame = inner_frame.planning(Rc::clone(&asked));
     let empty_chain: CtxChain = Vec::new();
-    // `cof run --resume`: a reflector's own inner dynamic is never
-    // passed this flag in `core/dynamic.py` either -- it always reruns
-    // whole once reached (the parent's own skip check on the reflector
-    // node as a whole already decided that).
+    // Only `--from` goes into the planning. `--resume` makes a plan from its beginning.
     let inner_result = execute_dynamic(
         &inner_op,
         store,
@@ -400,7 +423,7 @@ async fn run_iteration(
         run_ctx,
         observer,
         token,
-        start.map_or(Resume::No, |start| start.rest.clone()),
+        (start.filter(|start| start.planning)).map_or(Resume::No, |start| start.rest.clone()),
         true,
     )
     .await;
@@ -715,7 +738,6 @@ async fn run_plan(
     // depth 0, so its own child root `dynamic` ([`Frame::nested`]'s own
     // `+1`) lands at depth 1, matching issue #516 §4(c)'s last row.
     let gen_frame = frame.with_display_depth(crate::complexity::depth::REFLECTOR_RESET);
-    // Same "never resumes" rule as the inner `dynamic` above.
     let mut refusal = None;
     let use_result = execute_use_or_refuse(
         &use_synth_op,
@@ -759,6 +781,8 @@ struct Start {
     /// In the planning, not in the plan.
     planning: bool,
     rest: Resume,
+    /// By `--from`, not by `--resume`.
+    is_placed: bool,
 }
 
 /// `rec = {"i":..., "plan_from_step":..., "done":..., "stop":...,
@@ -856,6 +880,17 @@ pub(crate) fn plan_ended(record: &Value, generated: Option<&Dict>) -> bool {
     super::is_truthy(get("error"))
         || super::is_truthy(get("stop"))
         || crate::rewind::finished_ok(node)
+}
+
+/// `ReflectorRuntime._can_go_on`: the iteration of *record* if the state has its plan, and
+/// that it hadn't ended. Its node may have no `inputs` yet: the state can be from the moment in
+/// which the plan began.
+fn can_go_on(record: &Value, generated: Option<&Dict>) -> Option<u32> {
+    let i = super::loop_::small_int(record.as_dict()?.get(&key("i")).cloned())?;
+    let node = generated?.get(&Value::from(format!("iter_{i}")))?;
+    let meta = node.as_dict()?.get(&key("meta"))?.as_dict()?;
+    let has_plan = matches!(record.as_dict()?.get(&key("parsed")), Some(Value::Dict(_)));
+    (has_plan && !super::is_truthy(meta.get(&key("completed_at")))).then_some(i)
 }
 
 /// Puts *rec* at its place in the reflector's `meta.iterations`.

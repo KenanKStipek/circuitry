@@ -394,9 +394,12 @@ def last_write(node: Any, place: str, name: str) -> dict[str, Any] | None:
     return entry
 
 
-def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) -> Any:
+def own_node(
+    node: Any, nodes: Mapping[str, Any], place: str | None, name: str, *, in_branch: bool = False
+) -> Any:
     """What the effect *name* at *place* left, as far as *node*, the one with the
-    ``meta``, says whose it is. None if the run hasn't got to that effect."""
+    ``meta``, says whose it is. None if the run hasn't got to that effect. *in_branch* of a
+    tree, what another branch wrote over it says nothing: they run at the same time."""
     if place is None or not has_writes(node):
         return nodes.get(name)
     entry = last_write(node, place, name)
@@ -404,10 +407,12 @@ def own_node(node: Any, nodes: Mapping[str, Any], place: str | None, name: str) 
         return None  # What is there is from before the group began.
     if entry["by"] == place:
         return nodes.get(name)
-    if place_order(entry["by"]) < place_order(place):
+    is_apart = in_branch and _part_of(entry["by"]) != _part_of(place)
+    if not is_apart and place_order(entry["by"]) < place_order(place):
         return None
     before = entry.get("before", ())
-    return next((v["node"] for v in before if v["by"] == place and "node" in v), WRITTEN_OVER)
+    unknown = None if is_apart else WRITTEN_OVER
+    return next((v["node"] for v in before if v["by"] == place and "node" in v), unknown)
 
 
 def started_at(node: Any, entry: Mapping[str, Any]) -> int:
@@ -763,6 +768,9 @@ def forget_ends(effects: Sequence[Any], first: int, *, store: Store, prefix: str
     node = store.record_node
 
     def is_later(entry: Mapping[str, Any]) -> bool:
+        # What another branch of a tree has written stays: it runs at the same time.
+        if store.branch_of and _part_of(entry["by"]) != _part_of(place):
+            return False
         return place_order(entry["by"]) >= place_order(place)
 
     with store._lock:

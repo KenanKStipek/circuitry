@@ -47,6 +47,7 @@ from .resume import (
     effect_completed_ok,
     forget_effects,
     forget_ends,
+    forget_unnamed_record,
     forget_unnamed_records,
     note_writer,
     own_node,
@@ -232,7 +233,8 @@ def saved_effect_node(effect: Any, *, store: Store, record_key: str | None) -> A
 
     name = getattr(effect, "name", None)
     if isinstance(name, str) and name:
-        return own_node(store.record_node, store.state, record_key, name)
+        in_branch = bool(store.branch_of)
+        return own_node(store.record_node, store.state, record_key, name, in_branch=in_branch)
     if isinstance(effect, (ConditionalDefinition, LoopDefinition)):
         record = saved_unnamed_record(
             store.record_node,
@@ -358,13 +360,13 @@ class DynamicRuntime:
         # whose own node already finished without error, reusing it as-is —
         # see ``core.resume``. Carried down into every nested ``dynamic``/
         # ``loop`` this instance constructs, so the skip applies at any
-        # depth a chain of ``dynamic``s reaches. A ``reflector`` child isn't
-        # passed this flag: it always reruns whole once reached. A ``use``
-        # child gets it, and continues inside its child when
-        # ``runtime.state.record_children`` saved the child's record (#567;
-        # see ``UseRuntime.execute``). A ``conditional`` gets it, and
-        # continues inside the branch its saved node took when its
-        # condition selects that branch again (#573).
+        # depth a chain of ``dynamic``s reaches. A ``reflector``
+        # child continues in a plan that hasn't ended, and otherwise plans
+        # again. A ``use`` child continues inside its child when the saved
+        # state has the child's steps (#567, #1230; see
+        # ``UseRuntime.execute``). A ``conditional`` continues inside the
+        # branch its saved node took when its condition selects that branch
+        # again (#573).
         self.resume = resume
 
     def execute(
@@ -544,6 +546,7 @@ class DynamicRuntime:
                         get_token().check(done=stop.stopping)
                         effect_path = self._effect_path(effect=effect, index=idx)
                         question_only = stop.only_asks(effect)
+                        outcome = None
                         try:
                             outcome = self._execute_effect(
                                 effect,
@@ -563,7 +566,8 @@ class DynamicRuntime:
                             copy_signal_outranked_tag(e, wrapped)
                             raise wrapped from e
                         finally:
-                            if store.on_write:
+                            # Nothing of a step that is reused is new.
+                            if store.on_write and outcome != "resumed":
                                 store.on_write(store.root_state)
                         if outcome == "ran":
                             region.ran()
@@ -654,20 +658,21 @@ class DynamicRuntime:
                         for idx, effect in enumerate(self.defn.effects):
                             branch_name = getattr(effect, "name", None)
                             if not isinstance(branch_name, str):
-                                if effect_completed_ok(
-                                    saved_effect_node(
-                                        effect, store=child_store, record_key=str(idx)
-                                    )
-                                ):
+                                saved = saved_effect_node(
+                                    effect, store=child_store, record_key=str(idx)
+                                )
+                                is_completed = effect_completed_ok(saved)
+                                if is_completed or self._goes_on_without_a_name(effect, saved):
                                     for region_name in region_effect_names([effect]):
                                         if region_name in child_store.state:
+                                            node = child_store.state[region_name]
                                             isolated_stores[idx].state[region_name] = (
-                                                child_store.state[region_name]
+                                                node if is_completed else deepcopy(node)
                                             )
                                 else:
                                     # It starts without the nodes of its steps, so what
-                                    # it recorded about unnamed ones in it goes, too.
-                                    forget_unnamed_records(dyn, under=str(idx))
+                                    # it recorded goes, too.
+                                    forget_unnamed_record(dyn, str(idx))
                                 continue
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
@@ -1231,6 +1236,18 @@ class DynamicRuntime:
     def _is_only_branch_with(self, name: str) -> bool:
         """Whether what is saved under *name* is surely of the branch with that name."""
         return sum(name in region_effect_names([effect]) for effect in self.defn.effects) == 1
+
+    def _goes_on_without_a_name(self, effect: EffectDef, saved: Any) -> bool:
+        """Whether a resumed run goes on in the branch *effect*, which has no name: in an
+        ``if`` that had begun, whose steps no other branch has. *saved* is as
+        ``saved_effect_node`` has it."""
+        from .conditional import ConditionalDefinition
+
+        return (
+            isinstance(effect, ConditionalDefinition)
+            and bool(saved and saved["meta"])
+            and all(map(self._is_only_branch_with, region_effect_names([effect])))
+        )
 
     def _execute_branch(
         self,

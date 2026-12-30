@@ -78,10 +78,10 @@ def test_retried_attempt_gets_a_fresh_meta_live_carrying_earlier_attempts(
     live_calls: list[dict[str, Any]] = []
     original_set = store.set
 
-    def _recording_set(path: str, value: Any) -> None:
+    def _recording_set(path: str, value: Any, **how: Any) -> None:
         if path.endswith(".meta.live") and isinstance(value, dict):
             live_calls.append(value)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     store.set = _recording_set  # type: ignore[method-assign]
     ToolRuntime(defn).execute(store=store, ctx={})

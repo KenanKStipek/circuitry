@@ -863,7 +863,7 @@ fn saved_at<'a>(effect: &Op, holder: &'a Dict, nodes: &'a Dict, place: &str) -> 
     let Some(name) = &effect.name else {
         return record(effect, holder, place);
     };
-    let node = match writes_in(holder).map(|writes| writes::own(writes, place, name)) {
+    let node = match writes_in(holder).map(|writes| writes::own(writes, place, name, false)) {
         None | Some(Own::There) => get_dict(nodes, name)?,
         Some(Own::Before(node)) => node,
         Some(Own::WrittenOver) => return Some(&ENDED),

@@ -76,8 +76,8 @@ def pytest_configure(config: Any) -> None:
         _emit_state_trace("ensure_dict", path, self.state)
         return result
 
-    def traced_set(self: Any, path: str, value: Any) -> None:
-        _ORIG_STORE_SET(self, path, value)
+    def traced_set(self: Any, path: str, value: Any, **how: Any) -> None:
+        _ORIG_STORE_SET(self, path, value, **how)
         _emit_state_trace("set", path, self.state)
 
     Store.ensure_dict = traced_ensure_dict

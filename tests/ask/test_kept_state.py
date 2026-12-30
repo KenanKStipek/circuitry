@@ -14,6 +14,7 @@ import pytest
 from circuitry.ask import kept_state as module
 from circuitry.ask.folder import QuestionsOfRun
 from circuitry.ask.kept_state import KeptState
+from circuitry.core.store import Store
 
 
 class Kept:
@@ -26,7 +27,6 @@ class Kept:
 
     def finishes(self, name: str) -> None:
         self.state["prime"][name] = {"value": 1, "meta": {"completed_at": "now"}}
-        self.kept.on_complete(f"prime.{name}", {})
         self.kept.on_write(self.state)
 
 
@@ -52,11 +52,7 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     assert seen == [["lock", "run.json"]]
     assert first.outlives_restart
     second = run.run.ask({"path": "prime.y"})
-    # Nothing has finished since, and what only began isn't written.
-    run.kept.on_write(run.state)
-    assert len(seen) == 1
     run.finishes("b")
-    assert len(seen) == 2
     assert list(json.loads(file.read_text())["prime"]) == ["a", "b"]
     first.take()
     assert file.exists()
@@ -65,6 +61,31 @@ def test_it_is_there_before_the_question_and_as_long_as_one_is_open(file: Path, 
     run.finishes("c")
     assert not file.exists()
     run.run.close()
+
+
+def test_what_is_handed_over_is_written_but_for_what_is_named(file: Path) -> None:
+    kept = KeptState(lock=threading.RLock(), on_failure=lambda _why: None)
+    state: dict[str, Any] = {"prime": {}}
+    store = Store(state, on_write=kept.on_write)
+    kept.on_write(state)
+    QuestionsOfRun("run-1", dict, kept=kept).ask({"path": "prime.x"})
+
+    def saved() -> Any:
+        return json.loads(file.read_text())["prime"]
+
+    store.set("prime.a.value", 1)
+    assert saved() == {"a": {"value": 1}}
+    # What a step says about itself while it runs.
+    store.set("prime.b.meta.live", {"seconds": 1}, passing=True)
+    assert saved() == {"a": {"value": 1}}
+    store.unset("prime.b.meta.live")
+    assert saved() == {"a": {"value": 1}}
+    # In a branch, which hands over a copy of its own.
+    [branch] = store.child("prime").parallel_branches(1)
+    branch.set("c.meta.waiting_for", "gpu", passing=True)
+    assert saved() == {"a": {"value": 1}}
+    branch.publish()
+    assert saved() == {"a": {"value": 1}, "b": {"meta": {}}, "c": {"meta": {"waiting_for": "gpu"}}}
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs the modes of files")

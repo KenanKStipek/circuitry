@@ -269,7 +269,7 @@ pub enum UseSource {
 /// `resume:` (#590), carried into the compiled IR (issue #727) so
 /// `--resume` can tell a saved node that did not finish without error
 /// apart: `Continue` (the default) reuses it -- a `use`'s own finished
-/// child record, when one is saved (`runtime.state.record_children`),
+/// child's steps, when the saved state has them,
 /// or a `dynamic` continuing inside its own unfinished scope; `Restart`
 /// drops whatever was saved and runs fresh, like a first attempt.
 /// `UseOp::resume_mode` carries a `use`'s own value; `Op::resume_mode`

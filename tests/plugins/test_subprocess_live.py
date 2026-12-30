@@ -93,10 +93,10 @@ def _run_shell(
     original_set = store.set
     original_unset = store.unset
 
-    def _rec_set(path: str, value: Any) -> None:
+    def _rec_set(path: str, value: Any, **how: Any) -> None:
         if path.endswith(".meta.live"):
             live_calls.append(value)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     def _rec_unset(path: str) -> None:
         if path.endswith(".meta.live"):
@@ -191,10 +191,10 @@ sys.stdout.flush()
     live_calls: list[dict[str, Any] | None] = []
     original_set = store.set
 
-    def _rec(path: str, value: Any) -> None:
+    def _rec(path: str, value: Any, **how: Any) -> None:
         if path.endswith(".meta.live") and isinstance(value, dict):
             live_calls.append(value)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     store.set = _rec  # type: ignore[method-assign]
 
@@ -244,10 +244,10 @@ while not os.path.exists(gate):
     live_calls: list[dict[str, Any] | None] = []
     original_set = store.set
 
-    def _rec(path: str, value: Any) -> None:
+    def _rec(path: str, value: Any, **how: Any) -> None:
         if path.endswith(".meta.live") and isinstance(value, dict):
             live_calls.append(value)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     store.set = _rec  # type: ignore[method-assign]
 
@@ -314,10 +314,10 @@ sys.stdout.buffer.flush()
     live_calls: list[dict[str, Any] | None] = []
     original_set = store.set
 
-    def _rec(path: str, value: Any) -> None:
+    def _rec(path: str, value: Any, **how: Any) -> None:
         if path.endswith(".meta.live") and isinstance(value, dict):
             live_calls.append(value)
-        original_set(path, value)
+        original_set(path, value, **how)
 
     store.set = _rec  # type: ignore[method-assign]
 

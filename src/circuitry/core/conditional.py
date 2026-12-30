@@ -264,13 +264,19 @@ class ConditionalRuntime:
             saved = saved_unnamed_record(
                 store.record_node, self.record_key, kind="if", steps=steps
             )
-            record = start_unnamed_record(
-                store.record_node,
-                self.record_key,
-                kind="if",
-                steps=steps,
-                outcome={"branch": None},
-            )
+            outcome: dict[str, Any] = {"branch": None}
+            if self.resume is True and saved and saved.get("branch") is not None:
+                # Until the condition is answered, or a run that is killed meanwhile would
+                # have the next one begin the branch again.
+                outcome = {k: saved[k] for k in ("branch", "next") if k in saved}
+            with store._lock:
+                record = start_unnamed_record(
+                    store.record_node,
+                    self.record_key,
+                    kind="if",
+                    steps=steps,
+                    outcome=outcome,
+                )
             try:
                 self._decide_and_run(
                     child_store=store,
@@ -332,6 +338,13 @@ class ConditionalRuntime:
         # the branch's own writes can be told apart from what it inherited.
         branch_baseline = frozenset(child_store.state)
 
+        def took(branch: str | None) -> None:
+            """The condition is answered: what the record kept of an earlier run goes."""
+            assert record is not None
+            with child_store._lock:
+                record.pop("next", None)
+                record["branch"] = branch
+
         # Evaluate condition. A CEL expression that cannot be evaluated
         # raises (see ``cel_eval``); the failure is recorded on the effect
         # and, under the default ``on_error: fail``, propagates so the run
@@ -353,6 +366,7 @@ class ConditionalRuntime:
                 meta["completed_at"] = _now_iso()
                 self._record_answer(meta)
             if record is not None:
+                took(None)
                 record["error"] = str(e)
             if self.defn.on_error == "fail":
                 child_store.fire_decision(
@@ -437,7 +451,7 @@ class ConditionalRuntime:
             )
         # After the event: its values are the state that the condition read.
         if record is not None:
-            record["branch"] = branch
+            took(branch)
 
         if self.question_only:
             goes_on = saved_branch == branch
@@ -505,6 +519,8 @@ class ConditionalRuntime:
                 # As in a chain: a cancelled run starts no further effect.
                 get_token().check(done=stop.stopping)
                 if idx == saved_next:
+                    if region.asks_nodes:
+                        begins_anew(idx)
                     region.ran()
                 question_only = stop.only_asks(effect)
                 effect_record = self._effect_record(effect=effect, index=idx)
@@ -764,6 +780,11 @@ class ConditionalRuntime:
                         copy_signal_outranked_tag(_branch_exc, wrapped)
                         raise wrapped from _branch_exc
                     raise
+                finally:
+                    # As in a group. Before the record of this `if` says that it is
+                    # done, too, as another branch can hand that over.
+                    if child_store.on_write:
+                        child_store.on_write(child_store.root_state)
 
                 executed_effects.append(effect_record)
 

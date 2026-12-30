@@ -6,6 +6,7 @@ steps write what they do into a file, so a step that is done twice is in it twic
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -687,9 +688,13 @@ def test_a_state_that_cannot_be_saved_is_one_warning(runs: _Runs, engine: str) -
     (runs.work / "doc.yml").write_text(_PASSES)
     run = runs.start(engine, "doc.yml")
     folder = runs.asked().parent
-    # Nothing can be put in the place of a folder.
-    (folder / "state.json").unlink()
-    (folder / "state.json").mkdir()
+    # Nothing can be put in the place of a folder. The run can just be saving it once more.
+    until = time.monotonic() + _DEADLINE_S
+    while not (folder / "state.json").is_dir():
+        assert time.monotonic() < until, "the state was always there again"
+        (folder / "state.json").unlink(missing_ok=True)
+        with contextlib.suppress(FileExistsError):
+            (folder / "state.json").mkdir()
     for page in "abcd":
         runs.wait_for(f"draft-{page}")
         runs.answer()
@@ -871,3 +876,64 @@ def test_a_step_is_saved_before_the_next_one_begins_also_in_a_document_that_is_u
     for name, place in (("child", "used"), ("own", "own")):
         seen = json.loads((runs.work / f"seen-in-{name}").read_text())
         assert seen["prime"][place]["one"]["meta"]["completed_at"], (engine, place)
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_until_in_an_if_without_a_name_the_steps_of_an_older_run_do_not_count(
+    runs: _Runs, engine: str
+) -> None:
+    x, y = _writes("x", "x", then="; test -e fast || sleep 60"), _writes("y", "y")
+    document = f"""
+effects:
+  - type: if
+    if: {{mode: cel, expr: 'true'}}
+    then:
+      - {_writes("first", "first")}
+      - {{type: dynamic, name: group, flow: tree, max_concurrency: 2, effects: [{x}, {_ASKS}, {y}]}}
+"""
+    (runs.work / "fast").touch()
+    older = _older_state(runs, engine, document, **{"group.go": "stop"})
+    until = ("--until", "prime.first", "--out", "until.json")
+    code, said = runs.end(runs.start(engine, "doc.yml", "--state", older, *until))
+    assert (code, runs.log()) == (0, ["first"]), said
+    (runs.work / "fast").unlink()
+    # `x` runs, the question is open, and `y` waits for one of the two.
+    run = runs.start(engine, "doc.yml", "--state", "until.json", "--resume", "it")
+    runs.wait_for("x")
+    runs.asked()
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert runs.log() == ["first", "x", "x", "y"]
+
+
+@pytest.mark.parametrize("cut_off", ["the first branch", "a step before"])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_of_two_branches_that_write_the_same_node_only_the_one_that_was_cut_off_runs_again(
+    runs: _Runs, first: str, second: str, cut_off: str
+) -> None:
+    slow, yes = "; test -e fast || sleep 60", "{mode: cel, expr: 'true'}"
+    if cut_off == "the first branch":
+        branches = f"{_writes('b', 'slow', then=slow)}, {{type: if, if: {yes}, then: [{_writes('b', 'other')}]}}"
+    else:
+        steps = f"{_writes('a', 'slow', then=slow)}, {_writes('b', 'b')}"
+        branches = f"{{type: if, if: {yes}, then: [{steps}]}}, {_writes('b', 'other')}"
+    # The question begins last, and what has ended before it is saved with it.
+    asks = f"{{type: dynamic, name: asks, effects: [{_writes('waits', 'waits', then='; sleep 1')}, {_ASKS}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{branches}, {asks}]}}\n"
+    )
+    run = runs.start(first, "doc.yml")
+    for entry in ("slow", "other"):
+        runs.wait_for(entry)
+    runs.asked()
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert sorted(runs.log()) == sorted(
+        ["slow", "slow", "other", "waits", *(["b"] if cut_off == "a step before" else [])]
+    )

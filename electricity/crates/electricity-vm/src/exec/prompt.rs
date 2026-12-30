@@ -709,7 +709,7 @@ async fn generate_with_fallbacks(
                 distinguishes_phases,
             ),
         );
-        observer.write();
+        observer.write_passing();
 
         struct ClearLiveOnDrop<'a> {
             meta_node: &'a NodeRef,
@@ -740,10 +740,10 @@ async fn generate_with_fallbacks(
                         self.distinguishes_phases,
                     );
                     set_leaf(self.store, self.meta_node, "live", snapshot);
-                    self.observer.write();
+                    self.observer.write_passing();
                 }
                 pop_leaf(self.meta_node, "live");
-                self.observer.write();
+                self.observer.write_passing();
             }
         }
         let _clear_live = ClearLiveOnDrop {
@@ -778,7 +778,7 @@ async fn generate_with_fallbacks(
                     distinguishes_phases,
                 );
                 set_leaf(store, meta_node, "live", snapshot);
-                observer.write();
+                observer.write_passing();
                 next_meta_due.set(Some(tokio_now + std::time::Duration::from_secs(1)));
                 pending_meta.set(false);
             } else {
@@ -871,7 +871,7 @@ async fn generate_with_fallbacks(
                             distinguishes_phases,
                         );
                         set_leaf(store, meta_node, "live", snapshot);
-                        observer.write();
+                        observer.write_passing();
                         next_meta_due.set(Some(
                             tokio::time::Instant::now() + std::time::Duration::from_secs(1),
                         ));
@@ -1908,11 +1908,11 @@ pub(crate) async fn execute_prompt(
                         "waiting_for",
                         Value::Str(label.to_string()),
                     );
-                    observer.write();
+                    observer.write_passing();
                 }
                 crate::limiter::SlotEvent::Acquired => {
                     set_leaf(store, &meta_node, "waiting_for", Value::None);
-                    observer.write();
+                    observer.write_passing();
                 }
             });
         let acquired = tokio::select! {

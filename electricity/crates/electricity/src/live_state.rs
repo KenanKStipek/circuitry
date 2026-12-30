@@ -60,9 +60,9 @@ fn write_atomic(path: &Path, payload: &str, wait: Duration) -> io::Result<()> {
 /// existing value overlaid by *child_snapshot*'s mirrored effects --
 /// every key of the child's own `prime` root except `value`/`meta`
 /// (the child document's own effects, not its own top-level result).
-/// `None`-shaped input (no `prime` dict in *child_snapshot*, or
-/// nothing left once `value`/`meta` are stripped) returns *root*
-/// unchanged, Python's own two early-return branches. A plain,
+/// The records of its effects without a name and of its writers go into
+/// the node's `meta`. Without a `prime` dict in *child_snapshot* *root*
+/// is returned unchanged. A plain,
 /// stateless `Value` -> `Value` transform -- unlike Python's own
 /// `replace_node` (which walks a live `Store`'s own mutable state
 /// dict), this only ever touches a `Store::saved` snapshot already
@@ -81,9 +81,6 @@ fn grafted_snapshot(root: &Value, node_path: &str, child_snapshot: &Value) -> Va
         .filter(|(k, _)| !matches!(k, Value::Str(s) if s == "value" || s == "meta"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    if mirrored.is_empty() {
-        return root.clone();
-    }
     let segments: Vec<&str> = node_path.split('.').collect();
     // `core/use.py::_records_of`: the `meta` of the `use` has them.
     let meta = child_effects.get(&Value::from("meta"));
@@ -92,7 +89,11 @@ fn grafted_snapshot(root: &Value, node_path: &str, child_snapshot: &Value) -> Va
         .filter_map(|name| Some((Value::from(name), meta?.as_dict()?.get(&Value::from(name))?)))
         .map(|(name, record)| (name, record.clone()))
         .collect();
-    let root = overlay_at_path(root, &segments, &mirrored);
+    let root = match mirrored.is_empty() {
+        // With `flow: tree` they are in the branches until all of these have ended.
+        true => root.clone(),
+        false => overlay_at_path(root, &segments, &mirrored),
+    };
     if records.is_empty() {
         return root;
     }
@@ -898,6 +899,18 @@ mod tests {
             grafted_snapshot(&root, "prime.fetch", &Value::Dict(child)),
             root,
             "value/meta alone leave nothing to mirror"
+        );
+    }
+
+    #[test]
+    fn grafted_snapshot_has_the_records_of_a_child_whose_steps_are_all_in_branches() {
+        let text = r#"{"prime": {"meta": {"unnamed": {"0": {"type": "if"}}, "flow": "tree"}}}"#;
+        let child = electricity_json::loads(text).unwrap();
+        let root = electricity_json::loads(r#"{"fetch": {"meta": {"error": null}}}"#).unwrap();
+        let expected = r#"{"fetch": {"meta": {"error": null, "unnamed": {"0": {"type": "if"}}}}}"#;
+        assert_eq!(
+            grafted_snapshot(&root, "fetch", &child),
+            electricity_json::loads(expected).unwrap()
         );
     }
 
