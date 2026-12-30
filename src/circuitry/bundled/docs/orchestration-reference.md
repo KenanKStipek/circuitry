@@ -4241,13 +4241,14 @@ other `finally:`) even though the run it is cleaning up from was already
 cancelled; the first signal to land while a `finally:` step is itself
 running does not kill it either — that step finishes, every `finally:`
 effect after it still runs, and only then does the run stop as
-interrupted. A running parallel step is never merged into its parent —
-exactly as if it had never run — so neither a killed branch nor one that
-never started leaves any trace behind for `--resume` to see, consistent
-with every other way a tree-flow branch disappears on cancellation. A
-**named** `loop` with `flow: tree` is the exception: it keeps what its passes
-did, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume),
-unless the loop itself is in a branch of a `flow: tree` group. A
+interrupted. A `dynamic` with `flow: tree` keeps what its branches have
+done, as one with `flow: chain` keeps its steps: a branch that had finished is
+there whole, and one that was stopped has its finished steps. The step that was
+stopped in it has a `meta.created_at` and no `meta.completed_at`, and a branch
+that never started isn't there. The `dynamic` itself has the stop as its
+`meta.error`, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume).
+A **named** `loop` with `flow: tree` keeps what its passes did in the same
+way. One without a name begins again as a whole. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
 process at once, with the same exit code and no traceback, rather than
 waiting for cleanup to finish or escaping as an uncaught exception from

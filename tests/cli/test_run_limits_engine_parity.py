@@ -584,7 +584,8 @@ def test_a_last_program_that_was_ended_is_not_done(
     else:
         ended = engines.run_alike()
         assert ended.code == 143, ended.output
-    assert "hangs" not in ended.state["prime"]["all"]
+    left = ended.state["prime"]["all"]["hangs"]["meta"]
+    assert left["created_at"] and not left["completed_at"]
     for engine in ENGINES:
         child = engines.folder(engine) / "hangs.pid"
         assert wait_until_dead(int(child.read_text(encoding="utf-8"))), engine

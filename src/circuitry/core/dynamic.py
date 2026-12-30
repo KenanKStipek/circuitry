@@ -631,6 +631,13 @@ class DynamicRuntime:
                         len(self.defn.effects)
                     )
 
+                    def bring_together() -> None:
+                        """What the branches wrote goes to the group's node, in their order."""
+                        with child_store._lock:
+                            sort_notes(child_store.record_node)
+                            for isolated in isolated_stores:
+                                child_store.state.update(isolated.state)
+
                     # `cof run --resume`: a branch store starts life as
                     # ``state={}`` (Store.parallel_branches), so without this
                     # ``_execute_effect``'s own skip check (`store.state.get`)
@@ -818,6 +825,12 @@ class DynamicRuntime:
                             # waits for a branch even if some other bug kept
                             # it out of `futures` itself.
                             wait_for_cancelled_branches(all_submitted)
+                            # Every future is done, so this only reaps finished worker
+                            # threads. It is one region with the merge: a signal in
+                            # between would lose what the branches did.
+                            with deferred_signal_region():
+                                executor.shutdown(wait=True)
+                                bring_together()
                         except BaseException:
                             # Cancellation (SIGINT/SIGTERM): a future the
                             # pool has not yet dequeued must never start
@@ -873,24 +886,9 @@ class DynamicRuntime:
                             with deferred_signal_region():
                                 executor.shutdown(wait=False, cancel_futures=True)
                                 wait_for_cancelled_branches(all_submitted)
+                                # What the branches did is what a `--resume` keeps.
+                                bring_together()
                             raise
-                        else:
-                            # No cancellation: every future is already done —
-                            # ``_await_tree_branches`` only returns once
-                            # ``as_completed_promptly`` has drained every one of
-                            # them for the ordinary (non-``stop_on_error``) case,
-                            # and the ``wait_for_cancelled_branches`` call above
-                            # covers the ``stop_on_error`` early-break case — so
-                            # this just reaps already-finished worker threads,
-                            # never an additional wait on a still-running one.
-                            executor.shutdown(wait=True)
-
-                    with child_store._lock:
-                        sort_notes(child_store.record_node)
-                    # Merge isolated stores back into child_store sequentially
-                    for idx in range(len(self.defn.effects)):
-                        for key, value in isolated_stores[idx].state.items():
-                            child_store.state[key] = value
 
                     if store.on_write:
                         store.on_write(store.root_state)

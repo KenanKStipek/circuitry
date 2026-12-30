@@ -2050,6 +2050,13 @@ exception; then it re-raises the same exception, so exit code, cleanup and
 `finally:` are unchanged. electricity's `exec/loop_.rs` does the same for
 `VmError::Cancelled`. A `finally:` effect is **never** skipped by resume (§6.4).
 
+An interrupted **`flow: tree` `dynamic`** (#1238) merges what its branches did, in the order of
+the document, once each one that had started has returned: `core/dynamic.py`'s `bring_together`,
+`exec/dynamic.rs`. So its node is that of a chain that was stopped: a finished branch whole, a
+cut-off leaf with `created_at` and `completed_at: null`, nothing of a branch that never started,
+and the interrupt text as its own `meta.error`. The merge comes before its `finally:`, which reads
+what the branches did.
+
 A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
 keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass
 N begins: the first 16 hex digits of the SHA-256 of its item's canonical JSON (keys sorted,

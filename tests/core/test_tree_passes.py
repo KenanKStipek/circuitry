@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
-from circuitry.core import loop
+from circuitry.core import dynamic, loop
 from circuitry.core.saved_state import dumps_saved_state
 from circuitry.core.tree_passes import item_digest
 
@@ -56,6 +56,15 @@ def _run(folder: Path, state: dict[str, Any], *, resume: bool = False) -> RunRes
     )  # fmt: skip
 
 
+class _Interrupted(ThreadPoolExecutor):
+    """The signal comes when all that ran in it has ended."""
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        super().shutdown(wait, cancel_futures=cancel_futures)
+        if not cancel_futures:
+            raise KeyboardInterrupt
+
+
 def test_a_signal_between_the_last_pass_and_the_end_of_the_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -64,14 +73,8 @@ def test_a_signal_between_the_last_pass_and_the_end_of_the_loop(
     files = {"type": "loop", "name": "files", "flow": "tree", "each": {"in": "input.files", "as": "file"}, "body": [step]}
     (tmp_path / "doc.yml").write_text(yaml.safe_dump({"effects": [files]}))
 
-    class Interrupted(ThreadPoolExecutor):
-        def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
-            super().shutdown(wait, cancel_futures=cancel_futures)
-            if not cancel_futures:
-                raise KeyboardInterrupt
-
     with monkeypatch.context() as patched:
-        patched.setattr(loop, "ThreadPoolExecutor", Interrupted)
+        patched.setattr(loop, "ThreadPoolExecutor", _Interrupted)
         first = _run(tmp_path, {"input": {"files": ["a", "b"]}})
     assert first.interrupted
     saved = json.loads(dumps_saved_state(first.state))
@@ -82,3 +85,18 @@ def test_a_signal_between_the_last_pass_and_the_end_of_the_loop(
     second = _run(tmp_path, saved, resume=True)
     assert second.ok, second.error
     assert second.state["prime"]["files"]["last"]["it"]["value"] == "b"
+
+
+def test_a_signal_between_the_last_branch_and_the_end_of_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    branches = [{"type": "yield", "name": name, "template": name} for name in ("a", "b")]
+    group = {"type": "dynamic", "name": "both", "flow": "tree", "effects": branches}
+    (tmp_path / "doc.yml").write_text(yaml.safe_dump({"effects": [group]}))
+    with monkeypatch.context() as patched:
+        patched.setattr(dynamic, "ThreadPoolExecutor", _Interrupted)
+        first = _run(tmp_path, {})
+    assert first.interrupted
+    node = first.state["prime"]["both"]
+    assert node["meta"]["error"] == "Interrupted (Ctrl-C/SIGINT)"
+    assert [node[name]["value"] for name in ("a", "b")] == ["a", "b"]

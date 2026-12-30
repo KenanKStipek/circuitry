@@ -757,11 +757,8 @@ fn execute_chain<'a>(
 /// [`FuturesUnordered`] (issue #431: "run as futures
 /// inside one task", not `tokio::task::spawn_local` -- this function's
 /// own arguments aren't `'static`), merged back into *dyn_node* in index
-/// order only when nothing was ever cancelled (`core/dynamic.py`'s own
-/// merge loop sits *after* the try/except that a `BaseException` skips
-/// entirely -- see this function's own `interrupted` handling, which
-/// reproduces that all-or-nothing rule rather than merging every branch
-/// but the one that got interrupted).
+/// order when all have ended, also after a stop: `--resume` goes on from
+/// what they did (#1238).
 #[allow(clippy::too_many_arguments)]
 fn execute_tree<'a>(
     op: &'a Op,
@@ -1022,19 +1019,6 @@ fn execute_tree<'a>(
             (tree_errors, refused, interrupted, until)
         };
 
-        if interrupted {
-            // PR #549: a cancelled tree never
-            // merges (cof's own no-state-write cancellation contract,
-            // the comment on `tree_errors`/`refused` above), but the
-            // overlay this call registered must still come down here --
-            // left in place, a `finally:` clause's own still-coalescing
-            // `--live-state` writes would keep showing branch content
-            // that is never going to be merged and never reaches
-            // `--out`, until `close()` finally overwrites it for good.
-            observer.clear_tree_branches(&container_path, &branches);
-            return Err(VmError::Cancelled);
-        }
-
         // Cleared *before* the merge below, which takes *branches* by
         // value -- `clear_tree_branches` only needs a borrow, and no
         // flush can run between these two calls (both synchronous, no
@@ -1051,6 +1035,11 @@ fn execute_tree<'a>(
         // `core/dynamic.py`'s own tree-flow merge loop ends with one
         // more `store.on_write(...)`, after every branch has landed.
         observer.write();
+
+        if interrupted {
+            // What the branches did is what a `--resume` keeps.
+            return Err(VmError::Cancelled);
+        }
 
         if let Some(refused) = refused {
             return Err(refused);

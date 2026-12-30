@@ -973,18 +973,14 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   nothing is left however close the two signals are (#1083). A `service` is in it only until
   it has its record. The temporary folder with a `gpg` step's passphrase is in the list too,
   and the second signal removes it (#1063).
-- the state an interrupted run leaves is **otherwise unchanged**: an interrupted leaf's or
-  branch's result is not recorded and not merged, whether it was already running or never
-  started — an interrupted parallel/tree step is not merged, `--resume` reruns it like any other
-  incomplete effect (§6.8), and the run's state up to that point is persisted exactly as an
-  ordinary interrupted run is today (§6.8, §10.1), with the container fix the next bullet states;
-  exit code is `130`/`143` either way (§6.9). **A tree branch that had already finished before the
-  signal arrived is not merged either** — today's reference merge step only ever runs once every
-  submitted branch has returned, and the signal unwinds straight past it (above), so there is no
-  already-finished-branch case for electricity's fix to carve out specially: the fix changes which
-  branches ever *run* (none that hadn't started when the signal arrived), not which already-done
-  ones get merged (none, on either engine, before or after the fix). A named tree-flow `each` is
-  different since #1221: it merges what its passes did, so that `--resume` can keep them;
+- an interrupted leaf's result is not recorded: its node has `created_at` and no
+  `completed_at`, and `--resume` reruns it like any other incomplete effect (§6.8). The run's state
+  up to that point is persisted exactly as an ordinary interrupted run is today (§6.8, §10.1), with
+  the container fix the next bullet states; exit code is `130`/`143` either way (§6.9). **A tree
+  merges its branches after a signal, too** (#1238), in the order of the document and once every
+  branch that had started has returned: a finished one whole, one that was cut off as a chain
+  would be. A branch that never started has no node. A named tree-flow `each` does the same with
+  its passes (#1221); one without a name merges nothing and begins again;
 - **an interrupted `dynamic`, named `loop`, named `if` or `use` must not look finished to
   `--resume`.** A named `dynamic` catches the
   interrupt (`except BaseException`) so it can still run its own `finally:` and record the
