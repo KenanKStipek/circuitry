@@ -360,9 +360,8 @@ class DynamicRuntime:
         # ``loop`` this instance constructs, so the skip applies at any
         # depth a chain of ``dynamic``s reaches. A ``reflector`` child isn't
         # passed this flag: it always reruns whole once reached. A ``use``
-        # child gets it, and continues inside its child when
-        # ``runtime.state.record_children`` saved the child's record (#567;
-        # see ``UseRuntime.execute``). A ``conditional`` gets it, and
+        # child gets it, and continues inside its child when the saved state
+        # has the child's steps (#567, #1230; see ``UseRuntime.execute``). A ``conditional`` gets it, and
         # continues inside the branch its saved node took when its
         # condition selects that branch again (#573).
         self.resume = resume
