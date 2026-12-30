@@ -435,14 +435,17 @@ def test_chevron_template_referencing_a_disabled_node_renders_empty() -> None:
 
 
 @pytest.mark.parametrize(
-    "expr",
+    ("expr", "result"),
     [
-        "state.prime.a.value == 'yes'",
-        "size(state.prime.a.value) > 0",
-        "state.prime.a.value",
+        ("state.prime.a.value == 'yes'", False),
+        ("state.prime.a.value != ''", False),
+        ("size(state.prime.a.value) > 0", False),
+        ("state.prime.a.value", False),
+        ("state.prime.a.value == null", True),
+        ("state.prime.a.value != null", False),
     ],
 )
-def test_downstream_cel_condition_on_a_disabled_node_is_false(expr: str) -> None:
+def test_downstream_cel_condition_on_a_disabled_node_is_true_only_for_is_it_null(expr: str, result: bool) -> None:
     orch = {
         "effects": [
             {"type": "prompt", "name": "a", "template": "a"},
@@ -457,8 +460,8 @@ def test_downstream_cel_condition_on_a_disabled_node_is_false(expr: str) -> None
     }
     state, _ = _run(orch, {"a": {"enabled": False}})
 
-    assert state["prime"]["gate"]["meta"]["condition_result"] is False
-    assert state["prime"]["gate"]["meta"]["branch"] == "else"
+    assert state["prime"]["gate"]["meta"]["condition_result"] is result
+    assert state["prime"]["gate"]["meta"]["branch"] == ("then" if result else "else")
 
 
 # ── regression: nothing changes without a profile ────────────────────────────

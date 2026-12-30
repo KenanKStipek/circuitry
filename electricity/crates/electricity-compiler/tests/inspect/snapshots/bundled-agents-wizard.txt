@@ -1,16 +1,16 @@
-reads prime.turn.decide.wanted.value 1061:8-1061:38 in prompts.tool_params -> effects[0].effects[1].then[0].effects[0]
+reads prime.turn.decide.wanted.value 1060:8-1060:38 in prompts.tool_params -> effects[0].effects[1].then[0].effects[0]
 reads prime.turn.decide.kept.value.say 81:13-81:45 in interface.outputs.say.path -> effects[0].effects[1].then[0].effects[4]
 reads prime.turn.decide.check.value.yaml 85:13-85:47 in interface.outputs.yaml.path -> effects[0].effects[1].then[0].effects[3]
 reads prime.turn.decide.done.value 89:13-89:41 in interface.outputs.done.path -> effects[0].effects[1].then[0].effects[8]
 reads prime.turn.decide.check.value.ok 93:13-93:45 in interface.outputs.valid.path -> effects[0].effects[1].then[0].effects[3]
 reads prime.turn.decide.check.value.errors 97:13-97:49 in interface.outputs.errors.path -> effects[0].effects[1].then[0].effects[3]
 reads prime.turn.decide.check.value.warnings 101:13-101:51 in interface.outputs.warnings.path -> effects[0].effects[1].then[0].effects[3]
-dynamic turn 108:11-108:15 [effects[0]] 107:5-1012:31
+dynamic turn 108:11-108:15 [effects[0]] 107:5-1011:31
     state prime.turn
     field type 107:5-107:9 = 107:11-107:18
     field name 108:5-108:9 = 108:11-108:15
     field flow 109:5-109:9 = 109:11-109:16
-    field effects 110:5-110:12 = 115:7-1012:31
+    field effects 110:5-110:12 = 115:7-1011:31
     Effects
       prompt interpret 116:15-116:24 [effects[0].effects[0]] 115:9-173:68
           state prime.turn.interpret
@@ -23,19 +23,19 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-1012:31
           reads input.conversation 148:14-148:32 in effects[0].effects[0].template -> -
           reads input.draft 154:14-154:25 in effects[0].effects[0].template -> -
     Effects
-      if - [effects[0].effects[1]] 184:9-1012:31
+      if - [effects[0].effects[1]] 184:9-1011:31
           field type 184:9-184:13 = 184:15-184:17
           field if 185:9-185:11 = 186:11-187:51
-          field then 188:9-188:13 = 189:11-929:129
-          field else 930:9-930:13 = 932:11-1012:31
+          field then 188:9-188:13 = 189:11-928:129
+          field else 929:9-929:13 = 931:11-1011:31
           if cel "state.input.always_draft == true" 187:17-187:51
           reads input.always_draft 187:18-187:42 in effects[0].effects[1].if.expr -> -
           Then
-            dynamic decide 190:19-190:25 [effects[0].effects[1].then[0]] 189:13-929:129
+            dynamic decide 190:19-190:25 [effects[0].effects[1].then[0]] 189:13-928:129
                 state prime.turn.decide
                 field type 189:13-189:17 = 189:19-189:26
                 field name 190:13-190:17 = 190:19-190:25
-                field effects 191:13-191:20 = 196:15-929:129
+                field effects 191:13-191:20 = 196:15-928:129
                 Effects
                   tool wanted 197:23-197:29 [effects[0].effects[1].then[0].effects[0]] 196:17-214:45
                       state prime.turn.decide.wanted
@@ -155,249 +155,249 @@ dynamic turn 108:11-108:15 [effects[0]] 107:5-1012:31
                             reads prime.turn.decide.check.value 884:34-884:69 in effects[0].effects[1].then[0].effects[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
                             reads prime.turn.decide.kept.value 885:27-885:61 in effects[0].effects[1].then[0].effects[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
                 Effects
-                  tool failed_call 894:23-894:34 [effects[0].effects[1].then[0].effects[6]] 893:17-899:128
+                  tool failed_call 893:23-893:34 [effects[0].effects[1].then[0].effects[6]] 892:17-898:122
                       state prime.turn.decide.failed_call
-                      field type 893:17-893:21 = 893:23-893:27
-                      field name 894:17-894:21 = 894:23-894:34
-                      field provider 895:17-895:25 = 895:27-895:30
-                      field params 896:17-896:23 = 897:19-899:128
-                      reads prime.turn.decide.respond.meta 898:43-898:79 in effects[0].effects[1].then[0].effects[6].params.expr -> effects[0].effects[1].then[0].effects[2]
-                      reads prime.turn.decide.respond.meta 899:85-899:121 in effects[0].effects[1].then[0].effects[6].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      field type 892:17-892:21 = 892:23-892:27
+                      field name 893:17-893:21 = 893:23-893:34
+                      field provider 894:17-894:25 = 894:27-894:30
+                      field params 895:17-895:23 = 896:19-898:122
+                      reads prime.turn.decide.respond.meta.error 897:21-897:63 in effects[0].effects[1].then[0].effects[6].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      reads prime.turn.decide.respond.meta.error 898:78-898:120 in effects[0].effects[1].then[0].effects[6].params.expr -> effects[0].effects[1].then[0].effects[2]
                 Effects
-                  if - [effects[0].effects[1].then[0].effects[7]] 903:17-918:79
-                      field type 903:17-903:21 = 903:23-903:25
-                      field if 904:17-904:19 = 905:19-906:161
-                      field then 907:17-907:21 = 908:19-918:79
-                      if cel "state.prime.turn.decide.check.value != state.prime.turn.decide.kept.value.check || size(state.prime.turn.decide.failed_call.value) > 0" 906:25-906:161
-                      reads prime.turn.decide.check.value 906:26-906:61 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[3]
-                      reads prime.turn.decide.kept.value.check 906:65-906:105 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[4]
-                      reads prime.turn.decide.failed_call.value 906:114-906:155 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[6]
+                  if - [effects[0].effects[1].then[0].effects[7]] 902:17-917:79
+                      field type 902:17-902:21 = 902:23-902:25
+                      field if 903:17-903:19 = 904:19-905:161
+                      field then 906:17-906:21 = 907:19-917:79
+                      if cel "state.prime.turn.decide.check.value != state.prime.turn.decide.kept.value.check || size(state.prime.turn.decide.failed_call.value) > 0" 905:25-905:161
+                      reads prime.turn.decide.check.value 905:26-905:61 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[3]
+                      reads prime.turn.decide.kept.value.check 905:65-905:105 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[4]
+                      reads prime.turn.decide.failed_call.value 905:114-905:155 in effects[0].effects[1].then[0].effects[7].if.expr -> effects[0].effects[1].then[0].effects[6]
                       Then
-                        tool check 909:27-909:32 [effects[0].effects[1].then[0].effects[7].then[0]] 908:21-918:79
+                        tool check 908:27-908:32 [effects[0].effects[1].then[0].effects[7].then[0]] 907:21-917:79
                             state prime.turn.decide.check
-                            field type 908:21-908:25 = 908:27-908:31
-                            field name 909:21-909:25 = 909:27-909:32
-                            field provider 910:21-910:29 = 910:31-910:34
-                            field params 911:21-911:27 = 912:23-918:79
-                            reads prime.turn.decide.kept.value.check.ok 913:32-913:75 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.ok 914:36-914:79 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.failed_call.value 914:87-914:128 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
-                            reads prime.turn.decide.kept.value.check.errors 915:27-915:74 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.ok 916:38-916:81 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.failed_call.value 916:84-916:125 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
-                            reads prime.turn.decide.kept.value.check.warnings 917:27-917:76 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.yaml 918:33-918:78 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            field type 907:21-907:25 = 907:27-907:31
+                            field name 908:21-908:25 = 908:27-908:32
+                            field provider 909:21-909:29 = 909:31-909:34
+                            field params 910:21-910:27 = 911:23-917:79
+                            reads prime.turn.decide.kept.value.check.ok 912:32-912:75 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.ok 913:36-913:79 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.failed_call.value 913:87-913:128 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
+                            reads prime.turn.decide.kept.value.check.errors 914:27-914:74 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.ok 915:38-915:81 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.failed_call.value 915:84-915:125 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
+                            reads prime.turn.decide.kept.value.check.warnings 916:27-916:76 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.yaml 917:33-917:78 in effects[0].effects[1].then[0].effects[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
                 Effects
-                  tool done 926:23-926:27 [effects[0].effects[1].then[0].effects[8]] 925:17-929:129
+                  tool done 925:23-925:27 [effects[0].effects[1].then[0].effects[8]] 924:17-928:129
                       state prime.turn.decide.done
-                      field type 925:17-925:21 = 925:23-925:27
-                      field name 926:17-926:21 = 926:23-926:27
-                      field provider 927:17-927:25 = 927:27-927:30
-                      field params 928:17-928:23 = 929:19-929:129
-                      reads prime.turn.decide.kept.value.check.ok 929:26-929:69 in effects[0].effects[1].then[0].effects[8].params.expr -> effects[0].effects[1].then[0].effects[4]
-                      reads prime.turn.decide.kept.value.done 929:81-929:120 in effects[0].effects[1].then[0].effects[8].params.expr -> effects[0].effects[1].then[0].effects[4]
+                      field type 924:17-924:21 = 924:23-924:27
+                      field name 925:17-925:21 = 925:23-925:27
+                      field provider 926:17-926:25 = 926:27-926:30
+                      field params 927:17-927:23 = 928:19-928:129
+                      reads prime.turn.decide.kept.value.check.ok 928:26-928:69 in effects[0].effects[1].then[0].effects[8].params.expr -> effects[0].effects[1].then[0].effects[4]
+                      reads prime.turn.decide.kept.value.done 928:81-928:120 in effects[0].effects[1].then[0].effects[8].params.expr -> effects[0].effects[1].then[0].effects[4]
           Else
-            if decide 933:19-933:25 [effects[0].effects[1].else[0]] 932:13-1012:31
+            if decide 932:19-932:25 [effects[0].effects[1].else[0]] 931:13-1011:31
                 state prime.turn.decide
-                field type 932:13-932:17 = 932:19-932:21
-                field name 933:13-933:17 = 933:19-933:25
-                field if 934:13-934:15 = 935:15-952:81
-                field then 958:13-958:17 = 959:15-1008:32
-                field else 1012:13-1012:17 = 1012:19-1012:31
-                if model "A wizard is helping a human build a Circuitry orchestration.\n\nGoal: \"{{input.goal}}\"\nInterpreted intent: {{prime.turn.interpret.value.intent}}\nReady to draft: {{prime.turn.interpret.value.ready_to_draft}}\nReason: {{prime.turn.interpret.value.reason}}\nOpen unknowns: {{prime.turn.interpret.value.unknowns}}\nTurns so far: {{#input.conversation}}1 {{/input.conversation}}\n\nShould the wizard ask ONE clarifying question instead of producing a\ndraft this turn?\n\nAnswer yes only if a missing fact would change the SHAPE of the\norchestration and cannot be defaulted. Answer no if a draft — even\na rough one — would move the conversation forward faster than a\nquestion. A draft the human can react to beats an interrogation.\n" 936:25-952:81
-                reads input.goal 939:26-939:36 in effects[0].effects[1].else[0].if.template -> -
-                reads prime.turn.interpret.value.intent 940:39-940:72 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
-                reads prime.turn.interpret.value.ready_to_draft 941:35-941:76 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
-                reads prime.turn.interpret.value.reason 942:27-942:60 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
-                reads prime.turn.interpret.value.unknowns 943:34-943:69 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
-                reads input.conversation 944:34-944:52 in effects[0].effects[1].else[0].if.template -> -
+                field type 931:13-931:17 = 931:19-931:21
+                field name 932:13-932:17 = 932:19-932:25
+                field if 933:13-933:15 = 934:15-951:81
+                field then 957:13-957:17 = 958:15-1007:32
+                field else 1011:13-1011:17 = 1011:19-1011:31
+                if model "A wizard is helping a human build a Circuitry orchestration.\n\nGoal: \"{{input.goal}}\"\nInterpreted intent: {{prime.turn.interpret.value.intent}}\nReady to draft: {{prime.turn.interpret.value.ready_to_draft}}\nReason: {{prime.turn.interpret.value.reason}}\nOpen unknowns: {{prime.turn.interpret.value.unknowns}}\nTurns so far: {{#input.conversation}}1 {{/input.conversation}}\n\nShould the wizard ask ONE clarifying question instead of producing a\ndraft this turn?\n\nAnswer yes only if a missing fact would change the SHAPE of the\norchestration and cannot be defaulted. Answer no if a draft — even\na rough one — would move the conversation forward faster than a\nquestion. A draft the human can react to beats an interrogation.\n" 935:25-951:81
+                reads input.goal 938:26-938:36 in effects[0].effects[1].else[0].if.template -> -
+                reads prime.turn.interpret.value.intent 939:39-939:72 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
+                reads prime.turn.interpret.value.ready_to_draft 940:35-940:76 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
+                reads prime.turn.interpret.value.reason 941:27-941:60 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
+                reads prime.turn.interpret.value.unknowns 942:34-942:69 in effects[0].effects[1].else[0].if.template -> effects[0].effects[0]
+                reads input.conversation 943:34-943:52 in effects[0].effects[1].else[0].if.template -> -
                 Then
-                  prompt respond 960:23-960:30 [effects[0].effects[1].else[0].then[0]] 959:17-993:47
+                  prompt respond 959:23-959:30 [effects[0].effects[1].else[0].then[0]] 958:17-992:47
                       state prime.turn.decide.respond
-                      field type 959:17-959:21 = 959:23-959:29
-                      field name 960:17-960:21 = 960:23-960:30
-                      field prompt_type 961:17-961:28 = 961:30-961:36
-                      field schema 962:17-962:23 = 963:19-972:46
-                      field template 973:17-973:25 = 973:27-993:47
-                      reads input.goal 977:28-977:38 in effects[0].effects[1].else[0].then[0].template -> -
-                      reads prime.turn.interpret.value.intent 978:29-978:62 in effects[0].effects[1].else[0].then[0].template -> effects[0].effects[0]
-                      reads prime.turn.interpret.value.unknowns 979:36-979:71 in effects[0].effects[1].else[0].then[0].template -> effects[0].effects[0]
-                      reads input.conversation 982:22-982:40 in effects[0].effects[1].else[0].then[0].template -> -
+                      field type 958:17-958:21 = 958:23-958:29
+                      field name 959:17-959:21 = 959:23-959:30
+                      field prompt_type 960:17-960:28 = 960:30-960:36
+                      field schema 961:17-961:23 = 962:19-971:46
+                      field template 972:17-972:25 = 972:27-992:47
+                      reads input.goal 976:28-976:38 in effects[0].effects[1].else[0].then[0].template -> -
+                      reads prime.turn.interpret.value.intent 977:29-977:62 in effects[0].effects[1].else[0].then[0].template -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.unknowns 978:36-978:71 in effects[0].effects[1].else[0].then[0].template -> effects[0].effects[0]
+                      reads input.conversation 981:22-981:40 in effects[0].effects[1].else[0].then[0].template -> -
                 Then
-                  tool kept 997:23-997:27 [effects[0].effects[1].else[0].then[1]] 996:17-1000:77
+                  tool kept 996:23-996:27 [effects[0].effects[1].else[0].then[1]] 995:17-999:77
                       state prime.turn.decide.kept
-                      field type 996:17-996:21 = 996:23-996:27
-                      field name 997:17-997:21 = 997:23-997:27
-                      field provider 998:17-998:25 = 998:27-998:30
-                      field params 999:17-999:23 = 1000:19-1000:77
-                      reads prime.turn.decide.respond.value.say 1000:34-1000:75 in effects[0].effects[1].else[0].then[1].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      field type 995:17-995:21 = 995:23-995:27
+                      field name 996:17-996:21 = 996:23-996:27
+                      field provider 997:17-997:25 = 997:27-997:30
+                      field params 998:17-998:23 = 999:19-999:77
+                      reads prime.turn.decide.respond.value.say 999:34-999:75 in effects[0].effects[1].else[0].then[1].params.expr -> effects[0].effects[1].then[0].effects[2]
                 Then
-                  tool done 1005:23-1005:27 [effects[0].effects[1].else[0].then[2]] 1004:17-1008:32
+                  tool done 1004:23-1004:27 [effects[0].effects[1].else[0].then[2]] 1003:17-1007:32
                       state prime.turn.decide.done
-                      field type 1004:17-1004:21 = 1004:23-1004:27
-                      field name 1005:17-1005:21 = 1005:23-1005:27
-                      field provider 1006:17-1006:25 = 1006:27-1006:30
-                      field params 1007:17-1007:23 = 1008:19-1008:32
+                      field type 1003:17-1003:21 = 1003:23-1003:27
+                      field name 1004:17-1004:21 = 1004:23-1004:27
+                      field provider 1005:17-1005:25 = 1005:27-1005:30
+                      field params 1006:17-1006:23 = 1007:19-1007:32
                 Else
-                  tool wanted 1012:19-1012:31 [effects[0].effects[1].else[0].else[0]] 1012:19-1012:31 alias
+                  tool wanted 1011:19-1011:31 [effects[0].effects[1].else[0].else[0]] 1011:19-1011:31 alias
                       state prime.turn.decide.wanted
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.interpret.value.tools 1012:19-1012:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
-                      reads prime.turn.interpret.value.tools 1012:19-1012:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
-                      reads input.draft 1012:19-1012:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
-                      reads input.draft 1012:19-1012:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
-                      reads input.draft 1012:19-1012:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.interpret.value.tools 1011:19-1011:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.tools 1011:19-1011:31 in effects[0].effects[1].else[0].else[0].params.expr -> effects[0].effects[0]
+                      reads input.draft 1011:19-1011:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
+                      reads input.draft 1011:19-1011:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
+                      reads input.draft 1011:19-1011:31 in effects[0].effects[1].else[0].else[0].params.expr -> -
                 Else
-                  yield wanted_params 1012:19-1012:31 [effects[0].effects[1].else[0].else[1]] 1012:19-1012:31 alias
+                  yield wanted_params 1011:19-1011:31 [effects[0].effects[1].else[0].else[1]] 1011:19-1011:31 alias
                       state prime.turn.decide.wanted_params
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field template 1012:19-1012:31 = 1012:19-1012:31 alias
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field template 1011:19-1011:31 = 1011:19-1011:31 alias
                 Else
-                  prompt respond 1012:19-1012:31 [effects[0].effects[1].else[0].else[2]] 1012:19-1012:31 alias
+                  prompt respond 1011:19-1011:31 [effects[0].effects[1].else[0].else[2]] 1011:19-1011:31 alias
                       state prime.turn.decide.respond
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field prompt_type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field inputs 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field schema 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field template 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.decide.wanted_params.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[1].then[0].effects[1]
-                      reads prime.turn.decide.wanted_params.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[1].then[0].effects[1]
-                      reads input.goal 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> -
-                      reads prime.turn.interpret.value.intent 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[0]
-                      reads prime.turn.interpret.value.unknowns 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[0]
-                      reads input.conversation 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> -
-                      reads input.draft 1012:19-1012:31 in effects[0].effects[1].else[0].else[2].template -> -
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field prompt_type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field inputs 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field schema 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field template 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.decide.wanted_params.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[1].then[0].effects[1]
+                      reads prime.turn.decide.wanted_params.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[1].then[0].effects[1]
+                      reads input.goal 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> -
+                      reads prime.turn.interpret.value.intent 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[0]
+                      reads prime.turn.interpret.value.unknowns 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> effects[0].effects[0]
+                      reads input.conversation 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> -
+                      reads input.draft 1011:19-1011:31 in effects[0].effects[1].else[0].else[2].template -> -
                 Else
-                  tool check 1012:19-1012:31 [effects[0].effects[1].else[0].else[3]] 1012:19-1012:31 alias
+                  tool check 1011:19-1011:31 [effects[0].effects[1].else[0].else[3]] 1011:19-1011:31 alias
                       state prime.turn.decide.check
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.decide.respond.value.yaml 1012:19-1012:31 in effects[0].effects[1].else[0].else[3].params.yaml -> effects[0].effects[1].then[0].effects[2]
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.decide.respond.value.yaml 1011:19-1011:31 in effects[0].effects[1].else[0].else[3].params.yaml -> effects[0].effects[1].then[0].effects[2]
                 Else
-                  tool kept 1012:19-1012:31 [effects[0].effects[1].else[0].else[4]] 1012:19-1012:31 alias
+                  tool kept 1011:19-1011:31 [effects[0].effects[1].else[0].else[4]] 1011:19-1011:31 alias
                       state prime.turn.decide.kept
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.decide.respond.value.say 1012:19-1012:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[2]
-                      reads prime.turn.decide.respond.value.done 1012:19-1012:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[2]
-                      reads prime.turn.decide.check.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[3]
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.decide.respond.value.say 1011:19-1011:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      reads prime.turn.decide.respond.value.done 1011:19-1011:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      reads prime.turn.decide.check.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[4].params.expr -> effects[0].effects[1].then[0].effects[3]
                 Else
-                  loop - [effects[0].effects[1].else[0].else[5]] 1012:19-1012:31 alias
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field max_iterations 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field on_error 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field while 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field body 1012:19-1012:31 = 1012:19-1012:31 alias
-                      while cel "state.prime.turn.decide.check.value.ok == false || size(state.prime.turn.decide.check.value.warnings) > 0" 1012:19-1012:31
-                      limit max_iterations 3 1012:19-1012:31
-                      reads prime.turn.decide.check.value.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].while.expr -> effects[0].effects[1].then[0].effects[3]
-                      reads prime.turn.decide.check.value.warnings 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].while.expr -> effects[0].effects[1].then[0].effects[3]
+                  loop - [effects[0].effects[1].else[0].else[5]] 1011:19-1011:31 alias
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field max_iterations 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field on_error 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field while 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field body 1011:19-1011:31 = 1011:19-1011:31 alias
+                      while cel "state.prime.turn.decide.check.value.ok == false || size(state.prime.turn.decide.check.value.warnings) > 0" 1011:19-1011:31
+                      limit max_iterations 3 1011:19-1011:31
+                      reads prime.turn.decide.check.value.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].while.expr -> effects[0].effects[1].then[0].effects[3]
+                      reads prime.turn.decide.check.value.warnings 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].while.expr -> effects[0].effects[1].then[0].effects[3]
                       Body
-                        tool wanted 1012:19-1012:31 [effects[0].effects[1].else[0].else[5].body[0]] 1012:19-1012:31 alias
+                        tool wanted 1011:19-1011:31 [effects[0].effects[1].else[0].else[5].body[0]] 1011:19-1011:31 alias
                             state prime.turn.decide.wanted
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                            reads prime.turn.interpret.value.tools 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
-                            reads prime.turn.interpret.value.tools 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
-                            reads prime.turn.decide.check.value.yaml 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[1].then[0].effects[3]
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                            reads prime.turn.interpret.value.tools 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
+                            reads prime.turn.interpret.value.tools 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[0]
+                            reads prime.turn.decide.check.value.yaml 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[0].params.expr -> effects[0].effects[1].then[0].effects[3]
                       Body
-                        yield wanted_params 1012:19-1012:31 [effects[0].effects[1].else[0].else[5].body[1]] 1012:19-1012:31 alias
+                        yield wanted_params 1011:19-1011:31 [effects[0].effects[1].else[0].else[5].body[1]] 1011:19-1011:31 alias
                             state prime.turn.decide.wanted_params
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field template 1012:19-1012:31 = 1012:19-1012:31 alias
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field template 1011:19-1011:31 = 1011:19-1011:31 alias
                       Body
-                        prompt respond 1012:19-1012:31 [effects[0].effects[1].else[0].else[5].body[2]] 1012:19-1012:31 alias
+                        prompt respond 1011:19-1011:31 [effects[0].effects[1].else[0].else[5].body[2]] 1011:19-1011:31 alias
                             state prime.turn.decide.respond
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field prompt_type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field inputs 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field schema 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field template 1012:19-1012:31 = 1012:19-1012:31 alias
-                            reads prime.turn.decide.wanted_params.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[1]
-                            reads prime.turn.decide.wanted_params.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[1]
-                            reads input.goal 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> -
-                            reads prime.turn.interpret.value.intent 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[0]
-                            reads prime.turn.decide.check.value.yaml 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
-                            reads prime.turn.decide.check.value.errors 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
-                            reads prime.turn.decide.check.value.warnings 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field prompt_type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field inputs 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field schema 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field template 1011:19-1011:31 = 1011:19-1011:31 alias
+                            reads prime.turn.decide.wanted_params.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[1]
+                            reads prime.turn.decide.wanted_params.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[1]
+                            reads input.goal 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> -
+                            reads prime.turn.interpret.value.intent 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[0]
+                            reads prime.turn.decide.check.value.yaml 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
+                            reads prime.turn.decide.check.value.errors 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
+                            reads prime.turn.decide.check.value.warnings 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[2].template -> effects[0].effects[1].then[0].effects[3]
                       Body
-                        tool check 1012:19-1012:31 [effects[0].effects[1].else[0].else[5].body[3]] 1012:19-1012:31 alias
+                        tool check 1011:19-1011:31 [effects[0].effects[1].else[0].else[5].body[3]] 1011:19-1011:31 alias
                             state prime.turn.decide.check
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                            reads prime.turn.decide.respond.value.yaml 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[3].params.yaml -> effects[0].effects[1].then[0].effects[2]
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                            reads prime.turn.decide.respond.value.yaml 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[3].params.yaml -> effects[0].effects[1].then[0].effects[2]
                       Body
-                        tool kept 1012:19-1012:31 [effects[0].effects[1].else[0].else[5].body[4]] 1012:19-1012:31 alias
+                        tool kept 1011:19-1011:31 [effects[0].effects[1].else[0].else[5].body[4]] 1011:19-1011:31 alias
                             state prime.turn.decide.kept
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                            reads prime.turn.decide.kept.value.check.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.check.value.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
-                            reads prime.turn.decide.check.value.warnings 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
-                            reads prime.turn.decide.kept.value.check.warnings 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.respond.value.say 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[2]
-                            reads prime.turn.decide.respond.value.done 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[2]
-                            reads prime.turn.decide.check.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
-                            reads prime.turn.decide.kept.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                            reads prime.turn.decide.kept.value.check.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.check.value.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
+                            reads prime.turn.decide.check.value.warnings 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
+                            reads prime.turn.decide.kept.value.check.warnings 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.respond.value.say 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[2]
+                            reads prime.turn.decide.respond.value.done 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[2]
+                            reads prime.turn.decide.check.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[3]
+                            reads prime.turn.decide.kept.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[5].body[4].params.expr -> effects[0].effects[1].then[0].effects[4]
                 Else
-                  tool failed_call 1012:19-1012:31 [effects[0].effects[1].else[0].else[6]] 1012:19-1012:31 alias
+                  tool failed_call 1011:19-1011:31 [effects[0].effects[1].else[0].else[6]] 1011:19-1011:31 alias
                       state prime.turn.decide.failed_call
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.decide.respond.meta 1012:19-1012:31 in effects[0].effects[1].else[0].else[6].params.expr -> effects[0].effects[1].then[0].effects[2]
-                      reads prime.turn.decide.respond.meta 1012:19-1012:31 in effects[0].effects[1].else[0].else[6].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.decide.respond.meta.error 1011:19-1011:31 in effects[0].effects[1].else[0].else[6].params.expr -> effects[0].effects[1].then[0].effects[2]
+                      reads prime.turn.decide.respond.meta.error 1011:19-1011:31 in effects[0].effects[1].else[0].else[6].params.expr -> effects[0].effects[1].then[0].effects[2]
                 Else
-                  if - [effects[0].effects[1].else[0].else[7]] 1012:19-1012:31 alias
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field if 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field then 1012:19-1012:31 = 1012:19-1012:31 alias
-                      if cel "state.prime.turn.decide.check.value != state.prime.turn.decide.kept.value.check || size(state.prime.turn.decide.failed_call.value) > 0" 1012:19-1012:31
-                      reads prime.turn.decide.check.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[3]
-                      reads prime.turn.decide.kept.value.check 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[4]
-                      reads prime.turn.decide.failed_call.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[6]
+                  if - [effects[0].effects[1].else[0].else[7]] 1011:19-1011:31 alias
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field if 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field then 1011:19-1011:31 = 1011:19-1011:31 alias
+                      if cel "state.prime.turn.decide.check.value != state.prime.turn.decide.kept.value.check || size(state.prime.turn.decide.failed_call.value) > 0" 1011:19-1011:31
+                      reads prime.turn.decide.check.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[3]
+                      reads prime.turn.decide.kept.value.check 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[4]
+                      reads prime.turn.decide.failed_call.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].if.expr -> effects[0].effects[1].then[0].effects[6]
                       Then
-                        tool check 1012:19-1012:31 [effects[0].effects[1].else[0].else[7].then[0]] 1012:19-1012:31 alias
+                        tool check 1011:19-1011:31 [effects[0].effects[1].else[0].else[7].then[0]] 1011:19-1011:31 alias
                             state prime.turn.decide.check
-                            field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                            field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                            reads prime.turn.decide.kept.value.check.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.failed_call.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
-                            reads prime.turn.decide.kept.value.check.errors 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.failed_call.value 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
-                            reads prime.turn.decide.kept.value.check.warnings 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
-                            reads prime.turn.decide.kept.value.check.yaml 1012:19-1012:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                            field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                            reads prime.turn.decide.kept.value.check.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.failed_call.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
+                            reads prime.turn.decide.kept.value.check.errors 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.failed_call.value 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[6]
+                            reads prime.turn.decide.kept.value.check.warnings 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
+                            reads prime.turn.decide.kept.value.check.yaml 1011:19-1011:31 in effects[0].effects[1].else[0].else[7].then[0].params.expr -> effects[0].effects[1].then[0].effects[4]
                 Else
-                  tool done 1012:19-1012:31 [effects[0].effects[1].else[0].else[8]] 1012:19-1012:31 alias
+                  tool done 1011:19-1011:31 [effects[0].effects[1].else[0].else[8]] 1011:19-1011:31 alias
                       state prime.turn.decide.done
-                      field type 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field name 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field provider 1012:19-1012:31 = 1012:19-1012:31 alias
-                      field params 1012:19-1012:31 = 1012:19-1012:31 alias
-                      reads prime.turn.decide.kept.value.check.ok 1012:19-1012:31 in effects[0].effects[1].else[0].else[8].params.expr -> effects[0].effects[1].then[0].effects[4]
-                      reads prime.turn.decide.kept.value.done 1012:19-1012:31 in effects[0].effects[1].else[0].else[8].params.expr -> effects[0].effects[1].then[0].effects[4]
+                      field type 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field name 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field provider 1011:19-1011:31 = 1011:19-1011:31 alias
+                      field params 1011:19-1011:31 = 1011:19-1011:31 alias
+                      reads prime.turn.decide.kept.value.check.ok 1011:19-1011:31 in effects[0].effects[1].else[0].else[8].params.expr -> effects[0].effects[1].then[0].effects[4]
+                      reads prime.turn.decide.kept.value.done 1011:19-1011:31 in effects[0].effects[1].else[0].else[8].params.expr -> effects[0].effects[1].then[0].effects[4]
 input goal string required 57:5-57:9
 input conversation array 61:5-61:17
 input draft string 67:5-67:10

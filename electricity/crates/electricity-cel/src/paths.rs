@@ -16,7 +16,9 @@
 //! a genuinely malformed expression must still raise rather than
 //! silently resolve to "absent".
 
-use cel::common::ast::{CallExpr, EntryExpr, Expr, IdedExpr, LiteralValue, operators};
+use cel::common::ast::{
+    CallExpr, ComprehensionExpr, EntryExpr, Expr, IdedExpr, LiteralValue, operators,
+};
 use cel::common::types::CelString;
 use electricity_value::{Dict, Value};
 
@@ -124,6 +126,19 @@ pub struct StatePath {
     /// The parse tree's ids of the first name and of the last selection:
     /// where the path is written ([`crate::state_reads`]).
     pub ids: (u64, u64),
+    /// Whether it is held against the word `null` here ([`answer_null`]).
+    pub asked_for_null: bool,
+}
+
+/// Where [`walk`] is in the tree.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// Under a `has(...)`.
+    guarded: bool,
+    /// In a macro whose variable is called `state`.
+    state_is_variable: bool,
+    /// In a path that is held against the word `null`.
+    asked_for_null: bool,
 }
 
 /// Every `state.` path *expr* reads, plus whether `state` is also named as
@@ -142,7 +157,7 @@ pub struct Collected {
 /// Walks *expr*'s parse tree, collecting every `state.` path.
 pub fn collect_state_paths(expr: &IdedExpr) -> Collected {
     let mut out = Collected::default();
-    walk(expr, &mut out, false);
+    walk(expr, &mut out, Place::default());
     out
 }
 
@@ -162,7 +177,7 @@ fn dotted_chain(expr: &Expr) -> Option<Vec<&str>> {
     }
 }
 
-/// *guarded* is true for everything syntactically under a `has(...)`
+/// `guarded` of *place* is true for everything syntactically under a `has(...)`
 /// argument — not just the dotted chain `has()` itself tests, but
 /// anything else that argument reads along the way (`state.k` in
 /// `has(state.m[state.k].x)`), matching `_collect_state_paths`'s own
@@ -172,7 +187,7 @@ fn dotted_chain(expr: &Expr) -> Option<Vec<&str>> {
 /// (`crate::macros`) by the time this walks the tree, so that marker
 /// is what turns `guarded` on for everything under it, in place of a
 /// field selection's `test` flag.
-fn walk(node: &IdedExpr, out: &mut Collected, guarded: bool) {
+fn walk(node: &IdedExpr, out: &mut Collected, place: Place) {
     match &node.expr {
         Expr::Ident(name) => {
             if name == "state" {
@@ -183,51 +198,204 @@ fn walk(node: &IdedExpr, out: &mut Collected, guarded: bool) {
             Some(segments) if segments[0] == "state" => {
                 out.paths.push(StatePath {
                     path: segments.join("."),
-                    guarded,
+                    guarded: place.guarded,
                     ids: (first_id(node), node.id),
+                    asked_for_null: place.asked_for_null,
                 });
             }
             Some(_) => {}
-            None => walk(&select.operand, out, guarded),
+            None => walk(&select.operand, out, place),
         },
         Expr::Call(call) => {
-            let guarded = guarded || macros::is_has_guard(&call.func_name);
+            let place = Place {
+                guarded: place.guarded || macros::is_has_guard(&call.func_name),
+                ..place
+            };
             if let Some(target) = &call.target {
-                walk(target, out, guarded);
+                walk(target, out, place);
             }
-            for arg in &call.args {
-                walk(arg, out, guarded);
+            let asked = null_question(call)
+                .filter(|_| !place.guarded && !place.state_is_variable)
+                .map(|(side, _)| side);
+            for (index, arg) in call.args.iter().enumerate() {
+                let asked_for_null =
+                    asked == Some(index) || (place.asked_for_null && is_index(call) && index == 0);
+                walk(
+                    arg,
+                    out,
+                    Place {
+                        asked_for_null,
+                        ..place
+                    },
+                );
             }
         }
         Expr::Comprehension(c) => {
-            walk(&c.iter_range, out, guarded);
-            walk(&c.accu_init, out, guarded);
-            walk(&c.loop_cond, out, guarded);
-            walk(&c.loop_step, out, guarded);
-            walk(&c.result, out, guarded);
+            walk(&c.iter_range, out, place);
+            walk(&c.accu_init, out, place);
+            let place = Place {
+                state_is_variable: place.state_is_variable || variables(c).any(|v| v == "state"),
+                ..place
+            };
+            walk(&c.loop_cond, out, place);
+            walk(&c.loop_step, out, place);
+            walk(&c.result, out, place);
         }
         Expr::List(list) => {
             for item in &list.elements {
-                walk(item, out, guarded);
+                walk(item, out, place);
             }
         }
         Expr::Map(map) => {
             for entry in &map.entries {
                 if let EntryExpr::MapEntry(e) = &entry.expr {
-                    walk(&e.key, out, guarded);
-                    walk(&e.value, out, guarded);
+                    walk(&e.key, out, place);
+                    walk(&e.value, out, place);
                 }
             }
         }
         Expr::Struct(s) => {
             for entry in &s.entries {
                 if let EntryExpr::StructField(f) = &entry.expr {
-                    walk(&f.value, out, guarded);
+                    walk(&f.value, out, place);
                 }
             }
         }
         Expr::Literal(_) | Expr::Unspecified => {}
     }
+}
+
+fn is_index(call: &CallExpr) -> bool {
+    call.target.is_none() && call.args.len() == 2 && call.func_name == operators::INDEX
+}
+
+/// The names that *comprehension* binds in what it does with each item.
+fn variables(comprehension: &ComprehensionExpr) -> impl Iterator<Item = &String> {
+    [&comprehension.iter_var, &comprehension.accu_var]
+        .into_iter()
+        .chain(&comprehension.iter_var2)
+}
+
+/// Which argument of *call* is a path that is compared with the word `null`, and
+/// the names at its beginning, up to the first `[`: `state.a.b`, `state.a['b']`.
+/// Knows the operators as they are written, so before [`rewrite`].
+fn null_question(call: &CallExpr) -> Option<(usize, Vec<&str>)> {
+    if call.target.is_some()
+        || !matches!(
+            call.func_name.as_str(),
+            operators::EQUALS | operators::NOT_EQUALS
+        )
+    {
+        return None;
+    }
+    let [left, right] = call.args.as_slice() else {
+        return None;
+    };
+    let is_null = |node: &IdedExpr| matches!(node.expr, Expr::Literal(LiteralValue::Null));
+    if is_null(right) {
+        Some((0, path_start(&left.expr)?))
+    } else if is_null(left) {
+        Some((1, path_start(&right.expr)?))
+    } else {
+        None
+    }
+}
+
+fn path_start(expr: &Expr) -> Option<Vec<&str>> {
+    match expr {
+        Expr::Select(select) => dotted_chain(expr).or_else(|| path_start(&select.operand.expr)),
+        Expr::Call(call) if is_index(call) => path_start(&call.args[0].expr),
+        Expr::Ident(name) => Some(vec![name.as_str()]),
+        _ => None,
+    }
+}
+
+/// Puts `null` in place of every path in *node* that is compared with the word
+/// `null` and isn't there in *names*, the values that the expression has
+/// (`core/cel_eval.py`'s `_marks_of_null_questions`, #1198). So the question
+/// whether something is there has an answer, and no unset path decides it. Not
+/// in a `has()`, which asks something else. Runs before [`rewrite`].
+pub fn answer_null(node: &mut IdedExpr, names: &[(&str, &Value)]) {
+    answer(&mut node.expr, names);
+}
+
+fn answer(expr: &mut Expr, names: &[(&str, &Value)]) {
+    match expr {
+        Expr::Call(call) => {
+            if macros::is_has_guard(&call.func_name) {
+                return;
+            }
+            let missing = null_question(call)
+                .filter(|(_, path)| is_not_there(path, names))
+                .map(|(side, _)| side);
+            if let Some(side) = missing {
+                call.args[side].expr = Expr::Literal(LiteralValue::Null);
+            }
+            if let Some(target) = &mut call.target {
+                answer(&mut target.expr, names);
+            }
+            for arg in &mut call.args {
+                answer(&mut arg.expr, names);
+            }
+        }
+        Expr::Comprehension(c) => {
+            answer(&mut c.iter_range.expr, names);
+            answer(&mut c.accu_init.expr, names);
+            let free: Vec<(&str, &Value)> = names
+                .iter()
+                .filter(|(name, _)| variables(c).all(|variable| variable != name))
+                .copied()
+                .collect();
+            answer(&mut c.loop_cond.expr, &free);
+            answer(&mut c.loop_step.expr, &free);
+            answer(&mut c.result.expr, &free);
+        }
+        Expr::Select(select) => answer(&mut select.operand.expr, names),
+        Expr::List(list) => {
+            for item in &mut list.elements {
+                answer(&mut item.expr, names);
+            }
+        }
+        Expr::Map(map) => {
+            for entry in &mut map.entries {
+                if let EntryExpr::MapEntry(e) = &mut entry.expr {
+                    answer(&mut e.key.expr, names);
+                    answer(&mut e.value.expr, names);
+                }
+            }
+        }
+        Expr::Struct(s) => {
+            for entry in &mut s.entries {
+                if let EntryExpr::StructField(f) = &mut entry.expr {
+                    answer(&mut f.value.expr, names);
+                }
+            }
+        }
+        Expr::Ident(_) | Expr::Literal(_) | Expr::Unspecified => {}
+    }
+}
+
+/// Whether *path* leads to nothing or to `null` from the values in *names*. What
+/// goes on after a text or a number isn't missing, but a mistake.
+pub fn is_not_there(path: &[&str], names: &[(&str, &Value)]) -> bool {
+    let Some((root, rest)) = path.split_first() else {
+        return false;
+    };
+    let Some((_, value)) = names.iter().find(|(name, _)| name == root) else {
+        return false;
+    };
+    let mut current = *value;
+    for part in rest {
+        match current {
+            Value::Dict(dict) => match dict.get(&Value::Str(part.to_string())) {
+                Some(next) => current = next,
+                None => return true,
+            },
+            Value::None | Value::List(_) => return true,
+            _ => return false,
+        }
+    }
+    current.is_none()
 }
 
 /// The id of the name a chain of selections starts with.
@@ -834,6 +1002,7 @@ mod tests {
                 path: "state.a.b".to_string(),
                 guarded: false,
                 ids: (0, 0),
+                asked_for_null: false,
             }],
         );
         assert_eq!(
@@ -855,11 +1024,13 @@ mod tests {
                     path: "state.a.b".to_string(),
                     guarded: false,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
                 StatePath {
                     path: "state.a.c".to_string(),
                     guarded: false,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
             ],
         );
@@ -886,11 +1057,13 @@ mod tests {
                     path: "state.p.v".to_string(),
                     guarded: false,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
                 StatePath {
                     path: "state.p.v.price".to_string(),
                     guarded: true,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
             ],
         );
@@ -914,11 +1087,13 @@ mod tests {
                     path: "state.a.n".to_string(),
                     guarded: false,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
                 StatePath {
                     path: "state.a.n.x".to_string(),
                     guarded: true,
                     ids: (0, 0),
+                    asked_for_null: false,
                 },
             ],
         );
@@ -938,6 +1113,7 @@ mod tests {
             path: "state.a.b".into(),
             guarded: false,
             ids: (0, 0),
+            asked_for_null: false,
         }];
         assert_eq!(first_unresolved(&paths, &state), Some("state.a.b"));
     }
@@ -953,6 +1129,7 @@ mod tests {
             path: "state.a.b".into(),
             guarded: false,
             ids: (0, 0),
+            asked_for_null: false,
         }];
         assert_eq!(first_unresolved(&paths, &state), None);
     }
@@ -966,6 +1143,7 @@ mod tests {
             path: "state.a".into(),
             guarded: false,
             ids: (0, 0),
+            asked_for_null: false,
         }];
         assert_eq!(first_unresolved(&paths, &state), Some("state.a"));
     }
@@ -977,6 +1155,7 @@ mod tests {
             path: "state.a".into(),
             guarded: true,
             ids: (0, 0),
+            asked_for_null: false,
         }];
         assert_eq!(first_unresolved(&paths, &state), None);
     }

@@ -111,50 +111,50 @@ loop - [effects[4]] 997:5-1110:37
           reads prime.fits.value 1108:21-1108:43 in effects[4].body[3].params.expr -> effects[4].body[2]
           reads prime.check.value 1109:22-1109:45 in effects[4].body[3].params.expr -> effects[4].body[1]
           reads prime.kept.value 1110:15-1110:37 in effects[4].body[3].params.expr -> effects[4].body[3]
-tool failed_call 1119:11-1119:22 [effects[5]] 1118:5-1124:101
+tool failed_call 1118:11-1118:22 [effects[5]] 1117:5-1123:95
     state prime.failed_call
-    field type 1118:5-1118:9 = 1118:11-1118:15
-    field name 1119:5-1119:9 = 1119:11-1119:22
-    field provider 1120:5-1120:13 = 1120:15-1120:18
-    field params 1121:5-1121:11 = 1122:7-1124:101
-    reads prime.plan.meta 1123:31-1123:52 in effects[5].params.expr -> effects[0]
-    reads prime.plan.meta 1124:73-1124:94 in effects[5].params.expr -> effects[0]
-if - [effects[6]] 1129:5-1144:55
-    field type 1129:5-1129:9 = 1129:11-1129:13
-    field if 1130:5-1130:7 = 1131:7-1132:113
-    field then 1133:5-1133:9 = 1134:7-1144:55
-    if cel "state.prime.check.value != state.prime.kept.value.check || size(state.prime.failed_call.value) > 0" 1132:13-1132:113
-    reads prime.check.value 1132:14-1132:37 in effects[6].if.expr -> effects[1]
-    reads prime.kept.value.check 1132:41-1132:69 in effects[6].if.expr -> effects[3]
-    reads prime.failed_call.value 1132:78-1132:107 in effects[6].if.expr -> effects[5]
+    field type 1117:5-1117:9 = 1117:11-1117:15
+    field name 1118:5-1118:9 = 1118:11-1118:22
+    field provider 1119:5-1119:13 = 1119:15-1119:18
+    field params 1120:5-1120:11 = 1121:7-1123:95
+    reads prime.plan.meta.error 1122:9-1122:36 in effects[5].params.expr -> effects[0]
+    reads prime.plan.meta.error 1123:66-1123:93 in effects[5].params.expr -> effects[0]
+if - [effects[6]] 1128:5-1143:55
+    field type 1128:5-1128:9 = 1128:11-1128:13
+    field if 1129:5-1129:7 = 1130:7-1131:113
+    field then 1132:5-1132:9 = 1133:7-1143:55
+    if cel "state.prime.check.value != state.prime.kept.value.check || size(state.prime.failed_call.value) > 0" 1131:13-1131:113
+    reads prime.check.value 1131:14-1131:37 in effects[6].if.expr -> effects[1]
+    reads prime.kept.value.check 1131:41-1131:69 in effects[6].if.expr -> effects[3]
+    reads prime.failed_call.value 1131:78-1131:107 in effects[6].if.expr -> effects[5]
     Then
-      tool check 1135:15-1135:20 [effects[6].then[0]] 1134:9-1144:55
+      tool check 1134:15-1134:20 [effects[6].then[0]] 1133:9-1143:55
           state prime.check
-          field type 1134:9-1134:13 = 1134:15-1134:19
-          field name 1135:9-1135:13 = 1135:15-1135:20
-          field provider 1136:9-1136:17 = 1136:19-1136:22
-          field params 1137:9-1137:15 = 1138:11-1144:55
-          reads prime.kept.value.check.ok 1139:20-1139:51 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.ok 1140:24-1140:55 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.failed_call.value 1140:63-1140:92 in effects[6].then[0].params.expr -> effects[5]
-          reads prime.kept.value.check.errors 1141:15-1141:50 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.ok 1142:26-1142:57 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.failed_call.value 1142:60-1142:89 in effects[6].then[0].params.expr -> effects[5]
-          reads prime.kept.value.check.warnings 1143:15-1143:52 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.yaml 1144:21-1144:54 in effects[6].then[0].params.expr -> effects[3]
-tool result_path 1151:11-1151:22 [effects[7]] 1150:5-1155:35
+          field type 1133:9-1133:13 = 1133:15-1133:19
+          field name 1134:9-1134:13 = 1134:15-1134:20
+          field provider 1135:9-1135:17 = 1135:19-1135:22
+          field params 1136:9-1136:15 = 1137:11-1143:55
+          reads prime.kept.value.check.ok 1138:20-1138:51 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.ok 1139:24-1139:55 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.failed_call.value 1139:63-1139:92 in effects[6].then[0].params.expr -> effects[5]
+          reads prime.kept.value.check.errors 1140:15-1140:50 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.ok 1141:26-1141:57 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.failed_call.value 1141:60-1141:89 in effects[6].then[0].params.expr -> effects[5]
+          reads prime.kept.value.check.warnings 1142:15-1142:52 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.yaml 1143:21-1143:54 in effects[6].then[0].params.expr -> effects[3]
+tool result_path 1150:11-1150:22 [effects[7]] 1149:5-1154:35
     state prime.result_path
-    field type 1150:5-1150:9 = 1150:11-1150:15
-    field name 1151:5-1151:9 = 1151:11-1151:22
-    field provider 1152:5-1152:13 = 1152:15-1152:19
-    field params 1153:5-1153:11 = 1154:7-1155:35
-tool done 1161:11-1161:15 [effects[8]] 1160:5-1164:42
+    field type 1149:5-1149:9 = 1149:11-1149:15
+    field name 1150:5-1150:9 = 1150:11-1150:22
+    field provider 1151:5-1151:13 = 1151:15-1151:19
+    field params 1152:5-1152:11 = 1153:7-1154:35
+tool done 1160:11-1160:15 [effects[8]] 1159:5-1163:42
     state prime.done
-    field type 1160:5-1160:9 = 1160:11-1160:15
-    field name 1161:5-1161:9 = 1161:11-1161:15
-    field provider 1162:5-1162:13 = 1162:15-1162:18
-    field params 1163:5-1163:11 = 1164:7-1164:42
-    reads prime.kept.value.fits 1164:14-1164:41 in effects[8].params.expr -> effects[3]
+    field type 1159:5-1159:9 = 1159:11-1159:15
+    field name 1160:5-1160:9 = 1160:11-1160:15
+    field provider 1161:5-1161:13 = 1161:15-1161:18
+    field params 1162:5-1162:11 = 1163:7-1163:42
+    reads prime.kept.value.fits 1163:14-1163:41 in effects[8].params.expr -> effects[3]
 input source_template string required 98:5-98:20
 input source_interface string 102:5-102:21
 input source_output string 109:5-109:18

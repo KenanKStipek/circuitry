@@ -1295,6 +1295,60 @@ def build_corpus() -> list[dict]:
         condition("size(state.n) == 0 && state.n.size() == 0", {"n": None}),
     ]
 
+    # --- issue #1198: a path that is compared with the word `null` is read as it
+    # is, `null` when it is missing or leads to `null`. The first of these paths is
+    # there, the last three go on after a number, need a key that isn't there, and
+    # are one of another read that isn't.
+    asked = {
+        "n": 1,
+        "none": None,
+        "m": {"none": None},
+        "l": [None, {"n": None}],
+        "big": 10**30,
+    }
+    paths = [
+        "n",
+        "none",
+        "missing",
+        "missing.a.b",
+        "missing['a'][0].b",
+        "none.a",
+        "none['a']",
+        "m.none",
+        "m['none']",
+        "l[0]",
+        "l.a",
+        "big.a",
+        "n.a",
+        "m['missing']",
+        "m[state.missing]",
+    ]
+    for path in (f"state.{name}" for name in paths):
+        cases += [
+            condition(f"{path} == null", asked, exact_error=True),
+            condition(f"null != ({path})", asked, strict=True, exact_error=True),
+            condition(f"!has({path}) || {path} == null", asked),
+            condition(
+                f"[1].exists(i, {path} == (null)) ? true : state.none > i", asked
+            ),
+        ]
+    cases += [
+        condition("state.missing == null && state.none > 3", asked),
+        condition("state.missing == null || state.none > 3", asked, strict=True),
+        condition("state.none == state.missing", asked),
+        condition("(true ? state.none : 1) == null", asked),
+        condition("[state.none] == [null]", asked),
+        condition("has(state.missing == null)", asked),
+        condition("state.missing == null == true", asked, strict=True),
+        condition("[{}].exists(m, m.x == null)", asked, exact_error=True),
+        condition("[{}].exists(state, state.x == null)", {}),
+        expect("value.a == null && null == value.a.b && meta.b['c'] == null", value={"a": None}),
+        expect("state.missing.a == null && value['a'] == null", value=None),
+        expect("value.a == null", value="text", exact_error=True),
+        expect("value.a == 1", value={}, exact_error=True),
+        expect("[{}].exists(value, value.x == null)", value={}, exact_error=True),
+    ]
+
     return cases
 
 

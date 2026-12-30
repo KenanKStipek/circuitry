@@ -169,6 +169,17 @@ FORMS: list[tuple[dict[str, Any], list[Any]]] = [
     ({"fields": {"a": {}, "b": {"when": ""}, "c": {"when": True}}}, []),
     ({"fields": {"in": {}, "b": {"when": "in == 'x'"}}}, []),
     ({"fields": {"a": {}, "b": {"when": "a"}, "c": {"when": "b == null"}}}, [{"a": "x"}, {"a": "x", "c": 1}]),
+    # Whether something is there has an answer, also on the way to it (#1198).
+    (
+        {
+            "fields": {
+                "a": {"required": False},
+                "b": {"when": "a.part == null", "default": "B"},
+                "c": {"when": "null != a['part'][0]", "default": "C"},
+            }
+        },
+        [{}, {"a": None}, {"a": "x"}],
+    ),
     (
         {
             "fields": {

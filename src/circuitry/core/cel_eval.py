@@ -38,7 +38,13 @@ hides real defects. An expression whose unset read does not decide the
 result reports whatever other error it has instead of quietly being
 ``False``.
 
-Two escape hatches from that rule:
+Three escape hatches from that rule:
+
+* ``state.prime.x.value == null`` and ``!= null`` answer the question whether
+  the value is there: a path held against the word ``null`` reads as ``null``
+  when it is missing (:func:`_marks_of_null_questions`), with no warning and
+  under ``strict`` too (#1198). The same holds for the names that ``expect:``
+  and the ``when`` of a field have.
 
 * ``has(state.prime.x.value)`` is true exactly when that read would
   evaluate without error — unaffected by this rule either way.
@@ -149,10 +155,9 @@ class _Refused(CELEvalError):
         self.reason = reason
 
 
-#: ``_StateEvaluator``'s marks, shared and empty, for a site with no
-#: unset-path rule (``expect:``) — every ``member_dot`` just evaluates
-#: normally, with the same correct ``?:``/``&&``/``||``/macro behaviour.
-_NO_MARKS: dict[int, str] = {}
+#: What a node of a parse tree gives instead of its own value, by its ``id()``:
+#: the path of an unset read, or ``None`` for CEL's ``null``.
+_Marks = dict[int, "str | None"]
 
 
 class _UnsetRead(CELEvalError):
@@ -401,10 +406,11 @@ class _StateEvaluator(Evaluator):
     computed once, before evaluating, by :func:`_mark_unset`; it is shared
     unchanged with every :meth:`sub_evaluator` this evaluator builds for a
     macro body, so a mark inside ``all``/``exists``/``map``/``filter``
-    still fires. The cached parse tree itself is shared and read-only.
+    still fires. A mark of ``None`` is a path that is asked for ``null`` and
+    isn't there. The cached parse tree itself is shared and read-only.
     """
 
-    def __init__(self, ast: lark.Tree, activation: Any, marks: dict[int, str]) -> None:
+    def __init__(self, ast: lark.Tree, activation: Any, marks: _Marks) -> None:
         super().__init__(ast, activation)
         self._marks = marks
 
@@ -421,9 +427,9 @@ class _StateEvaluator(Evaluator):
         return result
 
     def member_dot(self, tree: lark.Tree) -> Any:
-        path = self._marks.get(id(tree))
-        if path is not None:
-            return _UnsetRead(path)
+        if id(tree) in self._marks:
+            path = self._marks[id(tree)]
+            return None if path is None else _UnsetRead(path)
         member_tree, property_name_token = cast(
             "tuple[lark.Tree, lark.Token]", tree.children
         )
@@ -449,6 +455,8 @@ class _StateEvaluator(Evaluator):
         )
 
     def member_index(self, tree: lark.Tree) -> Any:
+        if id(tree) in self._marks:
+            return None  # Asked for null, and not there.
         # ``visit_children`` (not two direct ``self.visit()`` calls),
         # matching the base method's own frame count per nesting level
         # -- see conditionalor's comment. ``func`` is ``_[_]``'s own
@@ -748,7 +756,7 @@ class _StateEvaluator(Evaluator):
 
 def _mark_unset(
     occurrences: tuple[tuple[Any, str], ...], ctx: Mapping[str, Any]
-) -> dict[int, str]:
+) -> _Marks:
     """``id(node) -> path`` for every occurrence in *occurrences* that *ctx* lacks.
 
     Runs once per evaluation, not once per tree level — unlike
@@ -760,6 +768,14 @@ def _mark_unset(
         for node, path in occurrences
         if _first_unresolved([path], ctx) is not None
     }
+
+
+def _marks_of_null_questions(
+    questions: Sequence[_NullQuestion], names: Mapping[str, Any]
+) -> _Marks:
+    """A mark for each of *questions* whose path isn't there in *names*, the
+    values that the expression has: it gives ``null``."""
+    return {id(asked.node): None for asked in questions if _is_not_there(asked.path, names)}
 
 
 # ---------------------------------------------------------------------------
@@ -936,7 +952,7 @@ def _say(warning: _Warning, *reason: str) -> None:
 
 
 def _outcome(
-    compiled: _Compiled, bindings: dict[str, Any], marks: dict[int, str], old: _OldWays
+    compiled: _Compiled, bindings: dict[str, Any], marks: _Marks, old: _OldWays
 ) -> Any:
     """What *compiled* gives, or the exception that it raises."""
     evaluator = _StateEvaluator(compiled.runner.ast, compiled.runner.new_activation(), marks)
@@ -958,7 +974,7 @@ def _evaluate(
     expr: str,
     compiled: _Compiled,
     bindings: dict[str, Any],
-    marks: dict[int, str],
+    marks: _Marks,
     *,
     where: str | None,
 ) -> Any:
@@ -1031,7 +1047,10 @@ def _evaluate_in_state(
             f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
         ) from exc
 
-    marks = _mark_unset(compiled.occurrences, ctx)
+    marks = {
+        **_mark_unset(compiled.occurrences, ctx),
+        **_marks_of_null_questions(compiled.null_questions, {"state": ctx}),
+    }
     try:
         result = _evaluate(expr, compiled, {"state": compiled.context(ctx)}, marks, where=where)
     except _UnsetRead as exc:
@@ -1152,7 +1171,7 @@ def evaluate_cel_expect(
     ``value.prompt_id`` on a value with no such key — raises
     :class:`CelEvaluationError` the same as any other evaluation failure,
     which the caller (``core.tool``/``core.use``) treats the same as a
-    false expectation.
+    false expectation. Only ``value.prompt_id == null`` is answered.
     """
     if not expr or not expr.strip():
         raise CelEvaluationError(
@@ -1175,8 +1194,11 @@ def evaluate_cel_expect(
         "meta": _to_cel(dict(meta)),
         "state": _to_cel(state),
     }
+    marks = _marks_of_null_questions(
+        compiled.null_questions, {"value": value, "meta": meta, "state": state}
+    )
     try:
-        result = _evaluate(expr, compiled, bindings, _NO_MARKS, where=where)
+        result = _evaluate(expr, compiled, bindings, marks, where=where)
     except CELEvalError as exc:
         text = _error_text(exc)
         raise CelEvaluationError(
@@ -1200,7 +1222,8 @@ def evaluate_cel_names(expr: str, names: Mapping[str, Any], *, where: str | None
     try:
         compiled = _compile(expr)
         bindings = {name: _to_cel(value) for name, value in names.items()}
-        return cel_to_json(_evaluate(expr, compiled, bindings, _NO_MARKS, where=where))
+        marks = _marks_of_null_questions(compiled.null_questions, names)
+        return cel_to_json(_evaluate(expr, compiled, bindings, marks, where=where))
     except Exception as exc:
         raise CelEvaluationError(
             f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
@@ -1320,7 +1343,9 @@ def decision_inputs(expr: str, ctx: Mapping[str, Any]) -> tuple[dict[str, Any], 
     split into what *ctx* (the ``state`` binding :func:`evaluate_cel`
     itself takes) has a value for and what it doesn't — a value of
     ``None`` counts as unset, the same absent-reads-empty rule this
-    module's own evaluation already applies. A duplicate path (the same
+    module's own evaluation already applies. A path that *expr* only
+    compares with ``null`` is ``None`` in the values instead: that is what the
+    comparison has read. A duplicate path (the same
     ``state.`` read occurring twice in *expr*) is reported once, at its
     first occurrence. An expression that reads ``state`` as a whole
     (:attr:`ConditionPaths.reads_whole_state`) records ``{"state": ctx}``
@@ -1335,13 +1360,22 @@ def decision_inputs(expr: str, ctx: Mapping[str, Any]) -> tuple[dict[str, Any], 
     could still be mutating the very dict or list a whole-node read
     (``has(state.x)``) captured a reference to.
     """
-    compiled = condition_paths(expr)
+    compiled = _compile(expr)
     if compiled.reads_whole_state:
         return {"state": copy.deepcopy(ctx)}, []
+    read_as_null = {
+        id(node)
+        for asked in compiled.null_questions
+        if _is_not_there(asked.path, {"state": ctx})
+        for node in asked.reads
+    }
+    not_only_null = {
+        path for node, path in compiled.reads if id(node) not in read_as_null
+    }
     values: dict[str, Any] = {}
     unset: list[str] = []
     seen: set[str] = set()
-    for path in compiled.paths:
+    for path, _guarded in compiled.paths:
         if path in seen:
             continue
         seen.add(path)
@@ -1355,6 +1389,8 @@ def decision_inputs(expr: str, ctx: Mapping[str, Any]) -> tuple[dict[str, Any], 
                 break
         if resolved and current is not None:
             values[path] = copy.deepcopy(current)
+        elif path not in not_only_null:
+            values[path] = None
         else:
             unset.append(path)
     return values, unset
@@ -1439,6 +1475,19 @@ def _walk_free_identifiers(
 
 
 @dataclass(frozen=True)
+class _NullQuestion:
+    """One side of an ``==`` or ``!=`` whose other side is the word ``null``:
+    a path, such as ``state.a.b``, ``state.a['b']`` or ``(state.a).b``."""
+
+    #: What the evaluator visits for the path.
+    node: lark.Tree
+    #: The names at its beginning, up to the first ``[``.
+    path: tuple[str, ...]
+    #: Every selection and index in it, from the last one to the first.
+    reads: tuple[lark.Tree, ...]
+
+
+@dataclass(frozen=True)
 class _Compiled:
     """A parsed expression plus the state paths its parse tree reads."""
 
@@ -1449,6 +1498,9 @@ class _Compiled:
     #: read occurrence — every occurrence counts, even one whose path also
     #: appears, elsewhere, as a ``has()`` argument.
     occurrences: tuple[tuple[Any, str], ...]
+    #: Every read of :attr:`paths`, guarded or not, with its ``member_dot`` node.
+    reads: tuple[tuple[Any, str], ...]
+    null_questions: tuple[_NullQuestion, ...]
     #: True when the expression names ``state`` other than as the root of a
     #: dotted read (``size(state)``), so :func:`_project` cannot narrow it.
     reads_whole_state: bool
@@ -2031,6 +2083,7 @@ def _compile(expr: str) -> _Compiled:
             found = _collect_state_paths(tree)
             runner = _ENV.program(tree, functions=_FUNCTIONS)
             reads_whole_state = _count_state_idents(tree) != len(found)
+            null_questions = tuple(_find_null_questions(tree, frozenset()))
         except RecursionError:
             # Unreachable once every expression admitted above is proven
             # safe at MAX_CEL_NESTING_DEPTH (test_cel_eval.py's own
@@ -2045,6 +2098,8 @@ def _compile(expr: str) -> _Compiled:
             occurrences=tuple(
                 (node, path) for node, path, guarded in found if not guarded
             ),
+            reads=tuple((node, path) for node, path, _guarded in found),
+            null_questions=null_questions,
             reads_whole_state=reads_whole_state,
         )
         if len(_CACHE) >= _CACHE_MAX_ENTRIES:
@@ -2144,6 +2199,91 @@ def _collect_state_paths(
         for child in node.children
         for occurrence in _collect_state_paths(child, guarded=guarded)
     ]
+
+
+def inner_node(node: Any) -> Any:
+    """*node* without the rules and parentheses around it that only pass on what
+    is in them."""
+    while (
+        isinstance(node, lark.Tree)
+        and len(node.children) == 1
+        and isinstance(node.children[0], lark.Tree)
+        and str(node.data) not in ("list_lit", "map_lit", "member_object")
+    ):
+        node = node.children[0]
+    return node
+
+
+def _find_null_questions(node: Any, bound: frozenset[str]) -> Iterator[_NullQuestion]:
+    """Every path under *node* that is compared with the word ``null``. None in
+    a ``has()``, which asks something else, and none that begins with a variable
+    of a macro, which *bound* has the names of."""
+    if not isinstance(node, lark.Tree):
+        return
+    rule = str(node.data)
+    parts = node.children
+    if rule == "ident_arg" and str(parts[0]) == "has":
+        return
+    if rule == "relation" and len(parts) == 2:
+        operator_and_left = cast(lark.Tree, parts[0])
+        if str(operator_and_left.data) in ("relation_eq", "relation_ne"):
+            both = (operator_and_left.children[0], parts[1])
+            for one, other in (both, both[::-1]):
+                asked = _path_of(one) if _is_null(other) else None
+                if asked is not None and asked.path[0] not in bound:
+                    yield asked
+    if rule == "member_dot_arg" and str(parts[1]) in LIST_MACROS and len(parts) > 2:
+        arguments = cast(lark.Tree, parts[2]).children
+        variable = inner_node(arguments[0])
+        if len(arguments) == 2 and isinstance(variable, lark.Tree) and variable.data == "ident":
+            yield from _find_null_questions(parts[0], bound)
+            yield from _find_null_questions(arguments[1], bound | {str(variable.children[0])})
+            return
+    for part in parts:
+        yield from _find_null_questions(part, bound)
+
+
+def _is_null(node: Any) -> bool:
+    literal = inner_node(node)
+    return (
+        isinstance(literal, lark.Tree)
+        and str(literal.data) == "literal"
+        and cast(lark.Token, literal.children[0]).type == "NULL_LIT"
+    )
+
+
+def _path_of(node: Any) -> _NullQuestion | None:
+    """*node* as a path that begins with a name and goes on from there."""
+    last = inner_node(node)
+    names: list[str] = []
+    reads: list[lark.Tree] = []
+    current = last
+    while isinstance(current, lark.Tree) and str(current.data) in ("member_dot", "member_index"):
+        reads.append(current)
+        if current.data == "member_dot":
+            names.append(str(current.children[1]))
+        else:
+            names.clear()
+        current = inner_node(current.children[0])
+    if not reads or not isinstance(current, lark.Tree) or str(current.data) != "ident":
+        return None
+    names.append(str(current.children[0]))
+    return _NullQuestion(last, tuple(reversed(names)), tuple(reads))
+
+
+def _is_not_there(path: Sequence[str], names: Mapping[str, Any]) -> bool:
+    """Whether *path* leads to nothing or to ``null`` from the values in *names*.
+    What goes on after a text or a number isn't missing, but a mistake."""
+    if path[0] not in names:
+        return False
+    current = names[path[0]]
+    for part in path[1:]:
+        if not isinstance(current, Mapping):
+            return current is None or isinstance(current, (list, tuple, set, frozenset))
+        if part not in current:
+            return True
+        current = current[part]
+    return current is None
 
 
 def _count_state_idents(node: Any) -> int:

@@ -1,0 +1,8 @@
+WARNING: CEL expression 'state.prime.found.value.nowhere == null && state.prime.found.value.not_here > 3' reads unset state path 'state.prime.found.value.not_here'; value is null
+WARNING: CEL expression 'state.prime.found.value.nowhere == state.prime.found.value.not_here' reads unset state path 'state.prime.found.value.nowhere'; value is null
+WARNING: CEL expression 'state.prime.found.value.there == state.prime.found.value.nothing' reads unset state path 'state.prime.found.value.nothing'; value is null
+WARNING: CEL expression 'state.prime.found.value.text.a == null' reads unset state path 'state.prime.found.value.text.a'; value is null
+WARNING: CEL expression '(true ? state.prime.found.value.nowhere : 1) == null' reads unset state path 'state.prime.found.value.nowhere'; value is null
+ERROR: CEL evaluation failed for expr "state.prime.found.value.map['nowhere'] == null": no such key: 'nowhere'
+ERROR: CEL evaluation failed for expr 'state.prime.found.value.maps.map(m, m.x == null) == [true, false] && [{}].exists(m, m.x == null)': no such key: 'x'
+WARNING: CEL expression 'state.prime.found.value.nowhere == null && state.prime.found.value.not_here > 3' reads unset state path 'state.prime.found.value.not_here'; condition is false

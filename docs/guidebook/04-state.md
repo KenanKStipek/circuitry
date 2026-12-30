@@ -140,24 +140,32 @@ For our issue, `prime.can_search.value` is `true`.
 
 The paths are the ones you know, with `state.` in front. The rest looks like most programming languages: `==` and `!=`, `<` and `>`, `&&` for and, `||` for or, `!` for not. `'parser' in state.input.labels` asks whether a list has an entry, `size(state.input.labels)` counts, and texts have `contains`, `startsWith` and `endsWith`.
 
-Now the gaps. A template can leave out what isn't there. A question can't: is `x` equal to `'bug'` when there is no `x`? CEL has no answer, and a condition without an answer counts as no. **That holds whichever way you ask.** Say that there is no step `related`, or that it was skipped and its value is empty:
+Now the gaps. A template can leave out what isn't there. A question can't: is `x` equal to `'bug'` when there is no `x`? CEL has no answer, and a condition without an answer counts as no. **It doesn't matter which way round you ask.** Say that there is no step `related`, or that it was skipped and its value is empty:
 
 | The question | A condition takes it as |
 | --- | --- |
 | `state.prime.related.value != ''` | no |
 | `state.prime.related.value == ''` | no |
-| `state.prime.related.value == null` | no |
 | `!(state.prime.related.value == '')` | no |
 
 The run goes on, with a warning on the terminal that names the path. The `cel` tool, which isn't a condition but keeps a value, keeps an empty one.
 
-Only a gap that decides the result does this:
+One question is about the gap itself, and so it has an answer. `null` is CEL's word for nothing, and a value that is empty and a path that isn't there are both `null`:
+
+| The question | A condition takes it as |
+| --- | --- |
+| `state.prime.related.value == null` | yes |
+| `state.prime.related.value != null` | no |
+
+These two give no warning.
+
+Only a gap that decides the result makes a question a no:
 
 ```
 state.input.urgent || state.prime.related.value != ''
 ```
 
-An urgent issue is a yes here, whether `related` is there or not. And `has(...)` asks if a path is there at all, and always has an answer:
+An urgent issue is a yes here, whether `related` is there or not. And `has(...)` asks if a path is there at all, and always has an answer. (It is a yes for a value that is there and empty, such as that of a skipped step.) Here it looks before the second half counts:
 
 ```yaml
 - type: tool
