@@ -145,7 +145,9 @@ class StatePaths:
         self._trees: dict[str, str] = {}
         root: _Scope = {}
         at_the_top = _Place(position=(), scopes=(root,), loops=(), short=(root,))
-        self._top = at_the_top
+        #: For a declared prompt. Its tags read what is around the ``{{> name}}``
+        #: that it goes into, so a short name can be a key of a section there.
+        self._any_place = replace(at_the_top, short=())
         if _is_tree(orch):
             self._trees["effects"] = _tree_container_label(effect_path=None, name=None)
         self._declared = declared_input_names(orch)
@@ -154,8 +156,6 @@ class StatePaths:
         self._step_names = all_effect_names(orch)
         #: What a loop binds, or a step is called.
         self._bound = set(self._step_names)
-        #: What a loop binds, or a prompt gets as its own input.
-        self._brought: set[str] = set()
         #: A step without a name writes its own steps where nothing tells.
         self._writes_unknown_names = False
         self._keeps_state = _keeps_state(orch)
@@ -183,9 +183,6 @@ class StatePaths:
             if isinstance(each, Mapping):
                 binds.add(str(each.get("as") or "item"))
             self._bound |= binds
-            given = effect.get("inputs")
-            brought = map(str, given) if kind != "use" and isinstance(given, Mapping) else ()
-            self._brought.update(binds, brought)
             step = _Step(
                 name=str(name) if named else "",
                 position=(*around.position, (path, index)),
@@ -245,15 +242,16 @@ class StatePaths:
                 found.append(Finding(f"{where}: {message}", code, where))
         reads, own = list(_reads(effect, self._scalars)), _own_names(effect)
         found += self._gaps(reads, where, place, own)
+        reads += _merge_reads(effect, self._scalars)
         found += self._whole_steps(reads, where, place, own)
         return found
 
     def prompt_warnings(self, text: str, where: str) -> list[Finding]:
         """The same for a declared prompt, which any step can use."""
-        reads, own = list(_reads_in(text, "", self._scalars)), self._of_any_step()
+        reads, own = list(_reads_in(text, "", self._scalars)), _OwnNames()
         return [
-            *self._gaps(reads, where, None, _OwnNames()),
-            *self._whole_steps(reads, where, self._top, own),
+            *self._gaps(reads, where, None, own),
+            *self._whole_steps(reads, where, self._any_place, own),
         ]
 
     def file_warnings(
@@ -262,8 +260,8 @@ class StatePaths:
         """The whole steps in the files that *effect* takes its texts from, or a
         declared prompt, for which it is ``None``. Each of *texts* is the field,
         the name of the file and what is in it."""
-        place = self._top if effect is None else self._places[where]
-        own = self._of_any_step() if effect is None else _own_names(effect)
+        place = self._any_place if effect is None else self._places[where]
+        own = _OwnNames() if effect is None else _own_names(effect)
         return [
             finding
             for at, file, text in texts
@@ -271,10 +269,6 @@ class StatePaths:
                 list(_reads_in(text, at, self._scalars)), where, place, own, file=file
             )
         ]
-
-    def _of_any_step(self) -> _OwnNames:
-        """What any of the steps that a declared prompt is used in can bring."""
-        return _OwnNames(bound=frozenset(self._brought))
 
     def _whole_steps(
         self, reads: list[_Read], where: str, place: _Place, own: _OwnNames, *, file: str = ""
@@ -661,6 +655,17 @@ def _reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> Iterator[_Read
             at == f"{reference}.from" and _PATH.fullmatch(text) and not text.startswith("state.")
         ):
             yield _Read(text, at, 0, len(text), can_fix=True)
+
+
+def _merge_reads(effect: Mapping[str, Any], scalars: frozenset[str]) -> list[_Read]:
+    """The paths in the ``split.merge.template`` of a prompt. ``parts`` is the
+    list of the answers there. Apart from :func:`_reads`, for the prompt that
+    puts them together also has steps that aren't in the document."""
+    node: Any = effect if _kind(effect) == "prompt" else None
+    for key in ("split", "merge", "template"):
+        node = node.get(key) if isinstance(node, Mapping) else None
+    reads = _reads_in(node, "split.merge.template", scalars) if isinstance(node, str) else ()
+    return [read for read in reads if read.path.split(".")[0] != "parts"]
 
 
 def _references(container: Any, at: str) -> Iterator[str]:

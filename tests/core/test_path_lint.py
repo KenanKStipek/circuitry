@@ -16,6 +16,7 @@ from circuitry.cli.runtime_shim import validate
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.lint import lint_orchestration
+from circuitry.core.prompt_compose import RUNTIME_CONFIG_KEY
 from circuitry.core.store import Store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -422,6 +423,7 @@ WHOLE = "'{{prime.draft}}'"
         (f"{{type: prompt, template: {WHOLE}}}", "template"),
         (f"{{type: prompt, messages: [{{role: user, content: {WHOLE}}}]}}", "messages[0].content"),
         (f"{{type: prompt, template: x, assets: [{{kind: image, ref: {WHOLE}}}]}}", "assets[0].ref"),
+        (f"{{type: prompt, template: x, split: {{merge: {{template: {WHOLE}}}}}}}", "split.merge.template"),
         (f"{{type: tool, provider: json, params: {{input: x}}, expect: {{mode: model, template: {WHOLE}}}}}", "expect.template"),
         (f"{{type: yield, template: x, label: {WHOLE}}}", "label"),
         (f"{{type: tool, provider: shell, params: {{command: echo, args: [{WHOLE}]}}}}", "params.args[0]"),
@@ -470,7 +472,12 @@ def test_a_whole_step_in_each_field_that_takes_a_template(step: str, at: str) ->
         # The steps of a reflector read its own node.
         ("effects: [{type: yield, name: draft, template: x}, {type: reflector, name: r, "
         "prime_template: '{{draft}}', effects: [{type: prompt, name: plan, template: '{{draft}}'}]}]"),
-        # In a declared prompt, a name that one of the steps can bring.
+        # `parts` are the answers there, and not the step.
+        ("effects: [{type: yield, name: parts, template: x}, {type: prompt, name: a, prompt_type: json, "
+        "template: x, split: {merge: {template: '{{parts}} {{#parts}}{{.}}{{/parts}}'}}}]"),
+        # A declared prompt reads what is around the place that it goes into.
+        ("prompts: {line: '- {{title}}'}\neffects: [{type: yield, name: title, template: Report}, "
+        "{type: yield, name: list, template: '{{#input.items}}{{> line}}{{/input.items}}'}]"),
         ("prompts: {ask: '{{item}} {{given}}'}\neffects: [{type: yield, name: item, template: x}, "
         "{type: yield, name: given, template: x}, {type: loop, name: l, each: {in: input.rows}, body: "
         "[{type: prompt, name: p, inputs: {given: x}, template: '{{> ask}}'}]}]"),
@@ -480,8 +487,30 @@ def test_what_is_no_whole_step_or_need_not_be_one(document: str) -> None:
     assert _whole_steps(yaml.safe_load(document)) == []
 
 
+def test_a_short_name_in_a_declared_prompt_can_be_a_key_of_the_section_around_it(tmp_path: Path) -> None:
+    (tmp_path / "line.md").write_text("- {{title}}", encoding="utf-8")
+    text = """
+prompts: {line: %s}
+effects:
+  - {type: yield, name: title, template: "Report"}
+  - {type: yield, name: list, template: "{{#input.items}}{{> line}}{{/input.items}}"}
+"""
+    store = Store({"input": {"items": [{"title": "one"}, {"title": "two"}]}})
+    definition = compile_orchestration(orch=yaml.safe_load(text % "'- {{title}}'"))
+    prompts = {RUNTIME_CONFIG_KEY: {"line": "- {{title}}"}}
+    DynamicRuntime(
+        definition, adapter=_NoAdapter(), model="m", runtime_config=prompts
+    ).execute(store=store)
+    assert store.state["prime"]["list"]["value"] == "- one- two"
+    for number, line in enumerate(("'- {{title}}'", "{file: line.md}")):
+        path = tmp_path / f"{number}.yml"
+        path.write_text(text % line, encoding="utf-8")
+        report = validate(path, skip_preflight=True)
+        assert report["ok"] and report["problems"] == []
+
+
 def test_a_whole_step_in_a_declared_prompt_and_in_the_file_of_one(tmp_path: Path) -> None:
-    (tmp_path / "ask.md").write_text("About {{draft}}\n", encoding="utf-8")
+    (tmp_path / "ask.md").write_text("About {{prime.draft}}\n", encoding="utf-8")
     path = tmp_path / "doc.yml"
     path.write_text(
         """
@@ -496,7 +525,7 @@ effects:
     )
     report = validate(path, skip_preflight=True)
     says = "is the whole step, with its times and cost. Its text is"
-    in_file = f"`{{{{draft}}}}` in 'ask.md' {says} `{{{{draft.value}}}}`."
+    in_file = f"`{{{{prime.draft}}}}` in 'ask.md' {says} `{{{{prime.draft.value}}}}`."
     assert [(p["document_path"], p["message"], p["fix"] and p["fix"]["text"]) for p in report["problems"]] == [
         ("prompts.intro", f"prompts.intro: `{{{{prime.draft}}}}` {says} `{{{{prime.draft.value}}}}`.", "prime.draft.value"),
         ("effects[1].template", f"effects[1]: {in_file}", None),

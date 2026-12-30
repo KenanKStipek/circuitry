@@ -9,6 +9,7 @@ effects:
   - {type: yield, name: topic, template: "The step, not the input"}
   - {type: yield, name: row, template: "The step, not the item"}
   - {type: yield, name: given, template: "The step, not the prompt's own"}
+  - {type: yield, name: parts, template: "The step, not the answers"}
   - {type: tool, name: count, provider: json, params: {mode: parse, input: "{}"}}
   - {type: prompt, name: asked, prompt_type: json, schema: {type: object}, template: {file: whole-step.md}, label: "{{ count }}"}
   - type: prompt
@@ -18,6 +19,7 @@ effects:
       - {role: system, content: "{{given}} {{topic}} {{prime.topic}} {{{ asked }}} {{{asked}}}"}
       - {role: user, content: {file: whole-step.md}}
     assets: [{kind: image, ref: "{{&draft}}"}]
+    split: {merge: {template: "{{parts}} {{#parts}}{{count}}{{prime.count}}{{/parts}} {{prime.parts}} {{row}}"}}
   - type: use
     name: child
     inputs: {one: "{{draft}}", all: {from: prime.draft}}
@@ -52,4 +54,4 @@ effects:
           - {type: prompt, name: propose, template: "{{draft}} {{prime.draft}}"}
   - {type: yield, name: end, template: "{{prime.rounds}} {{prime.rounds.last}} {{prime.rounds.collected}} {{rounds.iter_0.pick}} {{prime.rounds.last.plan}}"}
 finally:
-  - {type: yield, name: closing, template: "{{prime.end}} {{> intro}} {{> filed}}"}
+  - {type: yield, name: closing, template: "{{prime.end}} {{> intro}} {{#input.rows}}{{> filed}}{{/input.rows}}"}

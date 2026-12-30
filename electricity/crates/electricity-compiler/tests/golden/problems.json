@@ -708,206 +708,239 @@
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[5]: `{{count}}` is the whole step, with its times and cost. Its value is `{{count.value}}`.",
-        "document_path": "effects[5].label",
-        "span": "12:115@725-12:128@738",
+        "message": "effects[6]: `{{count}}` is the whole step, with its times and cost. Its value is `{{count.value}}`.",
+        "document_path": "effects[6].label",
+        "span": "13:115@795-13:128@808",
         "fix": [
-          "12:119@729-12:124@734",
+          "13:119@799-13:124@804",
           "count.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[6]: `{{prime.topic}}` is the whole step, with its times and cost. Its text is `{{prime.topic.value}}`.",
-        "document_path": "effects[6].messages[0].content",
-        "span": "17:32@841-17:95@904",
+        "message": "effects[7]: `{{prime.topic}}` is the whole step, with its times and cost. Its text is `{{prime.topic.value}}`.",
+        "document_path": "effects[7].messages[0].content",
+        "span": "18:32@911-18:95@974",
         "fix": [
-          "17:55@864-17:66@875",
+          "18:55@934-18:66@945",
           "prime.topic.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[6]: `{{{asked}}}` is the whole step, with its times and cost. Its value is `{{{asked.value}}}`.",
-        "document_path": "effects[6].messages[0].content",
-        "span": "17:32@841-17:95@904",
+        "message": "effects[7]: `{{{asked}}}` is the whole step, with its times and cost. Its value is `{{{asked.value}}}`.",
+        "document_path": "effects[7].messages[0].content",
+        "span": "18:32@911-18:95@974",
         "fix": null
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[6]: `{{&draft}}` is the whole step, with its times and cost. Its text is `{{&draft.value}}`.",
-        "document_path": "effects[6].assets[0].ref",
-        "span": "19:32@991-19:44@1003",
+        "message": "effects[7]: `{{&draft}}` is the whole step, with its times and cost. Its text is `{{&draft.value}}`.",
+        "document_path": "effects[7].assets[0].ref",
+        "span": "20:32@1061-20:44@1073",
         "fix": [
-          "19:36@995-19:41@1000",
+          "20:36@1065-20:41@1070",
           "draft.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[7]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
-        "document_path": "effects[7].inline",
-        "span": "24:12@1141-26:87@1245",
+        "message": "effects[7]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.",
+        "document_path": "effects[7].split.merge.template",
+        "span": "21:30@1106-21:110@1186",
         "fix": [
-          "26:48@1206-26:59@1217",
-          "prime.draft.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[7]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
-        "document_path": "effects[7].inputs.one",
-        "span": "22:18@1054-22:29@1065",
-        "fix": [
-          "22:21@1057-22:26@1062",
-          "draft.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[8]: `{{child}}` is the whole step, with its times and cost. Its value is `{{child.value}}`.",
-        "document_path": "effects[8].inputs.one",
-        "span": "27:48@1294-27:59@1305",
-        "fix": [
-          "27:51@1297-27:56@1302",
-          "child.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[9]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.",
-        "document_path": "effects[9].params_json",
-        "span": "33:17@1599-33:45@1627",
-        "fix": [
-          "33:29@1611-33:40@1622",
+          "21:62@1138-21:73@1149",
           "prime.count.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[9]: `{{{draft}}}` is the whole step, with its times and cost. Its text is `{{{draft.value}}}`.",
-        "document_path": "effects[9].params.args[0]",
-        "span": "31:35@1451-31:48@1464",
+        "message": "effects[7]: `{{prime.parts}}` is the whole step, with its times and cost. Its text is `{{prime.parts.value}}`.",
+        "document_path": "effects[7].split.merge.template",
+        "span": "21:30@1106-21:110@1186",
         "fix": [
-          "31:39@1455-31:44@1460",
-          "draft.value"
+          "21:88@1164-21:99@1175",
+          "prime.parts.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[9]: `{{asked}}` is the whole step, with its times and cost. Its value is `{{asked.value}}`.",
-        "document_path": "effects[9].expect.template",
-        "span": "32:36@1559-32:57@1580",
+        "message": "effects[7]: `{{row}}` is the whole step, with its times and cost. Its text is `{{row.value}}`.",
+        "document_path": "effects[7].split.merge.template",
+        "span": "21:30@1106-21:110@1186",
         "fix": [
-          "32:39@1562-32:44@1567",
-          "asked.value"
+          "21:104@1180-21:107@1183",
+          "row.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[10]: `{{echo}}` is the whole step, with its times and cost. Its value is `{{echo.value}}`.",
-        "document_path": "effects[10].message",
-        "span": "34:40@1668-34:50@1678",
+        "message": "effects[8]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
+        "document_path": "effects[8].inline",
+        "span": "26:12@1324-28:87@1428",
         "fix": [
-          "34:43@1671-34:47@1675",
-          "echo.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[10]: `{{prime.asked}}` is the whole step, with its times and cost. Its value is `{{prime.asked.value}}`.",
-        "document_path": "effects[10].data.all[0]",
-        "span": "34:65@1693-34:96@1724",
-        "fix": [
-          "34:82@1710-34:93@1721",
-          "prime.asked.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[11]: `{{said}}` is the whole step, with its times and cost. Its value is `{{said.value}}`.",
-        "document_path": "effects[11].if.template",
-        "span": "36:32@1773-36:42@1783",
-        "fix": [
-          "36:35@1776-36:39@1780",
-          "said.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[11].else[0]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
-        "document_path": "effects[11].else[0].template",
-        "span": "40:46@1937-40:102@1993",
-        "fix": [
-          "40:73@1964-40:84@1975",
+          "28:48@1389-28:59@1400",
           "prime.draft.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[12]: `{{either}}` is the whole step, with its times and cost. Its value is `{{either.value}}`.",
-        "document_path": "effects[12].while.template",
-        "span": "43:35@2062-43:104@2131",
+        "message": "effects[8]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
+        "document_path": "effects[8].inputs.one",
+        "span": "24:18@1237-24:29@1248",
         "fix": [
-          "43:38@2065-43:44@2071",
+          "24:21@1240-24:26@1245",
+          "draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[9]: `{{child}}` is the whole step, with its times and cost. Its value is `{{child.value}}`.",
+        "document_path": "effects[9].inputs.one",
+        "span": "29:48@1477-29:59@1488",
+        "fix": [
+          "29:51@1480-29:56@1485",
+          "child.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[10]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.",
+        "document_path": "effects[10].params_json",
+        "span": "35:17@1782-35:45@1810",
+        "fix": [
+          "35:29@1794-35:40@1805",
+          "prime.count.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[10]: `{{{draft}}}` is the whole step, with its times and cost. Its text is `{{{draft.value}}}`.",
+        "document_path": "effects[10].params.args[0]",
+        "span": "33:35@1634-33:48@1647",
+        "fix": [
+          "33:39@1638-33:44@1643",
+          "draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[10]: `{{asked}}` is the whole step, with its times and cost. Its value is `{{asked.value}}`.",
+        "document_path": "effects[10].expect.template",
+        "span": "34:36@1742-34:57@1763",
+        "fix": [
+          "34:39@1745-34:44@1750",
+          "asked.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[11]: `{{echo}}` is the whole step, with its times and cost. Its value is `{{echo.value}}`.",
+        "document_path": "effects[11].message",
+        "span": "36:40@1851-36:50@1861",
+        "fix": [
+          "36:43@1854-36:47@1858",
+          "echo.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[11]: `{{prime.asked}}` is the whole step, with its times and cost. Its value is `{{prime.asked.value}}`.",
+        "document_path": "effects[11].data.all[0]",
+        "span": "36:65@1876-36:96@1907",
+        "fix": [
+          "36:82@1893-36:93@1904",
+          "prime.asked.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[12]: `{{said}}` is the whole step, with its times and cost. Its value is `{{said.value}}`.",
+        "document_path": "effects[12].if.template",
+        "span": "38:32@1956-38:42@1966",
+        "fix": [
+          "38:35@1959-38:39@1963",
+          "said.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[12].else[0]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
+        "document_path": "effects[12].else[0].template",
+        "span": "42:46@2120-42:102@2176",
+        "fix": [
+          "42:73@2147-42:84@2158",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[13]: `{{either}}` is the whole step, with its times and cost. Its value is `{{either.value}}`.",
+        "document_path": "effects[13].while.template",
+        "span": "45:35@2245-45:104@2314",
+        "fix": [
+          "45:38@2248-45:44@2254",
           "either.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[12]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.",
-        "document_path": "effects[12].while.template",
-        "span": "43:35@2062-43:104@2131",
+        "message": "effects[13]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.",
+        "document_path": "effects[13].while.template",
+        "span": "45:35@2245-45:104@2314",
         "fix": [
-          "43:70@2097-43:92@2119",
+          "45:70@2280-45:92@2302",
           "prime.rounds.prev.pick.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[12]: `{{pick}}` is the whole step, with its times and cost. Its text is `{{pick.value}}`.",
-        "document_path": "effects[12].while.template",
-        "span": "43:35@2062-43:104@2131",
+        "message": "effects[13]: `{{pick}}` is the whole step, with its times and cost. Its text is `{{pick.value}}`.",
+        "document_path": "effects[13].while.template",
+        "span": "45:35@2245-45:104@2314",
         "fix": [
-          "43:97@2124-43:101@2128",
+          "45:97@2307-45:101@2311",
           "pick.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[12].body[0]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.",
-        "document_path": "effects[12].body[0].template",
-        "span": "46:44@2209-46:92@2257",
+        "message": "effects[13].body[0]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.",
+        "document_path": "effects[13].body[0].template",
+        "span": "48:44@2392-48:92@2440",
         "fix": [
-          "46:58@2223-46:80@2245",
+          "48:58@2406-48:80@2428",
           "prime.rounds.prev.pick.value"
         ]
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "effects[13]: `{{rounds.iter_0.pick}}` is the whole step, with its times and cost. Its text is `{{rounds.iter_0.pick.value}}`.",
-        "document_path": "effects[13].template",
-        "span": "52:39@2475-52:156@2592",
+        "message": "effects[14]: `{{rounds.iter_0.pick}}` is the whole step, with its times and cost. Its text is `{{rounds.iter_0.pick.value}}`.",
+        "document_path": "effects[14].template",
+        "span": "54:39@2658-54:156@2775",
         "fix": [
-          "52:108@2544-52:126@2562",
+          "54:108@2727-54:126@2745",
           "rounds.iter_0.pick.value"
         ]
       },
@@ -916,9 +949,9 @@
         "severity": "warning",
         "message": "finally[0]: `{{prime.end}}` is the whole step, with its times and cost. Its text is `{{prime.end.value}}`.",
         "document_path": "finally[0].template",
-        "span": "54:43@2646-54:82@2685",
+        "span": "56:43@2829-56:112@2898",
         "fix": [
-          "54:46@2649-54:55@2658",
+          "56:46@2832-56:55@2841",
           "prime.end.value"
         ]
       },
@@ -936,58 +969,55 @@
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "prompts.intro: `{{row}}` is the whole step, with its times and cost. Its text is `{{row.value}}`.",
-        "document_path": "prompts.intro",
-        "span": "4:9@186-4:52@229",
-        "fix": [
-          "4:32@209-4:35@212",
-          "row.value"
-        ]
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[5]: `{{draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
-        "document_path": "effects[5].template",
-        "span": "12:85@695-12:106@716",
-        "fix": null
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
-        "message": "effects[5]: `{{row}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{row.value}}`.",
-        "document_path": "effects[5].template",
-        "span": "12:85@695-12:106@716",
-        "fix": null
-      },
-      {
-        "code": "whole-step",
-        "severity": "warning",
         "message": "effects[6]: `{{draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
-        "document_path": "effects[6].messages[1].content",
-        "span": "18:30@936-18:51@957",
+        "document_path": "effects[6].template",
+        "span": "13:85@765-13:106@786",
         "fix": null
       },
       {
         "code": "whole-step",
         "severity": "warning",
         "message": "effects[6]: `{{row}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{row.value}}`.",
-        "document_path": "effects[6].messages[1].content",
-        "span": "18:30@936-18:51@957",
+        "document_path": "effects[6].template",
+        "span": "13:85@765-13:106@786",
         "fix": null
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "prompts.filed: `{{draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
-        "document_path": "prompts.filed",
-        "span": "5:9@239-5:30@260",
+        "message": "effects[6]: `{{prime.draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
+        "document_path": "effects[6].template",
+        "span": "13:85@765-13:106@786",
         "fix": null
       },
       {
         "code": "whole-step",
         "severity": "warning",
-        "message": "prompts.filed: `{{row}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{row.value}}`.",
+        "message": "effects[7]: `{{draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{draft.value}}`.",
+        "document_path": "effects[7].messages[1].content",
+        "span": "19:30@1006-19:51@1027",
+        "fix": null
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[7]: `{{row}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{row.value}}`.",
+        "document_path": "effects[7].messages[1].content",
+        "span": "19:30@1006-19:51@1027",
+        "fix": null
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[7]: `{{prime.draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
+        "document_path": "effects[7].messages[1].content",
+        "span": "19:30@1006-19:51@1027",
+        "fix": null
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "prompts.filed: `{{prime.draft}}` in 'whole-step.md' is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.",
         "document_path": "prompts.filed",
         "span": "5:9@239-5:30@260",
         "fix": null

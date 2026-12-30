@@ -22,195 +22,211 @@ yield given 11:25-11:30 [effects[3]] 11:5-11:75
     field type 11:6-11:10 = 11:12-11:17
     field name 11:19-11:23 = 11:25-11:30
     field template 11:32-11:40 = 11:42-11:74
-tool count 12:24-12:29 [effects[4]] 12:5-12:82
+yield parts 12:25-12:30 [effects[4]] 12:5-12:70
+    state prime.parts
+    field type 12:6-12:10 = 12:12-12:17
+    field name 12:19-12:23 = 12:25-12:30
+    field template 12:32-12:40 = 12:42-12:69
+tool count 13:24-13:29 [effects[5]] 13:5-13:82
     state prime.count
-    field type 12:6-12:10 = 12:12-12:16
-    field name 12:18-12:22 = 12:24-12:29
-    field provider 12:31-12:39 = 12:41-12:45
-    field params 12:47-12:53 = 12:55-12:81
-prompt asked 13:26-13:31 [effects[5]] 13:5-13:130
+    field type 13:6-13:10 = 13:12-13:16
+    field name 13:18-13:22 = 13:24-13:29
+    field provider 13:31-13:39 = 13:41-13:45
+    field params 13:47-13:53 = 13:55-13:81
+prompt asked 14:26-14:31 [effects[6]] 14:5-14:130
     state prime.asked
-    field type 13:6-13:10 = 13:12-13:18
-    field name 13:20-13:24 = 13:26-13:31
-    field prompt_type 13:33-13:44 = 13:46-13:50
-    field schema 13:52-13:58 = 13:60-13:74
-    field template 13:76-13:84 = 13:86-13:107
-    field label 13:109-13:114 = 13:116-13:129
-    reads count 13:120-13:125 in effects[5].label -> effects[4]
-prompt told 15:11-15:15 [effects[6]] 14:5-20:47
+    field type 14:6-14:10 = 14:12-14:18
+    field name 14:20-14:24 = 14:26-14:31
+    field prompt_type 14:33-14:44 = 14:46-14:50
+    field schema 14:52-14:58 = 14:60-14:74
+    field template 14:76-14:84 = 14:86-14:107
+    field label 14:109-14:114 = 14:116-14:129
+    reads count 14:120-14:125 in effects[6].label -> effects[5]
+prompt told 16:11-16:15 [effects[7]] 15:5-22:113
     state prime.told
-    field type 14:5-14:9 = 14:11-14:17
-    field name 15:5-15:9 = 15:11-15:15
-    field inputs 16:5-16:11 = 16:13-16:23
-    field messages 17:5-17:13 = 18:7-19:53
-    field assets 20:5-20:11 = 20:13-20:47
-    reads given 18:36-18:41 in effects[6].messages[0].content -> effects[3]
-    reads topic 18:46-18:51 in effects[6].messages[0].content -> effects[1]
-    reads prime.topic 18:56-18:67 in effects[6].messages[0].content -> effects[1]
-    reads asked 18:74-18:79 in effects[6].messages[0].content -> effects[5]
-    reads asked 18:87-18:92 in effects[6].messages[0].content -> effects[5]
-    reads draft 20:37-20:42 in effects[6].assets[0].ref -> effects[0]
-use child 22:11-22:16 [effects[7]] 21:5-27:88
+    field type 15:5-15:9 = 15:11-15:17
+    field name 16:5-16:9 = 16:11-16:15
+    field inputs 17:5-17:11 = 17:13-17:23
+    field messages 18:5-18:13 = 19:7-20:53
+    field assets 21:5-21:11 = 21:13-21:47
+    field split 22:5-22:10 = 22:12-22:113
+    reads given 19:36-19:41 in effects[7].messages[0].content -> effects[3]
+    reads topic 19:46-19:51 in effects[7].messages[0].content -> effects[1]
+    reads prime.topic 19:56-19:67 in effects[7].messages[0].content -> effects[1]
+    reads asked 19:74-19:79 in effects[7].messages[0].content -> effects[6]
+    reads asked 19:87-19:92 in effects[7].messages[0].content -> effects[6]
+    reads draft 21:37-21:42 in effects[7].assets[0].ref -> effects[0]
+    reads parts 22:34-22:39 in effects[7].split.merge.template -> effects[4]
+    reads parts 22:45-22:50 in effects[7].split.merge.template -> effects[4]
+    reads prime.count 22:63-22:74 in effects[7].split.merge.template -> effects[5]
+    reads prime.parts 22:89-22:100 in effects[7].split.merge.template -> effects[4]
+    reads row 22:105-22:108 in effects[7].split.merge.template -> effects[2]
+use child 24:11-24:16 [effects[8]] 23:5-29:88
     state prime.child
-    field type 21:5-21:9 = 21:11-21:14
-    field name 22:5-22:9 = 22:11-22:16
-    field inputs 23:5-23:11 = 23:13-23:57
-    field outputs 24:5-24:12 = 24:14-24:36
-    field inline 25:5-25:11 = 25:13-27:88
-    uses Inline "effects:\n  - {type: yield, name: two, template: \"{{prime.draft}} {{prime.two}} {{draft}}\"}\n" 25:13-27:88
-    reads draft 23:22-23:27 in effects[7].inputs.one -> effects[0]
-    reads prime.draft 23:44-23:55 in effects[7].inputs.all.from -> effects[0]
-    reads prime.draft 27:49-27:60 in effects[7].inline -> effects[0]
-    reads prime.two 27:65-27:74 in effects[7].inline -> -
-    reads draft 27:79-27:84 in effects[7].inline -> effects[0]
-use open_child 28:23-28:33 [effects[8]] 28:5-28:120
+    field type 23:5-23:9 = 23:11-23:14
+    field name 24:5-24:9 = 24:11-24:16
+    field inputs 25:5-25:11 = 25:13-25:57
+    field outputs 26:5-26:12 = 26:14-26:36
+    field inline 27:5-27:11 = 27:13-29:88
+    uses Inline "effects:\n  - {type: yield, name: two, template: \"{{prime.draft}} {{prime.two}} {{draft}}\"}\n" 27:13-29:88
+    reads draft 25:22-25:27 in effects[8].inputs.one -> effects[0]
+    reads prime.draft 25:44-25:55 in effects[8].inputs.all.from -> effects[0]
+    reads prime.draft 29:49-29:60 in effects[8].inline -> effects[0]
+    reads prime.two 29:65-29:74 in effects[8].inline -> -
+    reads draft 29:79-29:84 in effects[8].inline -> effects[0]
+use open_child 30:23-30:33 [effects[9]] 30:5-30:120
     state prime.open_child
-    field type 28:6-28:10 = 28:12-28:15
-    field name 28:17-28:21 = 28:23-28:33
-    field inputs 28:35-28:41 = 28:43-28:61
-    field inline 28:63-28:69 = 28:71-28:119
-    uses Inline "effects: [{type: yield, name: x, template: x}]" 28:71-28:119
-    reads child 28:52-28:57 in effects[8].inputs.one -> effects[7]
-tool echo 30:11-30:15 [effects[9]] 29:5-34:46
+    field type 30:6-30:10 = 30:12-30:15
+    field name 30:17-30:21 = 30:23-30:33
+    field inputs 30:35-30:41 = 30:43-30:61
+    field inline 30:63-30:69 = 30:71-30:119
+    uses Inline "effects: [{type: yield, name: x, template: x}]" 30:71-30:119
+    reads child 30:52-30:57 in effects[9].inputs.one -> effects[8]
+tool echo 32:11-32:15 [effects[10]] 31:5-36:46
     state prime.echo
-    field type 29:5-29:9 = 29:11-29:15
-    field name 30:5-30:9 = 30:11-30:15
-    field provider 31:5-31:13 = 31:15-31:20
-    field params 32:5-32:11 = 32:13-32:107
-    field expect 33:5-33:11 = 33:13-33:59
-    field params_json 34:5-34:16 = 34:18-34:46
-    reads draft 32:40-32:45 in effects[9].params.args[0] -> effects[0]
-    reads open_child 32:54-32:64 in effects[9].params.args[1] -> effects[8]
-    reads prime.draft 32:84-32:95 in effects[9].params.stdin.from -> effects[0]
-    reads asked 33:40-33:45 in effects[9].expect.template -> effects[5]
-    reads prime.count 34:30-34:41 in effects[9].params_json -> effects[4]
-report said 35:26-35:30 [effects[10]] 35:5-35:100
+    field type 31:5-31:9 = 31:11-31:15
+    field name 32:5-32:9 = 32:11-32:15
+    field provider 33:5-33:13 = 33:15-33:20
+    field params 34:5-34:11 = 34:13-34:107
+    field expect 35:5-35:11 = 35:13-35:59
+    field params_json 36:5-36:16 = 36:18-36:46
+    reads draft 34:40-34:45 in effects[10].params.args[0] -> effects[0]
+    reads open_child 34:54-34:64 in effects[10].params.args[1] -> effects[9]
+    reads prime.draft 34:84-34:95 in effects[10].params.stdin.from -> effects[0]
+    reads asked 35:40-35:45 in effects[10].expect.template -> effects[6]
+    reads prime.count 36:30-36:41 in effects[10].params_json -> effects[5]
+report said 37:26-37:30 [effects[11]] 37:5-37:100
     state prime.said
-    field type 35:6-35:10 = 35:12-35:18
-    field name 35:20-35:24 = 35:26-35:30
-    field message 35:32-35:39 = 35:41-35:51
-    field data 35:53-35:57 = 35:59-35:99
-    reads echo 35:44-35:48 in effects[10].message -> effects[9]
-    reads prime.said 35:69-35:79 in effects[10].data.all[0] -> effects[10]
-    reads prime.asked 35:83-35:94 in effects[10].data.all[0] -> effects[5]
-if - [effects[11]] 36:5-41:104
-    field type 36:5-36:9 = 36:11-36:13
-    field if 37:5-37:7 = 37:9-37:44
-    field then 38:5-38:9 = 39:7-39:86
-    field else 40:5-40:9 = 41:7-41:104
-    if model "{{said}}" 37:33-37:43
-    reads said 37:36-37:40 in effects[11].if.template -> effects[10]
+    field type 37:6-37:10 = 37:12-37:18
+    field name 37:20-37:24 = 37:26-37:30
+    field message 37:32-37:39 = 37:41-37:51
+    field data 37:53-37:57 = 37:59-37:99
+    reads echo 37:44-37:48 in effects[11].message -> effects[10]
+    reads prime.said 37:69-37:79 in effects[11].data.all[0] -> effects[11]
+    reads prime.asked 37:83-37:94 in effects[11].data.all[0] -> effects[6]
+if - [effects[12]] 38:5-43:104
+    field type 38:5-38:9 = 38:11-38:13
+    field if 39:5-39:7 = 39:9-39:44
+    field then 40:5-40:9 = 41:7-41:86
+    field else 42:5-42:9 = 43:7-43:104
+    if model "{{said}}" 39:33-39:43
+    reads said 39:36-39:40 in effects[12].if.template -> effects[11]
     Then
-      tool either 39:28-39:34 [effects[11].then[0]] 39:9-39:86
+      tool either 41:28-41:34 [effects[12].then[0]] 41:9-41:86
           state prime.either
-          field type 39:10-39:14 = 39:16-39:20
-          field name 39:22-39:26 = 39:28-39:34
-          field provider 39:36-39:44 = 39:46-39:50
-          field params 39:52-39:58 = 39:60-39:85
+          field type 41:10-41:14 = 41:16-41:20
+          field name 41:22-41:26 = 41:28-41:34
+          field provider 41:36-41:44 = 41:46-41:50
+          field params 41:52-41:58 = 41:60-41:85
     Else
-      yield either 41:29-41:35 [effects[11].else[0]] 41:9-41:104
+      yield either 43:29-43:35 [effects[12].else[0]] 43:9-43:104
           state prime.either
-          field type 41:10-41:14 = 41:16-41:21
-          field name 41:23-41:27 = 41:29-41:35
-          field template 41:37-41:45 = 41:47-41:103
-          reads input.rows 41:51-41:61 in effects[11].else[0].template -> -
-          reads prime.draft 41:74-41:85 in effects[11].else[0].template -> effects[0]
-loop rounds 43:11-43:17 [effects[12]] 42:5-52:81
+          field type 43:10-43:14 = 43:16-43:21
+          field name 43:23-43:27 = 43:29-43:35
+          field template 43:37-43:45 = 43:47-43:103
+          reads input.rows 43:51-43:61 in effects[12].else[0].template -> -
+          reads prime.draft 43:74-43:85 in effects[12].else[0].template -> effects[0]
+loop rounds 45:11-45:17 [effects[13]] 44:5-54:81
     state prime.rounds
-    field type 42:5-42:9 = 42:11-42:15
-    field name 43:5-43:9 = 43:11-43:17
-    field while 44:5-44:10 = 44:12-44:106
-    field max_iterations 45:5-45:19 = 45:21-45:22
-    field body 46:5-46:9 = 47:7-52:81
-    while model "{{either}} {{rounds.last.pick}} {{prime.rounds.prev.pick}} {{pick}}" 44:36-44:105
-    limit max_iterations 2 45:21-45:22
-    reads either 44:39-44:45 in effects[12].while.template -> effects[11].then[0]
-    reads rounds.last.pick 44:50-44:66 in effects[12].while.template -> effects[12].body[0]
-    reads prime.rounds.prev.pick 44:71-44:93 in effects[12].while.template -> effects[12].body[0]
-    reads pick 44:98-44:102 in effects[12].while.template -> effects[12].body[0]
+    field type 44:5-44:9 = 44:11-44:15
+    field name 45:5-45:9 = 45:11-45:17
+    field while 46:5-46:10 = 46:12-46:106
+    field max_iterations 47:5-47:19 = 47:21-47:22
+    field body 48:5-48:9 = 49:7-54:81
+    while model "{{either}} {{rounds.last.pick}} {{prime.rounds.prev.pick}} {{pick}}" 46:36-46:105
+    limit max_iterations 2 47:21-47:22
+    reads either 46:39-46:45 in effects[13].while.template -> effects[12].then[0]
+    reads rounds.last.pick 46:50-46:66 in effects[13].while.template -> effects[13].body[0]
+    reads prime.rounds.prev.pick 46:71-46:93 in effects[13].while.template -> effects[13].body[0]
+    reads pick 46:98-46:102 in effects[13].while.template -> effects[13].body[0]
     Body
-      yield pick 47:29-47:33 [effects[12].body[0]] 47:9-47:94
+      yield pick 49:29-49:33 [effects[13].body[0]] 49:9-49:94
           state prime.rounds.iter_<N>.pick
-          field type 47:10-47:14 = 47:16-47:21
-          field name 47:23-47:27 = 47:29-47:33
-          field template 47:35-47:43 = 47:45-47:93
-          reads rounds 47:48-47:54 in effects[12].body[0].template -> effects[12]
-          reads prime.rounds.prev.pick 47:59-47:81 in effects[12].body[0].template -> effects[12].body[0]
-          reads iter 47:86-47:90 in effects[12].body[0].template -> effects[12]
+          field type 49:10-49:14 = 49:16-49:21
+          field name 49:23-49:27 = 49:29-49:33
+          field template 49:35-49:43 = 49:45-49:93
+          reads rounds 49:48-49:54 in effects[13].body[0].template -> effects[13]
+          reads prime.rounds.prev.pick 49:59-49:81 in effects[13].body[0].template -> effects[13].body[0]
+          reads iter 49:86-49:90 in effects[13].body[0].template -> effects[13]
     Body
-      reflector plan 49:15-49:19 [effects[12].body[1]] 48:9-52:81
+      reflector plan 51:15-51:19 [effects[13].body[1]] 50:9-54:81
           state prime.rounds.iter_<N>.plan
-          field type 48:9-48:13 = 48:15-48:24
-          field name 49:9-49:13 = 49:15-49:19
-          field prime_template 50:9-50:23 = 50:25-50:36
-          field effects 51:9-51:16 = 52:11-52:81
-          reads draft 50:28-50:33 in effects[12].body[1].prime_template -> effects[0]
+          field type 50:9-50:13 = 50:15-50:24
+          field name 51:9-51:13 = 51:15-51:19
+          field prime_template 52:9-52:23 = 52:25-52:36
+          field effects 53:9-53:16 = 54:11-54:81
+          reads draft 52:28-52:33 in effects[13].body[1].prime_template -> effects[0]
           Effects
-            prompt propose 52:34-52:41 [effects[12].body[1].effects[0]] 52:13-52:81
+            prompt propose 54:34-54:41 [effects[13].body[1].effects[0]] 54:13-54:81
                 state prime.rounds.iter_<N>.plan.propose
-                field type 52:14-52:18 = 52:20-52:26
-                field name 52:28-52:32 = 52:34-52:41
-                field template 52:43-52:51 = 52:53-52:80
-                reads draft 52:56-52:61 in effects[12].body[1].effects[0].template -> effects[0]
-                reads prime.draft 52:66-52:77 in effects[12].body[1].effects[0].template -> effects[0]
-yield end 53:25-53:28 [effects[13]] 53:5-53:158
+                field type 54:14-54:18 = 54:20-54:26
+                field name 54:28-54:32 = 54:34-54:41
+                field template 54:43-54:51 = 54:53-54:80
+                reads draft 54:56-54:61 in effects[13].body[1].effects[0].template -> effects[0]
+                reads prime.draft 54:66-54:77 in effects[13].body[1].effects[0].template -> effects[0]
+yield end 55:25-55:28 [effects[14]] 55:5-55:158
     state prime.end
-    field type 53:6-53:10 = 53:12-53:17
-    field name 53:19-53:23 = 53:25-53:28
-    field template 53:30-53:38 = 53:40-53:157
-    reads prime.rounds 53:43-53:55 in effects[13].template -> effects[12]
-    reads prime.rounds.last 53:60-53:77 in effects[13].template -> effects[12]
-    reads prime.rounds.collected 53:82-53:104 in effects[13].template -> effects[12]
-    reads rounds.iter_0.pick 53:109-53:127 in effects[13].template -> effects[12].body[0]
-    reads prime.rounds.last.plan 53:132-53:154 in effects[13].template -> effects[12].body[1]
-yield closing 55:25-55:32 [finally[0]] 55:5-55:84
-    state prime.closing
     field type 55:6-55:10 = 55:12-55:17
-    field name 55:19-55:23 = 55:25-55:32
-    field template 55:34-55:42 = 55:44-55:83
-    reads prime.end 55:47-55:56 in finally[0].template -> effects[13]
+    field name 55:19-55:23 = 55:25-55:28
+    field template 55:30-55:38 = 55:40-55:157
+    reads prime.rounds 55:43-55:55 in effects[14].template -> effects[13]
+    reads prime.rounds.last 55:60-55:77 in effects[14].template -> effects[13]
+    reads prime.rounds.collected 55:82-55:104 in effects[14].template -> effects[13]
+    reads rounds.iter_0.pick 55:109-55:127 in effects[14].template -> effects[13].body[0]
+    reads prime.rounds.last.plan 55:132-55:154 in effects[14].template -> effects[13].body[1]
+yield closing 57:25-57:32 [finally[0]] 57:5-57:114
+    state prime.closing
+    field type 57:6-57:10 = 57:12-57:17
+    field name 57:19-57:23 = 57:25-57:32
+    field template 57:34-57:42 = 57:44-57:113
+    reads prime.end 57:47-57:56 in finally[0].template -> effects[14]
+    reads input.rows 57:74-57:84 in finally[0].template -> -
 input topic string 3:22-3:27
 input rows array 3:45-3:49
-Warning WholeStep [effects[5].label] 13:116-13:129 effects[5]: `{{count}}` is the whole step, with its times and cost. Its value is `{{count.value}}`.
-  fix 13:120-13:125 "count.value"
-Warning WholeStep [effects[6].messages[0].content] 18:33-18:96 effects[6]: `{{prime.topic}}` is the whole step, with its times and cost. Its text is `{{prime.topic.value}}`.
-  fix 18:56-18:67 "prime.topic.value"
-Warning WholeStep [effects[6].messages[0].content] 18:33-18:96 effects[6]: `{{{asked}}}` is the whole step, with its times and cost. Its value is `{{{asked.value}}}`.
-Warning WholeStep [effects[6].assets[0].ref] 20:33-20:45 effects[6]: `{{&draft}}` is the whole step, with its times and cost. Its text is `{{&draft.value}}`.
-  fix 20:37-20:42 "draft.value"
-Warning WholeStep [effects[7].inline] 25:13-27:88 effects[7]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
-  fix 27:49-27:60 "prime.draft.value"
-Warning WholeStep [effects[7].inputs.one] 23:19-23:30 effects[7]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.
-  fix 23:22-23:27 "draft.value"
-Warning WholeStep [effects[8].inputs.one] 28:49-28:60 effects[8]: `{{child}}` is the whole step, with its times and cost. Its value is `{{child.value}}`.
-  fix 28:52-28:57 "child.value"
-Warning WholeStep [effects[9].params_json] 34:18-34:46 effects[9]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.
-  fix 34:30-34:41 "prime.count.value"
-Warning WholeStep [effects[9].params.args[0]] 32:36-32:49 effects[9]: `{{{draft}}}` is the whole step, with its times and cost. Its text is `{{{draft.value}}}`.
-  fix 32:40-32:45 "draft.value"
-Warning WholeStep [effects[9].expect.template] 33:37-33:58 effects[9]: `{{asked}}` is the whole step, with its times and cost. Its value is `{{asked.value}}`.
-  fix 33:40-33:45 "asked.value"
-Warning WholeStep [effects[10].message] 35:41-35:51 effects[10]: `{{echo}}` is the whole step, with its times and cost. Its value is `{{echo.value}}`.
-  fix 35:44-35:48 "echo.value"
-Warning WholeStep [effects[10].data.all[0]] 35:66-35:97 effects[10]: `{{prime.asked}}` is the whole step, with its times and cost. Its value is `{{prime.asked.value}}`.
-  fix 35:83-35:94 "prime.asked.value"
-Warning WholeStep [effects[11].if.template] 37:33-37:43 effects[11]: `{{said}}` is the whole step, with its times and cost. Its value is `{{said.value}}`.
-  fix 37:36-37:40 "said.value"
-Warning WholeStep [effects[11].else[0].template] 41:47-41:103 effects[11].else[0]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
-  fix 41:74-41:85 "prime.draft.value"
-Warning WholeStep [effects[12].while.template] 44:36-44:105 effects[12]: `{{either}}` is the whole step, with its times and cost. Its value is `{{either.value}}`.
-  fix 44:39-44:45 "either.value"
-Warning WholeStep [effects[12].while.template] 44:36-44:105 effects[12]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.
-  fix 44:71-44:93 "prime.rounds.prev.pick.value"
-Warning WholeStep [effects[12].while.template] 44:36-44:105 effects[12]: `{{pick}}` is the whole step, with its times and cost. Its text is `{{pick.value}}`.
-  fix 44:98-44:102 "pick.value"
-Warning WholeStep [effects[12].body[0].template] 47:45-47:93 effects[12].body[0]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.
-  fix 47:59-47:81 "prime.rounds.prev.pick.value"
-Warning WholeStep [effects[13].template] 53:40-53:157 effects[13]: `{{rounds.iter_0.pick}}` is the whole step, with its times and cost. Its text is `{{rounds.iter_0.pick.value}}`.
-  fix 53:109-53:127 "rounds.iter_0.pick.value"
-Warning WholeStep [finally[0].template] 55:44-55:83 finally[0]: `{{prime.end}}` is the whole step, with its times and cost. Its text is `{{prime.end.value}}`.
-  fix 55:47-55:56 "prime.end.value"
+Warning WholeStep [effects[6].label] 14:116-14:129 effects[6]: `{{count}}` is the whole step, with its times and cost. Its value is `{{count.value}}`.
+  fix 14:120-14:125 "count.value"
+Warning WholeStep [effects[7].messages[0].content] 19:33-19:96 effects[7]: `{{prime.topic}}` is the whole step, with its times and cost. Its text is `{{prime.topic.value}}`.
+  fix 19:56-19:67 "prime.topic.value"
+Warning WholeStep [effects[7].messages[0].content] 19:33-19:96 effects[7]: `{{{asked}}}` is the whole step, with its times and cost. Its value is `{{{asked.value}}}`.
+Warning WholeStep [effects[7].assets[0].ref] 21:33-21:45 effects[7]: `{{&draft}}` is the whole step, with its times and cost. Its text is `{{&draft.value}}`.
+  fix 21:37-21:42 "draft.value"
+Warning WholeStep [effects[7].split.merge.template] 22:31-22:111 effects[7]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.
+  fix 22:63-22:74 "prime.count.value"
+Warning WholeStep [effects[7].split.merge.template] 22:31-22:111 effects[7]: `{{prime.parts}}` is the whole step, with its times and cost. Its text is `{{prime.parts.value}}`.
+  fix 22:89-22:100 "prime.parts.value"
+Warning WholeStep [effects[7].split.merge.template] 22:31-22:111 effects[7]: `{{row}}` is the whole step, with its times and cost. Its text is `{{row.value}}`.
+  fix 22:105-22:108 "row.value"
+Warning WholeStep [effects[8].inline] 27:13-29:88 effects[8]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
+  fix 29:49-29:60 "prime.draft.value"
+Warning WholeStep [effects[8].inputs.one] 25:19-25:30 effects[8]: `{{draft}}` is the whole step, with its times and cost. Its text is `{{draft.value}}`.
+  fix 25:22-25:27 "draft.value"
+Warning WholeStep [effects[9].inputs.one] 30:49-30:60 effects[9]: `{{child}}` is the whole step, with its times and cost. Its value is `{{child.value}}`.
+  fix 30:52-30:57 "child.value"
+Warning WholeStep [effects[10].params_json] 36:18-36:46 effects[10]: `{{prime.count}}` is the whole step, with its times and cost. Its value is `{{prime.count.value}}`.
+  fix 36:30-36:41 "prime.count.value"
+Warning WholeStep [effects[10].params.args[0]] 34:36-34:49 effects[10]: `{{{draft}}}` is the whole step, with its times and cost. Its text is `{{{draft.value}}}`.
+  fix 34:40-34:45 "draft.value"
+Warning WholeStep [effects[10].expect.template] 35:37-35:58 effects[10]: `{{asked}}` is the whole step, with its times and cost. Its value is `{{asked.value}}`.
+  fix 35:40-35:45 "asked.value"
+Warning WholeStep [effects[11].message] 37:41-37:51 effects[11]: `{{echo}}` is the whole step, with its times and cost. Its value is `{{echo.value}}`.
+  fix 37:44-37:48 "echo.value"
+Warning WholeStep [effects[11].data.all[0]] 37:66-37:97 effects[11]: `{{prime.asked}}` is the whole step, with its times and cost. Its value is `{{prime.asked.value}}`.
+  fix 37:83-37:94 "prime.asked.value"
+Warning WholeStep [effects[12].if.template] 39:33-39:43 effects[12]: `{{said}}` is the whole step, with its times and cost. Its value is `{{said.value}}`.
+  fix 39:36-39:40 "said.value"
+Warning WholeStep [effects[12].else[0].template] 43:47-43:103 effects[12].else[0]: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
+  fix 43:74-43:85 "prime.draft.value"
+Warning WholeStep [effects[13].while.template] 46:36-46:105 effects[13]: `{{either}}` is the whole step, with its times and cost. Its value is `{{either.value}}`.
+  fix 46:39-46:45 "either.value"
+Warning WholeStep [effects[13].while.template] 46:36-46:105 effects[13]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.
+  fix 46:71-46:93 "prime.rounds.prev.pick.value"
+Warning WholeStep [effects[13].while.template] 46:36-46:105 effects[13]: `{{pick}}` is the whole step, with its times and cost. Its text is `{{pick.value}}`.
+  fix 46:98-46:102 "pick.value"
+Warning WholeStep [effects[13].body[0].template] 49:45-49:93 effects[13].body[0]: `{{prime.rounds.prev.pick}}` is the whole step, with its times and cost. Its text is `{{prime.rounds.prev.pick.value}}`.
+  fix 49:59-49:81 "prime.rounds.prev.pick.value"
+Warning WholeStep [effects[14].template] 55:40-55:157 effects[14]: `{{rounds.iter_0.pick}}` is the whole step, with its times and cost. Its text is `{{rounds.iter_0.pick.value}}`.
+  fix 55:109-55:127 "rounds.iter_0.pick.value"
+Warning WholeStep [finally[0].template] 57:44-57:113 finally[0]: `{{prime.end}}` is the whole step, with its times and cost. Its text is `{{prime.end.value}}`.
+  fix 57:47-57:56 "prime.end.value"
 Warning WholeStep [prompts.intro] 5:10-5:53 prompts.intro: `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`.
   fix 5:16-5:27 "prime.draft.value"
-Warning WholeStep [prompts.intro] 5:10-5:53 prompts.intro: `{{row}}` is the whole step, with its times and cost. Its text is `{{row.value}}`.
-  fix 5:33-5:36 "row.value"

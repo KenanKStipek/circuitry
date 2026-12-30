@@ -1,1 +1,1 @@
-About {{draft}}, {{row}} and {{prime.topic.value}}.
+About {{draft}}, {{row}}, {{prime.draft}} and {{prime.topic.value}}.

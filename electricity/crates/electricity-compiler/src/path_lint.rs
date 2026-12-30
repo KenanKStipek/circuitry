@@ -91,11 +91,11 @@ struct Place {
 }
 
 impl Place {
-    /// Where every step of the document can have run.
-    fn at_the_top() -> Self {
+    /// For a declared prompt. Its tags read what is around the `{{> name}}` that
+    /// it goes into, so a short name can be a key of a section there.
+    fn any() -> Self {
         Place {
             scopes: vec![0],
-            short: vec![0],
             ..Place::default()
         }
     }
@@ -160,8 +160,6 @@ pub(crate) struct StatePaths {
     step_names: BTreeSet<String>,
     /// What a loop binds, or a step is called.
     bound: BTreeSet<String>,
-    /// What a loop binds, or a prompt gets as its own input.
-    brought: BTreeSet<String>,
     /// A step without a name writes its own steps where nothing tells.
     writes_unknown_names: bool,
     /// Whether a run starts with what the one before it wrote.
@@ -186,11 +184,14 @@ impl StatePaths {
             declared,
             bound: step_names.clone(),
             step_names,
-            brought: BTreeSet::new(),
             writes_unknown_names: false,
             keeps_state: keeps_state(document),
         };
-        let at_the_top = Place::at_the_top();
+        let at_the_top = Place {
+            scopes: vec![0],
+            short: vec![0],
+            ..Place::default()
+        };
         let tree = is_tree(document).then(|| tree_container_label(None, None, "dynamic"));
         let finally = document.as_dict().and_then(|dict| get(dict, "finally"));
         paths.add(effects, "effects", tree, &at_the_top, &[0]);
@@ -244,12 +245,6 @@ impl StatePaths {
                 binds.insert(item.map_or_else(|| "item".to_string(), Value::py_str));
             }
             self.bound.extend(binds.iter().cloned());
-            self.brought.extend(binds.iter().cloned());
-            if kind != "use" {
-                let given = get(dict, "inputs").and_then(Value::as_dict);
-                let names = given.into_iter().flat_map(Dict::keys);
-                self.brought.extend(names.map(Value::py_str));
-            }
             let own_steps = self.new_scope(Scope::new());
             let step = self.steps.len();
             let mut place = around.clone();
@@ -347,8 +342,9 @@ impl StatePaths {
                 }
             }
         }
-        let (reads, own) = (reads(effect, &self.scalars), own_names(effect));
+        let (mut reads, own) = (reads(effect, &self.scalars), own_names(effect));
         found.extend(self.gaps(&reads, where_, Some(place), &own));
+        reads.extend(merge_reads(effect, &self.scalars));
         found.extend(self.whole_steps(&reads, where_, place, &own, None));
         found
     }
@@ -357,9 +353,9 @@ impl StatePaths {
     /// declared prompt, which any step can use.
     pub(crate) fn prompt_warnings(&self, text: &str, where_: &str) -> Vec<Finding> {
         let reads = reads_in(text, "", &self.scalars);
-        let mut found = self.gaps(&reads, where_, None, &OwnNames::default());
-        let own = self.of_any_step();
-        found.extend(self.whole_steps(&reads, where_, &Place::at_the_top(), &own, None));
+        let own = OwnNames::default();
+        let mut found = self.gaps(&reads, where_, None, &own);
+        found.extend(self.whole_steps(&reads, where_, &Place::any(), &own, None));
         found
     }
 
@@ -375,30 +371,14 @@ impl StatePaths {
         text: &str,
     ) -> Vec<Finding> {
         let reads = reads_in(text, at, &self.scalars);
-        let (top, any);
-        let (place, own) = match effect {
-            Some(effect) => {
-                let Some(place) = self.places.get(where_) else {
-                    return Vec::new();
-                };
-                any = own_names(effect);
-                (place, &any)
-            }
-            None => {
-                (top, any) = (Place::at_the_top(), self.of_any_step());
-                (&top, &any)
-            }
+        let Some(effect) = effect else {
+            let own = OwnNames::default();
+            return self.whole_steps(&reads, where_, &Place::any(), &own, Some(file));
         };
-        self.whole_steps(&reads, where_, place, own, Some(file))
-    }
-
-    /// `core/path_lint.py::StatePaths._of_any_step`: what any of the steps that
-    /// a declared prompt is used in can bring.
-    fn of_any_step(&self) -> OwnNames {
-        OwnNames {
-            bound: self.brought.clone(),
-            ..OwnNames::default()
-        }
+        let Some(place) = self.places.get(where_) else {
+            return Vec::new();
+        };
+        self.whole_steps(&reads, where_, place, &own_names(effect), Some(file))
     }
 
     /// `core/path_lint.py::StatePaths._whole_steps`: what to say about each of
@@ -977,6 +957,22 @@ fn reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
             found.extend(reads_in(&text, &at, scalars));
         }
     }
+    found
+}
+
+/// `core/path_lint.py::_merge_reads`: the paths in the `split.merge.template`
+/// of a prompt. `parts` is the list of the answers there. Apart from [`reads`],
+/// for the prompt that puts them together also has steps that aren't in the
+/// document.
+fn merge_reads(effect: &Dict, scalars: &BTreeSet<String>) -> Vec<Read> {
+    let template = get(effect, "split")
+        .and_then(|split| get(split.as_dict()?, "merge"))
+        .and_then(|merge| get(merge.as_dict()?, "template")?.as_str())
+        .filter(|_| kind_of(effect) == "prompt");
+    let mut found = template.map_or_else(Vec::new, |template| {
+        reads_in(template, "split.merge.template", scalars)
+    });
+    found.retain(|read| read.path.split('.').next() != Some("parts"));
     found
 }
 
