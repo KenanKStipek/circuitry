@@ -148,8 +148,12 @@ pub(crate) fn asks_style(theme: &Theme) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
-fn tape_status_text(status: RunStatus) -> &'static str {
-    match status {
+fn tape_status_text(header: &oscilloscope_core::render::Header) -> String {
+    let words = match header.status {
+        RunStatus::Aborted if header.went_on_in.is_some() => {
+            let other = header.went_on_in.as_deref().unwrap_or_default();
+            return format!("Went On in {other}");
+        }
         RunStatus::Running => "Running",
         RunStatus::Waits => "Waits for You",
         RunStatus::Paused => "Paused, Not Running",
@@ -157,7 +161,8 @@ fn tape_status_text(status: RunStatus) -> &'static str {
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
         RunStatus::Aborted => "Aborted",
-    }
+    };
+    words.to_string()
 }
 
 /// What a header with `room` cells to spare says for
@@ -199,25 +204,18 @@ fn draw_tape_header_band(
     let starting =
         chip == "TAPE" && header.run_start_ts.is_none() && header.status == RunStatus::Running;
     let (glyph, color, status_word) = if starting {
-        ('◌', ctx.theme.fg_muted, "Starting")
+        ('◌', ctx.theme.fg_muted, "Starting".to_string())
     } else {
         match header.status {
-            RunStatus::Running => (
-                '●',
-                ctx.theme.accent_primary,
-                tape_status_text(header.status),
-            ),
-            RunStatus::Waits | RunStatus::Paused => (
-                '?',
-                ctx.theme.accent_secondary,
-                tape_status_text(header.status),
-            ),
-            RunStatus::Ok => ('✓', ctx.theme.status_done, tape_status_text(header.status)),
-            _ => (
-                '✗',
-                ctx.theme.status_failed,
-                tape_status_text(header.status),
-            ),
+            RunStatus::Running => ('●', ctx.theme.accent_primary, tape_status_text(header)),
+            RunStatus::Waits | RunStatus::Paused => {
+                ('?', ctx.theme.accent_secondary, tape_status_text(header))
+            }
+            RunStatus::Ok => ('✓', ctx.theme.status_done, tape_status_text(header)),
+            RunStatus::Aborted if header.went_on_in.is_some() => {
+                ('■', ctx.theme.fg_muted, tape_status_text(header))
+            }
+            _ => ('✗', ctx.theme.status_failed, tape_status_text(header)),
         }
     };
     // Issue #677, §9.1: the animated trace takes the
@@ -1527,9 +1525,9 @@ pub(crate) fn tape_head_rule_line(
                 .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
                 .unwrap_or_default();
             let outcome_word = if *ok {
-                "OK"
+                "OK".to_string()
             } else {
-                tape_status_text(header.status)
+                tape_status_text(header)
             };
             (
                 ctx.theme.status_done,
@@ -3265,6 +3263,8 @@ mod detail_renderer_tests {
             document: "demo.yml".to_string(),
             description: None,
             change_notice: None,
+            goes_on_with: None,
+            went_on_in: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,
@@ -4485,6 +4485,9 @@ fn run_started_pane_lines(
     if let Some(notice) = &header.change_notice {
         let warning = Style::default().fg(ctx.theme.warning);
         fields.push(("Note", vec![Span::styled(notice.clone(), warning)]));
+    }
+    if let Some(earlier) = &header.goes_on_with {
+        fields.push(("Goes On With", vec![Span::styled(earlier.clone(), default)]));
     }
     let started = ts
         .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
@@ -12564,6 +12567,8 @@ mod highlight_tests {
                 document: "do-thing.yml".to_string(),
                 description: None,
                 change_notice: None,
+                goes_on_with: None,
+                went_on_in: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -13595,13 +13600,29 @@ mod tape_frame_goldens {
     /// The lines that say what a frame of a run that asks shows, with the form or without it.
     fn asks_frame_head(name: &str) -> String {
         let (screen, state) = name.split_once("--").unwrap();
-        let (state, title, form) = match state.starts_with("answer") {
-            true => (
+        let state = state.rsplit_once("--").map_or(state, |(state, _)| state);
+        let (state, title, form) = match state {
+            "answer-paused" => (
+                state,
+                "the form of a run that isn't there any more",
+                ", and whose run has died since. `a` has opened its form",
+            ),
+            "paused" => (
+                state,
+                "a run that isn't there any more, and waits for a person",
+                ", and whose run has died since",
+            ),
+            _ if state.starts_with("answer") => (
                 "answer",
                 "the form of its question",
                 ". `a` has opened its form",
             ),
-            false => ("asks", "a run that waits for a person", ""),
+            _ => ("asks", "a run that waits for a person", ""),
+        };
+        let test = if state.ends_with("paused") {
+            "paused"
+        } else {
+            "asks"
         };
         format!(
             "#! title: osi — {screen} · {title}\n\
@@ -13609,7 +13630,7 @@ mod tape_frame_goldens {
              #! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a \
              question that has been open for 3m12s is in the place of the push{form}\n\
              #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo \
-             test -p oscilloscope asks writes it\n"
+             test -p oscilloscope {test} writes it\n"
         )
     }
 
@@ -13698,6 +13719,8 @@ mod tape_frame_goldens {
                 document: "demo.yml".to_string(),
                 description: None,
                 change_notice: None,
+                goes_on_with: None,
+                went_on_in: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -14673,6 +14696,8 @@ mod tape_frame_goldens {
         plan: oscilloscope_core::plan::PlanTree,
         /// When they were as they are.
         taken: chrono::DateTime<chrono::Utc>,
+        /// Its engine has gone since, at its question.
+        is_paused: bool,
     }
 
     /// A moment of the lanes fixture, or one of its earlier runs
@@ -14713,6 +14738,7 @@ mod tape_frame_goldens {
             transcripts: moment.join("transcripts"),
             plan: lanes_plan(&lanes_fixture_dir()),
             taken,
+            is_paused: false,
         }
     }
 
@@ -14889,6 +14915,7 @@ mod tape_frame_goldens {
             transcripts,
             plan,
             taken,
+            is_paused,
         } = run;
         let (_, _history_dir, history) = lanes_plan_and_history();
         let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW)
@@ -14905,6 +14932,8 @@ mod tape_frame_goldens {
         build_story_lines(&events, &state, &plan, &mut model, false);
         let process = if oscilloscope_core::model::run_ended(&state) {
             ProcessState::exited(false)
+        } else if is_paused {
+            ProcessState::Paused
         } else {
             ProcessState::Running
         };
@@ -15110,7 +15139,10 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        if name.contains("asks") || name.contains("answer") {
+        if ["asks", "answer", "paused"]
+            .iter()
+            .any(|of| name.contains(of))
+        {
             update_frame(name, &asks_frame_head(name), buffer, &theme);
         }
         let mock = parse_mock(name, &theme);
@@ -15228,7 +15260,27 @@ mod tape_frame_goldens {
 
     /// A run that waits, one that nothing but the folder of questions
     /// knows, two that work and one that has ended.
-    fn runs_that_ask() -> RunsScreen {
+    /// A run that knows its files, and one of a terminal whose document has changed since.
+    fn runs_that_are_paused() -> RunsScreen {
+        let asks = LanesRun {
+            is_paused: true,
+            ..lanes_run_that_asks()
+        };
+        let unknown = oscilloscope_core::asking_runs::AskingRun {
+            is_paused: true,
+            cannot_go_on: Some("release.yml has changed since.".to_string()),
+            ..run_that_only_asks()
+        };
+        let name = "Release notes".to_string();
+        let blocks = vec![
+            build_lanes_run(lanes_run("build"), "Order status", 0.0),
+            build_lanes_run(asks, "Delivery windows", 0.0),
+            oscilloscope_core::runs::asking_block(&unknown, name, RUNS_NOW),
+        ];
+        RunsScreen::new(blocks, lanes_earlier_runs(&[]))
+    }
+
+    fn run_that_only_asks() -> oscilloscope_core::asking_runs::AskingRun {
         let asked = oscilloscope_core::asking_runs::OpenQuestion {
             step: "prime.approve".to_string(),
             question: "What should happen with these notes?".to_string(),
@@ -15241,13 +15293,17 @@ mod tape_frame_goldens {
             by_model: true,
             ..Default::default()
         };
-        let unknown = oscilloscope_core::asking_runs::AskingRun {
+        oscilloscope_core::asking_runs::AskingRun {
             run_id: "7be1c2a4-0d33-4bb6-a2b5-5b1f1a3c9e02".to_string(),
             document: Some("release.yml".into()),
             started_at: Some("2026-12-22T01:49:00.000Z".to_string()),
             questions: vec![asked],
             ..Default::default()
-        };
+        }
+    }
+
+    fn runs_that_ask() -> RunsScreen {
+        let unknown = run_that_only_asks();
         let name = "Release notes".to_string();
         let blocks = vec![
             build_lanes_run(lanes_run("build"), "Order status", 0.0),
@@ -15314,6 +15370,15 @@ mod tape_frame_goldens {
     fn runs_asks_matches_the_frames() {
         for size in ["187x61", "120x30", "80x24"] {
             assert_runs_frame(&format!("runs--asks--{size}"), &runs_that_ask());
+        }
+    }
+
+    #[test]
+    fn paused_runs_match_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            assert_runs_frame(&format!("runs--paused--{size}"), &runs_that_are_paused());
+            let name = format!("flow--paused--{size}");
+            assert_lanes_frame(&name, ("paused", None));
         }
     }
 
@@ -15611,6 +15676,7 @@ mod tape_frame_goldens {
     /// field; and what holds its run.
     fn answering(
         ctrl_c: crate::answering::CtrlC,
+        is_paused: bool,
     ) -> (
         crate::answering::Answering,
         (tempfile::TempDir, electricity_ask::folder::QuestionsOfRun),
@@ -15620,7 +15686,8 @@ mod tape_frame_goldens {
         let text = |json: serde_json::Value| electricity_json::loads(&json.to_string()).unwrap();
         let dict = |json| text(json).as_dict().unwrap().clone();
         let run_id = "363ec50a-bc26-4c13-9e1d-fabdbc7380fd";
-        let about = serde_json::json!({"document": "change.yml", "label": "Delivery windows"});
+        let about = serde_json::json!({"document": "change.yml", "label": "Delivery windows",
+            "cwd": dir.path(), "arguments": {"orchestration": "change.yml"}});
         let run = electricity_ask::folder::QuestionsOfRun::new(run_id, dict(about));
         let mut run = run.within(place.clone());
         let options = serde_json::json!([
@@ -15648,6 +15715,12 @@ mod tape_frame_goldens {
             }
         });
         std::mem::forget(run.ask(dict(asked)).unwrap());
+        if is_paused {
+            std::fs::write(dir.path().join("change.yml"), "effects: []").unwrap();
+            let its = dir.path().join("questions").join(run_id);
+            std::fs::write(its.join("state.json"), "{}").unwrap();
+            std::fs::remove_file(its.join("lock")).unwrap();
+        }
         let mut answering = crate::answering::Answering::within(Some(place));
         answering.open(Some(run_id), ctrl_c);
         assert!(answering.is_open());
@@ -15662,14 +15735,70 @@ mod tape_frame_goldens {
         use crate::answering::CtrlC;
         let now = ANSWERED_AT.1.parse().unwrap();
         for size in ["187x61", "120x30", "80x24", "60x24"] {
-            let (mut form, _run) = answering(CtrlC::StopsTheRun);
+            let (mut form, _run) = answering(CtrlC::StopsTheRun, false);
             let name = format!("flow--answer--{size}");
             assert_lanes_frame_under(&name, ("asks", None), |frame, theme| {
                 form.draw_at(frame, Some(true), now, theme);
             });
-            let (mut form, _run) = answering(CtrlC::LeavesOsi);
+            let (mut form, _run) = answering(CtrlC::LeavesOsi, false);
             let (name, state) = (format!("runs--answer--{size}"), RunsState::default());
             assert_runs_frame_under(&name, &runs_that_ask(), &state, |frame, theme| {
+                form.draw_at(frame, Some(true), now, theme);
+            });
+        }
+    }
+
+    /// Each of the two says who the other one is.
+    #[test]
+    fn a_run_that_went_on_in_another_one_says_so() {
+        let mut header = lanes_moment("paused").rendered.header;
+        assert_eq!(tape_status_text(&header), "Paused, Not Running");
+        header.status = RunStatus::Aborted;
+        assert_eq!(tape_status_text(&header), "Aborted");
+        header.went_on_in = Some("amber-falcon".to_string());
+        assert_eq!(tape_status_text(&header), "Went On in amber-falcon");
+        let zone = frame_zone();
+        let line =
+            oscilloscope_core::screens::header_line(&header, RUNS_NOW, &zone, 200, false, 0, None);
+        let line = oscilloscope_core::screens::header_line_text(&line);
+        assert!(line.contains("went on in amber-falcon"), "{line}");
+
+        let state = serde_json::json!({"runtime": {"last_run": {"continues": "run-1"}}});
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "ship.yml",
+            "cof",
+            &oscilloscope_core::plan::PlanTree::empty(),
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            RUNS_NOW,
+            &[],
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let lines = run_started_pane_lines(&rendered.header, None, "cof", 60, &ctx);
+        let text: Vec<String> = lines.iter().map(Line::to_string).collect();
+        let earlier = oscilloscope_core::names::run_name("run-1");
+        let is_it = |line: &String| line.contains("Goes On With") && line.contains(&earlier);
+        assert!(text.iter().any(is_it), "{text:?}");
+    }
+
+    /// It says what the answer does before anybody types.
+    #[test]
+    fn the_form_of_a_paused_run_matches_the_frames() {
+        let now = ANSWERED_AT.1.parse().unwrap();
+        for size in ["187x61", "120x30", "80x24"] {
+            let (mut form, _run) = answering(crate::answering::CtrlC::LeavesOsi, true);
+            let name = format!("runs--answer-paused--{size}");
+            let (screen, state) = (runs_that_are_paused(), RunsState::default());
+            assert_runs_frame_under(&name, &screen, &state, |frame, theme| {
                 form.draw_at(frame, Some(true), now, theme);
             });
         }
@@ -15814,7 +15943,8 @@ mod tape_frame_goldens {
         let dir = lanes_fixture_dir();
         let (mut plan, _history_dir, history) = lanes_plan_and_history();
         let is_silent = which == "silent";
-        let asks = which == "asks";
+        let is_paused = which == "paused";
+        let asks = which == "asks" || is_paused;
         let which = if asks { "ended" } else { which };
         let moment = dir
             .join("cof")
@@ -15850,7 +15980,10 @@ mod tape_frame_goldens {
             let run = lanes_run_that_asks();
             (state, events, plan, now) = (run.state, run.events, run.plan, run.taken);
             add_turn_times(&mut state, &moment.join("transcripts"));
-            process = ProcessState::Running;
+            process = match is_paused {
+                true => ProcessState::Paused,
+                false => ProcessState::Running,
+            };
         }
         let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut model = RunModel::new();
@@ -16732,7 +16865,7 @@ mod tape_frame_goldens {
         let buffer = terminal.backend().buffer();
         match which {
             "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
-            "asks" => update_frame(name, &asks_frame_head(name), buffer, &theme),
+            "asks" | "paused" => update_frame(name, &asks_frame_head(name), buffer, &theme),
             _ => {}
         }
         let mock = parse_mock(name, &theme);

@@ -162,7 +162,12 @@ pub fn header_line(
     let running = header.status.is_going();
     let icon_text = crate::icon::header_trace_text(icon_frame, running, animate);
 
+    let went_on = header.went_on_in.as_ref();
+    let went_on = went_on.map(|other| format!("went on in {other}"));
     let (status_text, status_role) = match header.status {
+        RunStatus::Aborted if went_on.is_some() => {
+            (went_on.as_deref().unwrap_or_default(), HeaderRole::Status)
+        }
         RunStatus::Running => ("running", HeaderRole::Status),
         RunStatus::Waits => ("waits", HeaderRole::Status),
         RunStatus::Paused => ("paused, not running", HeaderRole::Status),
@@ -3903,6 +3908,8 @@ mod tests {
             document: "feature-0417.yml".to_string(),
             description: None,
             change_notice: None,
+            goes_on_with: None,
+            went_on_in: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,

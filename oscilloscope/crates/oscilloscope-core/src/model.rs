@@ -3881,8 +3881,6 @@ impl RunModel {
         }
     }
 
-    /// Also gives the steps that wait for a person their status, and what is
-    /// around them and nothing that works.
     /// What was cut off begins again when the run goes on. What is around an open question stays.
     fn nothing_works(&self, rows: &mut BTreeMap<String, RowStatus>) {
         let open = self.questions().filter(|asked| asked.over_at.is_none());
@@ -3895,6 +3893,8 @@ impl RunModel {
         }
     }
 
+    /// Also gives the steps that wait for a person their status, and what is
+    /// around them and nothing that works.
     fn work_out_questions(
         &self,
         flat: &BTreeMap<String, NodeMeta>,
@@ -6683,6 +6683,32 @@ effects:
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::exited(false));
         assert_eq!(rows["prime.slow"].kind, StatusKind::Aborted);
+    }
+
+    /// Beside an open question another branch was working when the engine went.
+    #[test]
+    fn of_a_paused_run_only_what_is_around_its_question_goes_on() {
+        let begun = |more: Value| {
+            let mut meta = json!({"created_at": "2026-12-30T10:00:00Z", "completed_at": null});
+            let more = more.as_object().unwrap().clone();
+            meta.as_object_mut().unwrap().extend(more);
+            meta
+        };
+        let asked = json!({"question": {"id": "run-1/1", "asked_at": "2026-12-30T10:00:00Z"}});
+        let state = json!({"prime": {"meta": begun(json!({})), "both": {
+            "meta": begun(json!({})),
+            "go": {"value": null, "meta": begun(asked)},
+            "slow": {"value": null, "meta": begun(json!({}))}
+        }}});
+        let kinds = |process| {
+            let mut model = RunModel::new();
+            let rows = model.observe(&state, &PlanTree::empty(), process);
+            ["prime.both.go", "prime.both.slow"].map(|path| rows[path].kind)
+        };
+        let (asks, runs) = (StatusKind::Asks, StatusKind::Running);
+        assert_eq!(kinds(ProcessState::Running), [asks, runs]);
+        let pending = StatusKind::Pending;
+        assert_eq!(kinds(ProcessState::Paused), [asks, pending]);
     }
 
     #[test]

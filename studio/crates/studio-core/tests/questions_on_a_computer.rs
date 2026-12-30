@@ -931,9 +931,13 @@ mod after_a_restart {
                 );
                 assert_eq!(left, Ok(electricity_ask::folder::Outcome::Waits));
                 let run_id = there.folder.file_name().unwrap().to_string_lossy();
+                // The Studio can be closed meanwhile.
+                let mut page = (signal == libc::SIGKILL).then_some(page);
                 let mut next =
                     Started(osi.start(|engine, spec| engine.go_on_command(&run_id, spec)));
                 assert!(wait_for("its end", || next.0.try_wait().unwrap()).success());
+                let page = page.get_or_insert_with(|| desk.open());
+                page.runs.show_list(true);
                 page.wait("it went on", |page| {
                     page.status_of(&run) == Some(RunStatus::WentOn)
                 });

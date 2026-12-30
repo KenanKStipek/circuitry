@@ -316,15 +316,19 @@ impl View<'_> {
 
     /// Nobody knows when a person answers: how long it waits stands in the place of the ETA.
     fn push_waits(&self, row: &mut Cells, run: &RunBlock) {
+        let oldest = run.header.waits.open.first();
+        let waited = oldest.map(|oldest| format::format_duration(oldest.waited_s));
+        let waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
         let words = match run.state {
-            RunState::Paused => "paused, not running",
+            RunState::Paused => {
+                let words = "paused, not running";
+                let used = row.used + display_width(words) + display_width(&waited);
+                if used < self.width { words } else { "paused" }
+            }
             _ => "waits for you",
         };
         row.push(words, self.styles.secondary);
-        if let Some(oldest) = run.header.waits.open.first() {
-            let waited = format::format_duration(oldest.waited_s);
-            row.push(&format!(" · {waited}"), self.styles.text);
-        }
+        row.push(&waited, self.styles.text);
     }
 
     /// `lead` (`? `, or how far the run is), the step that asks and its question; then

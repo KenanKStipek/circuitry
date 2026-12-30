@@ -239,6 +239,10 @@ pub struct Header {
     /// That the document has changed since the run began, or one that it
     /// uses ([`PlanTree::change_notice`]): the run's own pane says so.
     pub change_notice: Option<String>,
+    /// `misty-spruce`: the run that was put aside while it waited, and that this one goes on with.
+    pub goes_on_with: Option<String>,
+    /// The run that has gone on with this one, which was put aside.
+    pub went_on_in: Option<String>,
     pub status: RunStatus,
     pub elapsed_s: f64,
     /// The run's own start (issue #613's "one clock"/"run start and
@@ -2053,6 +2057,10 @@ fn build_header(
         document: document_file_name(document),
         description: plan.document_description().map(str::to_string),
         change_notice: plan.change_notice(),
+        goes_on_with: state
+            .and_then(crate::asking_runs::goes_on_with)
+            .map(crate::names::run_name),
+        went_on_in: None,
         engine: engine.to_string(),
         run_id,
         label,

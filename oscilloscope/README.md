@@ -328,6 +328,9 @@ was cut off beside the question is shown as still to come: it begins again.
 - **If it doesn't start,** the status line says why, and your answer stays. `a` (`Go On`) tries again
   and doesn't ask again.
 - **If somebody else was faster,** osi says so. Only one goes on with a run.
+- **The two know each other.** `osi watch` of the earlier run says `Went On in amber-falcon`, the
+  name of the run that has gone on with it, and the pane of the new one's start has the earlier
+  one's name at `Goes On With`.
 - **`x` on Runs forgets it,** once you have confirmed that with `y`: its questions, their answers and
   what it has done go. What its `finally:` would do isn't done then.
 

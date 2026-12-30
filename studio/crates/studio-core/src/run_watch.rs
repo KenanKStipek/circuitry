@@ -96,9 +96,8 @@ impl PutAside {
                 self.seen = Some(Instant::now());
                 return true;
             }
-            if self.seen.is_some() {
-                self.went_on_in = questions::who_went_on_with(places, run_id);
-            }
+            // Also if that was while the Studio was closed.
+            self.went_on_in = questions::who_went_on_with(places, run_id);
         }
         let is_new = |seen: Instant| seen.elapsed() < GOES_ON_WITHIN;
         self.went_on_in.is_none() && self.seen.is_some_and(is_new)

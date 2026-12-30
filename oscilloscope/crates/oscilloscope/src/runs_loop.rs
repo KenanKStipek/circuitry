@@ -440,7 +440,7 @@ impl Runs {
             shown: None,
             screen: RunsScreen::default(),
             built: Instant::now(),
-            asking: QuestionsFolder::of_the_user(),
+            asking: crate::registry_io::questions_of_the_user(),
             asked: Vec::new(),
             called: Called::new(&now_rfc3339()),
         }

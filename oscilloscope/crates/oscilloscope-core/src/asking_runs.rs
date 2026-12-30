@@ -10,8 +10,10 @@ use electricity_ask::one_line;
 use electricity_value::{Dict, Value};
 
 use crate::discovery::DiscoveredRun;
+use crate::model::RunStatus;
 use crate::names;
 use crate::questions::epoch_ms;
+use crate::registry::{self, RealLiveness};
 use crate::render::Header;
 
 /// A run with a question open, or one that is paused.
@@ -187,6 +189,34 @@ pub fn is_paused_now(run_id: &str) -> bool {
     runs.any(|run| run.is_paused && AskingRun::of(&run).run_id == run_id)
 }
 
+/// The id of the run that was put aside and that the one with this *state* goes on with.
+pub fn goes_on_with(state: &serde_json::Value) -> Option<&str> {
+    let continues = state.pointer("/runtime/last_run/continues");
+    continues?.as_str()
+}
+
+/// The id of the run that goes on with *run_id*, or has: as long as it goes it says so in the folder
+/// *questions*, and in its state for good, which the *registry* knows the place of.
+pub fn who_went_on_with(
+    questions: Option<&Path>,
+    registry: Option<&Path>,
+    run_id: &str,
+) -> Option<String> {
+    let there = questions.and_then(|questions| folder::went_on_in(questions, run_id));
+    if let Some(there) = there {
+        return text(&there, "run_id");
+    }
+    let registry = registry?;
+    let mut runs = registry::read_entries(registry, &RealLiveness);
+    runs.extend(registry::read_finished_entries(registry));
+    let run = runs.into_iter().find(|run| {
+        let state = std::fs::read(&run.live_state).ok();
+        let state = state.and_then(|state| serde_json::from_slice(&state).ok());
+        state.is_some_and(|state| goes_on_with(&state) == Some(run_id))
+    })?;
+    Some(run.run_id)
+}
+
 /// How often the folder of questions is read again while nothing new is known.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long it counts what was found out about the document of a paused run.
@@ -210,6 +240,8 @@ pub struct QuestionsFolder {
     pub trouble: Option<String>,
     /// What [`Self::complete`] knew then.
     asked: Vec<String>,
+    /// osi's registry of runs: it knows who has gone on with a paused one.
+    pub registry: Option<PathBuf>,
     /// Why each paused run can't go on, and when that was looked up: its document is loaded
     /// for it.
     why_not: BTreeMap<String, (Instant, Option<String>)>,
@@ -298,6 +330,13 @@ impl QuestionsFolder {
     /// Adds what the folder says of the open questions of a run to *header*: it isn't
     /// read for a run without one, and again only after a while or for a new one.
     pub fn complete(&mut self, header: &mut Header) {
+        if header.status == RunStatus::Aborted
+            && let Some(run_id) = &header.run_id
+        {
+            let (questions, registry) = (self.place.as_deref(), self.registry.as_deref());
+            let other = who_went_on_with(questions, registry, run_id);
+            header.went_on_in = other.as_deref().map(names::run_name);
+        }
         if !header.is_for_a_person() {
             return;
         }
@@ -546,6 +585,52 @@ mod tests {
         folder.forget("run-1").unwrap();
         assert!(folder.runs.is_empty() && !its_files.exists());
         assert!(folder.forget("run-1").is_err());
+    }
+
+    /// As long as it goes, its folder says so, and then the state that the registry knows of.
+    #[test]
+    fn who_has_gone_on_with_a_run_is_known_while_that_goes_and_after_it() {
+        let around = tempfile::tempdir().unwrap();
+        let (place, registry) = (
+            around.path().join("questions"),
+            around.path().join("registry"),
+        );
+        let who = || who_went_on_with(Some(&place), Some(&registry), "run-1");
+        let mut run = QuestionsOfRun::new("run-1", Dict::default()).within(place.clone());
+        let _open = run.ask(dict(r#"{"path": "prime.a"}"#)).unwrap();
+        let its_files = place.join("run-1");
+        std::fs::write(its_files.join("state.json"), "{}").unwrap();
+        std::fs::remove_file(its_files.join("lock")).unwrap();
+        let paused = folder::look_at_all_runs_in(&place).unwrap().remove(0);
+        assert_eq!(who(), None);
+        let mut next = QuestionsOfRun::new("run-2", Dict::default()).within(place.clone());
+        next.take_over(&paused).unwrap();
+        assert_eq!(who().as_deref(), Some("run-2"));
+        drop(next);
+        std::fs::remove_dir_all(&place).unwrap();
+        assert_eq!(who(), None);
+
+        let live_state = around.path().join("state.live.json");
+        let state = r#"{"runtime": {"last_run": {"run_id": "run-2", "continues": "run-1"}}}"#;
+        std::fs::write(&live_state, state).unwrap();
+        let entry = registry::RegistryEntry {
+            run_id: "run-2".to_string(),
+            orchestration: "ship.yml".to_string(),
+            config: None,
+            engine: "cof".to_string(),
+            pid: 1,
+            launcher: "osi".to_string(),
+            run_dir: around.path().to_string_lossy().into_owned(),
+            events: String::new(),
+            live_state: live_state.to_string_lossy().into_owned(),
+            started_at: "2026-12-30T10:00:00Z".to_string(),
+            end: Some(registry::RunEnd {
+                ended_at: "2026-12-30T10:01:00Z".to_string(),
+                ok: true,
+            }),
+        };
+        registry::write_entry(&registry, &entry).unwrap();
+        assert_eq!(who().as_deref(), Some("run-2"));
     }
 
     #[test]

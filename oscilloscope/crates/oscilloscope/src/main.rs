@@ -48,7 +48,7 @@ mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{Event as CEvent, KeyEventKind};
-use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking, is_paused_now};
+use oscilloscope_core::asking_runs::{Called, add_asking, is_paused_now, who_went_on_with};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
@@ -382,7 +382,7 @@ fn print_discovered_runs() -> ExitCode {
         scan_enabled.then_some(cwd.as_path()),
         std::time::SystemTime::now(),
     );
-    let mut asking = QuestionsFolder::of_the_user();
+    let mut asking = registry_io::questions_of_the_user();
     asking.look();
     if let Some(trouble) = &asking.trouble {
         eprintln!("osi: the open questions can't be read: {trouble}");
@@ -2090,7 +2090,7 @@ fn finish_run(
 
 fn new_differ() -> Differ {
     let mut differ = Differ::new();
-    differ.set_questions(QuestionsFolder::of_the_user());
+    differ.set_questions(registry_io::questions_of_the_user());
     differ
 }
 
@@ -3021,7 +3021,7 @@ fn run_tui(
     let mut current_state: Option<serde_json::Value> = None;
     let start = Instant::now();
 
-    let mut asking = QuestionsFolder::of_the_user();
+    let mut asking = registry_io::questions_of_the_user();
     let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(false);
     plan.tell(&mut app);
@@ -4097,6 +4097,15 @@ fn unended_run_summary_text(
         let command = oscilloscope_core::questions::answer_command(&run_id);
         return format!("■ run paused, not running  ·  {command}");
     }
+    if let Some(run_id) = unended_run_id(state, model) {
+        let questions = electricity_ask::folder::questions_dir().ok();
+        let registry = registry_io::resolve_runs_dir();
+        let other = who_went_on_with(questions.as_deref(), registry.as_deref(), &run_id);
+        if let Some(other) = other {
+            let other = oscilloscope_core::names::run_name(&other);
+            return format!("■ run went on in {other}");
+        }
+    }
     let reason = failure_reason_fallback(run_dir, model).filter(|r| !r.is_empty());
     let process = ProcessState::Exited {
         interrupted: false,
@@ -5054,7 +5063,7 @@ fn run_tui_watch(
     let mut last_run_start_id: Option<String> = None;
     let mut superseded_run_ids: HashSet<String> = HashSet::new();
 
-    let mut asking = QuestionsFolder::of_the_user();
+    let mut asking = registry_io::questions_of_the_user();
     let mut called = Called::new(&now_rfc3339());
     let mut goes_on: Option<going_on::GoesOn> = None;
     let mut app = App::new(true);

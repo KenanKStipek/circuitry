@@ -673,6 +673,50 @@ mod tests {
     }
 
     #[test]
+    fn a_run_goes_on_by_its_id_with_files_of_its_own() {
+        let caps = EngineCaps {
+            events: true,
+            live_state: true,
+            label: true,
+            run_command: true,
+            missing: false,
+            timed_out: false,
+        };
+        let spec = RunSpec {
+            orchestration: PathBuf::from("do.yml"),
+            config: Some(PathBuf::from("config.json")),
+            sets: Vec::new(),
+            run_dir: PathBuf::from("run"),
+            label: Some("Notes".to_string()),
+            profile: None,
+            state: None,
+        };
+        let args = |engine: &dyn Engine| -> Vec<String> {
+            let command = engine.go_on_command("run-1", &spec);
+            let args = command.get_args();
+            args.map(|arg| arg.to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        // It has its document, its config, its inputs and its label.
+        let mut want = vec!["run", "--resume", "run-1"];
+        want.extend(["--live-state", "run/state.live.json"]);
+        want.extend(["--out", "run/state.json"]);
+        want.extend(["--events", "run/events.jsonl"]);
+        assert_eq!(
+            args(&ElectricityEngine::with_caps("electricity", caps)),
+            want
+        );
+        want.push("--quiet");
+        assert_eq!(args(&CofEngine::with_caps("cof", caps)), want);
+        let caps = EngineCaps {
+            events: false,
+            ..caps
+        };
+        let without = args(&ElectricityEngine::with_caps("electricity", caps));
+        assert!(!without.iter().any(|arg| arg == "--events"));
+    }
+
+    #[test]
     fn cof_command_includes_live_state_out_and_events_when_supported() {
         let engine = CofEngine::with_caps(
             "cof",

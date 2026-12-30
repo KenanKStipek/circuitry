@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use electricity_ask::folder::{self, Clock, FolderError, WaitingQuestion, WaitingRun};
 use electricity_ask::{PlaceKind, default_answer};
 use electricity_value::Value;
-use oscilloscope_core::asking_runs::{AskingRun, OpenQuestion, text, why_not_of};
+use oscilloscope_core::asking_runs::{self, AskingRun, OpenQuestion, text, why_not_of};
 use oscilloscope_core::diff::parse_instant;
-use oscilloscope_core::registry::{self, RealLiveness, RegistryEntry};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -161,23 +160,9 @@ pub(crate) fn paused_run(places: &Places, run_id: &str) -> Option<WaitingRun> {
     paused.find(|run| text(&run.data, "run_id").as_deref() == Some(run_id))
 }
 
-/// The engine's id of the run that goes on with *run_id*, or has: as long as it goes it says so beside
-/// its questions, and in its state for good.
+/// The engine's id of the run that has gone on with *run_id*, which was paused.
 pub(crate) fn who_went_on_with(places: &Places, run_id: &str) -> Option<String> {
-    let there = folder::went_on_in(&places.questions, run_id);
-    if let Some(there) = there {
-        return text(&there, "run_id");
-    }
-    let mut runs = registry::read_entries(&places.registry, &RealLiveness);
-    runs.extend(registry::read_finished_entries(&places.registry));
-    let is_it = |run: &RegistryEntry| {
-        let state = std::fs::read(&run.live_state).ok()?;
-        let state: serde_json::Value = serde_json::from_slice(&state).ok()?;
-        let continues = state.pointer("/runtime/last_run/continues")?;
-        (continues == run_id).then_some(())
-    };
-    let run = runs.into_iter().find(|run| is_it(run).is_some())?;
-    Some(run.run_id)
+    asking_runs::who_went_on_with(Some(&places.questions), Some(&places.registry), run_id)
 }
 
 /// The engine that goes on with *run*: the one that it had, or `cof` without electricity. It is only
