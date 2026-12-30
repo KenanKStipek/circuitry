@@ -141,6 +141,10 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
      ["tab", "tab", "enter", *["tab"] * 6, "up", "up", "page-up", "down", "left", "right", "left", "enter"]),
     ({"title": "漢" * 60, "fields": {"a": {"question": "漢字" * 20, "default": "é" * 99}, "b": {"options": ["漢" * 50, "b"], "question": "?"}}}, (60, 14),
      ["tab", {"size": [40, 12]}, "down", {"size": [25, 9]}, {"size": [120, 48]}, "shift+tab", "enter", "enter"]),
+    (one(options=CITIES, other=True, default="Lisbon"), (80, 22),
+     ["up", *typing("zürx"), "backspace", "up", *typing("ba"), "delete-line", *typing("São Paulo"), "left", "backspace", "enter"]),
+    (one(options=CITIES, type="array", order=True, other=True, default=["Lisbon", "Bern"]), (80, 22),
+     ["down", *typing("ge"), text(" "), paste("Porto"), "delete-line", "up", *typing("Oslo"), "alt+up", "enter"]),
 ]
 
 

@@ -8,11 +8,13 @@ around it.
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
 import signal
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -20,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from circuitry.ask.drawn_terminal import _file_with
 from circuitry.ask.folder import send, waiting_runs
 
 from .on_terminal import OnTerminal
@@ -567,6 +570,37 @@ def test_an_editor_that_is_not_there(start: Start) -> None:  # noqa: F811
         run.type(f"x{ENTER}")
         assert run.terminal.ends() == 0
     assert looks[0] == looks[1]
+
+
+def test_there_can_be_no_file_for_the_editor(start: Start, tmp_path: Path) -> None:  # noqa: F811
+    """The form is still there, with what was typed."""
+    edits, files = editor(tmp_path, "printf ' and edited' >> \"$1\""), tmp_path / "files"
+    looks = []
+    for run in start({"doc.yml": document(ask(question="A?", lines=4))}, size=SIZE, EDITOR=edits, TMPDIR=str(files)):
+        files.mkdir()
+        run.terminal.shows("A?", STOPS)
+        run.type("typed")
+        # Python looks for the folder of temporary files once.
+        run.type("\x07")
+        run.terminal.shows("typed and edited", STOPS)
+        shutil.rmtree(files)
+        run.type("\x07")
+        run.terminal.shows("There can't be a file for the editor: No such file or directory.", "typed and edited", STOPS)
+        looks.append(seen(run))
+        run.type(f"!{ENTER}")
+        assert node_at(run.ends(), "go")["value"] == "typed and edited!"
+    assert looks[0] == looks[1]
+
+
+def test_a_file_that_cannot_be_written_leaves_no_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def is_full(*_given: Any, **_options: Any) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(Path, "write_text", is_full)
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+        _file_with("typed")
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("how", ["an answer from elsewhere", "a request to end"])

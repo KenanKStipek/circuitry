@@ -62,6 +62,18 @@ class _Shown:
     editor: _Editor | None = None
 
 
+def _file_with(text: str) -> Path:
+    """In a folder of its own."""
+    folder = Path(tempfile.mkdtemp(prefix="circuitry-answer-"))
+    try:
+        file = folder / "answer.txt"
+        file.write_text(text, encoding="utf-8")
+    except OSError:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return file
+
+
 class DrawnTerminal:
     def __init__(
         self, typed: int, shown: int, *, now: Callable[[], float] = time.monotonic, colors: Colors | None = None
@@ -284,9 +296,12 @@ class DrawnTerminal:
 
     def _edit(self, shows: _Shown) -> None:
         command = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
-        folder = Path(tempfile.mkdtemp(prefix="circuitry-answer-"))
-        file = folder / "answer.txt"
-        file.write_text(shows.form.text_to_edit(), encoding="utf-8")
+        try:
+            file = _file_with(shows.form.text_to_edit())
+        except OSError as exc:
+            shows.form.not_edited(f"There can't be a file for the editor: {exc.strerror}.")
+            self._draw(shows)
+            return
         self._screen.lend()
         process_token().has_editor = True
         try:
@@ -295,7 +310,7 @@ class DrawnTerminal:
             program = subprocess.Popen([*shlex.split(command), str(file)], stdin=self._typed, stdout=shown, stderr=shown)
         except (OSError, ValueError) as exc:
             process_token().has_editor = False
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(file.parent, ignore_errors=True)
             why = exc.strerror if isinstance(exc, OSError) else str(exc)
             shows.form.not_edited(f"The editor '{command}' can't be opened: {why}. Set VISUAL or EDITOR to another one.")
             self._screen.take()

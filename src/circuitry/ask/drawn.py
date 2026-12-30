@@ -482,9 +482,8 @@ class DrawnForm:
             edited = _edit(view.filter, len(view.filter), key, has_lines=False)
             if edited is None or key.name in ("left", "right", "home", "end", "word-left", "word-right"):
                 return False
-            view.filter, view.at = edited[0], 0
-            if self._rows(at):
-                self._move_to(at, 0)
+            view.filter = edited[0]
+            self._go_to_first(at)
             return True
         if key.name == "text" and key.text in tuple("123456789") and is_numbered(entry):
             to = int(key.text) - 1
@@ -498,6 +497,31 @@ class DrawnForm:
             return True
         return False
 
+    def _go_to_first(self, at: int) -> None:
+        """To the first option that fits the filter."""
+        listed, count = self._rows(at), len(self._fields[at]["options"])
+        first = next((row for row, place in enumerate(listed) if place is not None and place < count), None)
+        if first is not None:
+            self._move_to(at, first)
+        elif listed:
+            self._make_filter_own(at)
+
+    def _make_filter_own(self, at: int) -> None:
+        """No option has it in it, so all of it is an answer of one's own, and the whole
+        list is there again."""
+        draft, view = self._drafts[at], self._views[at]
+        several = self._fields[at]["type"] == "array"
+        # A field with one answer has one of one's own.
+        free = next((own for own, text in enumerate(draft.own) if not several or not text.strip()), None)
+        place = self._new_own(at) if free is None else len(self._fields[at]["options"]) + free
+        draft.own[place - len(self._fields[at]["options"])] = view.filter
+        view.caret, view.filter = len(view.filter), ""
+        if not several:
+            draft.chosen = [place]
+        elif place not in draft.chosen:
+            self._tick(at, place)
+        view.at = self._rows(at).index(place)
+
     def _move_to(self, at: int, to: int) -> None:
         view, draft = self._views[at], self._drafts[at]
         view.at = to
@@ -510,7 +534,7 @@ class DrawnForm:
 
     def _move_in_box(self, at: int, by: int) -> bool:
         draft, view = self._drafts[at], self._views[at]
-        found = rows(draft.text, self._box_width() - 2)
+        found = _rows_once(draft.text, self._box_width() - 2)
         row = _row_of(found, view.caret)
         if not 0 <= row + by < len(found):
             return False
@@ -945,7 +969,7 @@ class DrawnForm:
         entry, draft, view = self._fields[at], self._drafts[at], self._views[at]
         has_keys = at == self._focus
         wide = self._box_width()
-        found = rows(draft.text, wide - 2)
+        found = _rows_once(draft.text, wide - 2)
         high = min(entry.get("lines", 3), max(3, self._size[1] // 3))
         row = _row_of(found, view.caret) if has_keys else 0
         top = max(0, min(row - high // 2, len(found) - high)) if len(found) > high else 0
@@ -1093,6 +1117,12 @@ def _wrapped_once(text: str, wide: int) -> tuple[str, ...]:
     return tuple(wrapped(text, wide))
 
 
+@lru_cache(maxsize=8)
+def _rows_once(text: str, wide: int) -> tuple[tuple[int, int], ...]:
+    """For what is typed, which can be long, too."""
+    return tuple(rows(text, wide))
+
+
 def _width_of(line: Line) -> int:
     return sum(width(text) for text, _style in line)
 
@@ -1105,7 +1135,7 @@ def _said_of(why: str) -> str:
     return "This needs an answer." if why == NEEDS_AN_ANSWER else f"That can't be taken: {why}"
 
 
-def _row_of(found: list[tuple[int, int]], caret: int) -> int:
+def _row_of(found: Sequence[tuple[int, int]], caret: int) -> int:
     """The line of :func:`~circuitry.ask.cells.rows` in which the *caret* stands."""
     return max(number for number, (start, _end) in enumerate(found) if start <= caret)
 

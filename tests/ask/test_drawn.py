@@ -136,6 +136,68 @@ def test_typing_in_a_long_list_chooses_what_it_finds() -> None:
     assert form.key(Key("enter")).answer == {"a": "name 7", "b": ""}
 
 
+CITIES = ["Zürich", "Genève", "Basel", "Bern", "Lausanne", "Winterthur", "Luzern", "St. Gallen", "Lugano", "Biel"]
+
+
+def typed(form: DrawnForm, text: str) -> None:
+    for char in text:
+        form.key(Key("text", char))
+
+
+@pytest.mark.parametrize(("several", "own"), [(False, "Lisbon"), (True, "my own"), (True, "Lisbon")])
+def test_what_no_option_of_a_long_list_has_is_an_answer_of_ones_own(several: bool, own: str) -> None:
+    form = drawn(question="Which?", options=CITIES, other=True, type="array" if several else "string")
+    typed(form, own)
+    assert form.key(Key("enter")) == Did("answer", [own] if several else own)
+
+
+@pytest.mark.parametrize("several", [False, True])
+def test_a_typo_in_a_long_list_can_be_taken_back(several: bool) -> None:
+    form = drawn(question="Which?", options=CITIES, other=True, type="array" if several else "string")
+    typed(form, "zürx")
+    assert "10 of 10" in screen(form)
+    for _ in range(4):
+        form.key(Key("backspace"))
+    form.key(Key("up"))
+    typed(form, "zür")
+    assert "1 of 10" in screen(form)
+    if several:
+        form.key(Key("text", " "))
+    assert form.key(Key("enter")) == Did("answer", ["Zürich"] if several else "Zürich")
+
+
+def test_the_filter_of_a_long_list_leaves_an_answer_of_ones_own_alone() -> None:
+    form = drawn(question="Which?", options=CITIES, other=True, default="Lisbon")
+    form.key(Key("up"))
+    typed(form, "Paris")
+    assert form.key(Key("enter")) == Did("answer", "Paris")
+    # In a list with an order, it can stand before the options.
+    form = drawn(question="Which?", options=CITIES, other=True, type="array", order=True, default=["Lisbon"])
+    form.key(Key("down"))
+    typed(form, "bern ")
+    assert form.key(Key("enter")) == Did("answer", ["Lisbon", "Bern"])
+    form = drawn(question="Which?", options=CITIES, other=True, type="array", default=["Lisbon"])
+    typed(form, "Porto")
+    assert form.key(Key("enter")) == Did("answer", ["Lisbon", "Porto"])
+
+
+def test_a_long_text_is_put_into_lines_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It is drawn again with every key, and with the clock."""
+    wrapped_texts = []
+
+    def counted(text: str, most: int) -> list[tuple[int, int]]:
+        wrapped_texts.append(text)
+        return rows(text, most)
+
+    monkeypatch.setattr("circuitry.ask.drawn.rows", counted)
+    form = drawn(question="Which?", lines=3)
+    form.key(Key("paste", "only here " * 1000))
+    for key in (Key("up"), Key("left"), Key("up")):
+        screen(form)
+        form.key(key)
+    assert wrapped_texts == ["only here " * 1000]
+
+
 def test_a_list_is_put_in_order() -> None:
     form = drawn(question="Which?", type="array", options=["a", "b", "c"], order=True)
     for key in (Key("text", "1"), Key("text", "3"), Key("alt+up"), Key("alt+up")):

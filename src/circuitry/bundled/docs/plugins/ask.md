@@ -260,7 +260,7 @@ The last line always says which keys work where you are:
 | `alt+↑` `alt+↓` | Move an entry of a list with an order. |
 | `←` `→` | Change a number, yes and no, or the choice in a row of options. |
 | `tab` `shift+tab` | Go to the next field and back. In a path, `tab` completes it. |
-| typing | Fills in a text, and searches in a list of nine or more: the first one that fits is chosen. |
+| typing | Fills in a text, and searches in a list of nine or more: the first one that fits is chosen. If none fits and the list takes other answers (`other`), what you have typed is one, and `↑` goes back to the list. |
 | `v` | Shows all of a long text, and goes back to the form. While you type a text, it is `pgdn`. |
 | `ctrl+j` | A new line, in a text with `lines`. |
 | `ctrl+g` | Opens a text with `lines` in your editor: `$VISUAL`, else `$EDITOR`, else `vi`. |

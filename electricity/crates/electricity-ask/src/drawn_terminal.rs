@@ -346,9 +346,16 @@ impl ShownForm<'_> {
         let named = |name| variable(name).filter(|it| !it.is_empty());
         let command = named("VISUAL").or_else(|| named("EDITOR"));
         let command = command.unwrap_or_else(|| "vi".to_string());
-        let folder = temp_dir(&std::env::temp_dir().join("circuitry-answer-"))?;
+        let folder = match folder_with(self.form.text_to_edit()) {
+            Ok(folder) => folder,
+            Err(err) => {
+                let why = strerror(&err);
+                self.form
+                    .not_edited(&format!("There can't be a file for the editor: {why}."));
+                return self.draw(state, clock, true);
+            }
+        };
         let file = folder.join("answer.txt");
-        std::fs::write(&file, self.form.text_to_edit())?;
         state.screen.lend();
         let has_terminal = self.run.with_an_editor();
         let started = shlex_split(&command).and_then(|words| {
@@ -449,6 +456,16 @@ fn own_stderr() -> Stdio {
     }
     #[cfg(not(unix))]
     Stdio::inherit()
+}
+
+/// A new folder with *text* in `answer.txt`.
+fn folder_with(text: &str) -> io::Result<PathBuf> {
+    let folder = temp_dir(&std::env::temp_dir().join("circuitry-answer-"))?;
+    if let Err(err) = std::fs::write(folder.join("answer.txt"), text) {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(err);
+    }
+    Ok(folder)
 }
 
 #[cfg(test)]

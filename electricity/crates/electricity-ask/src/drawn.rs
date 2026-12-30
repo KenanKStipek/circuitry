@@ -652,10 +652,8 @@ impl<'a> DrawnForm<'a> {
             );
             return match edit(&view.filter, end, key, false).filter(|_| !is_a_move) {
                 Some((filter, _)) => {
-                    (view.filter, view.at) = (filter, 0);
-                    if !self.rows(at).is_empty() {
-                        self.move_to(at, 0);
-                    }
+                    view.filter = filter;
+                    self.go_to_first(at);
                     true
                 }
                 None => false,
@@ -708,6 +706,37 @@ impl<'a> DrawnForm<'a> {
         self.drafts[at].own[own] = text;
         self.views[at].caret = caret;
         true
+    }
+
+    /// To the first option that fits the filter.
+    fn go_to_first(&mut self, at: usize) {
+        let (listed, count) = (self.rows(at), options_of(&self.fields[at]).len());
+        let mut places = listed.iter();
+        match places.position(|place| place.is_some_and(|place| place < count)) {
+            Some(first) => self.move_to(at, first),
+            None if !listed.is_empty() => self.make_filter_own(at),
+            None => {}
+        }
+    }
+
+    /// No option has it in it, so all of it is an answer of one's own, and the whole
+    /// list is there again.
+    fn make_filter_own(&mut self, at: usize) {
+        let (several, count) = (self.is_several(at), options_of(&self.fields[at]).len());
+        // A field with one answer has one of one's own.
+        let mut own = self.drafts[at].own.iter();
+        let free = own.position(|text| !several || py_strip(text).is_empty());
+        let place = free.map_or_else(|| self.new_own(at), |own| count + own);
+        let filter = std::mem::take(&mut self.views[at].filter);
+        self.views[at].caret = filter.chars().count();
+        self.drafts[at].own[place - count] = filter;
+        if !several {
+            self.drafts[at].chosen = vec![place];
+        } else if !self.drafts[at].chosen.contains(&place) {
+            self.tick(at, place);
+        }
+        let row = self.rows(at).iter().position(|row| *row == Some(place));
+        self.views[at].at = row.unwrap_or_default();
     }
 
     fn move_to(&mut self, at: usize, to: usize) {

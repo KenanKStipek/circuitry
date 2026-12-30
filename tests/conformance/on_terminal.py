@@ -136,7 +136,12 @@ class OnTerminal:
         """Wait until all of *texts* stand there at once, and *without* doesn't."""
         assert self.now is not None
         deadline = time.monotonic() + SECONDS
-        while not all(text in str(self.now) for text in texts) or (without and without in str(self.now)):
+        # A form is drawn with ``wraps`` off: until it is on again, a line can be missing.
+        while (
+            not self.now.wraps
+            or not all(text in str(self.now) for text in texts)
+            or (without and without in str(self.now))
+        ):
             goes_on = self._read(0.05)
             if not goes_on or time.monotonic() > deadline:
                 raise AssertionError(f"{texts} never stood there without {without}. There is:\n{self.now}")
