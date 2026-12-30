@@ -5,7 +5,8 @@
 //! question goes through that folder, its countdown too.
 
 use crate::drawn_terminal::ShownForm;
-use crate::folder::{OpenQuestion, QuestionsOfRun, hold, let_go, timestamp};
+use crate::folder::{OpenQuestion, QuestionsOfRun, Sent, hold, let_go, timestamp};
+use crate::kept_state::Beside;
 use crate::terminal::{Asked, RunTerminal, Shown, Typed};
 use crate::{
     Clock, DrawnForm, Form, Places, PlainForm, check_answer, default_answer, has_its_answer,
@@ -24,6 +25,8 @@ const POLL: Duration = Duration::from_millis(100);
 /// How often a form that is drawn looks for a key.
 const KEYS: Duration = Duration::from_millis(10);
 const CLOCK_MAY_BE_OFF_MS: i64 = 1000;
+/// How old `clock.json` gets: of a run that has died, nobody knows when it did.
+const CLOCK_IS_WRITTEN_EVERY: Duration = Duration::from_secs(10);
 
 pub const FOLDER_REMOVED: &str =
     "somebody has removed the folder of this question, so nobody can answer it";
@@ -47,6 +50,8 @@ pub struct Waited {
     /// `meta.question` as it was while it waited.
     pub record: Dict,
     pub waited_ms: i64,
+    /// If it was given while the run wasn't there.
+    pub answered_at: Option<String>,
 }
 
 /// The time that a question still has. *now* counts from any moment, only goes
@@ -78,8 +83,8 @@ impl Countdown {
         (self.remaining * 1000.0).round().max(0.0) as i64
     }
 
-    /// Whether a reader is more than a second off by now. *wall* is the time of
-    /// day, which readers have to go by.
+    /// Whether a reader is more than a second off by now, or would be a while after the
+    /// end of this program. *wall* is the time of day, which readers have to go by.
     pub fn has_to_be_written(&mut self, stands: bool, wall: Duration) -> bool {
         if let Some((remaining, at, stood)) = self.written {
             let passed_ms = match stood {
@@ -87,7 +92,9 @@ impl Countdown {
                 false => i64::try_from(wall.saturating_sub(at).as_millis()).unwrap_or(i64::MAX),
             };
             let shown = remaining.saturating_sub(passed_ms);
-            if stood == stands
+            let is_old = !stands && wall.saturating_sub(at) > CLOCK_IS_WRITTEN_EVERY;
+            if !is_old
+                && stood == stands
                 && shown.saturating_sub(self.remaining_ms()).saturating_abs() <= CLOCK_MAY_BE_OFF_MS
             {
                 return false;
@@ -203,6 +210,13 @@ fn waited_ms(wait: Duration) -> i64 {
     i64::try_from(wait.as_millis()).unwrap_or(i64::MAX).max(1)
 }
 
+/// The same for a question that another run asked first. *from* is its `asked_at`.
+fn ms_between(from: &Value, to: &str) -> i64 {
+    let moment = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+    let passed = from.as_str().and_then(moment).zip(moment(to));
+    passed.map_or(1, |(from, to)| (to - from).num_milliseconds().max(1))
+}
+
 impl People {
     /// *run* is what stops the run.
     pub fn new(
@@ -221,6 +235,23 @@ impl People {
         }
     }
 
+    /// Whether the question was answered while no run was there.
+    pub fn has_answer(&self, path: &str, question: &Question<'_>) -> bool {
+        self.folder.borrow().has_answer(path, &question.form.data)
+    }
+
+    fn last_words(&self, path: &str) -> String {
+        let (document, run) = (&self.document, self.short_run_id());
+        format!(
+            "\n{document} is paused, not running: {path} still waits for an answer.\n\
+             Answer it with: cof answer {run}\n"
+        )
+    }
+
+    fn short_run_id(&self) -> String {
+        self.folder.borrow().run_id.chars().take(8).collect()
+    }
+
     /// The answer to *question*, of the step at *path*, or None if *stop* came
     /// first. Whoever drops this doesn't wait any more.
     ///
@@ -233,12 +264,12 @@ impl People {
         question: &Question<'_>,
         stop: Option<&CancellationToken>,
     ) -> Result<Option<Waited>, String> {
-        let asked_at = timestamp(chrono::Utc::now());
+        let asked_now = timestamp(chrono::Utc::now());
         let started = Instant::now();
         let countdown_ms = question.form.countdown_ms;
         let mut entries = vec![
             ("path", Value::from(path)),
-            ("asked_at", Value::from(asked_at.as_str())),
+            ("asked_at", Value::from(asked_now.as_str())),
             ("document", Value::from(self.document.as_str())),
             ("by_model", Value::Bool(question.by_model)),
         ];
@@ -247,19 +278,48 @@ impl People {
         let entries = entries.into_iter().map(|(key, it)| (Value::from(key), it));
         let data: Dict = entries.collect();
         let _is_open = self.run.waiting_for_a_person();
-        let mut opened = self
-            .folder
-            .borrow_mut()
-            .ask(data.clone())
-            .map_err(|err| err.to_string())?;
+        let mut folder = self.folder.borrow_mut();
+        // Before the question can be seen, and until it has gone.
+        let state = folder.keep_state().map_err(|err| err.to_string())?;
+        let mut opened = folder.ask(data).map_err(|err| err.to_string())?;
+        drop(folder);
+        if state.as_ref().is_some_and(Beside::is_there) {
+            let last_words = self.last_words(path);
+            opened.outliving = Some(self.run.can_be_put_aside(last_words));
+        }
+        let data = opened.data.clone();
+        let asked_at = data.get(&Value::from("asked_at")).cloned();
+        let asked_at = asked_at.unwrap_or(Value::None);
+        let was_asked_before = asked_at.as_str() != Some(asked_now.as_str());
+        let left = |ms: u64| match opened.remaining {
+            Some(left) => ms.min(u64::try_from(left.as_millis()).unwrap_or(ms)),
+            None => ms,
+        };
+        let countdown_ms = countdown_ms.map(left);
         let mut countdown = countdown_ms.map(|ms| Countdown::new(ms, Duration::ZERO));
         if let Some(countdown) = &mut countdown {
             keep(countdown, started, &opened);
         }
         let record = Dict::from_iter([
             (Value::from("id"), Value::from(opened.id.as_str())),
-            (Value::from("asked_at"), Value::Str(asked_at)),
+            (Value::from("asked_at"), asked_at.clone()),
         ]);
+        let first = Clock {
+            waited_s: 0,
+            remaining_ms: None,
+            stands: false,
+            is_paused: None,
+        };
+        if let Some((sent, _)) = look(&mut opened, question, &mut None, &first)? {
+            // From the time when no run was there.
+            return Ok(Some(Waited {
+                given: sent.given,
+                source: sent.source,
+                record,
+                waited_ms: ms_between(&asked_at, &sent.at),
+                answered_at: Some(sent.at),
+            }));
+        }
         (question.on_open)(&record, countdown_ms);
         let asked = self.shown_as(path, &data, question);
         let mut shown = self.show(asked, &data, question);
@@ -276,17 +336,22 @@ impl People {
                 stands: countdown.is_some() && opened.is_held(),
                 is_paused: Some(self.paused.is_paused()),
             };
-            if let Some((given, source, value)) = look(&mut opened, question, &mut shown, &clock)? {
+            if let Some((sent, value)) = look(&mut opened, question, &mut shown, &clock)? {
                 drop(asking);
                 if let Some(shown) = shown {
-                    let elsewhere = Some(source.as_str()).filter(|it| *it != "terminal");
+                    let elsewhere = Some(sent.source.as_str()).filter(|it| *it != "terminal");
                     shown.has_come_to(path, &question.form.data, &value, elsewhere);
                 }
+                let waited_ms = match was_asked_before {
+                    true => ms_between(&asked_at, &timestamp(chrono::Utc::now())),
+                    false => waited_ms(started.elapsed()),
+                };
                 return Ok(Some(Waited {
-                    given,
-                    source,
+                    given: sent.given,
+                    source: sent.source,
                     record,
-                    waited_ms: waited_ms(started.elapsed()),
+                    waited_ms,
+                    answered_at: None,
                 }));
             }
             if let Some(shown) = &mut shown {
@@ -349,8 +414,7 @@ impl People {
     fn shown_as(&self, path: &str, data: &Dict, question: &Question<'_>) -> Asked {
         let title = question.form.data.as_dict();
         let title = title.and_then(|it| it.get(&Value::from("title")));
-        let run_id: String = self.folder.borrow().run_id.chars().take(8).collect();
-        let command = format!("cof answer {run_id}");
+        let command = format!("cof answer {}", self.short_run_id());
         let elsewhere = format!("Answer it from another terminal with: {command}");
         let how = format!("{END_KEY} puts it off, and Ctrl-C stops the run.\n{elsewhere}");
         Asked {
@@ -421,21 +485,21 @@ fn turn(shown: &mut OnTerminal<'_>, opened: &OpenQuestion, clock: &Clock) -> Opt
     None
 }
 
-/// The answer that is there, if it is a valid one, where it is from, and the value
-/// that it comes to. Others are refused.
+/// The answer that is there, if it is a valid one, and the value that it comes to.
+/// Others are refused.
 fn look(
     opened: &mut OpenQuestion,
     question: &Question<'_>,
     shown: &mut Option<OnTerminal<'_>>,
     clock: &Clock,
-) -> Result<Option<(Value, String, Value)>, String> {
+) -> Result<Option<(Sent, Value)>, String> {
     while let Some(sent) = opened.answer() {
         let errors = match &sent.unread {
             Some(why) => vec![why.clone()],
             None => match check_answer(&question.form.data, &sent.given, question.places) {
                 Ok(value) => {
                     opened.take();
-                    return Ok(Some((sent.given, sent.source, value)));
+                    return Ok(Some((sent, value)));
                 }
                 Err(problems) => problems.iter().map(|it| it.sentence("")).collect(),
             },

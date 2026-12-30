@@ -9,6 +9,7 @@ use electricity_compiler::Loaded;
 use electricity_compiler::questions::{questions_of, unknown_answer, without_answer};
 use electricity_platform::errors::strerror;
 use electricity_platform::paths::written_by_python;
+use electricity_tools::programs_of_run::RUN_ID;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::io::{ErrorKind, IsTerminal, Read};
@@ -57,6 +58,12 @@ pub(crate) fn stdin_lines() -> Option<Lines> {
     }))
 }
 
+/// The run that has a step which started this one. That one ends with it, and is
+/// never put aside.
+pub(crate) fn within() -> Option<String> {
+    std::env::var(RUN_ID).ok().filter(|run| !run.is_empty())
+}
+
 /// What `run.json` in the folder of the run's questions says of it, besides what
 /// [`electricity_ask::folder`] knows itself.
 pub(crate) fn about_the_run(
@@ -80,11 +87,12 @@ pub(crate) fn about_the_run(
         ("version", Value::from(crate::VERSION)),
         ("cwd", Value::Str(cwd.to_string_lossy().into_owned())),
         ("started_at", Value::from(started_at)),
-        (
-            "arguments",
-            Value::Dict(req.arguments.clone().unwrap_or_default()),
-        ),
     ]);
+    about.extend(within().map(|run| ("within", Value::from(run))));
+    about.extend([(
+        "arguments",
+        Value::Dict(req.arguments.clone().unwrap_or_default()),
+    )]);
     let about = about.into_iter().map(|(key, it)| (Value::from(key), it));
     about.collect()
 }
@@ -94,6 +102,8 @@ pub(crate) struct Checked {
     pub(crate) warning: Option<String>,
     /// If the document, or one that it uses, asks something, or lets a plan do it.
     pub(crate) may_ask: bool,
+    /// If one that it uses, and that is only known when the run gets there, could.
+    pub(crate) has_unseen: bool,
 }
 
 /// The document that a run is of, and what is known of the run.
@@ -130,10 +140,13 @@ impl Asked<'_> {
         if let Some(problem) = unknown_answer(&questions, answers) {
             return Err(problem);
         }
-        let may_ask = !questions.is_empty();
+        let checked = Checked {
+            warning: None,
+            may_ask: !questions.is_empty(),
+            has_unseen: questions.has_unseen,
+        };
         if !answers.no_ask {
-            let warning = None;
-            return Ok(Checked { warning, may_ask });
+            return Ok(checked);
         }
         let questions = questions_in(self.still_runs)?;
         let lacking = without_answer(&questions, answers, &|path| self.has_finished(path));
@@ -141,7 +154,7 @@ impl Asked<'_> {
             Some(problem) => Err(problem),
             None => Ok(Checked {
                 warning: lacking.warning,
-                may_ask,
+                ..checked
             }),
         }
     }

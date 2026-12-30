@@ -152,8 +152,8 @@ impl RunState {
         }
     }
 
-    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, when the
-    /// loop ends. They come after the other fields, also if an earlier run left some.
+    /// `core/loop.py::_write_passes`: which passes ended well, and which didn't, so
+    /// far. They come after the other fields, also if an earlier run left some.
     fn write_passes(&self, store: &Store, meta: &NodeRef) {
         for (field, passes) in [
             ("completed_passes", &self.completed_indices),
@@ -1769,6 +1769,8 @@ async fn run_each_chain<'a>(
                         key("progress"),
                         loop_progress(idx + 1, Some(total), t0.elapsed().as_secs_f64()),
                     );
+                    // A run that is killed goes on after them.
+                    state.write_passes(store, m);
                 }
                 observer.write();
             }
@@ -2550,6 +2552,8 @@ async fn run_while<'a>(
                         key("progress"),
                         loop_progress(iteration_count, max_iterations, t0.elapsed().as_secs_f64()),
                     );
+                    // A run that is killed goes on after them.
+                    state.write_passes(store, m);
                 }
                 observer.write();
             }

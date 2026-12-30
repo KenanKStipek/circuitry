@@ -23,6 +23,7 @@ pub mod out;
 pub mod preflight;
 mod questions;
 pub use questions::read_answers;
+pub mod paused_run;
 pub mod run;
 mod run_limits;
 pub mod state;
@@ -33,9 +34,11 @@ pub mod state;
 /// one function (issue #478).
 pub use electricity_adapters::write_leftover_export;
 use electricity_ask::folder::QuestionsOfRun;
+use electricity_ask::kept_state::KeptState;
 use electricity_ask::terminal::RunTerminal;
 pub use electricity_ask::terminal::others_write;
 use electricity_ask::{PausedTime, People};
+pub use electricity_platform::screen::put_back_at_the_end as put_terminal_back;
 pub use electricity_platform::terminal::without_controls;
 pub use electricity_vm::CancellationToken;
 pub use run::{DocumentText, RunRequest, RunResult, Signal};
@@ -868,6 +871,10 @@ struct Observer<'a> {
     looks_for_unknown_cost: Cell<bool>,
     events: Option<&'a events::EventLog>,
     live_state: Option<&'a live_state::LiveStateMirror>,
+    /// The state beside the open questions of this run.
+    kept_state: Option<&'a KeptState>,
+    /// Of whoever saves the state in the middle of the run.
+    grafts: Option<&'a live_state::Grafts>,
     /// Issue #449, item 7's own per-instance `--events`
     /// pairing seam -- the fallback id source when `--events` itself
     /// is off, so `effect_start` always has *some* value to hand back
@@ -929,6 +936,9 @@ impl RunObserver for Observer<'_> {
         if self.may_ask {
             self.totals.paused.on_complete(&path.to_string());
         }
+        if let Some(kept) = self.kept_state {
+            kept.step_finished();
+        }
         let meta = self.pending_totals_meta.borrow_mut().take();
         if let Some((watch, token)) = self.limits {
             if watch.after_step(self.totals.spent()) {
@@ -978,31 +988,37 @@ impl RunObserver for Observer<'_> {
         }
     }
 
+    fn step_begins(&self) {
+        if let Some(kept) = self.kept_state {
+            kept.write_what_is_new();
+        }
+    }
+
     fn warning(&self, message: &str) {
         self.warnings.borrow_mut().push(message.to_string());
     }
 
     fn register_child_graft(&self, node_path: &EffectPath, child_root: &electricity_vm::NodeRef) {
-        if let Some(mirror) = self.live_state {
-            mirror.register_child_graft(node_path, child_root);
+        if let Some(grafts) = self.grafts {
+            grafts.register_child_graft(node_path, child_root);
         }
     }
 
     fn clear_graft(&self, node_path: &EffectPath, child_root: &electricity_vm::NodeRef) {
-        if let Some(mirror) = self.live_state {
-            mirror.clear_graft(node_path, child_root);
+        if let Some(grafts) = self.grafts {
+            grafts.clear_graft(node_path, child_root);
         }
     }
 
     fn register_tree_branches(&self, node_path: &EffectPath, branches: &[electricity_vm::NodeRef]) {
-        if let Some(mirror) = self.live_state {
-            mirror.register_tree_branches(node_path, branches);
+        if let Some(grafts) = self.grafts {
+            grafts.register_tree_branches(node_path, branches);
         }
     }
 
     fn clear_tree_branches(&self, node_path: &EffectPath, branches: &[electricity_vm::NodeRef]) {
-        if let Some(mirror) = self.live_state {
-            mirror.clear_tree_branches(node_path, branches);
+        if let Some(grafts) = self.grafts {
+            grafts.clear_tree_branches(node_path, branches);
         }
     }
 
@@ -2617,10 +2633,11 @@ pub async fn run_orchestration_with_config(
         still_runs: &taken,
         saved: saved.as_ref(),
     };
-    let may_ask = match asked.check(&answers) {
+    let (may_ask, keeps_state) = match asked.check(&answers) {
         Ok(checked) => {
             warnings.extend(checked.warning);
-            checked.may_ask
+            let keeps_state = req.goes_on_with.is_some() || checked.may_ask || checked.has_unseen;
+            (checked.may_ask, keeps_state)
         }
         Err(problem) => fail!(problem),
     };
@@ -2733,9 +2750,11 @@ pub async fn run_orchestration_with_config(
 
     // Step 16: the live-state mirror (first write synchronous and
     // fatal), then EventLog + run_start.
+    let grafts = Rc::new(live_state::Grafts::default());
     let live_mirror = match &req.live_state_path {
         Some(path) => {
-            let mirror = live_state::LiveStateMirror::new(path.clone());
+            let mut mirror = live_state::LiveStateMirror::new(path.clone());
+            mirror.grafts = Rc::clone(&grafts);
             if let Err(err) = mirror.write_initial(&store.saved(&store.root)) {
                 fail!(format!(
                     "Could not write --live-state {}: {err}",
@@ -2745,6 +2764,32 @@ pub async fn run_orchestration_with_config(
             Some(mirror)
         }
         None => None,
+    };
+    let kept_warnings: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let kept_state = (!req.no_ask && keeps_state && questions::within().is_none()).then(|| {
+        let (root, grafts) = (Rc::clone(&store.root), Rc::clone(&grafts));
+        let (reader, warnings) = (Store::new(), Rc::clone(&kept_warnings));
+        let text = move || {
+            let state = grafts.apply(&reader, reader.saved(&root));
+            out::render_state(&state, false).ok()
+        };
+        Rc::new(KeptState::new(text, move |why| {
+            warnings.borrow_mut().push(why);
+        }))
+    });
+    let questions_folder = (!req.no_ask).then(|| {
+        let about = questions::about_the_run(req, &program, run_label.as_deref(), &started_at);
+        QuestionsOfRun::new(run_id.as_str(), about).with_state(kept_state.clone())
+    });
+    let questions_folder = match (questions_folder, &req.goes_on_with) {
+        (Some(mut folder), Some(paused)) => {
+            // As late as this: what fails before leaves the paused run as it was.
+            if let Err(err) = folder.take_over(paused) {
+                fail!(err.to_string());
+            }
+            Some(folder)
+        }
+        (folder, _) => folder,
     };
     let event_log = req.events_path.as_ref().map(|path| {
         let log = events::EventLog::open(path);
@@ -2785,16 +2830,14 @@ pub async fn run_orchestration_with_config(
         looks_for_unknown_cost: Cell::new(limits_cost),
         events: event_log.as_ref(),
         live_state: live_mirror.as_ref(),
+        kept_state: kept_state.as_deref(),
+        grafts: (live_mirror.is_some() || kept_state.is_some()).then_some(&grafts),
         next_instance: std::cell::Cell::new(0),
         pending_totals_meta: std::cell::RefCell::new(None),
         warnings: std::cell::RefCell::new(Vec::new()),
         may_ask: !req.no_ask,
     };
-    let people = (!req.no_ask).then(|| {
-        let folder = QuestionsOfRun::new(
-            run_id.as_str(),
-            questions::about_the_run(req, &program, run_label.as_deref(), &started_at),
-        );
+    let people = questions_folder.map(|folder| {
         let document = req.orchestration_path.file_name().unwrap_or_default();
         let document = document.to_string_lossy().into_owned();
         People::new(
@@ -2866,11 +2909,19 @@ pub async fn run_orchestration_with_config(
         begin.stop_after.clone(),
         Some(Rc::new(answers)),
     );
-    let mut exec_fut = std::pin::pin!(electricity_tools::programs_of_run::of_a_run(
+    let mut running = std::pin::pin!(electricity_tools::programs_of_run::of_a_run(
         run_id.as_str(),
         may_ask,
         running
     ));
+    // While all of it waits, nothing is writing to the state.
+    let mut exec_fut = std::pin::pin!(std::future::poll_fn(|cx| {
+        let polled = running.as_mut().poll(cx);
+        if let (true, Some(kept)) = (polled.is_pending(), &kept_state) {
+            kept.write_what_is_new();
+        }
+        polled
+    }));
     let exec_result = match &live_mirror {
         Some(mirror) => {
             const LIVE_STATE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(50);
@@ -2887,6 +2938,7 @@ pub async fn run_orchestration_with_config(
     };
 
     warnings.extend(observer.warnings.take());
+    warnings.extend(kept_warnings.take());
 
     let wall_time_s = run_t0.elapsed().as_secs_f64();
     let exec_result = match exec_result {

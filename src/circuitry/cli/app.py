@@ -1758,6 +1758,14 @@ def run_cmd(
 
     given_answers = _read_answers_file(answers)
 
+    if orchestration is None and resume and resume != "last" and state is None:
+        console.print(
+            f"[red]Error:[/red] No run waits for an answer with the id '{escape(resume)}'. "
+            "To resume another one, name its orchestration, too.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
     if orchestration is None:
         console.print("[red]Error:[/red] Missing orchestration. Use --last or provide a path/name.")
         console.print("[dim]Tip: run [bold]cof list[/bold] to see available orchestrations.[/dim]")

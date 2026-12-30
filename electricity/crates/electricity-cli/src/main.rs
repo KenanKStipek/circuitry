@@ -43,7 +43,11 @@ use std::process::ExitCode;
 
 use electricity::CancellationToken;
 use electricity::from_step::{StepRange, remembered_set, source_file_error};
+use electricity::paused_run::{
+    WaitingRun, arguments_of, check_document_of, find_paused, state_file_of, work_in_its_folder,
+};
 use electricity::run::{DocumentText, RunRequest, RunResult, Signal};
+use electricity_config::LastRun;
 use signals::{SIGHUP, SIGINT, SIGTERM, Signals};
 
 mod signals;
@@ -1624,8 +1628,8 @@ fn classify_run(args: &[String]) -> Action {
         // run --last` is `Action::Run` with an empty `orchestration`,
         // overwritten from the stash inside `run_action` before anything
         // reads it; only an *absent* `--last` still reaches
-        // `MissingOrchestration`.
-        [] if !parsed.last => Action::MissingOrchestration,
+        // `MissingOrchestration`. A paused run that `--resume` names has one, too.
+        [] if !parsed.last && parsed.resume.is_none() => Action::MissingOrchestration,
         [] => Action::Run(RunArgs {
             config: parsed.config,
             orchestration: String::new(),
@@ -1648,7 +1652,7 @@ fn classify_run(args: &[String]) -> Action {
             answers: parsed.answers,
             no_ask: parsed.no_ask,
             force: parsed.force,
-            last: true,
+            last: parsed.last,
             via_run: true,
         }),
         [orchestration] => Action::Run(RunArgs {
@@ -1779,6 +1783,12 @@ fn arm_signals(token: CancellationToken) -> SignalGuard {
                         // It isn't for the run, so it is no first signal either.
                         continue;
                     }
+                    token.put_aside(signum, |last_words| {
+                        electricity::kill_every_process();
+                        electricity::put_terminal_back();
+                        write_stderr(last_words);
+                        std::process::exit(Signal::Sigterm.exit_code());
+                    });
                     let first = token.request(signum);
                     if !first {
                         if signum == SIGHUP {
@@ -2171,6 +2181,76 @@ fn changed_beside_last(run_args: &RunArgs) -> Vec<(&'static str, electricity_val
     changed
 }
 
+const MISSING_ORCHESTRATION: &str =
+    "Error: Missing orchestration. Use --last or provide a path/name.\n";
+
+/// The options that a paused run doesn't take when it goes on
+/// (`cli/app.py::_refuse_beside_a_paused_run`).
+fn options_refused_beside_a_paused_run(run_args: &RunArgs) -> Vec<&str> {
+    let is_named = !run_args.orchestration.is_empty();
+    let mut refused = options_refused_beside_last(run_args);
+    refused.drain(..usize::from(is_named));
+    refused.retain(|flag| *flag != "--force");
+    if run_args.steps.until.is_some() {
+        refused.push("--until");
+    }
+    for (key, flag) in [
+        ("time", "--max-time"),
+        ("tokens", "--max-tokens"),
+        ("cost_usd", "--max-cost"),
+    ] {
+        if run_args
+            .limits
+            .contains_key(&electricity_value::Value::from(key))
+        {
+            refused.push(flag);
+        }
+    }
+    refused
+}
+
+/// The paused run that `--resume` names, and what repeats it. From here on this process
+/// works in the folder of that run.
+fn begin_paused_run(run_args: &mut RunArgs) -> Result<Option<(WaitingRun, LastRun)>, String> {
+    let named = run_args.resume.as_deref().filter(|id| *id != "last");
+    let Some(id) = named.filter(|_| run_args.state.is_none() && !run_args.steps.starts_at_a_step())
+    else {
+        return Ok(None);
+    };
+    let Some(paused) = find_paused(id)? else {
+        return Ok(None);
+    };
+    let refused = options_refused_beside_a_paused_run(run_args);
+    if !refused.is_empty() {
+        return Err(format!(
+            "A run that waited goes on with its own inputs and settings, so --resume can't \
+             be combined with {} here.",
+            refused.join(", ")
+        ));
+    }
+    let arguments = arguments_of(&paused)?;
+    check_document_of(&paused, &run_args.orchestration)?;
+    if let Some(setting) = arguments.unreplayable_setting() {
+        return Err(format!(
+            "That run used {setting}, which electricity doesn't have \u{2014} run `cof run \
+             --resume {id}` instead."
+        ));
+    }
+    for path in [
+        &mut run_args.out,
+        &mut run_args.live_state,
+        &mut run_args.events,
+    ] {
+        if let Some(path) = path {
+            if let Ok(absolute) = std::path::absolute(&*path) {
+                *path = path_to_string(absolute);
+            }
+        }
+    }
+    work_in_its_folder(&paused)?;
+    Ok(Some((paused, arguments)))
+}
+
 fn run_action(mut run_args: RunArgs) -> ExitCode {
     // `cof run`'s own very first check in `run_cmd`, before anything
     // else -- including config/orchestration resolution, both of which
@@ -2200,12 +2280,37 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // (`cli/last_run.py::read_last_run`) -- before config/orchestration
     // resolution, since the stash itself names both (`cli/app.py::
     // run_cmd`'s own `if last:` block runs first, at ~:1124).
-    if run_args.last {
+    let mut goes_on_with = None;
+    let mut arguments_of_paused = None;
+    match begin_paused_run(&mut run_args) {
+        Ok(None) if !run_args.last && run_args.orchestration.is_empty() => {
+            let id = run_args.resume.as_deref().unwrap_or_default();
+            write_stdout(&match (id, &run_args.state) {
+                ("last", _) | (_, Some(_)) => MISSING_ORCHESTRATION.to_string(),
+                _ => format!(
+                    "Error: No run waits for an answer with the id '{id}'. To resume another \
+                     one, name its orchestration, too.\n"
+                ),
+            });
+            return ExitCode::from(1);
+        }
+        Ok(None) => {}
+        Ok(Some((paused, arguments))) => {
+            goes_on_with = Some(paused);
+            arguments_of_paused = Some(arguments);
+        }
+        Err(message) => {
+            write_stdout(&format!("Error: {message}\n"));
+            return ExitCode::from(1);
+        }
+    }
+    if run_args.last || arguments_of_paused.is_some() {
         let home = std::env::home_dir();
-        let stash = home
-            .as_deref()
-            .map(electricity_config::last_run_path)
-            .and_then(|path| electricity_config::read_last_run(&path));
+        let stash = arguments_of_paused.or_else(|| {
+            home.as_deref()
+                .map(electricity_config::last_run_path)
+                .and_then(|path| electricity_config::read_last_run(&path))
+        });
         let stash = match stash {
             Some(stash) => stash,
             None => {
@@ -2568,7 +2673,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         return ExitCode::from(1);
     }
     if run_args.resume.is_some() {
-        let refusal = if run_args.state.is_some() {
+        let refusal = if let Some(paused) = &goes_on_with {
+            resume_state_path = Some(state_file_of(paused));
+            None
+        } else if run_args.state.is_some() {
             resume_default_out_path = run_args.state.clone().map(PathBuf::from);
             None
         } else if run_args.resume.as_deref() == Some("last") {
@@ -2619,9 +2727,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             // `runtime.persistence` backend, which stays refused on
             // electricity.
             Some(
-                "--resume <run-id> needs this orchestration's runtime.persistence backend, \
-                 which stays refused on electricity -- pass --state <file> naming a saved \
-                 state directly, or --resume last, instead."
+                "No run with this id waits for an answer, and to resume another one by its \
+                 id needs this orchestration's runtime.persistence backend, which stays \
+                 refused on electricity -- pass --state <file> naming a saved state \
+                 directly, or --resume last, instead."
                     .to_string(),
             )
         };
@@ -2669,7 +2778,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // A `--last` with an option that counts beside it is another run to
     // repeat, so it updates the stash.
     let is_a_changed_replay = last_stash_update.is_some();
-    let arguments = last_stash_update.unwrap_or_else(|| {
+    let mut arguments = last_stash_update.unwrap_or_else(|| {
         last_run_stash_args(
             &run_args,
             resume_default_out_path.as_deref(),
@@ -2677,6 +2786,18 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             cwd_for_stash.as_deref(),
         )
     });
+    let first = goes_on_with.as_ref().and_then(|run| {
+        run.data
+            .get(&electricity_value::Value::from("arguments"))?
+            .as_dict()
+    });
+    if let Some(first) = first {
+        // `--last` repeats all of it, from its own start.
+        for key in ["env_vars", "state"].map(electricity_value::Value::from) {
+            let of_first = first.get(&key).cloned();
+            arguments.insert(key, of_first.unwrap_or(electricity_value::Value::None));
+        }
+    }
     let req = RunRequest {
         config_path: explicit_config_path,
         orchestration_path,
@@ -2702,6 +2823,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         answers,
         no_ask: run_args.no_ask,
         arguments: Some(arguments.clone()),
+        goes_on_with,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2891,7 +3013,7 @@ fn main() -> ExitCode {
         // the legacy form's own "Orchestration not found" message
         // does, for the same reason.
         Action::MissingOrchestration => {
-            write_stdout("Error: Missing orchestration. Use --last or provide a path/name.\n");
+            write_stdout(MISSING_ORCHESTRATION);
             ExitCode::from(1)
         }
         Action::DumpIr(config_path, orchestration_path, raw_inputs) => {

@@ -20,6 +20,7 @@ mod drawn;
 pub mod drawn_terminal;
 pub mod folder;
 mod form;
+pub mod kept_state;
 mod keys;
 mod lines;
 mod plain;

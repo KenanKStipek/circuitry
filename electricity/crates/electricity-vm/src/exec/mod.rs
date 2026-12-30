@@ -637,6 +637,7 @@ pub(crate) fn execute_op<'a>(
 ) -> BoxExecOutcomeFuture<'a> {
     Box::pin(async move {
         let reused = resume == Resume::Reused;
+        observer.step_begins();
         let outcome = dispatch_op(
             op,
             store,

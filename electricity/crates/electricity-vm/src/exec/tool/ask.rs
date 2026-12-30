@@ -106,7 +106,14 @@ pub(super) async fn answer(
         Some(Answer::Waited(waited)) => (waited.record.clone(), waited.waited_ms),
         _ => (Dict::new(), 0),
     };
-    record.insert(Value::from("answered_at"), now_iso());
+    let answered_at = match &answer {
+        Some(Answer::Waited(waited)) => waited.answered_at.as_deref().map(Value::from),
+        _ => None,
+    };
+    record.insert(
+        Value::from("answered_at"),
+        answered_at.unwrap_or_else(now_iso),
+    );
     record.insert(Value::from("from"), Value::from(from));
     record.insert(Value::from("waited_ms"), Value::from(waited_ms));
     let result = ToolResult::new(value, Value::Dict(Dict::new()));

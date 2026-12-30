@@ -114,6 +114,13 @@ impl Answers {
         question: &Question<'_>,
         stop: Option<&CancellationToken>,
     ) -> Result<Option<Answer>, String> {
+        if let Some(people) = &self.people {
+            if people.has_answer(path, question) {
+                if let Some(waited) = people.wait(path, question, stop).await? {
+                    return Ok(Some(Answer::Waited(waited)));
+                }
+            }
+        }
         let parts: Vec<&str> = path.split('.').collect();
         if let Some((key, given)) = self.entry(&parts) {
             return self.next_of(key, given).map(Some);

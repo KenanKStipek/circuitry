@@ -5,6 +5,7 @@
 //! neither is wired into anything yet.
 
 use crate::from_step::StepRange;
+use crate::paused_run::WaitingRun;
 pub use electricity_compiler::DocumentText;
 use electricity_config::run_limits::LimitKind;
 use electricity_value::{CancellationToken, Dict, Value};
@@ -143,6 +144,10 @@ pub struct RunRequest {
     /// What repeats this run, as `last-run.json` has it, for the folder in which
     /// its questions wait ([`electricity_ask::folder`]).
     pub arguments: Option<Dict>,
+    /// The run that has died while a question was open, and that this one goes on
+    /// with: its state is at [`RunRequest::state_path`], and `resume` is set. Its
+    /// folder is that of this run from right before the first step.
+    pub goes_on_with: Option<WaitingRun>,
 }
 
 /// `run_orchestration`'s own result -- success and failure both carry a

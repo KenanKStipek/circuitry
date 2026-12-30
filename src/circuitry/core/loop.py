@@ -256,7 +256,7 @@ class LoopDefinition:
 
 
 def _write_passes(meta: dict[str, Any], completed: list[int], failed: list[int]) -> None:
-    """Which passes ended well, and which didn't, when the loop ends. They come after the
+    """Which passes ended well, and which didn't, so far. They come after the
     other fields, also if an earlier run left some."""
     for name in ("completed_passes", "failed_passes"):
         meta.pop(name, None)

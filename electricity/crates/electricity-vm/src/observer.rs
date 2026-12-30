@@ -93,6 +93,11 @@ pub trait RunObserver {
     /// not this trait), never a promise of one write per call.
     fn write(&self) {}
 
+    /// The next step is about to begin, and nothing is writing to the store. What the
+    /// steps before it did has to be saved by now, if a later run is to go on from there
+    /// and not do it again.
+    fn step_begins(&self) {}
+
     /// A warning about the run as a whole, for the ones that its caller gets
     /// with the result (`RunResult.warnings`).
     fn warning(&self, _message: &str) {}
@@ -299,6 +304,7 @@ mod tests {
         observer.effect_complete(&path, instance, Some("boom"), true);
         observer.dispatch(&path, 3, 2);
         observer.write();
+        observer.step_begins();
         observer.warning("a run-time warning with no effect of its own");
         let child_root = crate::store::new_node();
         observer.register_child_graft(&path, &child_root);

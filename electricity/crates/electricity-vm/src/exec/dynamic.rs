@@ -782,9 +782,7 @@ fn execute_tree<'a>(
     // passes no `resume_active` override of its own, so each branch
     // just reads this dynamic's own `self.resume`. A branch whose own
     // saved node already finished is skipped (seeded below, before
-    // dispatch); one that didn't finish reruns whole -- a tree branch
-    // has no positional record to continue inside (this crate's own
-    // `execute_op` doc comment on `ExecOutcome`).
+    // dispatch); one that didn't finish goes on inside, if it can.
     resume: Resume,
     records: RecordRegion,
 ) -> BoxExecFuture<'a> {
@@ -866,10 +864,20 @@ fn execute_tree<'a>(
                         crate::Slot::Node(n) => super::effect_completed_ok(store, n),
                         crate::Slot::Value(_) => false,
                     };
-                    if is_completed {
-                        branches[idx]
-                            .borrow_mut()
-                            .insert(key(branch_name), existing);
+                    let of_this_branch = match existing {
+                        existing if is_completed => Some(existing),
+                        // It goes on inside, as in a chain. A copy: the group's own node
+                        // stays as it was until its branches come together.
+                        crate::Slot::Node(n)
+                            if super::noted::can_go_on(branch_op)
+                                && is_only_branch_with(branch_ops, branch_name) =>
+                        {
+                            Some(crate::store::hydrate_slot(store.saved(&n)))
+                        }
+                        _ => None,
+                    };
+                    if let Some(node) = of_this_branch {
+                        branches[idx].borrow_mut().insert(key(branch_name), node);
                     }
                 }
             }
@@ -1051,6 +1059,12 @@ fn execute_tree<'a>(
         }
         Ok(())
     })
+}
+
+/// Whether what is saved under *name* is surely of the branch with that name.
+fn is_only_branch_with(branches: &[Op], name: &str) -> bool {
+    let has_it = |branch: &&Op| op_effect_names(branch).contains(name);
+    branches.iter().filter(has_it).count() == 1
 }
 
 /// `core/dynamic.py::TreeExecutionError._format` -- a single branch

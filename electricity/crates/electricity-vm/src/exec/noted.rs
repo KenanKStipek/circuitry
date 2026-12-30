@@ -205,7 +205,8 @@ pub(crate) fn begin_step(
     let is_last = with_writes(store, &place.node, |writes| {
         writes::last_write(writes, &place.key, name).and_then(writes::by) == Some(&place.key)
     });
-    // A branch of a tree that hasn't finished begins without its node.
+    // A branch of a tree that hasn't finished begins without its node if another one
+    // has a step with that name.
     let is_there = matches!(store.child(parent, &key(name)), Ok(Some(_)));
     if is_last != Some(true) || place.shared_since.is_some() || !is_there {
         note(store, parent, name, place);
@@ -242,8 +243,8 @@ pub(crate) fn note(store: &Store, parent: &NodeRef, name: &str, place: &RecordPl
     });
 }
 
-/// `core/resume.py::_can_go_on`: whether a resumed run can go into *op*.
-fn can_go_on(op: &Op) -> bool {
+/// `core/resume.py::can_go_on`: whether a resumed run can go into *op*.
+pub(crate) fn can_go_on(op: &Op) -> bool {
     match &op.kind {
         NodeKind::Control(_) => op.resume_mode != ResumeMode::Restart,
         NodeKind::Leaf(leaf) => match leaf.as_ref() {

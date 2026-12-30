@@ -45,3 +45,5 @@ impl Screen {
         false
     }
 }
+
+pub fn put_back_at_the_end() {}
