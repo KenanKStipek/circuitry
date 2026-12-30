@@ -85,9 +85,12 @@ class _Play:
         self._pool = pool
         self._runs = runs
         self._random = random.Random(seed)
+        #: Whether each run dies as soon as nobody sees a question any more that has its answer.
+        #: With this much to write, the end of the step isn't saved by then.
+        self._aims = seed % 2 == 0
         self._is_tree = self._random.random() < 0.5
         (runs.work / "doc.yml").write_text(_AT_THE_SAME_TIME if self._is_tree else _ONE_AFTER_THE_OTHER)
-        (runs.work / "long").write_text("x" * self._random.choice((0, 300_000)))
+        (runs.work / "long").write_text("x" * (3_000_000 if self._aims else self._random.choice((0, 300_000))))
         self._given: set[str] = set()
         #: What happened, in the order of time.
         self.told: list[str] = []
@@ -130,12 +133,16 @@ class _Play:
         assert len(paused) < 2, paused
         return paused[0] if paused else ""
 
+    def _shown(self, name: str) -> list[Path]:
+        """The files with this *name* of all questions that somebody can see."""
+        while True:
+            try:
+                return list(self._runs.questions.glob(f"*/[0-9]*/{name}"))
+            except FileNotFoundError:
+                continue  # A folder has gone just when it was read.
+
     def _answer_all(self) -> None:
-        try:
-            files = list(self._runs.questions.glob("*/[0-9]*/question.json"))
-        except FileNotFoundError:
-            return
-        for file in files:
+        for file in self._shown("question.json"):
             question = file.parent
             try:
                 path = json.loads(file.read_text())["path"]
@@ -168,17 +175,25 @@ class _Play:
         return found
 
     def _goes_on_and_dies(self) -> None:
-        before = self._seen()
-        run, ending = self._start("--resume", self._folder())
+        before, name = self._seen(), self._folder()
+        answered = {file.parent.name for file in self._shown("answer.json")}
+        run, ending = self._start("--resume", name)
         until = time.monotonic() + _DEADLINE_S
+        what = "an answer that is taken"
+        while self._aims and answered and not ending.done():
+            assert time.monotonic() < until, f"nobody takes the answer; {self.told}"
+            there = {file.parent.name for file in self._shown("question.json")}
+            if not (self._runs.questions / name).exists() and not there & answered:
+                break
         # Each time that it changes the folder is a moment to die.
-        for _ in range(self._random.randint(1, 14)):
+        for _ in range(0 if self._aims and answered else self._random.randint(1, 14)):
             while (now := self._seen()) == before and not ending.done():
                 assert time.monotonic() < until, f"nothing happens in the folder; {self.told}"
                 self._answer_all()
             what = " ".join(sorted({_kind(each) for each in now ^ before}))
             before = now
-        time.sleep(self._random.choice((0, 0, self._random.uniform(0, 0.002), self._random.uniform(0, 0.03))))
+        if not self._aims:
+            time.sleep(self._random.choice((0, 0, self._random.uniform(0, 0.002), self._random.uniform(0, 0.03))))
         if not ending.done():
             self.kills[what] += 1
         self._kill((run, ending))

@@ -203,6 +203,72 @@ mod tests {
     use electricity_json::WriteMode;
 
     #[test]
+    fn a_question_that_was_answered_goes_with_the_first_state_that_has_the_end_of_its_step() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let read = |text: &str| electricity_json::loads(text).unwrap();
+        let state = Rc::new(RefCell::new(read(r#"{"prime": {}}"#)));
+        let shared = Rc::clone(&state);
+        let as_text = |state: &Value| electricity_json::dumps(state, WriteMode::COMPACT).ok();
+        let kept = Rc::new(KeptState::new(
+            move || shared.borrow().clone(),
+            as_text,
+            |_| {},
+        ));
+        let becomes = |node: &str| {
+            *state.borrow_mut() = read(&format!(r#"{{"prime": {{"a": {{"go": {node}}}}}}}"#));
+            kept.state_changed();
+            kept.write_what_is_new();
+        };
+        let answered = |number: u32| {
+            let own = folder.join(format!(".{number}"));
+            std::fs::create_dir(&own).unwrap();
+            std::fs::write(own.join("answer.json"), "{}").unwrap();
+            let data = format!(r#"{{"id": "run-1/{number}", "path": "prime.a.go"}}"#);
+            let data = read(&data).as_dict().unwrap().clone();
+            WaitingQuestion {
+                folder: own,
+                data,
+                is_paused: false,
+            }
+        };
+        let file = folder.join(STATE);
+
+        let first = answered(1);
+        let open = kept.open_question(&folder);
+        open.goes_with_its_end(first.clone());
+        drop(open);
+        // Not with a state that says nothing of its end, nor with the end of another one.
+        becomes(r#"{"meta": {"completed_at": null, "question": {"id": "run-1/1"}}}"#);
+        becomes(r#"{"meta": {"completed_at": "now", "question": {"id": "run-1/2"}}}"#);
+        assert!(first.folder.exists() && file.exists());
+        becomes(r#"{"meta": {"completed_at": "now", "question": {"id": "run-1/1"}}}"#);
+        assert!(!first.folder.exists());
+        // No question is open, and nobody goes on with this run.
+        assert!(!file.exists());
+
+        // The step has failed with its answer.
+        let second = answered(2);
+        kept.open_question(&folder)
+            .goes_with_its_end(second.clone());
+        becomes(r#"{"meta": {"completed_at": "now", "error": "it can't be taken"}}"#);
+        assert!(!second.folder.exists());
+
+        // Where no state can be saved, nothing goes on, and nobody needs the answer.
+        let third = answered(3);
+        kept.open_question(&folder).goes_with_its_end(third.clone());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        becomes("{}");
+        assert!(!third.folder.exists());
+        let fourth = answered(4);
+        kept.open_question(&folder)
+            .goes_with_its_end(fourth.clone());
+        assert!(!fourth.folder.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn it_is_there_as_long_as_a_question_is_open_and_written_only_when_it_has_changed() {
         let base = std::env::temp_dir().join("e-ask-");
         let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
