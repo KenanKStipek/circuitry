@@ -20,6 +20,7 @@ use electricity_config::{
     resolve_config_for_run,
 };
 use electricity_json::{WriteMode, dumps_default_str};
+use electricity_platform::paths::canonical;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
@@ -689,10 +690,15 @@ fn name_of_used(child: &Child, started_in: &Path, home: &Path) -> String {
     if child.is_entry {
         return child.name.clone();
     }
-    let mut paths = [&child.named, &child.path].into_iter().flatten();
-    let inside = paths.find_map(|path| path_seen_from(started_in, path));
-    let place = || Some(short_path(child.path.as_ref()?, home));
-    inside.or_else(place).unwrap_or_else(|| child.label.clone())
+    let inside = |folder: &Path| {
+        let mut paths = [&child.named, &child.path].into_iter().flatten();
+        paths.find_map(|path| path_seen_from(folder, path))
+    };
+    // In the paths of the children the links to the document's folder are followed.
+    inside(started_in)
+        .or_else(|| inside(&canonical(started_in).ok()?))
+        .or_else(|| Some(short_path(child.path.as_ref()?, home)))
+        .unwrap_or_else(|| child.label.clone())
 }
 
 impl Use {
@@ -1031,6 +1037,28 @@ effects:
         for started_in in [folder.path().to_path_buf(), at("flows")] {
             assert_eq!(words(&of(&started_in))[0].0, "fs-write");
         }
+    }
+
+    #[test]
+    fn a_text_that_is_tried_uses_the_documents_beside_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.yml");
+        std::fs::write(&path, "effects: []").unwrap();
+        let extract = "effects: [{type: tool, name: read, provider: pdf_extract, params: {}}]";
+        std::fs::write(folder.path().join("read.yml"), extract).unwrap();
+        let text = "effects: [{type: use, name: a, path: read.yml}]";
+        let needed = Needed::of_text(text, &path, folder.path(), &on(folder.path())).unwrap();
+        let [refused] = &needed.refused[..] else {
+            panic!("{:?}", needed.refused);
+        };
+        let Refused {
+            document,
+            tool,
+            step,
+        } = refused;
+        assert_eq!([document, tool, step], ["read.yml", "pdf_extract", "read"]);
+        let needed = Needed::of(&path, folder.path(), &on(folder.path())).unwrap();
+        assert!(needed.refused.is_empty());
     }
 
     #[test]

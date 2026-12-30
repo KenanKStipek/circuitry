@@ -93,6 +93,21 @@ test("a run that electricity can't make is offered to cof, with the reason", asy
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
+test("a used document that needs cof is named with its steps, and the sentence stays as short", async ({ page }) => {
+  await page.goto("/?platform=linux&unsupported=used");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  const why = "This one runs with cof. electricity doesn’t have this tool yet: pdf_extract.";
+  await expect(dialog).toHaveAccessibleDescription(why);
+  await dialog.getByText("Which steps use it").click();
+  await expect(dialog.getByRole("definition").filter({ hasText: "parts/read.yml: extracted" })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate((it) => it.scrollWidth - it.clientWidth)).toBe(0);
+  await expect(page.getByRole("button", { name: "Run with cof" })).toBeEnabled();
+});
+
 test("without a cof that is said first, with the command that installs it", async ({ page }) => {
   await page.goto("/?platform=linux&unsupported=many&cof=none");
   await page.waitForSelector("html[data-ready]");

@@ -659,6 +659,18 @@ fn what_a_fetched_document_may_not_set_is_no_reason_for_cof() {
     if electricity().is_some() {
         assert!(desk.error_of(&document).contains(REFUSED));
     }
+    // What it uses counts as for any other document.
+    std::fs::write(
+        &document,
+        "effects: [{type: use, name: a, path: part.yml}]\n",
+    )
+    .unwrap();
+    std::fs::write(library.join("part.yml"), format!("effects: [{EXTRACT}]\n")).unwrap();
+    assert_eq!(told()[0].used[0].document, "part.yml");
+    if electricity().is_some() {
+        let error = desk.error_with(&document, &["--allow-capabilities", "fs-read"]);
+        assert!(error.contains(REFUSED), "{error}");
+    }
 }
 
 #[test]
