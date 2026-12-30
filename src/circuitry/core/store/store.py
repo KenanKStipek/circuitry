@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ..saved_state import dumps_saved_state
+from ..whole_file import write_whole
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ...ask.sources import Answer
@@ -756,7 +757,4 @@ class Store:
         return self.open_instance_id(self.effect_path(name))
 
     def dump_json(self, out_path: Path, *, pretty: bool = False) -> None:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(
-            dumps_saved_state(self.state, pretty=pretty) + "\n", encoding="utf-8"
-        )
+        write_whole(out_path, dumps_saved_state(self.state, pretty=pretty) + "\n")

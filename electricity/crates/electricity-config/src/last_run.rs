@@ -10,10 +10,10 @@
 //! engine wrote replays on the other, and in the TUI's own Runs view.
 
 use crate::config::global_config_path;
-use electricity_platform::private_files;
+use electricity_platform::private_files::{self, NewFile, REPLACE_WAIT, replace_file};
 use electricity_redaction::{redact_env_pairs, redact_set_pairs};
 use electricity_value::{Dict, Value};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// `cli/last_run.py::LAST_RUN_PATH`: `<home>/.config/circuitry/last-run.json`,
@@ -415,7 +415,8 @@ pub fn write_last_run(path: &Path, args: Dict) {
     else {
         return;
     };
-    let _ = write_atomic(path, &format!("{text}\n"));
+    let text = format!("{text}\n");
+    let _ = replace_file(path, text.as_bytes(), NewFile::Private, REPLACE_WAIT);
 }
 
 fn create_0700(dir: &Path) -> io::Result<()> {
@@ -434,29 +435,6 @@ fn create_0700(dir: &Path) -> io::Result<()> {
         }
         Err(e) => Err(e),
     }
-}
-
-fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp_path = parent.join(format!(".last-run.{}.tmp", std::process::id()));
-    // A stale file at this exact name (left by a crash whose pid got
-    // reused) is removed first, so `create_new` below always opens a
-    // fresh file, `0600` from creation -- never a stale file that kept
-    // its own looser mode, and never a symlink planted at this name.
-    let _ = std::fs::remove_file(&tmp_path);
-    let result = (|| -> io::Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        let mut file = private_files::private(&mut options).open(&tmp_path)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        private_files::replace(&tmp_path, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
-    }
-    result
 }
 
 /// Redacts every credential-shaped `KEY=VALUE` entry in *pairs* the same

@@ -30,6 +30,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from ..core.whole_file import patiently
+
 if TYPE_CHECKING:
     from .kept_state import KeptState
 
@@ -41,7 +43,6 @@ _MAX_FILE_BYTES = 64 * 1024 * 1024
 #: After that, a file that isn't whole stays so: whoever wrote it has died.
 _WRITTEN_WITHIN_S = 5.0
 _POLL_S = 0.05
-_PATIENCE_S = 2.0
 _MAX_FROM = 40
 
 #: All that a run's folder has besides those of its questions. `run.json` goes last: as
@@ -169,7 +170,7 @@ def _take_away(question: Path) -> None:
     """In one step: nobody puts an answer into a folder that is going."""
     gone = question.with_name(f".{question.name}")
     try:
-        _patiently(lambda: question.rename(gone))
+        patiently(lambda: question.rename(gone))
     except OSError:
         gone = question
     _remove_question(gone)
@@ -209,24 +210,11 @@ def _under_another_name(
         _unlink(path)
 
 
-def _patiently(change: Callable[[], object]) -> None:
-    """On Windows a file that somebody reads can't be replaced or renamed."""
-    deadline = time.monotonic() + _PATIENCE_S
-    while True:
-        try:
-            change()
-            return
-        except PermissionError:
-            if os.name == "posix" or time.monotonic() >= deadline:
-                raise
-        time.sleep(_POLL_S)
-
-
 def put(folder: Path, name: str, data: Mapping[str, Any] | str) -> None:
     """In place in one step: a reader sees all of it, or what was there before."""
     lasts = name not in _NOT_NEEDED_AFTER_A_RESTART
     with _under_another_name(folder, data, lasts=lasts) as (written, _text):
-        _patiently(lambda: os.replace(written, folder / name))
+        patiently(lambda: os.replace(written, folder / name))
 
 
 def _put_first(folder: Path, name: str, data: Mapping[str, Any]) -> bool:
@@ -387,7 +375,7 @@ class QuestionsOfRun:
             else:
                 # Windows renames no folder in which a file is open.
                 lock.release()
-                _patiently(lambda: folder.rename(own))
+                patiently(lambda: folder.rename(own))
                 lock = _Lock(own / "lock")
         except (OSError, FolderError) as exc:
             lock.release()
