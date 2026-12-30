@@ -2,6 +2,7 @@
 //! [`Screen`]. Each test starts this file again on a terminal of its own.
 #![cfg(unix)]
 
+use electricity_platform::private_files::temp_dir;
 use electricity_platform::screen::Screen;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -94,8 +95,8 @@ fn terminal() -> (File, File) {
 }
 
 fn is_as_it_was_after(ends_by: &str, last: &str) {
-    let folder = std::env::temp_dir().join(format!("screen-test-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
+    // Its own: the tests run at the same time.
+    let folder = temp_dir(&std::env::temp_dir().join("screen-test-")).expect("a folder");
     std::fs::write(folder.join("answer.txt"), "typed").expect("a file");
     let (mut ours, theirs) = terminal();
     let before = settings(&theirs);

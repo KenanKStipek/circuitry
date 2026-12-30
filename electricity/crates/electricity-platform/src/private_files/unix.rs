@@ -128,6 +128,7 @@ pub fn is_link_loop(err: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_shared_lock_is_for_many_and_keeps_off_an_exclusive_one() {
@@ -142,7 +143,12 @@ mod tests {
         assert!(try_share_lock(&other).unwrap());
         assert!(!try_lock(&third).unwrap());
         drop((one, other));
-        assert!(try_lock(&third).unwrap());
+        // A program that another test starts just now has them open until it begins.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !try_lock(&third).unwrap() {
+            assert!(Instant::now() < deadline, "somebody still has the lock");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!try_share_lock(&open()).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
