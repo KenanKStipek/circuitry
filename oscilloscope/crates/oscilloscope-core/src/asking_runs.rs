@@ -180,6 +180,13 @@ pub fn add_asking<'a>(
     }
 }
 
+/// Whether the user's run *run_id* isn't there, and can go on.
+pub fn is_paused_now(run_id: &str) -> bool {
+    let runs = folder::questions_dir().and_then(|place| folder::look_at_all_runs_in(&place));
+    let mut runs = runs.unwrap_or_default().into_iter();
+    runs.any(|run| run.is_paused && AskingRun::of(&run).run_id == run_id)
+}
+
 /// How often the folder of questions is read again while nothing new is known.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long it counts what was found out about the document of a paused run.

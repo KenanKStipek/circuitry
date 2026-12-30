@@ -48,7 +48,7 @@ mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{Event as CEvent, KeyEventKind};
-use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking};
+use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking, is_paused_now};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
@@ -1298,11 +1298,15 @@ fn run_glance(
         current_state = final_state;
     }
 
-    let process = ProcessState::Exited {
-        interrupted: signal_count > 0,
-        likely_failed: exit_status.code() == Some(1),
-        has_failure_reason: failure_reason_fallback(&run_dir, &model).is_some(),
-        exited_at: Some(now_rfc3339()),
+    let paused = unended_run_id(current_state.as_ref(), &model);
+    let process = match paused.is_some_and(|run_id| is_paused_now(&run_id)) {
+        true => ProcessState::Paused,
+        false => ProcessState::Exited {
+            interrupted: signal_count > 0,
+            likely_failed: exit_status.code() == Some(1),
+            has_failure_reason: failure_reason_fallback(&run_dir, &model).is_some(),
+            exited_at: Some(now_rfc3339()),
+        },
     };
     // Issue #780: this run never ran through the TUI's own redraw
     // loop, the only caller that ever calls `RunModel::observe` with
@@ -1433,6 +1437,8 @@ fn watch_glance(
                 has_failure_reason: false,
                 exited_at: None,
             }
+        } else if unended_run_id(last_state.as_ref(), &model).is_some_and(|id| is_paused_now(&id)) {
+            ProcessState::Paused
         } else {
             ProcessState::Running
         };
@@ -1583,8 +1589,11 @@ fn watch_glance(
     // abort -- shown as still running, exactly as the TUI's own
     // finished screen would leave it, rather than a synthetic
     // "aborted" ending it never had.
+    let paused = unended_run_id(last_state.as_ref(), &model);
     let process = if local_signal.is_some() {
         ProcessState::Running
+    } else if paused.is_some_and(|run_id| is_paused_now(&run_id)) {
+        ProcessState::Paused
     } else {
         ProcessState::Exited {
             interrupted: false,
@@ -2551,6 +2560,13 @@ fn build_store_screen_if_active(
     ))
 }
 
+/// The id of a run that hasn't ended, though its process has: it may be paused.
+fn unended_run_id(state: Option<&serde_json::Value>, model: &RunModel) -> Option<String> {
+    let in_state = state.and_then(live_state_run_id);
+    let run_id = in_state.or_else(|| model.run_start_id().map(str::to_string));
+    run_id.filter(|_| !has_ended(state, model))
+}
+
 /// Whether the run itself says that it is over.
 fn has_ended(state: Option<&serde_json::Value>, model: &RunModel) -> bool {
     model.run_ended_by_events() || state.is_some_and(oscilloscope_core::model::run_ended)
@@ -3375,14 +3391,10 @@ fn run_tui(
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
-            let run_id = render_state.header.run_id.as_deref();
+            let run_id = unended_run_id(current_state.as_ref(), &model);
             let process = match exit_status {
                 None => ProcessState::Running,
-                Some(_)
-                    if !has_ended(current_state.as_ref(), &model) && asking.is_paused(run_id) =>
-                {
-                    ProcessState::Paused
-                }
+                Some(_) if asking.is_paused(run_id.as_deref()) => ProcessState::Paused,
                 // DESIGN.md §2.1 rule 7: `likely_failed` is the real
                 // exit code being exactly 1 (what cof exits with for
                 // a pre-execution validation failure, §4.1), never
@@ -4080,6 +4092,11 @@ fn unended_run_summary_text(
     run_dir: &Path,
     model: &RunModel,
 ) -> String {
+    let paused = unended_run_id(state, model).filter(|run_id| is_paused_now(run_id));
+    if let Some(run_id) = paused {
+        let command = oscilloscope_core::questions::answer_command(&run_id);
+        return format!("■ run paused, not running  ·  {command}");
+    }
     let reason = failure_reason_fallback(run_dir, model).filter(|r| !r.is_empty());
     let process = ProcessState::Exited {
         interrupted: false,
@@ -5509,10 +5526,10 @@ fn run_tui_watch(
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
-            let run_id = render_state.header.run_id.as_deref();
+            let run_id = unended_run_id(last_state.as_ref(), &model);
             let process = if !ended {
                 ProcessState::Running
-            } else if !has_ended(last_state.as_ref(), &model) && asking.is_paused(run_id) {
+            } else if asking.is_paused(run_id.as_deref()) {
                 ProcessState::Paused
             } else {
                 // DESIGN.md §2.1 rule 7: `osi watch` owns no process
