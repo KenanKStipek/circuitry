@@ -15117,6 +15117,42 @@ mod tape_frame_goldens {
         assert_runs_frame("runs--five--80x24", &screen);
     }
 
+    #[test]
+    fn runs_with_more_than_999_steps_keep_their_columns_apart() {
+        let rows = |done, planned, width| -> Vec<String> {
+            let mut blocks = five_runs();
+            for run in &mut blocks {
+                run.header.cost = None;
+                run.header.effects_done = done;
+                run.header.effects_planned_full = Some(planned);
+            }
+            let screen = RunsScreen::new(blocks, Vec::new());
+            let text = draw_runs_text(&screen, &RunsState::default(), true, width, 40);
+            let is_head = |row: &&str| {
+                let names = ["Order status", "Delivery windows", "Cart totals"];
+                row.contains(" RUN ") || names.iter().any(|name| row.contains(name))
+            };
+            text.lines().filter(is_head).map(String::from).collect()
+        };
+        for width in [110, 187] {
+            let rows = rows(1433, 1457, width);
+            let end = |row: &str, text: &str| {
+                let at = row
+                    .find(text)
+                    .unwrap_or_else(|| panic!("no {text:?} in {row:?}"));
+                row[..at].chars().count() + text.chars().count()
+            };
+            let column = end(&rows[0], " EFFECTS");
+            assert!(rows.len() > 3, "{rows:#?}");
+            for row in &rows[1..4] {
+                assert_eq!(end(row, "— 1433/1457    ETA "), column + 8, "{rows:#?}");
+            }
+        }
+        // Without the column, nothing moves.
+        assert_eq!(rows(1433, 1457, 80), rows(14, 57, 80));
+        assert!(rows(14, 57, 80).len() >= 3);
+    }
+
     /// One run going, its lanes and calls opened, and three finished:
     /// the third is the latest of the earlier ones, not dismissed yet
     /// and the first of its document, so it has no usual.

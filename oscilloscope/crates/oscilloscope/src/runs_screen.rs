@@ -57,6 +57,15 @@ fn size(width: usize) -> Size {
     }
 }
 
+/// `94/99`, or nothing for a run of which only its question is known.
+fn effects_of(run: &RunBlock) -> String {
+    let header = &run.header;
+    match run.is_only_asking {
+        true => String::new(),
+        false => crate::tui::totals_row_effects_text(header, header.effects_planned_full),
+    }
+}
+
 /// Where the head rows' columns are: the right ends of the figures, and
 /// where DOCUMENT and ENDS start.
 pub(crate) struct Columns {
@@ -70,7 +79,8 @@ pub(crate) struct Columns {
     ends: usize,
 }
 
-fn columns(size: Size, names: usize, documents: usize) -> Columns {
+/// The widest *names*, *documents* and *effects* that the rows have.
+fn columns(size: Size, names: usize, documents: usize, effects: usize) -> Columns {
     let (name_most, document_width, steps) = match size {
         Size::Wide => (40, documents.clamp(20, 32), [8, 10, 8, 9, 10, 4]),
         Size::Medium => (28, documents.clamp(8, 16), [8, 9, 7, 8, 9, 4]),
@@ -105,7 +115,7 @@ fn columns(size: Size, names: usize, documents: usize) -> Columns {
         tokens: Some(next(steps[1])),
         usual: Some(next(steps[2])),
         cost: next(steps[3]),
-        effects: Some(next(steps[4])),
+        effects: Some(next(steps[4].max(effects + 1))),
         ends: next(steps[5]),
     }
 }
@@ -286,8 +296,7 @@ impl View<'_> {
         );
         row.right(self.columns.cost, &cost, styles.text);
         if let Some(end) = self.columns.effects {
-            let effects = crate::tui::totals_row_effects_text(header, header.effects_planned_full);
-            row.right(end, &effects, styles.text);
+            row.right(end, &effects_of(run), styles.text);
         }
         row.at(self.columns.ends, "", styles.text);
         match run.state {
@@ -1235,10 +1244,19 @@ pub fn draw_runs_list(
         texts.map(|text| display_width(text)).max().unwrap_or(0)
     };
     let (mut names, mut documents) = (names, documents);
+    let effects = blocks().map(effects_of);
+    let effects: Vec<String> = effects
+        .chain(earlier().map(|run| run.effects.to_string()))
+        .collect();
     let view = View {
         size,
         width,
-        columns: columns(size, widest(&mut names), widest(&mut documents)),
+        columns: columns(
+            size,
+            widest(&mut names),
+            widest(&mut documents),
+            widest(&mut effects.iter()),
+        ),
         styles: Styles::new(ctx.theme, ctx.theme.border_focused),
         now,
         ctx,
@@ -1451,23 +1469,23 @@ mod tests {
 
     #[test]
     fn the_columns_stand_where_the_frames_have_them() {
-        let wide = columns(size(187), "change · misty-spruce".chars().count(), 10);
+        let wide = columns(size(187), "change · misty-spruce".chars().count(), 10, 5);
         assert_eq!(wide.document, Some((29, 20)));
         assert_eq!(from_document(&wide), [28, 38, 46, 55, 65, 69]);
-        let medium = columns(size(120), "Delivery windows".len(), 10);
+        let medium = columns(size(120), "Delivery windows".len(), 10, 5);
         assert_eq!(medium.document, Some((24, 10)));
         assert_eq!(from_document(&medium), [18, 27, 34, 42, 51, 55]);
     }
 
     #[test]
     fn below_100_columns_document_usual_and_effects_go_and_below_80_tokens() {
-        let narrow = columns(size(80), "Delivery windows".len(), 10);
+        let narrow = columns(size(80), "Delivery windows".len(), 10, 5);
         assert!(narrow.document.is_none() && narrow.usual.is_none() && narrow.effects.is_none());
         assert_eq!(
             (narrow.time, narrow.tokens, narrow.cost, narrow.ends),
             (28, Some(37), 46, 49)
         );
-        let narrowest = columns(size(79), "Delivery windows".len(), 10);
+        let narrowest = columns(size(79), "Delivery windows".len(), 10, 5);
         assert_eq!(
             (narrowest.tokens, narrowest.cost, narrowest.ends),
             (None, 37, 40)
