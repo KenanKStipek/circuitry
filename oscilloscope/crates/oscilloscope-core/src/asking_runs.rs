@@ -9,6 +9,7 @@ use electricity_ask::folder::{self, WaitingQuestion, WaitingRun};
 use electricity_ask::one_line;
 use electricity_value::{Dict, Value};
 
+use crate::cannot_go_on::CannotGoOn;
 use crate::discovery::DiscoveredRun;
 use crate::engine::is_installed;
 use crate::model::RunStatus;
@@ -39,8 +40,8 @@ pub struct AskingRun {
     pub questions: Vec<OpenQuestion>,
     /// It isn't there any more, and goes on with an answer.
     pub is_paused: bool,
-    /// Why a paused one can't, as `cof answer` says it.
-    pub cannot_go_on: Option<String>,
+    /// Why a paused one can't.
+    pub cannot_go_on: Option<CannotGoOn>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -301,15 +302,15 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const LOAD_AGAIN: Duration = Duration::from_secs(10);
 
 /// Why a paused run can't go on, as far as that shows without starting it.
-pub fn why_not_of(run: &WaitingRun) -> Option<String> {
-    electricity::paused_run::why_not(run).map(|why| one_line(&why))
+pub fn why_not_of(run: &WaitingRun) -> Option<CannotGoOn> {
+    electricity::paused_run::why_not(run).map(CannotGoOn::Run)
 }
 
 /// The same for a terminal, which only finds an engine on its `PATH`.
-pub fn why_not_here(run: &WaitingRun) -> Option<String> {
+pub fn why_not_here(run: &WaitingRun) -> Option<CannotGoOn> {
     let engine = text(&run.data, "engine");
     let engine = || engine_that_goes_on(engine.as_deref(), is_installed);
-    why_not_of(run).or_else(|| engine().err())
+    why_not_of(run).or_else(|| engine().err().map(CannotGoOn::Engine))
 }
 
 /// The folder of questions, for whoever only shows them: nothing in it is written or
@@ -329,7 +330,7 @@ pub struct QuestionsFolder {
     pub registry: Option<PathBuf>,
     /// Why each paused run can't go on, and when that was looked up: its document is loaded
     /// for it.
-    why_not: BTreeMap<String, (Instant, Option<String>)>,
+    why_not: BTreeMap<String, (Instant, Option<CannotGoOn>)>,
     /// Who has gone on with the run that is shown, and when that was looked up: the states of
     /// all runs are read for it.
     went_on: Option<(String, Instant, Option<String>)>,
@@ -678,7 +679,7 @@ mod tests {
         assert_eq!(paused.pid, None);
         let steps: Vec<&str> = paused.questions.iter().map(|it| it.step.as_str()).collect();
         assert_eq!(steps, ["prime.b"]);
-        let why = paused.cannot_go_on.as_deref().unwrap();
+        let why = paused.cannot_go_on.as_ref().unwrap().to_string();
         assert!(why.contains("has gone"), "{why}");
         folder.forget("run-1").unwrap();
         assert!(folder.runs.is_empty() && !its_files.exists());

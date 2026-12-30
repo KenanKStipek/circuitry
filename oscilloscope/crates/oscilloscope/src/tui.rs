@@ -474,14 +474,16 @@ pub(crate) fn question_spans(
     use oscilloscope_core::names::{display_width, truncate_display_width};
     use oscilloscope_core::{format::format_duration, questions};
     let paused = header.status == RunStatus::Paused;
-    let why_not = header.waits.cannot_go_on.as_deref().filter(|_| paused);
+    let why_not = header.waits.cannot_go_on.as_ref().filter(|_| paused);
     if why_not.is_some() || paused && header.waits.open.is_empty() {
-        let run = run.map_or(String::new(), |run| format!("{run} "));
-        let says = match why_not {
-            Some(why) => format!("{run}can't go on: {why}"),
-            None => format!("{run}has its answer, and can go on"),
-        };
         let room = (width as usize).saturating_sub(" ? ".len());
+        let says = match why_not {
+            Some(why) => why.line(run.unwrap_or_default(), room),
+            None => {
+                let run = run.map_or(String::new(), |run| format!("{run} "));
+                format!("{run}has its answer, and can go on")
+            }
+        };
         return Some(vec![
             Span::styled(" ? ", asks_style(ctx.theme)),
             Span::styled(
@@ -525,14 +527,15 @@ pub(crate) fn question_spans(
 /// of every screen (issue #933, DESIGN.md §6.3h), in place of
 /// whatever that line would otherwise read.
 fn draw_notice_status_line(frame: &mut Frame, area: Rect, notice: Notice, ctx: &DrawCtx) {
+    let room = (area.width as usize).saturating_sub(" ▸ ".chars().count());
     let (text, color) = match notice {
-        Notice::Said(text) => (text, ctx.theme.text),
-        Notice::Warning(text) => (text, ctx.theme.warning),
+        Notice::Said(said) => (said.line(room), ctx.theme.text),
+        Notice::Warning(text) => (
+            oscilloscope_core::names::truncate_display_width(text, room),
+            ctx.theme.warning,
+        ),
     };
-    let text = oscilloscope_core::names::truncate_display_width(
-        &format!(" ▸ {text}"),
-        area.width as usize,
-    );
+    let text = format!(" ▸ {text}");
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(text, Style::default().fg(color)))),
         area,
@@ -4459,7 +4462,7 @@ fn tape_failed_detail_lines(
 }
 
 /// The run's own pane (issue #908): the Tape's `Run Started · Selected`
-/// and the Flow's `Start · Selected` -- the run's name (when it has
+/// and the Flow's `Start · Selected` -- why it can't go on, if it can't, the run's name (when it has
 /// one), its file, its description (when it has one, wrapped), that its
 /// document has changed since (issue #1225), and the start clock and engine (`ts`/`engine`: the Tape has the engine's
 /// version, the Flow the bare engine name).
@@ -4472,6 +4475,12 @@ fn run_started_pane_lines(
 ) -> Vec<Line<'static>> {
     let default = Style::default().fg(ctx.theme.text);
     let mut fields: DetailFields = Vec::new();
+    // First: on 80 columns the pane has two rows, and the status line no room for the command.
+    if let Some(why) = &header.waits.cannot_go_on {
+        let says = format!("This run can't go on: {}", why.reason());
+        let warning = Style::default().fg(ctx.theme.warning);
+        fields.push(("Note", vec![Span::styled(says, warning)]));
+    }
     if let Some(name) = &header.label {
         fields.push(("Name", vec![Span::styled(name.clone(), default)]));
     }
@@ -4482,7 +4491,9 @@ fn run_started_pane_lines(
             vec![Span::styled(description.clone(), default)],
         ));
     }
-    if let Some(notice) = &header.change_notice {
+    let reason = header.waits.cannot_go_on.as_ref().map(|why| why.reason());
+    let is_said = |notice: &&String| reason.as_ref().is_some_and(|it| notice.starts_with(it));
+    if let Some(notice) = header.change_notice.as_ref().filter(|it| !is_said(it)) {
         let warning = Style::default().fg(ctx.theme.warning);
         fields.push(("Note", vec![Span::styled(notice.clone(), warning)]));
     }
@@ -4496,7 +4507,30 @@ fn run_started_pane_lines(
     fields.push(("Started", vec![started]));
     fields.push(("Engine", vec![Span::styled(engine.to_string(), default)]));
     let key_width = detail_field_key_width(&fields);
-    detail_field_lines(&fields, key_width, width, ctx)
+    let why = header.waits.cannot_go_on.as_ref();
+    let Some((why, command)) = why.and_then(|why| Some((why, why.command()?))) else {
+        return detail_field_lines(&fields, key_width, width, ctx);
+    };
+    // A long name of the file, which `File` has whole, must not push the command out of the pane: the
+    // note has one row, or a few in a pane that is too narrow for that, which has more of them.
+    const HELP: &str = ". All the same:";
+    const LEAST_IN_ONE_ROW: usize = 40;
+    const MOST_IN_SOME_ROWS: usize = 80;
+    let one_row = width.saturating_sub(key_width + 2 + HELP.len());
+    let room = match one_row >= LEAST_IN_ONE_ROW {
+        true => one_row,
+        false => MOST_IN_SOME_ROWS,
+    };
+    let says = why.line_without_command("This run", room) + HELP;
+    fields[0].1 = vec![Span::styled(says, Style::default().fg(ctx.theme.warning))];
+    // Below the note, in a row of its own. In a narrow pane it begins further left, so that it is whole.
+    let mut lines = detail_field_lines(&fields[..1], key_width, width, ctx);
+    let used = oscilloscope_core::names::display_width(&command);
+    let left = " ".repeat((key_width + 2).min(width.saturating_sub(used)));
+    let command = vec![Span::raw(left), Span::styled(command, default)];
+    lines.push(tape_detail_line(command, width));
+    lines.extend(detail_field_lines(&fields[1..], key_width, width, ctx));
+    lines
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -13612,6 +13646,11 @@ mod tape_frame_goldens {
                 "a run that isn't there any more, and waits for a person",
                 ", and whose run has died since",
             ),
+            "cannot-go-on" => (
+                state,
+                "a run that isn't there any more, and whose document has changed",
+                ", and whose run has died since",
+            ),
             _ if state.starts_with("answer") => (
                 "answer",
                 "the form of its question",
@@ -13619,7 +13658,7 @@ mod tape_frame_goldens {
             ),
             _ => ("asks", "a run that waits for a person", ""),
         };
-        let test = if state.ends_with("paused") {
+        let test = if state.ends_with("paused") || state == "cannot-go-on" {
             "paused"
         } else {
             "asks"
@@ -15056,7 +15095,7 @@ mod tape_frame_goldens {
     #[test]
     fn runs_says_why_a_key_did_nothing_on_the_status_line() {
         let state = RunsState {
-            note: Some("nightly's run directory is gone".to_string()),
+            note: Some("nightly's run directory is gone".into()),
             ..RunsState::default()
         };
         let screen = draw_runs_text(&RunsScreen::default(), &state, true, 80, 24);
@@ -15139,7 +15178,7 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        if ["asks", "answer", "paused"]
+        if ["asks", "answer", "paused", "cannot-go-on"]
             .iter()
             .any(|of| name.contains(of))
         {
@@ -15268,7 +15307,7 @@ mod tape_frame_goldens {
         };
         let unknown = oscilloscope_core::asking_runs::AskingRun {
             is_paused: true,
-            cannot_go_on: Some("release.yml has changed since.".to_string()),
+            cannot_go_on: Some(document_has_changed("release.yml", "7be1c2a4")),
             ..run_that_only_asks()
         };
         let name = "Release notes".to_string();
@@ -15278,6 +15317,17 @@ mod tape_frame_goldens {
             oscilloscope_core::runs::asking_block(&unknown, name, RUNS_NOW),
         ];
         RunsScreen::new(blocks, lanes_earlier_runs(&[]))
+    }
+
+    fn document_has_changed(
+        name: &str,
+        run_id: &str,
+    ) -> oscilloscope_core::cannot_go_on::CannotGoOn {
+        let why = oscilloscope_core::cannot_go_on::WhyNot::DocumentHasChanged {
+            document: std::path::Path::new("/home/ada/Projects/site").join(name),
+            command: format!("cof run --resume {run_id} --force"),
+        };
+        oscilloscope_core::cannot_go_on::CannotGoOn::Run(why)
     }
 
     fn run_that_only_asks() -> oscilloscope_core::asking_runs::AskingRun {
@@ -15380,6 +15430,132 @@ mod tape_frame_goldens {
             let name = format!("flow--paused--{size}");
             assert_lanes_frame(&name, ("paused", None));
         }
+    }
+
+    /// The status line has the file's name, and the command where it fits. The run's own pane has
+    /// both.
+    #[test]
+    fn paused_runs_that_cannot_go_on_match_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            let second = RunsState {
+                cursor: 1,
+                ..RunsState::default()
+            };
+            let name = format!("runs--cannot-go-on--{size}");
+            assert_runs_frame_in(&name, &runs_that_are_paused(), &second);
+            let name = format!("flow--cannot-go-on--{size}");
+            assert_lanes_frame(&name, ("cannot-go-on", Some("prime")));
+        }
+    }
+
+    /// Nobody can read a command that is cut.
+    #[test]
+    fn a_paused_run_says_why_it_cannot_go_on_in_every_place_and_width() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let LanesMoment { rendered, .. } = lanes_moment("cannot-go-on");
+        let command = "cof run --resume 363ec50a --force";
+        let reason = "can't go on: change.yml has changed";
+        let line = |run, width| {
+            let spans = question_spans(&rendered.header, run, width, &ctx).unwrap();
+            Line::from(spans).to_string()
+        };
+        for (width, has_command) in [(60, false), (80, false), (120, true), (187, true)] {
+            let whole = match has_command {
+                true => format!("{reason}. All the same: {command}"),
+                false => reason.to_string(),
+            };
+            assert_eq!(line(None, width), format!(" ? {whole}"));
+            let of_runs = format!(" ? Delivery windows {whole}");
+            assert_eq!(line(Some("Delivery windows"), width), of_runs);
+            // After `a`.
+            let why = document_has_changed("change.yml", "363ec50a");
+            let state = RunsState {
+                note: Some(crate::keys::Said::CannotGoOn(why)),
+                ..RunsState::default()
+            };
+            let text = draw_runs_text(&runs_that_are_paused(), &state, true, width, 24);
+            let status = text.lines().nth(22).unwrap().trim_matches(['"', ' ']);
+            assert_eq!(status, format!("this run {whole}"), "{width}");
+            let list = text.lines().find(|line| line.contains("Release notes"));
+            let list = list.unwrap();
+            assert!(list.contains("can't go on"), "{width}: {list}");
+            assert!(!list.contains("paused"), "{width}: {list}");
+            assert!(!list.contains('⋯'), "{width}: {list}");
+        }
+        let mut header = rendered.header.clone();
+        let pane = |header: &oscilloscope_core::render::Header, width| -> Vec<String> {
+            let lines = run_started_pane_lines(header, None, "cof", width, &ctx);
+            assert!(lines.iter().all(|line| line.width() <= width), "{width}");
+            let lines = lines.iter().map(|line| line.to_string().trim().to_string());
+            lines.collect()
+        };
+        let first = format!("Note  This run {reason}. All the same:");
+        assert_eq!(pane(&header, 75)[..2], [first.as_str(), command]);
+        // As narrow as beside the Tape.
+        let narrow = pane(&header, 39);
+        assert!(narrow.iter().any(|line| line == command), "{narrow:?}");
+        // That the document has changed is said once, and what else has changed as well.
+        let whole = pane(&header, 75);
+        header.change_notice = Some("change.yml has changed since this run began".to_string());
+        assert_eq!(pane(&header, 75), whole);
+        let both = "change.yml and part.yml have changed since this run began";
+        header.change_notice = Some(both.to_string());
+        let says = format!("Note  {both}");
+        assert!(pane(&header, 75).contains(&says));
+    }
+
+    /// At 80x24 the run's own pane has two rows, and no other place has room for the command.
+    #[test]
+    fn a_long_name_of_the_file_leaves_the_command_in_the_pane_of_the_run() {
+        let (mut rendered, screen, now) = build_lanes_flow_screen("cannot-go-on", Some("prime"));
+        rendered.header.description = Some("What is new, for the web site".to_string());
+        rendered.header.goes_on_with = Some("clean-quail".to_string());
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let command = "cof run --resume 363ec50a --force";
+        let longest = format!("{}.yml", "release-notes-".repeat(17));
+        for name in [
+            "release-notes.yml",
+            "release-notes-of-the-web-site.yml",
+            &longest,
+        ] {
+            rendered.header.document = name.to_string();
+            rendered.header.waits.cannot_go_on = Some(document_has_changed(name, "363ec50a"));
+            for size in [(80, 24), (99, 40), (100, 30), (120, 30), (187, 61)] {
+                let of = (&rendered, &screen, now.as_str());
+                let buffer = draw_lanes_flow(of, Some("prime"), size, &theme, |_, _| {});
+                let row = |y| {
+                    (0..size.0)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                };
+                let rows: Vec<String> = (0..size.1).map(row).collect();
+                let top = rows.iter().position(|row| row.contains("Start · Selected"));
+                let pane = &rows[top.unwrap()..rows.len() - 2];
+                let at = pane.iter().position(|row| row.contains(command));
+                let at = at.unwrap_or_else(|| panic!("{size:?}: {pane:#?}"));
+                let note = pane[1..at].concat();
+                for says in ["can't go on: ", "release-not", "same:"] {
+                    assert!(note.contains(says), "{size:?}: {pane:#?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_paused_run_that_cannot_go_on_says_so_on_the_clock() {
+        let clock = RunsState {
+            clock: true,
+            ..RunsState::default()
+        };
+        let text = draw_runs_text(&runs_that_are_paused(), &clock, true, 187, 61);
+        assert!(text.contains("can't go on"), "{text}");
     }
 
     /// Another branch works, so the run does too, but the phase named beside its track asks.
@@ -15943,7 +16119,8 @@ mod tape_frame_goldens {
         let dir = lanes_fixture_dir();
         let (mut plan, _history_dir, history) = lanes_plan_and_history();
         let is_silent = which == "silent";
-        let is_paused = which == "paused";
+        let cannot_go_on = which == "cannot-go-on";
+        let is_paused = which == "paused" || cannot_go_on;
         let asks = which == "asks" || is_paused;
         let which = if asks { "ended" } else { which };
         let moment = dir
@@ -16010,6 +16187,10 @@ mod tape_frame_goldens {
             &plan,
             &now,
         );
+        if cannot_go_on {
+            let why = document_has_changed("change.yml", "363ec50a");
+            rendered.header.waits.cannot_go_on = Some(why);
+        }
         LanesMoment {
             rendered,
             plan,
@@ -16821,7 +17002,7 @@ mod tape_frame_goldens {
     fn assert_lanes_frame_under(
         name: &str,
         (which, selected): (&str, Option<&str>),
-        mut over: impl FnMut(&mut Frame, &Theme),
+        over: impl FnMut(&mut Frame, &Theme),
     ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -16830,42 +17011,13 @@ mod tape_frame_goldens {
             .and_then(|(_, size)| size.split_once('x'));
         let (width, height) = size.expect("a frame's name ends with its size");
         let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = App::new(false);
-        app.follow = selected.is_none();
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    &now,
-                    None,
-                    None,
-                    Some(&screen),
-                    None,
-                    None,
-                );
-                over(f, &theme);
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let of = (&rendered, &screen, now.as_str());
+        let buffer = &draw_lanes_flow(of, selected, (width, height), &theme, over);
         match which {
             "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
-            "asks" | "paused" => update_frame(name, &asks_frame_head(name), buffer, &theme),
+            "asks" | "paused" | "cannot-go-on" => {
+                update_frame(name, &asks_frame_head(name), buffer, &theme)
+            }
             _ => {}
         }
         let mock = parse_mock(name, &theme);
@@ -16875,6 +17027,49 @@ mod tape_frame_goldens {
             assert_eq!(got, want, "{name}: row {y}");
         }
         assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
+    }
+
+    fn draw_lanes_flow(
+        (rendered, screen, now): (&RenderState, &oscilloscope_core::screens::FlowScreen, &str),
+        selected: Option<&str>,
+        (width, height): (u16, u16),
+        theme: &Theme,
+        mut over: impl FnMut(&mut Frame, &Theme),
+    ) -> ratatui::buffer::Buffer {
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = selected.is_none();
+        app.selected_path = selected.map(str::to_string);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    None,
+                    None,
+                    Some(screen),
+                    None,
+                    None,
+                );
+                over(f, theme);
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
     }
 
     /// The whole screen of the finished run.

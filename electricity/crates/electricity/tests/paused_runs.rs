@@ -42,7 +42,12 @@ fn it_says_why_a_run_cannot_go_on_as_cof_does() {
             let why = why.replace("<work>/", &format!("{folder}{}", std::path::MAIN_SEPARATOR));
             why.replace("<work>", &folder)
         });
-        assert_eq!(why_not(&run), why, "{:?}", entry(case, "case"));
+        assert_eq!(
+            why_not(&run).map(|why| why.to_string()),
+            why,
+            "{:?}",
+            entry(case, "case")
+        );
     }
     std::fs::remove_dir_all(around).unwrap();
 }

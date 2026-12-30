@@ -318,13 +318,19 @@ impl View<'_> {
     fn push_waits(&self, row: &mut Cells, run: &RunBlock) {
         let oldest = run.header.waits.open.first();
         let waited = oldest.map(|oldest| format::format_duration(oldest.waited_s));
-        let waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
+        let mut waited = waited.map_or(String::new(), |waited| format!(" · {waited}"));
+        let used = row.used + display_width(&waited);
+        let fits = |words: &str| used + display_width(words) < self.width;
         let words = match run.state {
-            RunState::Paused => {
-                let words = "paused, not running";
-                let used = row.used + display_width(words) + display_width(&waited);
-                if used < self.width { words } else { "paused" }
+            RunState::Paused if run.header.waits.cannot_go_on.is_some() => {
+                let words = "can't go on";
+                if !fits(words) {
+                    waited.clear();
+                }
+                words
             }
+            RunState::Paused if fits("paused, not running") => "paused, not running",
+            RunState::Paused => "paused",
             _ => "waits for you",
         };
         row.push(words, self.styles.secondary);
@@ -910,7 +916,8 @@ pub fn draw_runs(
     let status = row(area.height - 2);
     let says = |text: &str| Line::styled(format!(" {text}"), Style::default().fg(ctx.theme.text));
     if let Some(note) = &state.note {
-        frame.render_widget(Paragraph::new(says(note)), status);
+        let note = note.line((area.width as usize).saturating_sub(1));
+        frame.render_widget(Paragraph::new(says(&note)), status);
     } else if let Some(run) = asking_run(screen, state.cursor) {
         let spans = crate::tui::question_spans(&run.header, Some(&run.name), area.width, ctx);
         let line = Line::from(spans.unwrap_or_default());
