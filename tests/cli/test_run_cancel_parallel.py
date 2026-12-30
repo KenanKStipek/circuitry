@@ -321,7 +321,7 @@ def test_cancel_parallel_loop_stops_promptly(
 
     state = json.loads(out_path.read_text(encoding="utf-8"))
     # The loop records the interrupt the way it records a failure (#574):
-    # no pass was merged, and a non-empty meta.error keeps it unfinished
+    # no pass has finished, and a non-empty meta.error keeps it unfinished
     # for `cof run --resume`. The cleanup step declared after it (chain
     # flow, main dynamic) never ran — exactly the usual "an interrupted
     # step's own parent never advances" shape (#270 F6).

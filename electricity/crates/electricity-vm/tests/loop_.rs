@@ -1427,8 +1427,8 @@ async fn named_tree_each_registers_every_pass_before_dispatch_and_clears_at_merg
 #[tokio::test]
 async fn a_cancelled_tree_loop_still_clears_its_overlay() {
     // PR #549: see `dynamic.rs`'s own identical
-    // test -- a cancelled tree loop never merges, but its overlay
-    // must still come down.
+    // test -- a cancelled tree loop keeps its passes, and its overlay
+    // has to come down all the same.
     let store = Store::new();
     seed_items(&store, vec![Value::from(1_i64), Value::from(2_i64)]);
 
