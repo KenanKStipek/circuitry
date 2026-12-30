@@ -343,11 +343,16 @@ impl View<'_> {
             let run_id = run.header.run_id.as_deref();
             let command = questions::answer_command(run_id.unwrap_or(&run.key));
             let mut row: Spans = vec![("╚═ ".to_string(), styles.border)];
-            if let Some(choices) = form.and_then(OpenQuestion::choices) {
-                let room = self.room().saturating_sub(display_width(&command) + 6);
-                row.push((format!("{}   ", cut(&choices, room)), styles.text));
+            let choices = form.and_then(OpenQuestion::choices);
+            let choices = choices.map_or(String::new(), |choices| choices + "   ");
+            let room = self.room().saturating_sub(3);
+            // With `a` in the key bar, what can be chosen is worth more than the command.
+            if display_width(&choices) + display_width(&command) <= room {
+                row.push((choices, styles.text));
+                row.push((command, styles.muted));
+            } else {
+                row.push((cut(choices.trim_end(), room), styles.text));
             }
-            row.push((command, styles.muted));
             out.push(self.below(row));
         }
         if open.len() > MOST {
@@ -1061,7 +1066,7 @@ fn draw_runs_help(frame: &mut Frame, clock: bool, ctx: &DrawCtx) {
         ("x", "dismiss a finished run", "X", "dismiss all finished"),
         ("t", "one clock / blocks", "T", "colour theme"),
         ("← →", "on the clock: scroll", "+ -", "on the clock: zoom"),
-        ("q", "quit; the runs go on", "", ""),
+        ("q", "quit; the runs go on", "a", "answer what a run asks"),
     ]
     .iter()
     .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))

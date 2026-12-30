@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use electricity_ask::folder::{self, FolderError, Outcome, WaitingQuestion, WaitingRun};
 use electricity_ask::{Clock, Did, DrawnForm, EditedText, Key, Line, PlacesOfRun, Style, joined};
@@ -434,6 +434,16 @@ impl Answering {
     /// Over what is on the screen. *is_paused* if nothing else of the run works, as far as that
     /// is known.
     pub fn draw(&mut self, frame: &mut Frame, is_paused: Option<bool>, theme: &Theme) {
+        self.draw_at(frame, is_paused, Utc::now(), theme);
+    }
+
+    pub(crate) fn draw_at(
+        &mut self,
+        frame: &mut Frame,
+        is_paused: Option<bool>,
+        now: DateTime<Utc>,
+        theme: &Theme,
+    ) {
         let Some(open) = &mut self.open else { return };
         let Some(form) = self.forms.get_mut(&open.id) else {
             return;
@@ -447,7 +457,7 @@ impl Answering {
             open.top = None;
             form.resize(size);
         }
-        let mut lines = form.lines(&open.clock(is_paused));
+        let mut lines = form.lines(&open.clock(is_paused, now));
         if lines.first().is_some_and(is_rule) {
             lines.remove(0);
         }
@@ -507,10 +517,10 @@ impl Open {
         }
     }
 
-    fn clock(&self, is_paused: Option<bool>) -> Clock {
+    fn clock(&self, is_paused: Option<bool>, now: DateTime<Utc>) -> Clock {
         let asked = text(&self.question.data, "asked_at");
         let asked = asked.and_then(|at| parse_instant(&at));
-        let waited = asked.map_or(0, |at| (Utc::now() - at.to_utc()).num_seconds());
+        let waited = asked.map_or(0, |at| (now - at.to_utc()).num_seconds());
         let left = self.question.remaining();
         Clock {
             waited_s: waited.try_into().unwrap_or(0),

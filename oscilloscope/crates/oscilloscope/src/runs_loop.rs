@@ -634,7 +634,7 @@ impl Runs {
             if block.is_only_asking {
                 let command = oscilloscope_core::questions::answer_command(&block.key);
                 return Err(Some(format!(
-                    "started without files to watch · answer it with {command}"
+                    "started without files to watch · answer it with a, or {command}"
                 )));
             }
             let slot = self.slots.iter().find(|slot| {
@@ -1296,7 +1296,7 @@ mod tests {
         };
         assert_eq!(
             note,
-            "started without files to watch · answer it with cof answer alone-56"
+            "started without files to watch · answer it with a, or cof answer alone-56"
         );
 
         drop((watched, unwatched));
