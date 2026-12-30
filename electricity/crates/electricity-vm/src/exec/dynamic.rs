@@ -387,7 +387,11 @@ pub(crate) fn execute_dynamic<'a>(
             );
             if let (true, Region::Parallel { branches, .. }) = (is_stop, body) {
                 if share_a_name(branches) {
-                    super::unnamed::forget_effects(store, &dyn_node, branches, 0, &records);
+                    for name in names_of_ops(branches) {
+                        super::pop_leaf(&dyn_node, &name);
+                    }
+                    super::unnamed::forget_records(store, &dyn_node, None);
+                    super::noted::restart(store, &dyn_node);
                     observer.write();
                 }
             }

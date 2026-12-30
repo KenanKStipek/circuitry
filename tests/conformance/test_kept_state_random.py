@@ -566,6 +566,7 @@ class _Player:
         None if it ended before. The log had *before* lines when it was started."""
         until, since = time.monotonic() + _DEADLINE_S, time.monotonic()
         seen = before
+        stops = (self.runs.work / "stops").exists()  # Not the last run: nothing waits in it.
         while run.poll() is None:
             assert time.monotonic() < until, f"it didn't end: {self._log()}"
             time.sleep(0.01)
@@ -573,7 +574,7 @@ class _Player:
             if len(log) != seen:
                 seen, since = len(log), time.monotonic()
             # `cof` takes a while to begin.
-            if time.monotonic() - since < _QUIET_S or seen == before:
+            if not stops or time.monotonic() - since < _QUIET_S or seen == before:
                 continue
             open_ones = _counted(log, "B") - _counted(log, "EF")
             waits = sorted(step for step in open_ones if not (self.runs.work / f"go-{step}").exists())

@@ -239,6 +239,17 @@ def test_a_group_in_which_two_branches_share_a_name_begins_again_as_a_whole(
 
 
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_such_a_group_keeps_nothing_of_the_pass_before(runs: _Runs, first: str, second: str) -> None:  # noqa: F811
+    slow = _writes("same", "slow-{{p}}", then="; test {{p}} = x || test -e fast || sleep 60")
+    group = _group("all", slow, _if(_writes("same", "other-{{p}}")), _writes("own", "own-{{p}}"), flow="tree")
+    loop = f"{{type: loop, each: {{in: input.pair, as: p}}, body: [{group}]}}"
+    left = _stopped(runs, first, _document(loop), "slow-y", "other-y", "own-y")["all"]
+    assert list(left) == ["value", "meta"]
+    again, _ = _goes_on(runs, second)
+    assert sorted(again) == sorted(f"{name}-{p}" for name in ("slow", "other", "own") for p in "xy")
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_such_a_group_begins_again_if_it_was_stopped_in_its_finally(
     runs: _Runs, first: str, second: str  # noqa: F811
 ) -> None:

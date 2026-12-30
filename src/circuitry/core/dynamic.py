@@ -49,6 +49,7 @@ from .resume import (
     forget_ends,
     forget_unnamed_record,
     forget_unnamed_records,
+    has_writes,
     note_writer,
     own_node,
     saved_unnamed_record,
@@ -1242,8 +1243,15 @@ class DynamicRuntime:
         if not is_stop or self.defn.flow != "tree":
             return
         names = [name for effect in self.defn.effects for name in region_effect_names([effect])]
-        if len(names) > len(set(names)):
-            forget_effects(self.defn.effects, 0, store=store)
+        if len(names) == len(set(names)):
+            return
+        node = store.record_node
+        with store._lock:
+            for name in names:
+                store.state.pop(name, None)
+            forget_unnamed_records(node)
+            if has_writes(node):
+                node["meta"]["writes"].clear()
 
     def _goes_on_without_a_name(self, effect: EffectDef, saved: Any) -> bool:
         """Whether a resumed run goes on in the branch *effect*, which has no name: in an
