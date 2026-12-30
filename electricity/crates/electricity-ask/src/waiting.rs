@@ -278,11 +278,13 @@ impl People {
         let entries = entries.into_iter().map(|(key, it)| (Value::from(key), it));
         let data: Dict = entries.collect();
         let _is_open = self.run.waiting_for_a_person();
-        let mut folder = self.folder.borrow_mut();
         // Before the question can be seen, and until it has gone.
-        let state = folder.keep_state().map_err(|err| err.to_string())?;
-        let mut opened = folder.ask(data).map_err(|err| err.to_string())?;
-        drop(folder);
+        let (state, opened) = {
+            let mut folder = self.folder.borrow_mut();
+            (folder.keep_state(), folder.ask(data))
+        };
+        let state = state.map_err(|err| err.to_string())?;
+        let mut opened = opened.map_err(|err| err.to_string())?;
         if state.as_ref().is_some_and(Beside::is_there) {
             let last_words = self.last_words(path);
             opened.outliving = Some(self.run.can_be_put_aside(last_words));

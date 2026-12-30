@@ -94,7 +94,9 @@ fn terminal() -> (File, File) {
 }
 
 fn is_as_it_was_after(ends_by: &str, last: &str) {
-    let folder = std::env::temp_dir().join(format!("screen-test-{}", std::process::id()));
+    // Its own: another test runs at the same time.
+    let name = format!("screen-test-{}-{ends_by}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::write(folder.join("answer.txt"), "typed").expect("a file");
     let (mut ours, theirs) = terminal();

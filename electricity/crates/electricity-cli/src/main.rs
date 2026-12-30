@@ -2237,15 +2237,14 @@ fn begin_paused_run(run_args: &mut RunArgs) -> Result<Option<(WaitingRun, LastRu
              --resume {id}` instead."
         ));
     }
-    for path in [
+    let files = [
         &mut run_args.out,
         &mut run_args.live_state,
         &mut run_args.events,
-    ] {
-        if let Some(path) = path {
-            if let Ok(absolute) = std::path::absolute(&*path) {
-                *path = path_to_string(absolute);
-            }
+    ];
+    for path in files.into_iter().flatten() {
+        if let Ok(absolute) = std::path::absolute(&*path) {
+            *path = path_to_string(absolute);
         }
     }
     work_in_its_folder(&paused)?;
