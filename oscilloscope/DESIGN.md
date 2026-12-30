@@ -901,7 +901,7 @@ TUI loop (osi's own error, the engine exiting, a confirmed quit), and a
 panic hook installed alongside it restores the terminal before the
 default panic handler's own message would otherwise print into it.
 crossterm's own blocking `event::read()` loop, on its own thread
-(`spawn_event_reader`), only ever starts once `TerminalGuard::enter`
+(`EventReader::spawn`), only ever starts once `TerminalGuard::enter`
 has returned on a path that owns the whole terminal lifecycle itself
 (a plain `osi watch`, or Runs) --
 spawning it any earlier risks that thread's own first read racing
@@ -2561,7 +2561,7 @@ again only when its newest file has changed
 *One terminal.* Toggling raw mode and the alternate screen off and on
 again within one process left a real terminal's write side returning an
 I/O error for the rest of the process. `run_runs` therefore holds one
-`TerminalGuard`, and one event-reader thread (`spawn_event_reader`),
+`TerminalGuard`, and one event-reader thread (`EventReader::spawn`),
 for Runs and every run opened from it.
 `run_tui_watch` takes a `manage_terminal` flag: `true` is `osi watch`'s
 own, self-contained lifecycle; `false`, for a run opened from here,
@@ -3276,7 +3276,7 @@ compiles with its own `-e` entries, as §5 describes.
 **A plan osi can't compile** (a document that doesn't parse, an input the run never had) is
 said on the status line, the row above the key bar, on every screen: `▸ couldn't compile a plan
 (<reason>); running from observations only`, in the theme's warning colour, cut with `⋯` to the
-line's width (`tui::draw_plan_notice_status_line`, `App::plan_notice`). It takes the place of
+line's width (`tui::draw_notice_status_line`, `App::plan_notice`). It takes the place of
 whatever that line would otherwise read -- the newest finished step, or the run's Starting or
 Ended summary -- for as long as osi shows the run. The status line, rather than the header or
 the Story, because it is the one row every screen shares that already carries news about the

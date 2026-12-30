@@ -3002,7 +3002,7 @@ fn run_tui(
 
     // Design: crossterm's own blocking
     // `event::read()` runs on its own thread from here on, never
-    // this one -- see `spawn_event_reader`'s own doc comment.
+    // this one -- see `EventReader::spawn`'s own doc comment.
     let mut event_rx = EventReader::spawn();
     let mut answering = Answering::of_the_user();
 
@@ -3391,7 +3391,7 @@ fn run_tui(
 
         // Never call into
         // crossterm directly here at all any more -- see
-        // `spawn_event_reader`'s own doc comment for why a pre-check
+        // `EventReader::spawn`'s own doc comment for why a pre-check
         // between crossterm calls, on this same thread, can't work.
         // `stdin_hung_up()` is still checked every tick regardless of
         // whether the reader thread answered this time.
@@ -3842,7 +3842,7 @@ fn run_tui(
         trace_phase,
         trace_detail,
     );
-    // Design: `spawn_event_reader`'s own
+    // Design: `EventReader::spawn`'s own
     // background thread may still be stuck forever inside crossterm
     // if the terminal hung up (its own doc comment) -- a plain
     // `return`/falling off the end here would already exit the
@@ -4797,7 +4797,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 /// (`do_watch`'s only path), `BackToRuns` for a Runs-opened
 /// run's own `esc` (issue #698, §2.5), carrying the one event-reader
 /// thread (`EventReader`) back so the Runs loop can reuse it
-/// rather than spawning a second one (`spawn_event_reader`'s own
+/// rather than spawning a second one (`EventReader::spawn`'s own
 /// doc comment: never more than one, for the whole process).
 /// `Exited`'s own second field is `finish_watch`'s plain-text output,
 /// buffered rather than written straight to stdout whenever
@@ -5479,7 +5479,7 @@ fn run_tui_watch(
 
         // Never call into
         // crossterm directly here at all any more -- see
-        // `spawn_event_reader`'s own doc comment for why a pre-check
+        // `EventReader::spawn`'s own doc comment for why a pre-check
         // between crossterm calls, on this same thread, can't work.
         // `stdin_hung_up()` is still checked every tick regardless of
         // whether the reader thread answered this time.
