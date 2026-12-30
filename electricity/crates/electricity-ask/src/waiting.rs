@@ -336,6 +336,7 @@ impl People {
             }
             Some(RunTerminal::Drawn(terminal)) => {
                 let today = chrono::Local::now().date_naive();
+                let places = places.map(|it| Box::new(it) as Box<dyn Places>);
                 let form = DrawnForm::new(data, (0, 0), today, places);
                 OnTerminal::Drawn(Box::new(terminal.ask(asked, form, self.run.clone())))
             }

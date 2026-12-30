@@ -7,19 +7,16 @@
 
 use crate::colors::Colors;
 use crate::drawn::{Clock, Did, DrawnForm, answered, put_off};
+use crate::edited_text::EditedText;
 use crate::keys::{Keys, Sent};
 use crate::terminal::{Asked, Typed};
-use electricity_platform::errors::strerror;
-use electricity_platform::private_files::temp_dir;
 use electricity_platform::screen::Screen;
 use electricity_platform::terminal::TypedLines;
 use electricity_value::cancel::WithAnEditor;
-use electricity_value::pycompat::shlex_split;
 use electricity_value::{CancellationToken, Value};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 /// Below this, the plain form asks.
@@ -147,7 +144,7 @@ impl State {
 
 struct Editor {
     program: Child,
-    folder: PathBuf,
+    text: EditedText,
     counted_at: Instant,
     /// Ctrl-C is for it.
     _has_terminal: WithAnEditor,
@@ -343,44 +340,28 @@ impl ShownForm<'_> {
     // A text in an editor.
 
     fn edit(&mut self, state: &mut State, clock: &Clock) -> io::Result<()> {
-        let named = |name| variable(name).filter(|it| !it.is_empty());
-        let command = named("VISUAL").or_else(|| named("EDITOR"));
-        let command = command.unwrap_or_else(|| "vi".to_string());
-        let folder = match folder_with(self.form.text_to_edit()) {
-            Ok(folder) => folder,
-            Err(err) => {
-                let why = strerror(&err);
-                self.form
-                    .not_edited(&format!("There can't be a file for the editor: {why}."));
+        let text = match EditedText::new(self.form.text_to_edit()) {
+            Ok(text) => text,
+            Err(why) => {
+                self.form.not_edited(&why);
                 return self.draw(state, clock, true);
             }
         };
-        let file = folder.join("answer.txt");
         state.screen.lend();
         let has_terminal = self.run.with_an_editor();
-        let started = shlex_split(&command).and_then(|words| {
-            let mut words = words.into_iter();
-            let mut program = Command::new(words.next().unwrap_or_default());
-            // stdout can be a file.
-            program.args(words).arg(&file).stdout(own_stderr());
-            program.spawn().map_err(|err| strerror(&err))
-        });
-        match started {
+        match text.open() {
             Ok(program) => {
-                state.screen.an_editor_runs(program.id(), &folder);
+                state.screen.an_editor_runs(program.id(), &text.folder);
                 self.editor = Some(Editor {
                     program,
-                    folder,
+                    text,
                     counted_at: Instant::now(),
                     _has_terminal: has_terminal,
                 });
                 Ok(())
             }
             Err(why) => {
-                let _ = std::fs::remove_dir_all(folder);
-                self.form.not_edited(&format!(
-                    "The editor '{command}' can't be opened: {why}. Set VISUAL or EDITOR to another one."
-                ));
+                self.form.not_edited(&why);
                 state.screen.take("")?;
                 self.draw(state, clock, true)
             }
@@ -399,11 +380,9 @@ impl ShownForm<'_> {
             return Ok(Some(Typed::Something));
         }
         state.screen.no_editor_runs(false);
-        match std::fs::read_to_string(editor.folder.join("answer.txt")) {
+        match editor.text.text() {
             Ok(text) => self.form.edited(&text),
-            Err(_) => self
-                .form
-                .not_edited("The editor has left no text that can be read."),
+            Err(why) => self.form.not_edited(&why),
         }
         self.end_editor(state);
         state.screen.take("")?;
@@ -424,7 +403,6 @@ impl ShownForm<'_> {
             state.screen.no_editor_runs(true);
         }
         std::thread::sleep(ON_ITS_WAY);
-        let _ = std::fs::remove_dir_all(&editor.folder);
     }
 }
 
@@ -444,28 +422,6 @@ impl Drop for ShownForm<'_> {
         }
         state.leave(self.said.as_deref());
     }
-}
-
-/// This program's stderr, as the stdout of another one.
-fn own_stderr() -> Stdio {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        let stderr = io::stderr().as_fd().try_clone_to_owned();
-        stderr.map_or_else(|_| Stdio::inherit(), Stdio::from)
-    }
-    #[cfg(not(unix))]
-    Stdio::inherit()
-}
-
-/// A new folder with *text* in `answer.txt`.
-fn folder_with(text: &str) -> io::Result<PathBuf> {
-    let folder = temp_dir(&std::env::temp_dir().join("circuitry-answer-"))?;
-    if let Err(err) = std::fs::write(folder.join("answer.txt"), text) {
-        let _ = std::fs::remove_dir_all(&folder);
-        return Err(err);
-    }
-    Ok(folder)
 }
 
 #[cfg(test)]

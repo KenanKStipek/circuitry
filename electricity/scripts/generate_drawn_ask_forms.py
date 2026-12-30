@@ -104,6 +104,7 @@ FORMS: list[tuple[dict[str, Any], tuple[int, int], list[Any]]] = [
     (RELEASE, (80, 22), ["up", "enter", "enter", "enter", "tab", "tab", "enter", "tab", "enter", "esc"]),
     (one(), (80, 22), ["enter", *typing("ab c"), "word-left", text("x"), "delete-word", "delete", "delete-line", "enter",
                        paste("a\nb\tc\x1b[31m"), "enter"]),
+    (one(), (80, 22), [{"ctrl_c": "Quit"}]),
     (one(default="x", details=DETAILS), (80, 22), ["page-down", text(" "), "page-up", "home", "esc", "enter"]),
     (one(lines=3), (60, 14), [paste("first line\r\nsecond " + "word " * 20), "up", "up", "up", "end", "down", "down",
                               "newline", text("x"), "newline", "newline", "newline", "home", "up", "backspace", "ctrl+g",
@@ -215,6 +216,8 @@ def drawn(params: dict[str, Any], size: tuple[int, int], does: list[Any], *, by_
             elif what == "edited":
                 assert form.text_to_edit() is not None
                 form.edited(given)
+            elif what == "ctrl_c":
+                form.ctrl_c_does(given)
             elif what == "not_edited":
                 form.not_edited(given)
             else:

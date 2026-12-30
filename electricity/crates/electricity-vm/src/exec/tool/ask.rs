@@ -4,14 +4,12 @@
 use super::now_iso;
 use crate::Frame;
 use electricity_ask::{
-    Answer, PlaceKind, Places, Question, ReadOptions, entries_of, joined, read_form,
-    refused_step_keys, value_of,
+    Answer, PlacesOfRun, Question, ReadOptions, joined, read_form, refused_step_keys, value_of,
 };
 use electricity_bytecode::ToolOp;
 use electricity_tools::output_limit::MAX_OUTPUT_MB;
 use electricity_tools::{ErrorCause, PyExc, ToolError, ToolResult};
 use electricity_value::{Dict, Value};
-use std::path::Path;
 
 pub(super) fn is_ask(provider: &str) -> bool {
     electricity_value::pycompat::py_strip(provider).to_lowercase()
@@ -40,28 +38,6 @@ pub(super) fn refused_of(tool: &ToolOp) -> Option<ToolError> {
     (!sentences.is_empty()).then(|| value_error(joined(sentences)))
 }
 
-/// The files of this computer, from the folder that the run works in.
-struct RunPlaces;
-
-impl Places for RunPlaces {
-    fn kind(&self, path: &str) -> Option<PlaceKind> {
-        let found = std::fs::metadata(Path::new(path)).ok()?;
-        Some(match found.is_dir() {
-            true => PlaceKind::Folder,
-            false => PlaceKind::File,
-        })
-    }
-
-    fn home(&self) -> Option<String> {
-        let home = std::env::home_dir()?;
-        Some(home.to_string_lossy().into_owned())
-    }
-
-    fn inside(&self, folder: &str) -> Vec<(String, PlaceKind)> {
-        entries_of(&Path::new(".").join(folder))
-    }
-}
-
 /// The value of the step *name* at *path*, and its `meta.question`. It may wait
 /// for the answer: *on_open* gets the record as it is then, and the milliseconds
 /// of the countdown.
@@ -74,13 +50,14 @@ pub(super) async fn answer(
 ) -> Result<(ToolResult, Value), ToolError> {
     let mut params = params.as_dict().cloned().unwrap_or_default();
     params.shift_remove(&Value::from(MAX_OUTPUT_MB));
+    let places = PlacesOfRun::default();
     let reading = read_form(
         &params,
         &ReadOptions {
             step: name,
             is_open: &|_| false,
             more_to_come: false,
-            places: Some(&RunPlaces),
+            places: Some(&places),
         },
     );
     let Some(form) = reading.form else {
@@ -92,7 +69,7 @@ pub(super) async fn answer(
         Some(answers) => {
             let question = Question {
                 form: &form,
-                places: Some(&RunPlaces),
+                places: Some(&places),
                 by_model: frame.document_is_generated(),
                 on_open,
             };
@@ -100,7 +77,7 @@ pub(super) async fn answer(
             taken.map_err(value_error)?
         }
     };
-    let value = value_of(&form, answer.as_ref(), Some(&RunPlaces)).map_err(value_error)?;
+    let value = value_of(&form, answer.as_ref(), Some(&places)).map_err(value_error)?;
     let from = answer.as_ref().map_or("", Answer::source);
     let (mut record, waited_ms) = match &answer {
         Some(Answer::Waited(waited)) => (waited.record.clone(), waited.waited_ms),
