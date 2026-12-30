@@ -75,6 +75,8 @@ duration of one run:
   - A SIGHUP while a question waits for a person doesn't stop the run
     (#1052): it can be answered from another terminal. Nor does any SIGHUP
     after that one (``CancellationToken.outlives_hangup``).
+  - Nor does a SIGINT while somebody writes an answer in an editor: that Ctrl-C
+    is for the editor (``CancellationToken.leaves_alone``).
 
 Only `cof run`/`run-library` install this, only while they run, and only on
 the main thread: ``signal.signal`` itself raises off the main thread, and
@@ -174,9 +176,8 @@ def _handlers_at(frame: FrameType | None) -> list[FrameType]:
 
 
 def _changes_nothing(handler: FrameType) -> bool:
-    """If this is the frame of a handler for a hangup that the run outlives."""
-    is_hangup = handler.f_locals["signum"] == getattr(signal, "SIGHUP", None)
-    return is_hangup and process_token().outlives_hangup()
+    """If this is the frame of a handler for a signal that isn't for the run."""
+    return process_token().leaves_alone(handler.f_locals["signum"])
 
 
 def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
@@ -191,7 +192,7 @@ def _make_handler(exc: type[BaseException], signal_count: _SignalCount):
         del frame
         if interrupted and is_hangup:
             return
-        if is_hangup and process_token().outlives_hangup():
+        if process_token().leaves_alone(signum):
             # A question is open. This is no first signal either: the next one is.
             return
         signal_count.stand_in_for(interrupted)

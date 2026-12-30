@@ -11,8 +11,9 @@ runs them, and answers one. RUN is the id of a run or the beginning of it, its
 label, or the name of its document.
 .PP
 Without ANSWER and --set, this lists the questions. In a terminal it then
-shows the form of one, line by line. With an answer it says whether the run
-has taken it: the first valid answer counts, wherever it comes from.
+shows the form of one, and its last line says which keys work. With an answer
+it says whether the run has taken it: the first valid answer counts, wherever
+it comes from.
 .PP
 For a form with several fields, ANSWER is a JSON object with a value for each,
 or --set gives one after the other. A field that is missing takes its default.
@@ -54,6 +55,10 @@ Answers with a number below zero.
 .B cof answer --json
 Lists what waits, with every form, for a program.
 .SH ENVIRONMENT
+.TP
+.B CIRCUITRY_FORMS
+With plain, the form is asked in plain text, line by line: for a screen
+reader.
 .TP
 .B CIRCUITRY_QUESTIONS_DIR
 The folder in which the questions wait.

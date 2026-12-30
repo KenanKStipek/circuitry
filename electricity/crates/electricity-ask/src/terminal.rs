@@ -7,6 +7,7 @@
 //! read while no question is shown. What others write meanwhile stands above: the
 //! question is then shown again.
 
+use crate::drawn_terminal::DrawnTerminal;
 use crate::plain::{PlainForm, Reply};
 use electricity_platform::terminal::{TypedLines, without_controls};
 use electricity_value::Value;
@@ -63,6 +64,8 @@ pub struct Asked {
     pub introduction: String,
     /// What else can be done if it is put off, or can't be shown.
     pub elsewhere: String,
+    /// The command that answers it elsewhere.
+    pub command: String,
 }
 
 impl Asked {
@@ -122,6 +125,23 @@ pub fn others_write() {
     let prompt = PROMPT_OF_RUN.lock().unwrap_or_else(PoisonError::into_inner);
     if prompt.upgrade().is_some_and(|prompt| prompt.others_write()) {
         let _ = io::stderr().write_all(b"\n");
+    }
+}
+
+/// The terminal of a run, in one of its two ways to ask.
+#[derive(Debug)]
+pub enum RunTerminal {
+    Plain(Terminal),
+    Drawn(DrawnTerminal),
+}
+
+impl RunTerminal {
+    /// The terminal that this program was started in, or None if its stdin or its
+    /// stderr isn't one. On one that can't draw a form, or for somebody who wants
+    /// none, the questions are plain text.
+    pub fn of_run() -> Option<Self> {
+        let drawn = DrawnTerminal::of_run().map(RunTerminal::Drawn);
+        drawn.or_else(|| Terminal::of_run().map(RunTerminal::Plain))
     }
 }
 

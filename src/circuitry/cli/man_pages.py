@@ -506,8 +506,9 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             "runs them, and answers one. RUN is the id of a run or the beginning of it, "
             "its label, or the name of its document.\n\n"
             "Without ANSWER and --set, this lists the questions. In a terminal it then "
-            "shows the form of one, line by line. With an answer it says whether the run "
-            "has taken it: the first valid answer counts, wherever it comes from.\n\n"
+            "shows the form of one, and its last line says which keys work. With an answer "
+            "it says whether the run has taken it: the first valid answer counts, wherever "
+            "it comes from.\n\n"
             "For a form with several fields, ANSWER is a JSON object with a value for "
             "each, or --set gives one after the other. A field that is missing takes its "
             "default.\n\n"
@@ -521,6 +522,7 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             ("cof answer --json", "Lists what waits, with every form, for a program."),
         ),
         environment=(
+            ("CIRCUITRY_FORMS", "With plain, the form is asked in plain text, line by line: for a screen reader."),
             ("CIRCUITRY_QUESTIONS_DIR", "The folder in which the questions wait."),
             ("CIRCUITRY_RUN_ID", "Set for every program that a run starts. This command refuses to answer then."),
         ),

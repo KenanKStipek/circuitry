@@ -225,7 +225,75 @@ default.
 
 ## When the run waits for you
 
-In a terminal, the question looks like this:
+In a terminal, the question is a form below the lines of the run:
+
+```
+───────────────────────────────────────────────────────────────────────────────
+                                                          release.yml › approve
+
+ Release notes for 1.2
+
+ │ - Durations can have two units.
+
+ What should happen with these notes?
+
+   1. Publish
+      Tags the version and uploads the files.
+   2. Change Something
+      The model writes them again.
+ ❯ 3. Stop Here
+      Nothing is published.
+
+───────────────────────────────────────────────────────────────────────────────
+ ? Waits for You · 0s   goes on with Stop Here in 2:00:00
+ enter Choose  ↑↓ Move  esc Later  ctrl+c Stop the Run
+```
+
+The last line always says which keys work where you are:
+
+| Key | What it does |
+| --- | --- |
+| `enter` | Chooses, and goes on to the next question. If there are several pages, it goes from a text, a number or yes and no to the next page. At the end it sends the answer. |
+| `↑` `↓` | Go through a list, and through the lines of a text. |
+| `1` to `9` | Choose an option of a list at once, and go on to the next question. At the last one, `enter` sends the answer. |
+| `space` | Ticks an entry, where several can be chosen. In a long list, you can type a part of the next name right after it. |
+| `alt+↑` `alt+↓` | Move an entry of a list with an order. |
+| `←` `→` | Change a number, yes and no, or the choice in a row of options. |
+| `tab` `shift+tab` | Go to the next field and back. In a path, `tab` completes it. |
+| typing | Fills in a text, and searches in a list of nine or more: the first one that fits is chosen. If none fits and the list takes other answers (`other`), what you have typed is one, and `↑` goes back to the list. |
+| `v` | Shows all of a long text, and goes back to the form. While you type a text, it is `pgdn`. |
+| `ctrl+j` | A new line, in a text with `lines`. |
+| `ctrl+g` | Opens a text with `lines` in your editor: `$VISUAL`, else `$EDITOR`, else `vi`. |
+| `esc` | Later: the form goes away, and the run goes on waiting. `enter` shows it again, with what you had filled in. |
+| `ctrl+c` | Stops the run. In your editor, it is for the editor. |
+
+- **A form shows all fields of a page.** If the fields are on several pages
+  (`page`), you see all your answers at the end, before they are sent.
+- **The `details` have all the lines that are free** in the terminal, but for four that
+  stay for the run. `v` shows the rest.
+- **A text can have any length,** and you can paste one with many lines. The box for it
+  begins with four lines and grows with it, up to `lines` or a third of the terminal.
+- **Several questions at the same time** come one after the other, the oldest first.
+- **It isn't time that the run works.** A [limit on its time](../orchestration-reference.md#limits-for-a-whole-run)
+  stands still while nothing else works.
+- **Other branches go on.** What they print stands above the form. A question takes no
+  place of `runtime.max_concurrency`. While your editor is open, there is no form to
+  stand above, so what they print lands on the editor's screen. In Vim, `:redraw!`
+  clears it away.
+- It is written to stderr, also with `--quiet` and `--json`, so `cof run ... > out.json`
+  can ask, too. What is typed before a question is there doesn't count.
+- **Colors** are the 16 of your terminal. If it says that it has all of them
+  (`COLORTERM=truecolor`) and which background it has, the form has colors of its own
+  for a dark or a light one. With `NO_COLOR`, there are none.
+- **The terminal is as it was** when the form goes, whatever ends the run, also after
+  Ctrl-Z. Only for `kill -KILL` and `kill -STOP` no program can do anything: if your
+  terminal doesn't show what you type after one of these, `stty sane` or `reset` helps.
+
+### In plain text
+
+A screen reader can't follow a form that is drawn. With `CIRCUITRY_FORMS=plain`, the
+question comes in plain text, line by line. So it does with `TERM=dumb`, in a terminal
+with fewer than 60 columns or 16 lines, and under Windows:
 
 ```
 release.yml asks at prime.approve:
@@ -251,17 +319,13 @@ Number or name (Enter: "Stop Here"):
   number, put it in quotes: `"7"`.
 - **`-`** is no answer, where there is a default and none is needed.
 - **`\`** at the end of a line goes on in the next one, for a text with `lines`. A
-  terminal takes some 1,000 to 4,000 characters in one line. `cof answer` and
-  `--answers` take more.
+  terminal takes some 1,000 to 4,000 characters in one line. `cof answer` with an answer
+  behind it, and `--answers`, take more.
 - **Ctrl-D** (Ctrl-Z and Enter under Windows) puts a question off, and the run goes
   on waiting. Enter shows it again.
-- **Several questions at the same time** come one after the other, the oldest first.
-- **It isn't time that the run works.** A [limit on its time](../orchestration-reference.md#limits-for-a-whole-run)
-  stands still while nothing else works.
-- **Other branches go on.** What they print stands above the question, which is then
-  shown again. A question takes no place of `runtime.max_concurrency`.
-- It is written to stderr, also with `--quiet` and `--json`, so `cof run ... > out.json`
-  can ask, too. What is typed before a question is there doesn't count.
+- What others print stands above the question, which is then shown again.
+
+### From elsewhere
 
 **From another terminal,** `cof answer` shows what waits, in runs of `cof` and of
 electricity:
@@ -291,8 +355,8 @@ in a form. `osi` doesn't show a question itself yet: answer it with `cof answer`
 **`countdown`** limits the wait. When the time is over, the defaults are the answer,
 and what you had typed until then isn't used. If they aren't a whole answer, the step
 fails, and its `on_error` counts. The clock stands still for five minutes after each
-line that you type, here or in `cof answer`, and after each key in the Studio, and goes
-on when you put the question off. It also stands still while the computer sleeps.
+key that you press, here, in `cof answer` or in the Studio, and goes on when you put the
+question off. In plain text, that is after each line. It also stands still while the computer sleeps.
 
 **If you close the terminal** while a question is open, the run goes on without it,
 and you can answer from another one. If no question is open, the run stops, as it does

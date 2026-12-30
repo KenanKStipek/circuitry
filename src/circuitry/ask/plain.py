@@ -153,9 +153,9 @@ class PlainForm:
             lines += [page, ""]
         self._page = page
         lines.append(entry["question"])
-        is_numbered = _is_numbered(entry)
+        numbered = is_numbered(entry)
         for number, option in enumerate(entry.get("options") or [], 1):
-            before = f"  {number}. " if is_numbered else "  - "
+            before = f"  {number}. " if numbered else "  - "
             about = f": {option['description']}" if "description" in option else ""
             lines.append(f"{before}{option['label']}{about}")
             lines += [f"     {line}".rstrip() for line in option.get("preview", "").splitlines()]
@@ -211,7 +211,7 @@ class PlainForm:
             return self._held(entry)
         if text == _NOTHING and self._has_held(entry) and not entry["required"]:
             return None
-        if not _is_numbered(entry):
+        if not is_numbered(entry):
             return typed
         if entry["type"] != "array":
             meant = _meant_by(entry, text)
@@ -232,7 +232,7 @@ def _numbers_in(text: str) -> list[str] | None:
 def _no_such_number(entry: Mapping[str, Any], text: str) -> str | None:
     """What to say if *text* has a number that no option has: a slip, also where an
     answer of one's own is allowed."""
-    if not _is_numbered(entry) or (entry["type"] != "array" and not _NUMBER.fullmatch(text)):
+    if not is_numbered(entry) or (entry["type"] != "array" and not _NUMBER.fullmatch(text)):
         return None
     for number in _numbers_in(text) or []:
         if _option_at(entry, number) is None:
@@ -256,7 +256,7 @@ def _option_at(entry: Mapping[str, Any], number: str) -> Mapping[str, Any] | Non
     return options[int(number) - 1] if is_one else None
 
 
-def _is_numbered(entry: Mapping[str, Any]) -> bool:
+def is_numbered(entry: Mapping[str, Any]) -> bool:
     """If its options have numbers. They have none if one could be meant by itself."""
     options = entry.get("options")
     return options is not None and not any(
@@ -270,7 +270,7 @@ def _what_to_type(entry: Mapping[str, Any]) -> str:
     kind = entry["type"]
     several = kind == "array"
     if entry.get("options") is not None:
-        if _is_numbered(entry):
+        if is_numbered(entry):
             what = "Numbers or names, with commas between" if several else "Number or name"
         else:
             what = "Some of them, with commas between" if several else "One of them"
@@ -358,17 +358,21 @@ def duration(ms: int) -> str:
 def has_its_answer(path: str, form: Mapping[str, Any], value: Any, *, source: str | None = None) -> str:
     """The line that says what the question of the step at *path* came to: its
     *value*, and *source* if that isn't this terminal."""
-    fields = form["fields"]
-    if form["single"]:
-        shown = _whole_value(fields[0], value)
-    else:
-        each = [
-            f"{entry['name']}: {_cut(_whole_value(entry, value[entry['name']]), _MAX_IN_A_LINE)}"
-            for entry in fields
-            if value.get(entry["name"]) not in (None, [])
-        ]
-        shown = "; ".join(each) or "nothing"
+    shown = whole_answer(form, value)
     where = "" if source is None else f" from {source}"
     before = f"{path} has its answer{where}: "
     # Some of it, after a path that is too long for that line.
     return before + _cut(shown, max(_LINE - len(before), _MAX_IN_A_LINE))
+
+
+def whole_answer(form: Mapping[str, Any], value: Any) -> str:
+    """The *value* that a form came to, as the line that stays of it has it."""
+    fields = form["fields"]
+    if form["single"]:
+        return _whole_value(fields[0], value)
+    each = [
+        f"{entry['name']}: {_cut(_whole_value(entry, value[entry['name']]), _MAX_IN_A_LINE)}"
+        for entry in fields
+        if value.get(entry["name"]) not in (None, [])
+    ]
+    return "; ".join(each) or "nothing"

@@ -326,27 +326,27 @@ fn meant_by(field: &Field, text: &str) -> Option<Value> {
     })
 }
 
-fn is_on(slot: &Slot<bool>) -> bool {
+pub(crate) fn is_on(slot: &Slot<bool>) -> bool {
     slot.known() == Some(&true)
 }
 
-fn kind_of(field: &Field) -> Kind {
+pub(crate) fn kind_of(field: &Field) -> Kind {
     field.kind.known().copied().unwrap_or(Kind::String)
 }
 
-fn known_text(slot: Option<&Slot<String>>) -> Option<&str> {
+pub(crate) fn known_text(slot: Option<&Slot<String>>) -> Option<&str> {
     slot?.known().map(String::as_str)
 }
 
-fn question_of(field: &Field) -> &str {
+pub(crate) fn question_of(field: &Field) -> &str {
     known_text(Some(&field.question)).unwrap_or_default()
 }
 
-fn label_of(option: &Choice) -> &str {
+pub(crate) fn label_of(option: &Choice) -> &str {
     known_text(Some(&option.label)).unwrap_or_default()
 }
 
-fn has_lines(field: &Field) -> bool {
+pub(crate) fn has_lines(field: &Field) -> bool {
     let lines = field.lines.as_ref().and_then(|lines| lines.known());
     lines.is_some_and(|lines| lines.py_gt(&Value::from(1i64)).unwrap_or(false))
 }
@@ -357,7 +357,7 @@ fn number(text: &str) -> Option<usize> {
 }
 
 /// If its options have numbers. They have none if one could be meant by itself.
-fn is_numbered(field: &Field) -> bool {
+pub(crate) fn is_numbered(field: &Field) -> bool {
     field.choices().is_some_and(|options| {
         !options.iter().any(|option| {
             let value = option.value.known().map(as_text).unwrap_or_default();
@@ -427,7 +427,7 @@ fn what_to_type(field: &Field) -> String {
 }
 
 /// The *value* of *field* on one line, as its options name it.
-fn shown_value(field: &Field, value: &Value) -> String {
+pub(crate) fn shown_value(field: &Field, value: &Value) -> String {
     cut(whole_value(field, value), MAX_SHOWN)
 }
 
@@ -543,26 +543,33 @@ fn duration(ms: i64) -> String {
 /// The line that says what the question of the step at *path* came to: its *value*,
 /// and *source* if that isn't this terminal.
 pub fn has_its_answer(path: &str, form: &Value, value: &Value, source: Option<&str>) -> String {
-    let (fields, is_single) = fields_of(form);
-    let mut shown = match fields.first().filter(|_| is_single) {
-        Some(field) => whole_value(field, value),
-        None => {
-            let values = value.as_dict().cloned().unwrap_or_default();
-            let each = fields.iter().filter_map(|field| {
-                let value = get(&values, &field.name)?;
-                let is_empty = value.as_list().is_some_and(|list| list.is_empty());
-                let shown = cut(whole_value(field, value), MAX_IN_A_LINE);
-                (!is_empty).then(|| format!("{}: {shown}", field.name))
-            });
-            each.collect::<Vec<String>>().join("; ")
-        }
-    };
-    if shown.is_empty() {
-        shown = "nothing".to_string();
-    }
     let from = source.map_or(String::new(), |source| format!(" from {source}"));
     let before = format!("{path} has its answer{from}: ");
     // Some of it, after a path that is too long for that line.
     let left = LINE.saturating_sub(before.chars().count());
-    before + &cut(shown, left.max(MAX_IN_A_LINE))
+    before + &cut(whole_answer(form, value), left.max(MAX_IN_A_LINE))
+}
+
+/// The *value* that *form* came to, as the line that stays of it has it.
+pub(crate) fn whole_answer(form: &Value, value: &Value) -> String {
+    let (fields, is_single) = fields_of(form);
+    if let Some(field) = fields.first().filter(|_| is_single) {
+        return whole_value(field, value);
+    }
+    let values = value.as_dict().cloned().unwrap_or_default();
+    let each = fields.iter().filter_map(|field| {
+        let value = get(&values, &field.name)?;
+        let shown = cut(whole_value(field, value), MAX_IN_A_LINE);
+        (!is_nothing(value)).then(|| format!("{}: {shown}", field.name))
+    });
+    let each: Vec<String> = each.collect();
+    match each.is_empty() {
+        true => "nothing".to_string(),
+        false => each.join("; "),
+    }
+}
+
+/// `null`, or an empty list.
+pub(crate) fn is_nothing(value: &Value) -> bool {
+    value.is_none() || value.as_list().is_some_and(<[Value]>::is_empty)
 }
