@@ -410,6 +410,57 @@ def build_corpus() -> list[dict]:
         condition("'a' in state.input.items", {"input": {"items": ["a", "b"]}}),
     ]
 
+    # --- Whole and decimal numbers, and what isn't one (#1237) ------------
+    seven = {"input": {"passed": 7, "f": 2.5, "zero": 0.0}}
+    cases += [
+        condition("state.input.passed / 10.0 > 0.5", seven, exact_error=True),
+        condition("10.0 / state.input.passed > 0.5", seven, exact_error=True),
+        condition("7u / 100.0 > 0.0", {}, exact_error=True),
+        condition("state.input.passed % 2.0 == 1.0", seven, exact_error=True),
+        condition("state.input.passed + state.input.f > 9.0", seven, exact_error=True),
+        condition("double(state.input.passed) / 10.0 > 0.5", seven),
+        condition("7 / 2 == 3 && -7 / 2 == -3 && -7 % 2 == -1", {}),
+        condition("-1.0 / state.input.zero > 0.0", seven),
+        condition("-1.0 / state.input.zero < 0.0", seven),
+        condition("1.0 / -0.0 < 0.0", {}),
+        condition("0.0 / state.input.zero > 1.0", seven),
+        condition("0.0 / 0.0 == 0.0 / 0.0", {}),
+        condition("0.0 / 0.0 != 0.0 / 0.0", {}),
+        condition("(0.0 / 0.0) in [0.0 / 0.0]", {}),
+        condition("string(0.0 / 0.0) == 'NaN' && string(-1.0 / 0.0) == '-inf'", {}),
+        condition("'a' / 0.0 > 1.0", {}),
+        condition("false && int(1.0 / 0.0) > 1", {}),
+        condition("has(int(1.0 / 0.0))", {}),
+        condition("2 == 1.0 + 1.0", {}),
+        condition("2 != 1.0 + 1.0", {}),
+        condition("type(1.0 + 1.0) == double && type('a' + 'b') == string", {}),
+        condition("string(duration('1.5s')) == '1.5s'", {}),
+        condition("string(duration('-0.25s')) == '-0.25s'", {}),
+        condition("string(duration('1h30m')) == '5400s'", {}),
+        condition("string(duration('0s')) == '0s'", {}),
+        condition(
+            "string(timestamp('2026-01-02T03:04:05.5Z')) == '2026-01-02T03:04:05.5Z'", {}
+        ),
+        condition(
+            "string(timestamp('2026-01-02T01:04:05+02:00')) == '2026-01-01T23:04:05Z'", {}
+        ),
+        # A type isn't a text, wherever it is.
+        condition("type(1) == 'int'", {}),
+        condition("type(1) != 'int'", {}),
+        condition("'int' in [type(1)]", {}),
+        condition("[type(1)] == ['int']", {}),
+        condition("[type(1)] == [int] && type(1) in [int] && type(1) == type(2)", {}),
+        condition("type([type(1)][0]) == type", {}),
+        condition("type(1) < 'z'", {}, exact_error=True),
+        condition("{'int': true}[type(1)]", {}),
+        # Two `!` don't cancel each other for what isn't true or false.
+        condition("!!'a'", {}),
+        condition("!!state.input.passed", seven),
+        condition("!!true && !!!false && !(!true)", {}),
+        condition("--'a' == 'a'", {}),
+        condition("--state.input.passed == 7 && ---1 == -1", seven),
+    ]
+
     # --- String literals are data, not rewritten paths -------------------
     cases += [
         condition("state.input.msg == 'state.x.y'", {"input": {"msg": "state.x.y"}}),

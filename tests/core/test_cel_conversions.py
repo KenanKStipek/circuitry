@@ -1,8 +1,8 @@
-"""How a value becomes a text or a number in an expression (#1232), and the
-warnings about what only cof can evaluate (#1185).
+"""How a value becomes a text or a number in an expression (#1232), what counts
+with what (#1237), and the warnings about what only cof can evaluate (#1185).
 
-What both engines give is in the conformance cases ``c1232-*`` and in
-electricity's corpus; here is what only cof has.
+What both engines give is in the conformance cases ``c1232-*`` and ``c1237-*`` and
+in electricity's corpus; here is what only cof has.
 """
 
 from __future__ import annotations
@@ -53,6 +53,40 @@ _OLD_WAYS = [
     ("int('1_000')", 1000, "int() leaves them out"),
     ("uint('1_0')", 10, "uint() leaves them out"),
     ("double(' 1_0.5')", 10.5, "double() leaves them out"),
+    ("0.5 + 1", 1.5, "whole and decimal numbers only with their own kind"),
+    ("3.5 - state.input.n", 0.5, "whole and decimal numbers only with their own kind"),
+    ("0.5 * 3", 1.5, "whole and decimal numbers only with their own kind"),
+    ("(0.5 + 0.5) + 1", 2.0, "whole and decimal numbers only with their own kind"),
+    ("0.5 * 3u", 1.5, "whole and decimal numbers only with their own kind"),
+    ("1 + 1u", 2, "with and without a 'u'"),
+    ("3u - 1", 2, "with and without a 'u'"),
+    ("7 / 2u", 3, "with and without a 'u'"),
+    ("7u % 2", 1, "with and without a 'u'"),
+    ("bool(1)", True, "a number isn't true or false"),
+    ("bool(0.0)", False, "a number isn't true or false"),
+    ("bool('2')", True, "bool() reads only '1' and '0'"),
+    ("bool(null)", False, "bool() makes false of it"),
+    ("int(null)", 0, "int() makes 0 of it"),
+    ("uint(null)", 0, "uint() makes 0u of it"),
+    ("double(null)", 0.0, "double() makes 0.0 of it"),
+    ("int('0x1f')", 31, "int() reads only the digits 0 to 9"),
+    ("int('-0X1f')", -31, "int() reads only the digits 0 to 9"),
+    ("uint('0x1f')", 31, "uint() reads only the digits 0 to 9"),
+    ("int('\u0663')", 3, "int() reads only the digits 0 to 9"),
+    ("double('\u0663.5')", 3.5, "double() reads only the digits 0 to 9"),
+    ("string(1, 2)", "1", "string() takes one value"),
+    ("int('12', 8)", 12, "int() takes one value"),
+    ("timestamp(2026, 1, 2)", "2026-01-02T00:00:00Z", "timestamp() takes one value"),
+    ("state.input.n.string()", "3", "Write string(x)"),
+    ("'true'.bool()", True, "Write bool(x)"),
+    ("(1).type()", "int", "Write type(x)"),
+    ("duration('90s') * 2", "PT3M", "Count with its seconds"),
+    ("0.5 * duration('90s')", "PT45S", "Count with its seconds"),
+    ("duration('90s') / 2", "PT45S", "Count with its seconds"),
+    ("duration('90s') / duration('30s')", 3.0, "Count with its seconds"),
+    ("-duration('90s')", "-PT1M30S", "duration('0s') - x"),
+    ("'%5d' % 1", "    1", "no '%' after a text"),
+    ("'%s!' % state.input.s", "abc!", "no '%' after a text"),
 ]
 
 
@@ -89,6 +123,16 @@ def test_what_will_be_an_error_still_works_with_a_warning(
         "double('+1.5e3')",
         "type(state.input.b) == int",
         "string(state.input.b)",
+        "1 + 2 * 3 - 4 / 5 % 6",
+        "1u + 2u",
+        "1.0 / 2.0 + 0.5",
+        "double(state.input.n) / 10.0",
+        "bool('1') && bool('true')",
+        "int('+007') + int('-1')",
+        "double('.5') + double('1e3')",
+        "'a'.size() + size('a')",
+        "timestamp('2026-01-02T03:04:05Z') - duration('90s') + duration('1s')",
+        "duration('0s') - duration('90s')",
     ],
 )
 def test_what_cel_has_gets_no_warning(expr: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -109,6 +153,62 @@ def test_no_warning_where_the_result_stays_the_same(
 ) -> None:
     assert evaluate_cel(expr, _STATE) is result
     assert _later(caplog) == []
+
+
+# --- numbers of two kinds
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "7 / 10.0",
+        "10.0 / 7",
+        "7 % 10.0",
+        "7u / 10.0",
+        "10.0 / 7u",
+        "7u % 10.0",
+        "7 / (5.0 + 5.0)",
+        "7 / 0.0",
+        "7 + 10.0",
+        "state.input.n / 10.0",
+    ],
+)
+def test_a_whole_and_a_decimal_number_are_an_error_that_says_what_to_write(
+    expr: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with pytest.raises(CelEvaluationError) as error:
+        evaluate_cel_value(expr, _STATE)
+    instead = "write int(x)" if "%" in expr else "such as double(state.input.passed)"
+    assert "a double" in str(error.value)
+    assert instead in str(error.value)
+    assert _later(caplog) == []
+
+
+@pytest.mark.parametrize("expr", ["1 + 'a'", "1.5 * [1]", "1 < 1.5", "!1.5", "1.5 % 1.5"])
+def test_another_error_does_not_speak_of_the_kinds_of_numbers(expr: str) -> None:
+    with pytest.raises(CelEvaluationError) as error:
+        evaluate_cel_value(expr, {})
+    assert "kind" not in str(error.value)
+
+
+@pytest.mark.parametrize("left", ["'a'", "null", "[1]", "int", "duration('1s')"])
+def test_only_a_number_divided_by_zero_is_endless(left: str) -> None:
+    with pytest.raises(CelEvaluationError, match="cannot apply '/'"):
+        evaluate_cel(f"{left} / 0.0 > 1.0", {})
+
+
+@pytest.mark.parametrize(
+    ("expr", "of_cel"),
+    [
+        ("1.0 + 1.0", "double"),
+        ("'a' + 'b'", "string"),
+        ("[1] + [2]", "list"),
+        ("b'a' + b'b'", "bytes"),
+        ("duration('2s') - duration('1s')", "type(duration('1s'))"),
+    ],
+)
+def test_what_an_operator_gives_is_of_a_type_of_cel(expr: str, of_cel: str) -> None:
+    assert evaluate_cel(f"type({expr}) == {of_cel}", {}) is True
 
 
 def test_no_warning_beside_an_error_that_is_there_already(
@@ -395,7 +495,13 @@ def _condition(expr: str) -> dict[str, Any]:
     return {
         "name": "d",
         "interface": {
-            "inputs": {"b": {"type": "boolean"}, "s": {"type": "string"}, "n": {"type": "integer"}, "any": {}}
+            "inputs": {
+                "b": {"type": "boolean"},
+                "s": {"type": "string"},
+                "n": {"type": "integer"},
+                "f": {"type": "number"},
+                "any": {},
+            }
         },
         "effects": [{"type": "if", "name": "gate", "if": {"mode": "cel", "expr": expr}, "then": []}],
     }
@@ -418,6 +524,21 @@ def _condition(expr: str) -> dict[str, Any]:
         ("size('abc'.map(c, c)) == 3", "map() goes through its letters"),
         ("int(' 12') == 12", "int() leaves them out"),
         ("double('1_0.5') == 10.5", "double() leaves them out"),
+        ("0.5 + 1 > 1.0", "only with their own kind"),
+        ("0.5 * state.input.n > 1.0", "only with their own kind"),
+        ("0.5 * -size(state.input.any) > 1.0", "only with their own kind"),
+        ("1 + 1u == 2", "with and without a 'u'"),
+        ("state.input.n / uint(state.input.any) == 2", "with and without a 'u'"),
+        ("bool(state.input.n)", "a number isn't true or false"),
+        ("bool(state.input.f)", "a number isn't true or false"),
+        ("bool('2')", "bool() reads only '1' and '0'"),
+        ("int(null) == 0", "int() makes 0 of it"),
+        ("int('0x1f') == 31", "int() reads only the digits 0 to 9"),
+        ("string(1, 2) == '1'", "string() takes one value"),
+        ("state.prime.x.value.string() == '1'", "Write string(x)"),
+        ("duration('1s') * 2 > duration('1s')", "Count with its seconds"),
+        ("-duration('1s') < duration('1s')", "duration('0s') - x"),
+        ("'%5d' % state.input.n == '1'", "no '%' after a text"),
     ],
 )
 def test_the_check_warns_where_the_expression_shows_it(expr: str, why: str) -> None:
@@ -447,10 +568,60 @@ def test_the_check_warns_where_the_expression_shows_it(expr: str, why: str) -> N
         "string(state.input.b) == 'true'",
         "state.input.s == 'True'",
         "int(true",
+        "state.input.n / 10 == 0",
+        "state.input.n / state.input.any == 0",
+        "state.input.any / 10.0 > 0.5",
+        "double(state.input.n) / 10.0 > 0.5",
+        "double(state.input.f) / 10.0 > 0.5",
+        "state.input.f / state.input.f > 0.5",
+        "state.input.f > 0.5",
+        "bool(state.input.any)",
+        "bool('1')",
+        "int('abc') == 1",
+        "state.input.s % state.input.n == 'a'",
+        "duration('1s') + duration('1s') > duration('1s')",
+        "[1.5].exists(state, state.input.n / 1.5 > 1.0)",
     ],
 )
 def test_the_check_does_not_guess(expr: str) -> None:
     assert lint_orchestration(_condition(expr)) == []
+
+
+@pytest.mark.parametrize(
+    ("expr", "says"),
+    [
+        ("state.input.n / 10.0 > 0.5", "cannot apply '/' to an int and a double"),
+        ("10.0 / state.input.n > 0.5", "cannot apply '/' to a double and an int"),
+        ("size(state.input.any) / 2.0 > 0.5", "cannot apply '/' to an int and a double"),
+        ("state.input.n * 2 / 10.0 > 0.5", "cannot apply '/' to an int and a double"),
+        ("1u / 2.0 > 0.5", "cannot apply '/' to a uint and a double"),
+        ("state.input.n % 2.0 > 0.5", "write int(x) for a decimal x"),
+        ("1 + 0.5 > 1.0", "cannot apply '+' to an int and a double"),
+    ],
+)
+def test_the_check_names_an_error_that_the_numbers_make(expr: str, says: str) -> None:
+    (found,) = lint_orchestration(_condition(expr))
+    assert f"{expr!r} has a mistake: " in found
+    assert says in found
+    assert found.code == "wrong-type"  # type: ignore[attr-defined]
+    with pytest.raises(CelEvaluationError) as error:
+        evaluate_cel(expr, {"input": {"n": 3, "any": [1]}})
+    assert says in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("expr", "says"),
+    [
+        ("state.input.f / 10.0 > 0.5", "Write double(x) for such an x"),
+        ("state.input.f * 2 > 1", "Write double(x) for such an x"),
+        ("1 - state.input.f > 1", "Write double(x) for such an x"),
+        ("state.input.f % 2 == 1", "write int(x) for such an x"),
+    ],
+)
+def test_the_check_says_that_a_number_can_be_whole_or_decimal(expr: str, says: str) -> None:
+    (found,) = lint_orchestration(_condition(expr))
+    assert "a value of type number can be whole or decimal" in found
+    assert says in found
 
 
 @pytest.mark.parametrize(

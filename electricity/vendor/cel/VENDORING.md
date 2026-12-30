@@ -74,11 +74,29 @@ depth count exactly for every construct (issue #778).
 
 Touched: `common/ast/mod.rs`, `parser/parser.rs`, `parser/macros.rs`.
 
+### Two `!` or two `-` stay two
+
+The parser's visitor dropped every even run of `!` and of `-`, so `!!'a'`
+was `'a'` and not the error that `!'a'` is (issue #1237). Of an even run two
+stay in the tree now, of an odd one one. `pratt_parser.rs`, which nothing here
+uses, still drops them.
+
+Touched: `parser/parser.rs`.
+
+### A type stays a type in a `Value`
+
+A type value (`type(x)`, `int`) became `Value::String` with the type's name, so
+`type(1) == 'int'` was true for everything that works on a `Value` (issue
+#1237). It is a `Value::Opaque` with the `CelType` in it now, and becomes that
+type value again on the way back.
+
+Touched: `common/types/type_val.rs`, `objects.rs`.
+
 ## Keeping this in sync
 
 If `cel` publishes a new version electricity wants, re-vendor by copying
 the new version's source over this directory (preserving this file,
 `LICENSE`, and the `indexmap` dependency) and re-applying the same
 source changes against the new version's `objects.rs`/
-`common/types/map.rs`/`src/lib.rs`/`common/types/list.rs`/
+`common/types/map.rs`/`src/lib.rs`/`common/types/list.rs`/`common/types/type_val.rs`/
 `common/ast/mod.rs`/`parser/parser.rs`/`parser/macros.rs`.

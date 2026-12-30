@@ -1632,9 +1632,11 @@ def _why_not_in_cel(symbol: str, left: Any, right: Any) -> str | None:
 
 
 def _divide(left: Any, right: Any) -> Any:
-    """``/``, which cel-python makes endless for every double divided by zero."""
-    if not isinstance(left, float) or not isinstance(right, float) or right != 0.0:
+    """``/``, which cel-python makes endless for everything divided by ``0.0``."""
+    if not isinstance(right, float) or right != 0.0 or isinstance(left, _BOOL):
         return left / right
+    if not isinstance(left, float):
+        raise TypeError("no number")
     if left == 0.0 or math.isnan(left):
         return math.nan
     return math.copysign(math.inf, left) * math.copysign(1.0, right)
@@ -1682,7 +1684,10 @@ def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
     """The function *name* of CEL, which cel-python lets read more than CEL does."""
 
     def wrapped(source: Any, *args: Any) -> Any:
-        number = convert(source, *args)
+        try:
+            number = convert(source, *args)
+        except OverflowError as ex:  # Of an endless double.
+            raise ValueError("overflow") from ex
         reason = None
         if isinstance(source, _BOOL):
             reason = COUNTS_WITH_BOOL

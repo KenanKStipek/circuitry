@@ -3662,6 +3662,986 @@
     "unset_path": null
   },
   {
+    "expr": "state.input.passed / 10.0 > 0.5",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for 'state.input.passed / 10.0 > 0.5': cannot apply '/' to an int and a double. Make both of one kind, such as double(state.input.passed) / 10.0"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "10.0 / state.input.passed > 0.5",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for '10.0 / state.input.passed > 0.5': cannot apply '/' to a double and an int. Make both of one kind, such as double(state.input.passed) / 10.0"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "7u / 100.0 > 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for '7u / 100.0 > 0.0': cannot apply '/' to a uint and a double. Make both of one kind, such as double(state.input.passed) / 10.0"
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.input.passed % 2.0 == 1.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for 'state.input.passed % 2.0 == 1.0': cannot apply '%' to an int and a double. '%' is for whole numbers: write int(x) for a decimal x"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "state.input.passed + state.input.f > 9.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for 'state.input.passed + state.input.f > 9.0': cannot apply '+' to an int and a double. Make both of one kind, such as double(state.input.passed) + 10.0"
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "double(state.input.passed) / 10.0 > 0.5",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "7 / 2 == 3 && -7 / 2 == -3 && -7 % 2 == -1",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "-1.0 / state.input.zero > 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "-1.0 / state.input.zero < 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "1.0 / -0.0 < 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "0.0 / state.input.zero > 1.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "0.0 / 0.0 == 0.0 / 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "0.0 / 0.0 != 0.0 / 0.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "(0.0 / 0.0) in [0.0 / 0.0]",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(0.0 / 0.0) == 'NaN' && string(-1.0 / 0.0) == '-inf'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "'a' / 0.0 > 1.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "false && int(1.0 / 0.0) > 1",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "has(int(1.0 / 0.0))",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "2 == 1.0 + 1.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "2 != 1.0 + 1.0",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "type(1.0 + 1.0) == double && type('a' + 'b') == string",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(duration('1.5s')) == '1.5s'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(duration('-0.25s')) == '-0.25s'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(duration('1h30m')) == '5400s'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(duration('0s')) == '0s'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(timestamp('2026-01-02T03:04:05.5Z')) == '2026-01-02T03:04:05.5Z'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(timestamp('2026-01-02T01:04:05+02:00')) == '2026-01-01T23:04:05Z'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "type(1) == 'int'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "type(1) != 'int'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "'int' in [type(1)]",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[type(1)] == ['int']",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "[type(1)] == [int] && type(1) in [int] && type(1) == type(2)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "type([type(1)][0]) == type",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "type(1) < 'z'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": "CEL evaluation failed for \"type(1) < 'z'\": cannot compare a type to a string"
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "{'int': true}[type(1)]",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "!!'a'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "!!state.input.passed",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "!!true && !!!false && !(!true)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "--'a' == 'a'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "--state.input.passed == 7 && ---1 == -1",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "input"
+          },
+          {
+            "t": "dict",
+            "v": [
+              [
+                {
+                  "t": "str",
+                  "v": "passed"
+                },
+                {
+                  "t": "int",
+                  "v": "7"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "f"
+                },
+                {
+                  "bits": "4004000000000000",
+                  "t": "float"
+                }
+              ],
+              [
+                {
+                  "t": "str",
+                  "v": "zero"
+                },
+                {
+                  "bits": "0000000000000000",
+                  "t": "float"
+                }
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
     "expr": "state.input.msg == 'state.x.y'",
     "mode": "condition",
     "outcome": {
