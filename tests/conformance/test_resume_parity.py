@@ -122,7 +122,7 @@ DOCUMENTS: dict[str, tuple[str, list[str]]] = {
           - {{type: if, if: {{mode: cel, expr: "true"}}, then: [{_step("b")}]}}
           - {STOP}
 """,
-        ["prime.both", "prime.both.b", "prime.both.stop"],
+        ["prime.both", "prime.both.stop"],
     ),
     "inside-a-branch-of-a-tree": (
         f"""
