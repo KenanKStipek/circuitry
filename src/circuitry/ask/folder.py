@@ -586,20 +586,52 @@ class Outcome:
     errors: tuple[str, ...] = ()
 
 
+def _has_gone(folder: Path, exc: OSError) -> bool:
+    """Whether a file couldn't be written because the *folder* isn't there any more.
+    macOS says "Invalid argument" of one that goes at the same moment."""
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return True
+    try:
+        os.lstat(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_been_refused(folder: Path) -> bool:
+    """Whether the answer in the way is one that its run has refused: it says so
+    first and then clears the answer away, and the question is open again."""
+    there = _read(folder / "answer.json")
+    if there is None:
+        return True
+    refused = _read(folder / "refused.json")
+    return (
+        isinstance(there, dict)
+        and isinstance(refused, dict)
+        and (there.get("from"), there.get("at")) == (refused.get("from"), refused.get("at"))
+    )
+
+
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer. Raises
     :class:`FolderError` if the answer can't be written."""
     if question.is_of_a_newer_version or not _is_known(run.data):
         raise FolderError(NEWER_VERSION)
     sent = Sent(answer, source, timestamp())
-    try:
-        if not _put_first(question.folder, "answer.json", sent.as_file()):
-            return Outcome("another")
-    except (FileNotFoundError, NotADirectoryError):
-        return Outcome("another" if run.is_there() else "gone")
-    except OSError as exc:
-        raise unusable(exc, question.folder) from exc
     deadline = time.monotonic() + wait_s
+    try:
+        while not _put_first(question.folder, "answer.json", sent.as_file()):
+            if not _has_been_refused(question.folder) or time.monotonic() >= deadline:
+                return Outcome("another")
+            if not run.is_there():
+                return Outcome("gone")
+            time.sleep(_POLL_S)
+    except OSError as exc:
+        if not _has_gone(question.folder, exc):
+            raise unusable(exc, question.folder) from exc
+        return Outcome("another" if run.is_there() else "gone")
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in
