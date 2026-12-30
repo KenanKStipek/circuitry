@@ -2543,6 +2543,7 @@ fn build_store_screen_if_active(
 
 /// Notes what following selects now, and selects it while osi follows.
 fn follow_the_run(app: &mut App, render_state: &oscilloscope_core::render::RenderState) {
+    app.run_asks = !render_state.header.waits.open.is_empty();
     let waits = &render_state.header.waits;
     app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, waits, app);
     if app.follow && app.tape_followed_row.is_some() {
@@ -6738,10 +6739,15 @@ mod tests {
         assert_eq!(plan.tree.change_notice().as_deref(), Some(CHANGED));
         let mut app = App::new(true);
         plan.tell(&mut app);
-        let said = app.status_notice(false);
-        assert_eq!(said, Some(keys::Notice::Warning(CHANGED)));
+        let said = Some(keys::Notice::Warning(CHANGED));
+        assert_eq!(app.status_notice(false), said);
         assert_eq!(app.status_notice(true), None, "a question comes first");
-        app.advance_warnings(Instant::now() + Duration::from_secs(60));
+        let minute = Duration::from_secs(60);
+        app.run_asks = true;
+        app.advance_warnings(Instant::now() + minute);
+        app.run_asks = false;
+        assert_eq!(app.status_notice(false), said, "it waits for the answer");
+        app.advance_warnings(Instant::now() + 3 * minute);
         assert_eq!(app.status_notice(false), None);
         later(&mut plan);
         assert!(!plan.settle(Some(&state)), "said once");

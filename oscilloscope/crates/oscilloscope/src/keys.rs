@@ -219,6 +219,8 @@ pub struct App {
     /// status line says so. A run whose plan lacks steps for it has it in
     /// `plan_notice`.
     document_news: Option<(String, std::time::Instant)>,
+    /// A question of the run has the status line, and the news waits.
+    pub run_asks: bool,
     /// The reference `y` last copied on the Store, and when.
     copied: Option<(String, std::time::Instant)>,
     /// The groups of the Store opened or folded by hand.
@@ -479,6 +481,7 @@ impl App {
             opened_from_runs: false,
             plan_notice: None,
             document_news: None,
+            run_asks: false,
             warnings: Default::default(),
             warning_since: None,
             said: None,
@@ -611,6 +614,9 @@ impl App {
         }
         let is_over = |at: std::time::Instant| now.saturating_duration_since(at) >= WARNING_SHOWN;
         let said_over = self.said.take_if(|(_, since)| is_over(*since)).is_some();
+        if let Some((_, since)) = self.document_news.as_mut().filter(|_| self.run_asks) {
+            *since = now;
+        }
         let news = self.document_news.take_if(|(_, since)| is_over(*since));
         let said_over = said_over || news.is_some();
         let changed = match self.warning_since {

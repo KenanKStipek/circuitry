@@ -3324,7 +3324,7 @@ from the document's own path, as with `--as`. osi never writes over a file that 
   compiles again.
 - *While a run is on the screen* osi reads the documents again every two seconds (`PlanTree::look_again`).
   The tree stays, as it is of the text that ran, and the sentence has the status line for ten seconds
-  (`App::say_news_of_the_document`) and the pane for as long as it is true. If a text that was missing
+  (`App::say_news_of_the_document`; an open question goes first, and it waits) and the pane for as long as it is true. If a text that was missing
   is back, the plan compiles.
 - *Before the hash is known* nothing flickers. Both engines write `last_run` with the hash before the first
   live state, so a watched run has no plan until its hash is there. `osi <doc>` compiles from the file just
