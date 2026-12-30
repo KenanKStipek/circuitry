@@ -316,7 +316,7 @@ async fn a_chain_resumes_at_the_first_effect_that_did_not_finish_whole() {
 }
 
 #[tokio::test]
-async fn a_use_without_record_children_reruns_its_child_whole() {
+async fn without_record_children_only_a_use_that_has_ended_reruns_its_child_whole() {
     let dir = temp_dir("use-no-record-children");
     let config = write(&dir, "config.json", "{}");
     let child_doc = write(
@@ -338,22 +338,23 @@ async fn a_use_without_record_children_reruns_its_child_whole() {
     let mut state = first.state.unwrap();
     let saved_inner = child(at_mut(&mut state, "prime.step.inner"), "value");
 
-    // Interrupted mid-child: the `use` node's own meta never completed.
-    set(&mut state, "prime.step.meta.completed_at", Value::None);
+    // Killed while it ran, or ended with a failure of its own.
+    for (field, value, reused) in [
+        ("completed_at", Value::None, true),
+        ("error", Value::from("no"), false),
+    ] {
+        let mut state = state.clone();
+        set(&mut state, &format!("prime.step.meta.{field}"), value);
+        let mut req = request(config.clone(), doc.clone());
+        req.state_path = Some(write_state(&dir, "state.json", &state));
+        req.resume = true;
 
-    let state_path = write_state(&dir, "state.json", &state);
-    let mut req = request(config, doc);
-    req.state_path = Some(state_path);
-    req.resume = true;
-
-    let second = run(&req).await;
-    assert!(second.ok, "{:?}", second.error);
-    let mut resumed = second.state.unwrap();
-    let resumed_inner = child(at_mut(&mut resumed, "prime.step.inner"), "value");
-    assert_ne!(
-        resumed_inner, saved_inner,
-        "a use with no record_children always reruns its child whole"
-    );
+        let second = run(&req).await;
+        assert!(second.ok, "{:?}", second.error);
+        let mut resumed = second.state.unwrap();
+        let resumed_inner = child(at_mut(&mut resumed, "prime.step.inner"), "value");
+        assert_eq!(resumed_inner == saved_inner, reused, "{field}");
+    }
 }
 
 #[tokio::test]
