@@ -27,6 +27,7 @@ prefix chain, which ``store.effect_path`` reads directly.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -68,6 +69,19 @@ def call_path(store: Store, name: str | None) -> str:
         return local
     local = _without_child_root(local)
     return f"{prefix}.{local}" if local else prefix
+
+
+_PASS = re.compile(r"\.iter_\d+(?=\.|$)")
+
+
+def step_label(kind: str, store: Store, name: str | None, *, own_store: bool = False) -> str:
+    """What a warning calls a step: ``if 'prime.items.gate'``.
+
+    The same in each pass of a loop around it, as the document has the step only
+    once. *own_store* says that *store* is the step's own, which has its name.
+    """
+    path = _PASS.sub("", call_path(store, None if own_store else name))
+    return f"{kind} '{path}'" if name else f"{kind} without a name in '{path}'"
 
 
 @contextmanager

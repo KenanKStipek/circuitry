@@ -23,6 +23,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use cel::common::types::CelType;
 use cel::objects::{Key, Map as CelMap};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use electricity_value::{Dict, IntValue, Value};
@@ -208,8 +209,8 @@ fn to_cel_key(key: &Value) -> Result<Option<Key>, ConvertError> {
 /// matching [`cel_to_json`]'s own `_iso_timestamp`/`_iso_duration`. Bytes,
 /// a non-finite double, and a `Struct`/`Opaque`/`Function` value (none of
 /// which a `cel` tool expression evaluating against JSON-shaped `state`
-/// can actually produce) have no JSON form and are `Err`, matching
-/// `cel_to_json` exactly.
+/// can actually produce, except for a type, whose name it becomes) have no
+/// JSON form and are `Err`, matching `cel_to_json` exactly.
 ///
 /// A map's own keys keep the order the expression gave them in -- a map
 /// literal keeps its source order, and a map read straight from `state`
@@ -253,7 +254,11 @@ pub fn to_json(value: cel::Value) -> Result<Value, String> {
         cel::Value::Timestamp(ts) => Value::Str(iso_timestamp(ts)),
         cel::Value::Duration(d) => Value::Str(iso_duration(d)),
         cel::Value::Struct(_) => return Err("a Struct has no JSON form".to_string()),
-        cel::Value::Opaque(_) => return Err("an Opaque has no JSON form".to_string()),
+        // A type, such as `type(x)` gives, becomes its name.
+        cel::Value::Opaque(o) => match o.downcast_ref::<CelType>() {
+            Some(t) => Value::Str(t.name().to_string()),
+            None => return Err("an Opaque has no JSON form".to_string()),
+        },
         cel::Value::Function(..) => return Err("a Function has no JSON form".to_string()),
     })
 }

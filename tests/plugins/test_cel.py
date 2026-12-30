@@ -90,6 +90,8 @@ _STATE = {
         ("{'b': 1, 'a': [true, null, 'x']}", {"b": 1, "a": [True, None, "x"]}),
         ("{1: 'one', 2: 'two'}", {"1": "one", "2": "two"}),
         ("{true: 'yes'}", {"true": "yes"}),
+        ("type(state.prime.count.value)", "int"),
+        ("[type('a' + 'b'), type(1 < 2), type([1] + [2]), string]", ["string", "bool", "list", "string"]),
         ("timestamp('2026-01-02T03:04:05Z')", "2026-01-02T03:04:05Z"),
         ("timestamp('2026-01-02T03:04:05.120Z')", "2026-01-02T03:04:05.12Z"),
         ("timestamp(state.input.second)", "2026-03-04T04:06:07.25Z"),
@@ -117,7 +119,6 @@ def test_a_map_result_keeps_its_key_order() -> None:
     [
         ("b'abc'", "bytes have no JSON form"),
         ("1.0 / 0.0", "is not a finite number"),
-        ("type(1)", "has no JSON form"),
     ],
 )
 def test_a_result_with_no_json_form_is_an_error(expr: str, reason: str) -> None:
@@ -313,9 +314,9 @@ effects:
     evaluations: list[str] = []
     original = CelPlugin.evaluate
 
-    def counting(self: CelPlugin, *, params: dict[str, Any], ctx: dict[str, Any]) -> Any:
+    def counting(self: CelPlugin, *, params: dict[str, Any], **given: Any) -> Any:
         evaluations.append(params["expr"])
-        return original(self, params=params, ctx=ctx)
+        return original(self, params=params, **given)
 
     monkeypatch.setattr(CelPlugin, "evaluate", counting)
     adapter = CountingAdapter()

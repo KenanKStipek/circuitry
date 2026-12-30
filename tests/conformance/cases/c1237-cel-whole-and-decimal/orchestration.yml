@@ -1,0 +1,77 @@
+name: c1237-cel-whole-and-decimal
+adapter: scripted
+model: m
+interface:
+  inputs:
+    passed: {type: integer, default: 7}
+    whole: {type: number}
+    decimal: {type: number}
+    large: {type: number}
+    by_default: {type: number, default: 2.0}
+effects:
+  - {type: prompt, name: whole_reply, prompt_type: number, template: "Rate it"}
+  - {type: prompt, name: decimal_reply, prompt_type: number, template: "Rate it"}
+  - type: tool
+    name: from_json
+    provider: json
+    params: {input: '{"whole": 2, "decimal": 2.0, "large": 1e3}'}
+  - type: tool
+    name: kinds
+    provider: cel
+    params:
+      expr: >-
+        [state.input.whole, state.input.decimal, state.input.large, state.input.by_default,
+        state.prime.from_json.value.whole, state.prime.from_json.value.decimal, state.prime.from_json.value.large,
+        state.prime.whole_reply.value, state.prime.decimal_reply.value].map(x, type(x))
+  - type: tool
+    name: divided
+    provider: cel
+    on_error: continue
+    params: {expr: "state.input.passed / 10.0"}
+  - type: tool
+    name: divided_by
+    provider: cel
+    on_error: continue
+    params: {expr: "10.0 / state.prime.whole_reply.value"}
+  - type: tool
+    name: rest
+    provider: cel
+    on_error: continue
+    params: {expr: "state.input.passed % 2.0"}
+  - type: if
+    name: share
+    if: {mode: cel, expr: "state.input.passed / 10.0 > 0.5"}
+    on_error: continue
+    then: []
+    else:
+      - {type: tool, name: way, provider: cel, params: {expr: "'else'"}}
+  - type: tool
+    name: of_one_kind
+    provider: cel
+    params:
+      expr: "[double(state.input.passed) / 10.0, state.input.decimal / 4.0, double(state.input.passed / 2), 1.0 + 1.0]"
+  - type: tool
+    name: by_zero
+    provider: cel
+    params:
+      expr: >-
+        [-1.0 / 0.0 > 0.0, 1.0 / -0.0 < 0.0, 0.0 / 0.0 > 1.0, 0.0 / 0.0 < 1.0, 0.0 / 0.0 == 0.0 / 0.0,
+        0.0 / 0.0 != 0.0 / 0.0, 2 == 1.0 + 1.0]
+  - type: tool
+    name: texts
+    provider: cel
+    params:
+      expr: >-
+        [string(1.0 / 0.0), string(-1.0 / 0.0), string(0.0 / 0.0), string(duration('1.5s')), string(duration('-250ms')),
+        string(duration('1h30m')), string(timestamp('2026-01-02T03:04:05.5Z')),
+        string(timestamp('2026-01-02T01:04:05.25+02:00')), string(timestamp('0999-01-02T03:04:05Z'))]
+  - type: tool
+    name: types
+    provider: cel
+    params:
+      expr: "[type(1) == 'int', type(1) != 'int', 'int' in [type(1)], [type(1)] == ['int'], [type(1)][0] == int, !!state.prime.by_zero.value[1]]"
+  - type: tool
+    name: not_not
+    provider: cel
+    on_error: continue
+    params: {expr: "!!'a'"}

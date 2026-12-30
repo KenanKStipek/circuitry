@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1232, issue #1185",
+  "description": "A whole number that is too large for CEL's 64 bits is an error when the document is checked, before any step runs, also where the run would not get to it. The largest and the smallest ones are fine. The parser's own message is masked, as in c-cel-parse-error.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "error_compare": "location"
+}

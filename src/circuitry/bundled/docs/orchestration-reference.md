@@ -1713,8 +1713,8 @@ set a literal.
   becomes its JSON text (`"1"`, `"true"`). A timestamp becomes an ISO 8601
   UTC string (`2026-01-02T03:04:05Z`, with a fraction of a second only when
   it has one) and a duration an ISO 8601 duration (`PT1H30M`, `PT1.5S`,
-  `-PT1M30S`). A result with no JSON form (bytes, a non-finite number, a type)
-  fails the effect.
+  `-PT1M30S`). A type is its name: `type(state.input.b)` gives `bool`. A result
+  with no JSON form (bytes, a non-finite number) fails the effect.
 - **An unset path.** Without `strict`, an unguarded `state.` read that is
   unset and decides the result makes the value `null` and logs a warning
   naming the path, as an `if` does; `has()`, `?:`, `&&`/`||` and `all`/`exists`
@@ -3284,10 +3284,14 @@ language is available — not a subset:
 | Membership | `'admin' in state.input.roles` |
 | List / map literals | `state.input.role in ['admin', 'owner']` |
 
-Two CEL rules that surprise people coming from Python:
+CEL rules that surprise people coming from Python:
 
 - **Equality is typed.** `1 == true` is `false`, and `'1' == 1` is `false`. Only
   `int`/`uint`/`double` compare across types (`1 == 1.0` is `true`).
+- **Whole and decimal numbers don't mix.** `7 / 10.0` is an error, and so is
+  `state.input.n / 10.0` for a whole `n`. Write `double(state.input.n) / 10.0`: see
+  [What is a number, what is a text](#cel-conversions).
+- **The text of true is `true`**, and not `True`: see the same section.
 - **`&&` / `||` / `!`, not `and` / `or` / `not`.** Python spellings do not parse.
 
 Expressions are capped at 4096 characters and parsed once, then cached — a
@@ -3305,6 +3309,77 @@ macro variable, inside its own macro's body (`all`, `exists`, `exists_one`,
 namespace or a loop binding spelled without `state.` is still wrong, not
 skipped — see [CEL scoping](#cel-scoping-what-statekey-may-name-at-each-nesting-level)
 for the exact messages.
+
+<a id="cel-conversions"></a>
+#### What is a number, what is a text
+
+`string()`, `int()`, `uint()` and `double()` turn one into the other. For these
+values `cof` and electricity give the same:
+
+| You write | You get |
+|-----------|---------|
+| `string(true)`, `string(1 == 2)` | `true`, `false` |
+| `string(2.0)`, `string(0.1)` | `2`, `0.1` |
+| `string(state.input.big)` for 1e21 | `1000000000000000000000`: never an exponent |
+| `string(null)`, `string([1, 2])`, `string({'a': 1})` | an error. For a value that can be null, write `x == null ? '' : string(x)`; for a list, `size(x)` or a template |
+| `string(duration('1.5s'))` | `1.5s`: always in seconds |
+| `string(timestamp('2026-01-02T05:04:05.5+02:00'))` | `2026-01-02T03:04:05.5Z`: always in UTC |
+| `int('12')`, `double('1.5')` | `12`, `1.5` |
+| `type(state.input.b)` as the result of a `cel` step | the name of the type, such as `bool` |
+
+A type isn't a text: `type(x) == 'int'` is never true. Write `type(x) == int`.
+
+A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
+one in an expression is an error of `cof check`.
+
+**CEL counts whole and decimal numbers only with their own kind.** A number with
+a point or an exponent is decimal, also if it is `2.0`, and every other one is
+whole:
+
+| You write | You get |
+|-----------|---------|
+| `7 / 2`, `7 % 2` | `3`, `1`: a whole number, without the rest |
+| `7.0 / 2.0` | `3.5` |
+| `7 / 2.0`, `7.0 / 2`, `7 % 2.0`, `1 + 0.5` | an error |
+| `double(state.input.passed) / 10.0` | a share, such as `0.7` |
+| `1.0 / 0.0`, `-1.0 / 0.0` | endless: larger or smaller than every other number |
+| `0.0 / 0.0` | no number: every comparison with it is false, also with itself, and only `!=` is true |
+| `1 / 0` | an error |
+
+The same goes for a value from the state. An input of `type: number` that is given
+as `-e f=2` is whole, and as `-e f=2.0` decimal; so are `2` and `2.0` in JSON, and in
+the reply to a prompt with `prompt_type: number`. So write `double(...)` around such a
+value before you count with a decimal number. `cof check` warns where it can see
+that two numbers are, or can be, of two kinds: with a number in the expression,
+`size(...)`, or an input that is declared as `integer` or `number`.
+
+**Some expressions only work in `cof`, and will be an error in a later release.**
+CEL has no answer to them, and in electricity they are an error now:
+
+| You write | Write instead |
+|-----------|---------------|
+| `int(state.input.b)`, `state.input.b * 2` for a yes or no `b`, which counts as 1 and 0 | `(state.input.b ? 1 : 0) * 2` |
+| `state.input.s.exists(c, c == 'a')` for a text `s`, whose letters it goes through; also `all`, `exists_one`, `map` and `filter` | `state.input.s.contains('a')`, `state.input.s.matches('[a-z]')` |
+| `int(' 12')`, `double('1_000.5')` | a text without the spaces and the `_`, from the step that it comes from |
+| `int('0x1f')`, or digits of another script | a text with the digits 0 to 9 |
+| `int(x)`, `uint(x)`, `double(x)` or `bool(x)` for bytes `x` | `int(string(x))` |
+| `0.5 + 1`, `3.5 - 1`, `0.5 * 3`, which begin with the decimal number | `0.5 + 1.0`, `0.5 * double(x)` |
+| `1 + 1u`, a number without a `u` and one with it | `1 + int(1u)` |
+| `bool(state.input.n)` for a number, or for the text of one other than `'1'` and `'0'` | `state.input.n != 0` |
+| `int(x)`, `uint(x)`, `double(x)` or `bool(x)` for an `x` that is null | `x == null ? 0 : int(x)` |
+| `string(1, 2)`, `x.string()`; also with the other functions that make one value of another | `string(x)` |
+| `duration('90s') * 2`; also `/`, `%`, and a minus before it | `duration(string(x.getSeconds() * 2) + 's')`, `duration('0s') - x` |
+| `'%5d' % x` | `'a text ' + string(x)`, or a template |
+
+They still give the same result, with a warning. A run says it once for each
+expression, however many passes a loop has, and names the step. `cof check` says
+it before, where the expression shows it: with a literal, a comparison, or an
+input that is declared as `boolean`, `string`, `integer` or `number`.
+
+**`string(state.input.b) == 'True'` is never true.** It was in earlier releases
+of `cof`, so a document that compares with `'True'` or `'False'` can take another
+way now. A run warns about it, and so does `cof check` where the expression
+shows it.
 
 #### CEL scoping: what `state.<key>` may name, at each nesting level
 

@@ -1,5 +1,6 @@
 use crate::common::types::{Kind, Type};
 use crate::common::value::{CowVal, StaticVal, Val};
+use crate::objects::Opaque;
 use crate::ExecutionError;
 use std::any::Any;
 use std::borrow::Cow;
@@ -12,7 +13,7 @@ static TYPE_TYPE: Type = Type::simple_type(Kind::Type, "type");
 /// It only holds the name of the type it stands for, and two type values are
 /// equal when their names are, so `type(1) == int`. A [`Type`] converts into
 /// the type value standing for it with [`From`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CelType {
     name: Cow<'static, str>,
 }
@@ -75,6 +76,14 @@ impl Val for CelType {
 }
 
 impl StaticVal for CelType {}
+
+/// How a type is kept in a [`Value`](crate::objects::Value): not as the text of
+/// its name, which it isn't equal to.
+impl Opaque for CelType {
+    fn runtime_type_name(&self) -> &str {
+        "type"
+    }
+}
 
 fn type_of<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
     let name = args[0].as_ref().get_type().name().to_string();
