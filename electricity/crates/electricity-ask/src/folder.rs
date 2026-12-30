@@ -459,9 +459,14 @@ impl QuestionsOfRun {
         } else {
             std::fs::rename(folder, &own).map_err(|_| goes_on_already())?;
         }
+        // Also those that are closed, and only there for whoever has sent an answer.
+        let numbers = children(&own);
+        let numbers = numbers.iter().filter_map(|child| {
+            let name = name_of(child);
+            number_of(name.strip_prefix('.').unwrap_or(name))
+        });
+        self.count = numbers.max().unwrap_or(0);
         for question in questions_in(&own, true) {
-            let number = number_of(name_of(&question.folder)).unwrap_or(0);
-            self.count = self.count.max(number);
             let path = text_of(&question.data, "path");
             if self.earlier.iter().all(|(other, _)| *other != path) {
                 self.earlier.push((path, question));
@@ -978,7 +983,7 @@ pub fn waiting_runs() -> Result<Vec<WaitingRun>, FolderError> {
 ///
 /// Why the folder can't be used.
 pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
-    let mut runs = runs_in(parent, remove_run)?;
+    let mut runs = all_runs_in(parent)?;
     runs.retain(|run| !run.is_paused);
     Ok(runs)
 }
@@ -990,7 +995,16 @@ pub fn waiting_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
 ///
 /// Why the folder can't be used.
 pub fn all_runs() -> Result<Vec<WaitingRun>, FolderError> {
-    runs_in(&questions_dir()?, remove_run)
+    all_runs_in(&questions_dir()?)
+}
+
+/// As [`all_runs`], in the folder *parent*.
+///
+/// # Errors
+///
+/// Why the folder can't be used.
+pub fn all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError> {
+    runs_in(parent, remove_run)
 }
 
 /// As [`waiting_runs_in`], for whoever only shows them: nothing is removed.

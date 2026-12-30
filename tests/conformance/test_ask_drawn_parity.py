@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from circuitry.ask.drawn_terminal import _file_with
-from circuitry.ask.folder import send, waiting_runs
+from circuitry.ask.folder import all_runs, forget, send, waiting_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import (
@@ -104,6 +104,14 @@ def is_left_alone(terminal: OnTerminal, before: list[object]) -> None:
     assert WAITS not in str(now) and STOPS not in str(now), str(now)
     assert terminal.settings() == before
     assert (now.region, now.shows_cursor, now.wraps, now.takes_pastes) == ((0, now.lines - 1), True, True, False)
+
+
+def is_put_aside(run: Typing) -> None:
+    """Its question outlives it. Nobody goes on with it here."""
+    [paused] = all_runs()
+    assert paused.is_paused, run.engine
+    run.terminal.shows("doc.yml is paused, not running", f"cof answer {str(paused.data['run_id'])[:8]}")
+    forget(paused)
 
 
 def test_the_loop_of_the_notes_looks_the_same_on_both(start: Start) -> None:  # noqa: F811
@@ -401,6 +409,8 @@ def test_the_terminal_is_as_it_was_whatever_ends_the_form(
         do(run)
         assert run.terminal.ends() == code, run.engine
         is_left_alone(run.terminal, before)
+        if code == 143:
+            is_put_aside(run)
 
 
 @pytest.mark.parametrize("is_in_editor", [False, True])
@@ -649,6 +659,8 @@ def test_an_editor_ends_with_its_question(start: Start, tmp_path: Path, how: str
             _answer("x")
         assert run.terminal.ends() == (143 if how == "a request to end" else 0), run.engine
         is_left_alone(run.terminal, before)
+        if how == "a request to end":
+            is_put_aside(run)
 
 
 @pytest.mark.parametrize(

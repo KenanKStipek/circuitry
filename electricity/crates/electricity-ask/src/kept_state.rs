@@ -128,3 +128,55 @@ impl KeptState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_there_as_long_as_a_question_is_open_and_written_only_when_a_step_has_finished() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let file = folder.join(STATE);
+        let written = Rc::new(Cell::new(0));
+        let warnings = Rc::new(RefCell::new(Vec::new()));
+        let (count, said) = (Rc::clone(&written), Rc::clone(&warnings));
+        let text = move || {
+            count.set(count.get() + 1);
+            Some(count.get().to_string())
+        };
+        let kept = Rc::new(KeptState::new(text, move |why| said.borrow_mut().push(why)));
+        kept.step_finished();
+        kept.write_what_is_new();
+        assert_eq!(written.get(), 0);
+
+        let first = kept.open_question(&folder);
+        assert!(first.is_there() && file.exists());
+        let second = kept.open_question(&folder);
+        kept.write_what_is_new();
+        assert_eq!(written.get(), 1);
+        kept.step_finished();
+        kept.write_what_is_new();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "2");
+        drop(first);
+        assert!(file.exists());
+        drop(second);
+        assert!(!file.exists());
+
+        // A run that goes on keeps it to its end.
+        kept.keep_until_the_end(&folder);
+        drop(kept.open_question(&folder));
+        assert!(file.exists());
+        kept.close();
+        assert!(!file.exists());
+
+        // Nothing can be put in the place of a folder.
+        std::fs::create_dir(&file).unwrap();
+        for _ in 0..2 {
+            assert!(!kept.open_question(&folder).is_there());
+            kept.step_finished();
+        }
+        assert_eq!(warnings.borrow().len(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

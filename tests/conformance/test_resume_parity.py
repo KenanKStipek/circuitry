@@ -124,6 +124,58 @@ DOCUMENTS: dict[str, tuple[str, list[str]]] = {
 """,
         ["prime.both", "prime.both.b", "prime.both.stop"],
     ),
+    "inside-a-branch-of-a-tree": (
+        f"""
+  - name: both
+    type: dynamic
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {_step("first")}
+      - {{name: inner, type: dynamic, effects: [{_step("b")}, {STOP}, {_step("c")}]}}
+""",
+        [
+            "prime.both",
+            "prime.both.inner",
+            "prime.both.inner.stop",
+            "prime.both.inner.c",
+        ],
+    ),
+    "in-a-pass-in-a-branch-of-a-tree": (
+        f"""
+  - name: both
+    type: dynamic
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {_step("first")}
+      - {{name: rounds, type: loop, each: {{in: input.items, as: item}}, body: [{_step("a")}, {STOP}]}}
+""",
+        [
+            "prime.both",
+            "prime.both.rounds",
+            "prime.both.rounds.iter_0.stop",
+            "prime.both.rounds.iter_1.a",
+            "prime.both.rounds.iter_1.stop",
+        ],
+    ),
+    "a-branch-that-begins-again": (
+        f"""
+  - name: both
+    type: dynamic
+    flow: tree
+    max_concurrency: 1
+    effects:
+      - {_step("first")}
+      - {{name: anew, type: dynamic, resume: restart, effects: [{_step("d")}, {STOP}]}}
+""",
+        [
+            "prime.both",
+            "prime.both.anew",
+            "prime.both.anew.d",
+            "prime.both.anew.stop",
+        ],
+    ),
     "finally-leaves-no-record": (
         f"""
   - name: work

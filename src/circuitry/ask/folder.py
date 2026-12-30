@@ -386,8 +386,10 @@ class QuestionsOfRun:
             lock.release()
             raise GoesOnAlready from exc
         self._folder, self._lock = own, lock
+        # Also those that are closed, and only there for whoever has sent an answer.
+        numbers = (child.name.removeprefix(".") for child in _children(own))
+        self._count = max((int(number) for number in numbers if _NUMBERED.fullmatch(number)), default=0)
         for question in _questions_in(own, is_paused=True):
-            self._count = max(self._count, int(question.folder.name))
             self._earlier.setdefault(str(question.data.get("path")), question)
         if self._kept is not None:
             self._kept.keep_until_the_end(own)

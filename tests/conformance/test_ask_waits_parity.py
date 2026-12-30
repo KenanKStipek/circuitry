@@ -21,6 +21,7 @@ from circuitry.ask.folder import (
     Outcome,
     WaitingQuestion,
     WaitingRun,
+    all_runs,
     send,
     waiting_runs,
 )
@@ -234,18 +235,17 @@ def test_a_question_of_a_plan_says_that_a_model_wrote_it(start: Start) -> None:
 
 
 @pytest.mark.parametrize("in_a_branch", [False, True])
-@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM])
-def test_a_stop_ends_the_wait(start: Start, sent: signal.Signals, in_a_branch: bool) -> None:
+def test_an_interrupt_ends_the_wait(start: Start, in_a_branch: bool) -> None:
     tree = {"type": "dynamic", "name": "both", "flow": "tree", "effects": [GO, AGAIN]}
     told = []
     for asking in start({"doc.yml": document(tree if in_a_branch else GO, X)}):
         asking.waiting(1 + in_a_branch)
         # Else `paused_s` can be 0, and isn't there.
         time.sleep(0.1)
-        asking.process.send_signal(sent)
+        asking.process.send_signal(signal.SIGINT)
         told.append(asking.ends())
     assert_same(*told)
-    assert told[0]["code"] == 128 + sent
+    assert told[0]["code"] == 130
     assert "question" not in json.dumps(told[0]["state"]["prime"]).replace('{"question": "Publish', "")
 
 
@@ -289,13 +289,15 @@ def test_a_stop_while_a_finally_waits_for_a_person(start: Start) -> None:
     assert node_at(told[0], "go")["meta"]["question"]["from"] == "default"
 
 
-def test_what_a_killed_run_leaves_is_removed(start: Start, questions: Path) -> None:
+def test_what_a_killed_run_leaves_stays_only_if_another_one_can_go_on(start: Start) -> None:
     for asking in start({"doc.yml": document(GO)}):
         run, _ = asking.waiting()
         asking.process.kill()
         asking.process.wait(30)
-        assert run.folder.exists()
         assert waiting_runs() == []
+        assert [each.folder for each in all_runs()] == [run.folder], asking.engine
+        (run.folder / "state.json").unlink()
+        assert all_runs() == []
         assert not run.folder.exists(), asking.engine
 
 

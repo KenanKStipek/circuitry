@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from circuitry.ask.folder import send, waiting_runs
+from circuitry.ask.folder import all_runs, forget, send, waiting_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import (
@@ -354,15 +354,26 @@ def test_a_terminal_that_closes_before_or_after_the_question_stops_the_run(start
     assert told[0]["code"] == 129
 
 
-@pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM])
-def test_a_run_without_its_terminal_still_stops(start: Start, sent: signal.Signals) -> None:
+def test_a_run_without_its_terminal_still_stops(start: Start) -> None:
     told = []
     for run in start({"doc.yml": document(GO, X)}):
         run.see(PROMPT)
         run.terminal.hang_up()
         time.sleep(0.5)
-        run.terminal.process.send_signal(sent)
+        run.terminal.process.send_signal(signal.SIGINT)
         told.append(run.ends())
     assert_same(*told)
     # Saved, so this is the first signal that has counted.
-    assert (told[0]["code"], told[0]["said"]["ok"]) == (128 + sent, False)
+    assert (told[0]["code"], told[0]["said"]["ok"]) == (130, False)
+
+
+def test_a_run_without_its_terminal_is_put_aside_by_a_shutdown(start: Start) -> None:
+    for run in start({"doc.yml": document(GO, X)}):
+        run.see(PROMPT)
+        run.terminal.hang_up()
+        time.sleep(0.5)
+        run.terminal.process.send_signal(signal.SIGTERM)
+        assert run.terminal.process.wait(30) == 143, run.engine
+        [paused] = all_runs()
+        assert paused.is_paused
+        forget(paused)
