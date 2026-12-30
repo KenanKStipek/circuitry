@@ -1106,6 +1106,17 @@ still reads from glyphs and modifiers, never colour alone.
   the question, for at most as long as it holds an `end`. Without events, the state has the question at
   once, but not that a model wrote it: the folder is asked first there, too. The line of the step's end says how it was
   answered, and never the answer.
+- **`a`.** `answering::Answering` puts an `electricity_ask::DrawnForm` over whatever screen is drawn, and the
+  answer goes through `electricity_ask::folder::send`. osi decides nothing about fields, options or
+  checks: it gives the form a size, the keys (`key_of`) and, while an answer is on its way, no more
+  keys; and it draws its lines (`Line`, `Style`) in the roles of the theme. One `Answering` lives as long
+  as osi does, above Runs and the run that is opened from it, so a form that was put off keeps its text.
+- **Keys while it is open.** All go to the form but Ctrl-C, which osi handles as always, before anything
+  else. `events::EventReader` splits Alt with a key into `esc` and the key, except for a form. Bracketed
+  paste is on only while a form is open. What is typed before the next question opens is dropped.
+- **An editor (`ctrl+g`)** gets the whole terminal: the reader thread rests, or it would take the editor's keys,
+  the screen is left, and afterwards everything is drawn anew. Ctrl-C is the editor's then. osi's loop
+  waits for its end; a SIGTERM or SIGHUP ends the editor first.
 
 ### 6.3a Screens and `--glance` (issue #626)
 
