@@ -40,6 +40,7 @@ from ..capability_gate import (
     install_capability_ceiling,
 )
 from ..core.cancellation import RunCancelledBySignal, RunLimitInterrupt, get_token
+from ..core.cel_eval import cel_warnings_of_a_run
 from ..core.compiler import (
     apply_effect_overrides,
     collect_named_secrets,
@@ -676,6 +677,7 @@ def _library_around(
 
 
 @programs_of_a_run()
+@cel_warnings_of_a_run()
 def run(req: RunRequest) -> RunResult:
     state: dict[str, Any] = {}
     warnings: list[str] = []
